@@ -4035,6 +4035,12 @@ below was one run.
   managed settings, not project or local settings; it also stops offering
   `AskUserQuestion` and plan mode's tools to the model; and a run of refusals ends the
   turn. Absent from 2.1.318; Koloft does not set it.
+- **A question nobody answers stays open.** 2026-11-25, CC 2.1.332 in a python pty with
+  pyte at 100×40, a scratch `HOME` and `CLAUDE_CONFIG_DIR` (`apiKeyHelper` with a made-up
+  key, onboarding and folder trust seeded), `ANTHROPIC_BASE_URL` at a stand-in Messages
+  API that answered with an `AskUserQuestion` call (Red / Green), no hooks; 1 run. The
+  box stayed on screen for 150 s, 7501 stayed `blocked:kind=question`, and no
+  `tool_result` reached the model; `2` then sent `"Which colour do you prefer?"="Green"`.
 
 ## §15 The PreToolUse hook stops a tool even when permission checks are skipped
 

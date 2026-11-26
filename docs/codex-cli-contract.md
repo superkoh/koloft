@@ -3058,6 +3058,15 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   app-server in the machine's); without that line `view_image` was sent (0.171.0, 1 run
   each; a real SSH machine not probed). Codex 0.161.0 starts with both flags on its TUI
   and asks and takes the answer the same way (same setup, 2026-11-20, 1 run).
+- **A mouse click on an option does not answer a question.** 2026-11-25, codex-cli
+  0.169.0, `codex --no-daemon` in a python pty with pyte at 100×40, a throwaway
+  `CODEX_HOME` with an API-key `auth.json` (made-up key), `openai_base_url` at a stand-in
+  Responses server that answered with a `request_user_input` call (one `isOther` question,
+  Red / Green), `features.default_mode_request_user_input=true`; 2 runs. With the box on
+  screen the TUI had turned on `?1000h ?1002h ?1003h ?1006h`; an SGR click (`ESC[<0;9;36M`
+  then `…m`) on the row `2. Green` left `› 1. Red` highlighted and "(1 unanswered)" shown,
+  and nothing went to the model; `2` then sent `{"answers":{"colour":{"answers":["Green"]}}}`.
+  The TUI launched as Koloft's tabs do (`--remote` to Koloft's app-server) was not run.
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, and
   an elicitation `mode` other than `form`.
 

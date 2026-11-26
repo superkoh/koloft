@@ -1186,6 +1186,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Tool execution was canceled` (in `output` on 1.3.6), followed by a system notice that
   "All your subagents and background tasks have been stopped due to server restart". A
   canceled command never ran.
+- **A mouse click on an option does not answer a question, and a question left alone
+  does not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
+  Docker `--network none`, the API-key route with onboarding and trust seeded, a fake
+  Gemini server answering with `ask_question {questions:[{question, options:["Apple",
+  "Banana"], is_multi_select:false}]}`, the TUI in a python pty with pyte at 120×40
+  answering its terminal queries, 2026-11-25; one run each. In the default inline mode
+  agy turned on no mouse mode, so a terminal sends it no click; in `altScreenMode:
+  "always"` it turned on `?1003h` and `?1006h` (1.4.2 turned on 1002 and 1006, §27). In
+  both, an SGR click (`ESC[<0;7;19M` then `…m`) on the row `2. Banana` left the box as it
+  was and sent the model nothing; `2` then sent `A1: Banana`. In the inline mode the box
+  left alone for 150 s stayed on screen, 7501 stayed `blocked:kind=question`, and no
+  request reached the model.
 
 ## §15 Typing into it
 
