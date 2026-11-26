@@ -119,6 +119,7 @@ export const agent = {
     refusesATypedSkillMarkedNotUserInvocable: true,
     // CC§31
     listsTheModelsAnAccountCanRun: false,
+    // CC§10
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
   },
   pureFunctions: {
