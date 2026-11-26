@@ -12,7 +12,7 @@ import { IconChevronDown, IconLoading } from '../icons'
 import {
   BACKEND_LABEL,
   backendAvailable,
-  checkedOnThisMac,
+  runsItsProgramOnThisMac,
   effectiveBackend,
   listedBackends
 } from '@shared/sessionBackend'
@@ -45,7 +45,7 @@ export function useLaunchChoice(host: HostId) {
   const listed = listedOn(host)
   const setupIssue = (backend: BackendId, on = host): string => {
     if (!methods.enabled[backend]) return 'Disabled in Settings ▸ Sessions'
-    if (!checkedOnThisMac(backend, on)) return ''
+    if (!runsItsProgramOnThisMac(backend, on)) return ''
     const result = found(backend)
     return !detected || result?.available ? '' : result?.reason || 'Not installed'
   }

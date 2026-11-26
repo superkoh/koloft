@@ -407,21 +407,21 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
     (b: BackendId): boolean =>
       ids.includes(b)
 
-  it('with only Codex on this Mac, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex', () => {
+  it('with only Codex on this Mac, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex and Antigravity', () => {
     const menus = launchMenus(methods('claude'), only('codex'))
     expect(menus.local).toEqual({ listed: ['codex'], named: null, sole: 'codex' })
     expect(menus.ssh).toEqual({
-      listed: ['claude', 'codex'],
-      named: ['claude', 'codex'],
+      listed: ['claude', 'codex', 'agy'],
+      named: ['claude', 'codex', 'agy'],
       sole: 'claude'
     })
   })
 
-  it('a remote workspace offers Codex and Antigravity only when this Mac has them, as their tabs need this Mac', () => {
+  it('a remote workspace offers Codex only when this Mac has it, as its tab runs codex on this Mac, and offers Antigravity whether this Mac has it or not', () => {
     expect(launchMenus(methods('agy'), only()).ssh).toEqual({
-      listed: ['claude'],
-      named: null,
-      sole: 'claude'
+      listed: ['claude', 'agy'],
+      named: ['agy', 'claude'],
+      sole: 'agy'
     })
     expect(launchMenus(methods('claude'), only('codex', 'agy')).ssh.listed).toEqual([
       'claude',

@@ -235,9 +235,11 @@ export function ownedByTheOwnerOfUnnamedOldData(key: string): boolean {
   return owner !== undefined && owner === AGENT_OF_UNNAMED_OLD_DATA
 }
 
-// CC§10 CODEX§16
-export function checkedOnThisMac(backend: BackendId, host: HostId): boolean {
-  return host === 'local' || backend !== 'claude'
+export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boolean {
+  return (
+    host === 'local' ||
+    agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+  )
 }
 
 export function listedBackends(
@@ -247,7 +249,7 @@ export function listedBackends(
 ): BackendId[] {
   const listed = installed
     ? SESSION_BACKENDS.filter(
-        (b) => methods.enabled[b] && (installed(b) || !checkedOnThisMac(b, host))
+        (b) => methods.enabled[b] && (installed(b) || !runsItsProgramOnThisMac(b, host))
       )
     : []
   return listed.length ? listed : [methods.defaultBackend]

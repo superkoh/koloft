@@ -5,6 +5,8 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
   E2E_AGY_ACCOUNT,
+  addAgyAccount,
+  agyCalls,
   agyTranscriptOf,
   installAgy,
   installAgyWithNoAccount,
@@ -242,6 +244,43 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row.locator('.ws-tab-act')).toHaveText('Last: Wrote remote-notes.txt', {
         timeout: 60_000
       })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§29
+  test('with no agy on this Mac, a local workspace offers no Antigravity session while a remote one does; it runs agy on the machine, its turn goes working then done, and after its tab closes its cold row resumes the same conversation there', async ({
+    env
+  }) => {
+    addAgyAccount(env)
+    installFakeRemote(env)
+    installRemoteAgy(env)
+    seedRemoteWorkspace(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(
+      path.join(machineHome(env), 'fake-agy-delay'),
+      TURN_LONGER_THAN_A_MIRROR_PULL_MS
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      expect((await wsMenuTexts(page, 'ws-a')).join(' | ')).not.toContain('Antigravity')
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'with no agy here')
+      const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'with no agy here' })
+      await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      const { id } = await boundRemoteSession(page, 'agy')
+      expect(agyCalls(env)).toEqual([])
+
+      await closeActiveTab(app, page)
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => machineAgyCalls(env).length, { timeout: 60_000 }).toBe(2)
+      expect(machineAgyCalls(env)[1].argv).toContain(`--conversation=${id}`)
     } finally {
       await quitAndClose(app)
     }
