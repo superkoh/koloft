@@ -8,41 +8,39 @@ import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { str } from '@core/whatItDid'
 import { toolFilePath, WRITE_TOOLS } from '@agents/claude/main/claudeTouchedFiles'
+import {
+  ESC,
+  fewestOf,
+  labelsOf,
+  linesPerQuestion,
+  mostOf,
+  NO,
+  picksFor,
+  REFUSAL,
+  replyLines,
+  REPLY_YES_OR_NO,
+  YES,
+  type AnswerKeys,
+  type Asked,
+  type CodexApproval,
+  type CodexQuestion,
+  type Question
+} from '@core/agent/ask'
 
-interface Option {
-  label: string
-  description?: string
-}
-
-export interface Question {
-  question: string
-  options: Option[]
-  ownWords?: true
-  multiSelect?: true
-  fewest?: number
-  most?: number
-}
-
-export interface CodexApproval {
-  id: string | number
-  command?: string
-  reason?: string
-  file?: string
-  read?: true
-  plan?: true
-}
-
-export interface Asked {
-  questions: Question[]
-}
-
-export interface CodexQuestion extends Asked {
-  id: string | number
-}
-
-const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
-const NO = /^(n|no|deny|3)[.!]?$/i
-const REFUSAL = /^(no|deny)\b/i
+export {
+  answerKeys,
+  codexKeyFor,
+  labelsOf,
+  questionAnswers,
+  REPLY_YES_OR_NO,
+  type AnswerKeys,
+  type Asked,
+  type CodexApproval,
+  type CodexQuestion,
+  type Question,
+  type QuestionAnswer,
+  type SentAnswer
+} from '@core/agent/ask'
 
 export function questionsOf(p: AskPayload): Question[] {
   const raw = p.tool_input?.questions
@@ -198,8 +196,6 @@ function severalPicksHow(qs: Question[]): string | undefined {
   return qs.length > 1 ? ONE_LINE_PER_QUESTION_SOME_PICK_SEVERAL : PICK_SEVERAL
 }
 
-export const REPLY_YES_OR_NO = 'Reply yes or no.'
-
 export function askHow(p: AskPayload, answerTakesWords: boolean): string {
   if (p.tool_name === 'AskUserQuestion') {
     const qs = questionsOf(p)
@@ -246,37 +242,6 @@ export function hookAnswer(p: AskPayload, reply: string): Record<string, unknown
   }
   if (YES.test(text)) return decision({ behavior: 'allow', updatedInput: input })
   return decision({ behavior: 'deny', message: text })
-}
-
-const ESC = '\x1b'
-
-function pickOf(q: Question, word: string): number {
-  const pick = /^\d+$/.test(word)
-    ? Number(word)
-    : q.options.findIndex((o) => o.label.toLowerCase() === word.toLowerCase()) + 1
-  return pick >= 1 && pick <= q.options.length ? pick : 0
-}
-
-function picksFor(q: Question, line: string): number[] | undefined {
-  if (!q.multiSelect) {
-    const pick = pickOf(q, line)
-    return pick ? [pick] : undefined
-  }
-  const whole = pickOf(q, line)
-  if (whole) return [whole]
-  const picks = line
-    .split(/\s*,\s*/)
-    .filter(Boolean)
-    .map((word) => pickOf(q, word))
-  return picks.length && picks.every((n) => n > 0)
-    ? [...new Set(picks)].sort((a, b) => a - b)
-    : undefined
-}
-
-function linesPerQuestion(qs: Question[], reply: string): string[] | undefined {
-  const all = replyLines(reply)
-  if (qs.length === 1) return [all.join(qs[0]!.multiSelect ? ', ' : ' ')]
-  return all.length === qs.length ? all : undefined
 }
 
 // AGY§14
@@ -379,67 +344,11 @@ export function claudeKeysFor(
 export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 export const ANSWER_NOT_TAKEN = 'Koloft sent your answer, but the session still waits for it.'
 
-export interface SentAnswer {
-  error?: string
-  watch?: boolean
-}
-
 const ANSWERED_WITHOUT_RUNNING = new Set(['AskUserQuestion', 'ExitPlanMode'])
 
 // CC§14
 export function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
   return ANSWERED_WITHOUT_RUNNING.has(p.tool_name ?? '') || !YES.test(reply.trim())
-}
-
-// CODEX§3
-export function codexKeyFor(reply: string): string | undefined {
-  const text = reply.trim()
-  if (YES.test(text)) return 'y'
-  if (NO.test(text)) return ESC
-  return undefined
-}
-
-export function labelsOf(raw: unknown): Option[] {
-  return (Array.isArray(raw) ? raw : []).flatMap((o) => {
-    const x = (o ?? {}) as { label?: unknown; description?: unknown }
-    if (typeof o === 'string') return [{ label: o }]
-    return typeof x.label === 'string'
-      ? [
-          {
-            label: x.label,
-            ...(typeof x.description === 'string' ? { description: x.description } : {})
-          }
-        ]
-      : []
-  })
-}
-
-// CODEX§20
-export function codexQuestionOf(method: string, p: Record<string, unknown>): Asked | undefined {
-  if (method === 'item/tool/requestUserInput') {
-    const raw = Array.isArray(p.questions) ? p.questions : []
-    const questions = raw.flatMap((x) => {
-      const q = (x ?? {}) as { question?: unknown; options?: unknown; isOther?: unknown }
-      const options = labelsOf(q.options)
-      return typeof q.question === 'string' && options.length
-        ? [
-            {
-              question: q.question,
-              options,
-              ...(q.isOther === true && { ownWords: true as const })
-            }
-          ]
-        : []
-    })
-    return raw.length && questions.length === raw.length ? { questions } : undefined
-  }
-  if (method !== 'mcpServer/elicitation/request' || p.mode !== 'form') return undefined
-  const schema = (p.requestedSchema ?? {}) as { properties?: Record<string, { enum?: unknown }> }
-  const fields = Object.values(schema.properties ?? {})
-  const options = labelsOf(fields[0]?.enum)
-  return fields.length === 1 && typeof p.message === 'string' && options.length
-    ? { questions: [{ question: p.message, options }] }
-    : undefined
 }
 
 export const PICK_ONE_OPTION = 'Reply with the number or the name of one option.'
@@ -456,9 +365,6 @@ function onePickHow(q: Asked): string {
   return ownWords ? PICK_OR_OWN_WORDS : PICK_ONE_OPTION
 }
 
-const fewestOf = (q: Question): number => q.fewest ?? 1
-const mostOf = (q: Question): number => q.most ?? q.options.length
-
 function pickCountRule(q: Question): string[] {
   if (q.fewest === undefined && q.most === undefined) return []
   return [`“${q.question}” takes ${fewestOf(q)} to ${mostOf(q)} picks.`]
@@ -472,35 +378,6 @@ export function howToAnswer(q: Asked): string {
 export function cannotAnswer(q: Asked): string {
   const how = howToAnswer(q)
   return how === PICK_ONE_OPTION ? NO_OWN_WORDS : how
-}
-
-export type QuestionAnswer = { pick: number } | { picks: number[] } | { words: string }
-
-function answerTo(q: Question, line: string): QuestionAnswer | undefined {
-  const picks = picksFor(q, line)
-  if (!picks) return q.ownWords && line ? { words: line } : undefined
-  if (!q.multiSelect) return { pick: picks[0]! }
-  return picks.length >= fewestOf(q) && picks.length <= mostOf(q) ? { picks } : undefined
-}
-
-function replyLines(text: string): string[] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-}
-
-// CODEX§20 AGY§14
-export function questionAnswers(q: Asked, reply: string): QuestionAnswer[] | undefined {
-  const lines = linesPerQuestion(q.questions, reply)
-  if (!lines) return undefined
-  const answers = q.questions.map((x, i) => answerTo(x, lines[i]))
-  return answers.every((a): a is QuestionAnswer => a !== undefined) ? answers : undefined
-}
-
-export interface AnswerKeys {
-  ticks(q: Question, picks: number[]): string[]
-  words(q: Question, text: string): string[]
 }
 
 // CODEX§20
@@ -526,14 +403,4 @@ export const ANSWER_KEYS: Record<Exclude<BackendId, 'claude'>, AnswerKeys> = {
     ticks: agyTicks,
     words: ownWordsAfterTheLastOption
   }
-}
-
-function keysOf(keys: AnswerKeys, q: Question, a: QuestionAnswer): string[] {
-  if ('pick' in a) return [String(a.pick)]
-  if ('picks' in a) return keys.ticks(q, a.picks)
-  return keys.words(q, a.words)
-}
-
-export function answerKeys(keys: AnswerKeys, q: Asked, answers: QuestionAnswer[]): string[] {
-  return answers.flatMap((a, i) => keysOf(keys, q.questions[i]!, a))
 }

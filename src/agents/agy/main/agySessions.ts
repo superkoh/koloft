@@ -117,7 +117,7 @@ import {
   type CodexQuestion,
   type Question,
   type SentAnswer
-} from '@plugins/sessions/main/dialog'
+} from '@core/agent/ask'
 import { pathWithDirFirst } from '../../../main/toolInstall'
 import { record } from '@core/unknownValue'
 import { agyToolDid } from './agyToolDid'

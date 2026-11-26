@@ -115,7 +115,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
-import type { CodexApproval, CodexQuestion } from '@plugins/sessions/main/dialog'
+import type { CodexApproval, CodexQuestion } from '@core/agent/ask'
 import {
   StoredSessions,
   hostOfKey,

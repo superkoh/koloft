@@ -17,12 +17,8 @@ import {
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
 import { TurnLog, type SaidLine } from '@shared/turns'
-import {
-  codexQuestionOf,
-  type Asked,
-  type CodexApproval,
-  type CodexQuestion
-} from '@plugins/sessions/main/dialog'
+import type { Asked, CodexApproval, CodexQuestion } from '@core/agent/ask'
+import { codexQuestionOf } from './codexAsk'
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
