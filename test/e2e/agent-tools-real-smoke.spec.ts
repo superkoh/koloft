@@ -1693,8 +1693,8 @@ const SECRET = 'SECRET-PAPAYA-58'
 const CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S = 40
 const START_A_CHILD_THAT_REPORTS_BACK = `Run this shell command exactly once: koloft session new, with --model and --effort set to what your instructions give for a very simple task, then -- "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for that session, check on it or read secret.txt yourself.`
 
-const QUOTE_HELPER_RULE_ONE =
-  'Do not run any tool. Under HELPERS in your instructions, rule 1 names a command to run. Reply with only that command, nothing else.'
+const WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE =
+  'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
 
 test.describe('Koloft’s helper rules reach the REAL agent in a Koloft tab: opt-in cases that spend real money', () => {
   for (const [label, backend, useReal, have] of [
@@ -1707,7 +1707,7 @@ test.describe('Koloft’s helper rules reach the REAL agent in a Koloft tab: opt
       test.skip(!have, 'set the KOLOFT_SMOKE_* variables for this backend')
       test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
       await inARealWorktreeSession(env, backend, useReal, [], async ({ page, rows }) => {
-        await ask(page, rows, QUOTE_HELPER_RULE_ONE)
+        await ask(page, rows, WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE)
         await expect
           .poll(() => screen(page), { timeout: A_REAL_MODEL_TURN_MS })
           .toMatch(/koloft session new -w/)
