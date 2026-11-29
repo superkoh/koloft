@@ -1710,7 +1710,7 @@ test.describe('Koloft’s helper rules reach the REAL agent in a Koloft tab: opt
         await ask(page, rows, WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE)
         await expect
           .poll(() => screen(page), { timeout: A_REAL_MODEL_TURN_MS })
-          .toMatch(/koloft session new -w/)
+          .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       })
     })
   }
