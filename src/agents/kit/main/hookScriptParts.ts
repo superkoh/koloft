@@ -1,5 +1,5 @@
 import { shq } from '@shared/shellQuote'
-import { HANDOVER_OPENING } from '@core/handOver'
+import { HANDOVER_OPENING, SEND_THE_RESULT_BACK } from '@core/handOver'
 import {
   isAnOpeningRule,
   messageArrivesRules,
@@ -134,10 +134,13 @@ export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|agen
 
 export const insideAJsonString = (text: string): string => JSON.stringify(text).slice(1, -1)
 
-const inASingleQuotedSedProgram = (text: string): string =>
+export const inASingleQuotedSedProgram = (text: string): string =>
   insideAJsonString(text)
     .replace(/[.[\]()*+?^$|{}\\/]/g, '\\$&')
     .replaceAll("'", "'\\''")
+
+export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} koloft session send [^ ]+ \\\\"<your result>\\\\"\\\\n\\\\n`
+export const CUT_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}//`
 
 const openingsCutFromTheOwnersWords = (): string[] =>
   messageArrivesRules()
@@ -150,7 +153,7 @@ const cutTheOpening = (opening: string): string[] => [
 ]
 
 const QUOTE_PROMPT_SED = [
-  `-e 's/^${HANDOVER_OPENING}.*koloft session send [^ ]+ \\\\"<your result>\\\\"\\\\n\\\\n//'`,
+  `-e '${CUT_AN_ENGLISH_HANDOVER}'`,
   ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening),
   `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`
 ].join(' \\\n      ')

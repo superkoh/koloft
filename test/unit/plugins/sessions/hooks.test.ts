@@ -43,7 +43,8 @@ import {
   handoverInOwnersLanguage,
   handoverPreamble
 } from '../../../../src/plugins/sessions/main/handoverPreamble'
-import { withHandover } from '../../../../src/core/handOver'
+import { RESULT_PLACEHOLDER, withHandover } from '../../../../src/core/handOver'
+import { appendTranscript, ownerTyped } from '../../helpers/agyStore'
 import {
   A_HELPER_HAS_IT,
   FROM_KOLOFT
@@ -995,13 +996,52 @@ esac
         expect(await notesOf(backend, 'merge it')).toEqual([])
     })
 
-    it('a task Koloft hands over is quoted without the English preamble in front of it', () => {
-      const task = withHandover(
-        handoverPreamble({ name: 'Global-conductor', id: 'abc-123', label: 'Claude' }),
-        'review what Assist may do'
-      )
-      expect(remindedQuote(prompt('tabLangHO', task), 'UserPromptSubmit')).toBe(
-        'review what Assist may do'
+    // ADR-0031
+    it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
+      const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+      const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
+      const agyScript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-')), 'h')
+      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
+      const codexSaid = path.join(path.dirname(agyScript), 'said')
+      const firstPrompt: Record<string, (text: string) => string> = {
+        claude: (text) =>
+          reminder(prompt(`tabLangHO${Math.random()}`.replace('.', ''), text), 'UserPromptSubmit'),
+        codex: (text) => {
+          fs.rmSync(codexSaid, { force: true })
+          return reminder(
+            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
+              encoding: 'utf8',
+              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+            }).stdout,
+            'UserPromptSubmit'
+          )
+        },
+        agy: (text) => {
+          const transcript = path.join(path.dirname(agyScript), `${Math.random()}.jsonl`)
+          appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
+          const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
+            input: JSON.stringify({ transcriptPath: transcript }),
+            encoding: 'utf8',
+            env: hookEnv()
+          }).stdout
+          return JSON.parse(out).injectSteps[0].ephemeralMessage
+        }
+      }
+      for (const [agent, judge] of Object.entries(firstPrompt)) {
+        expect(
+          /«(.*)»/s.exec(
+            judge(withHandover(handoverPreamble(caller), 'review what Assist may do'))
+          )?.[1],
+          agent
+        ).toBe('review what Assist may do')
+        expect(judge(withHandover(handoverPreamble(caller), quotesAHandBack)), agent).toMatch(
+          writesIn('Chinese')
+        )
+      }
+      const ownersWordsIn = handoverPreamble({ ...caller, ownerWords: '先把侧栏修好' })
+      expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
+        writesIn('Chinese')
       )
     })
 
