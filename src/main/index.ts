@@ -87,7 +87,7 @@ import {
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
-import { agentStartedUnder, carriedTabIds, tabIdList } from './tabIds'
+import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
@@ -721,6 +721,7 @@ const earlierTabIds = new Map<string, string[]>()
 const carriedAgentStart = new Map<string, string>()
 
 const startedUnderOf = (tabId: string): string =>
+  sleepers.get(tabId)?.startedUnder ??
   agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1))
 
 const tabIdsOf = (tabId: string): string[] =>
@@ -2769,6 +2770,7 @@ app.whenReady().then(() => {
     if (!restarting) {
       earlierTabIds.delete(e.id)
       carriedAgentStart.delete(e.id)
+      markAttached(e.id, false)
     }
     ownerTouchedAt.delete(e.id)
     questionSeen.delete(e.id)
@@ -4965,6 +4967,7 @@ function registerIpc(): void {
       carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
       carriedAgentStart.delete(oldTabId)
+      markAttached(oldTabId, false)
     }
   })
 

@@ -345,7 +345,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
   })
 
   // ADR-0028
-  test('a remote Claude tab restarted with ⇧⌘R and then taken back by more Koloft restarts than the tab keeps ids for still takes a koloft session send to it as sent by Koloft', async ({
+  test('a remote Claude tab restarted with ⇧⌘R and then taken back by enough Koloft restarts that its ids outgrow what the tab keeps still takes a koloft session send to it as sent by Koloft', async ({
     env
   }) => {
     test.setTimeout(600_000)

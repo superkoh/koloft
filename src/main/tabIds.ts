@@ -14,7 +14,9 @@ export function agentStartedUnder(tabId: string, carried: string | undefined): s
 const keepingTheFirstStartedAnd = (started: string, ids: string[], most: number): string[] => {
   if (ids.length <= most) return ids
   const kept = [...ids.slice(0, most - 1), ids[ids.length - 1]]
-  return kept.includes(started) ? kept : [...ids.slice(0, most - 2), started, ids[ids.length - 1]]
+  return kept.includes(started) || !ids.includes(started)
+    ? kept
+    : [...ids.slice(0, most - 2), started, ids[ids.length - 1]]
 }
 
 export function tabIdList(tabId: string, earlier: string[], started = tabId): string[] {
