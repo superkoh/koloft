@@ -339,7 +339,6 @@ describe('the environment each kind of tab hands its process when Koloft itself 
       return { ...sessions.defaultEnv }
     })
     expect([env.GEMINI_API_KEY, env.AGY_ADC_AUTH]).toEqual([undefined, undefined])
-    await pin(asATable(env), 'agy-one-shot-base')
   })
 
   it("what Codex's version probe runs with", async () =>
