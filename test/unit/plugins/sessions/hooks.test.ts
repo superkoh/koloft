@@ -1000,12 +1000,13 @@ esac
     it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
       const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
       const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
-      const agyScript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-')), 'h')
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
+      const agyScript = path.join(dir, 'hook')
       fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
-      const codexSaid = path.join(path.dirname(agyScript), 'said')
+      const codexSaid = path.join(dir, 'said')
+      let fresh = 0
       const firstPrompt: Record<string, (text: string) => string> = {
-        claude: (text) =>
-          reminder(prompt(`tabLangHO${Math.random()}`.replace('.', ''), text), 'UserPromptSubmit'),
+        claude: (text) => reminder(prompt(`tabLangHO${++fresh}`, text), 'UserPromptSubmit'),
         codex: (text) => {
           fs.rmSync(codexSaid, { force: true })
           return reminder(
@@ -1018,7 +1019,7 @@ esac
           )
         },
         agy: (text) => {
-          const transcript = path.join(path.dirname(agyScript), `${Math.random()}.jsonl`)
+          const transcript = path.join(dir, `${++fresh}.jsonl`)
           appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
           const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
             input: JSON.stringify({ transcriptPath: transcript }),
@@ -1043,6 +1044,7 @@ esac
       expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
         writesIn('Chinese')
       )
+      fs.rmSync(dir, { recursive: true, force: true })
     })
 
     // CODEX§27

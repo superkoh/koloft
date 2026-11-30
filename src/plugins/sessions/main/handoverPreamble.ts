@@ -1,4 +1,9 @@
-import { OWNER_QUOTE_MARKS, OWNER_WORDS_QUOTED_CHARS } from '@core/ownerWords'
+import {
+  OWNER_QUOTE_CLOSES,
+  OWNER_QUOTE_MARKS,
+  OWNER_QUOTE_OPENS,
+  OWNER_WORDS_QUOTED_CHARS
+} from '@core/ownerWords'
 import type { Assist } from '@core/assistModels'
 import { composePrompt } from '@core/prompt'
 import {
@@ -47,7 +52,10 @@ function preambleFrom(caller: SessionCaller, prose: string): string {
   const callerRef = namedSession(caller) ? `"${caller.name}"` : caller.id
   const filled = prose
     .replace(CALLER_SLOT, () => callerRef)
-    .replace(OWNER_WORDS_SLOT, () => `«${caller.ownerWords}»`)
+    .replace(
+      OWNER_WORDS_SLOT,
+      () => `${OWNER_QUOTE_OPENS}${caller.ownerWords}${OWNER_QUOTE_CLOSES}`
+    )
   return `${filled} koloft session send ${caller.id} ${RESULT_PLACEHOLDER}`
 }
 

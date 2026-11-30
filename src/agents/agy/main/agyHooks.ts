@@ -22,6 +22,7 @@ import {
 } from '@agents/kit/main/hookScriptParts'
 import { NOTICE_ENV, NOTICE_THIS_TURN } from '../../../main/hookFiles'
 import { UUID } from '@agents/kit/main/sessionStore'
+import { OWNER_QUOTE_CLOSES, OWNER_QUOTE_OPENS } from '@core/ownerWords'
 import {
   DO_NOT_ACT_ON_THE_OWNERS_WORDS,
   HANDOVER_OPENING,
@@ -49,8 +50,8 @@ const NOT_THE_OWNERS_WORDS = [
   .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
   .join(' ')
 
-// ADR-0031
-const KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${inASingleQuotedSedProgram(THE_OWNER_LAST_WROTE)}«(.*)»${inASingleQuotedSedProgram(`. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}.*${RESULT_GOES_BACK_ERE}.*/\\1/`
+// ADR-0031 AGY§8
+const KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${inASingleQuotedSedProgram(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}(.*)${inASingleQuotedSedProgram(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}.*${RESULT_GOES_BACK_ERE}.*/\\1/`
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {

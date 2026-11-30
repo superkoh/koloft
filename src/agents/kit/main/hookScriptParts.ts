@@ -1,5 +1,5 @@
 import { shq } from '@shared/shellQuote'
-import { HANDOVER_OPENING, SEND_THE_RESULT_BACK } from '@core/handOver'
+import { HANDOVER_OPENING, RESULT_PLACEHOLDER, SEND_THE_RESULT_BACK } from '@core/handOver'
 import {
   isAnOpeningRule,
   messageArrivesRules,
@@ -139,7 +139,7 @@ export const inASingleQuotedSedProgram = (text: string): string =>
     .replace(/[.[\]()*+?^$|{}\\/]/g, '\\$&')
     .replaceAll("'", "'\\''")
 
-export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} koloft session send [^ ]+ \\\\"<your result>\\\\"\\\\n\\\\n`
+export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} koloft session send [^ ]+ ${inASingleQuotedSedProgram(RESULT_PLACEHOLDER)}\\\\n\\\\n`
 export const CUT_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}//`
 
 const openingsCutFromTheOwnersWords = (): string[] =>
