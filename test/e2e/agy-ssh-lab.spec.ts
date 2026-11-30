@@ -467,7 +467,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
-  test('E-SSH-A11: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
     env
   }) => {
     await withLab(
