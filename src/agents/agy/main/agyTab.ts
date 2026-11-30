@@ -129,7 +129,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     // PLATFORM§75
     `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', s.koloftSkill),
-    `unset ${AGY_KEY_ENV}; [ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
+    `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
@@ -146,6 +146,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ensureTool: agent.command,
     beforeTmux: '',
     whenItEnds: s.start ? `rm -f ${START_OF_THIS_RUN}` : '',
+    envThatWouldSignItInAsAnotherAccount: [AGY_KEY_ENV],
     files: {
       [file('settings.json')]: s.settings,
       [file('hooks.json')]: s.hooks,
@@ -251,15 +252,19 @@ flock -n "$l" true || exit 1`,
 
 export const AGY_HELD_ELSEWHERE_EXIT = 1
 
+const AGY_SEND = 'send'
+const AGY_RENAME = 'rename'
+export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME
+
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
 export const AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS = 30_000
 
 // AGY§16 AGY§29
-const AGY_SEND_JS = `import fs from 'fs'
+const AGY_API_JS = `import fs from 'fs'
 import { execFileSync } from 'child_process'
 const started = Date.now()
-const [tmuxName, cascadeId] = process.argv.slice(1)
+const [tmuxName, cascadeId, action] = process.argv.slice(1)
 const text = fs.readFileSync(0, 'utf8')
 const out = (cmd, args) => {
   try {
@@ -319,6 +324,19 @@ const post = async (port, method, body) => {
   return t ? JSON.parse(t) : {}
 }
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
+  if (action === '${AGY_RENAME}') {
+    try {
+      await post(port, 'GetStatus', {})
+      await post(port, 'UpdateConversationAnnotations', {
+        cascadeId,
+        annotations: { title: text },
+        mergeAnnotations: true
+      })
+      process.exit(0)
+    } catch {
+      continue
+    }
+  }
   let cascadeConfig
   try {
     await post(port, 'GetStatus', {})
@@ -337,10 +355,10 @@ process.exit(1)
 `
 
 // AGY§16 AGY§29
-export function agySendCmd(tmuxName: string, conversationId: string): string {
+export function agyApiCmd(tmuxName: string, conversationId: string, action: AgyApiAction): string {
   return remoteShCommand(
-    `exec "${REMOTE_NODE}" --input-type=module -e ${shq(AGY_SEND_JS)} "$1" "$2"`,
-    [tmuxName, conversationId]
+    `exec "${REMOTE_NODE}" --input-type=module -e ${shq(AGY_API_JS)} "$1" "$2" "$3"`,
+    [tmuxName, conversationId, action]
   )
 }
 

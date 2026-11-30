@@ -14,12 +14,16 @@ import {
 } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { boundRemoteSession } from './helpers/remote'
+import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import {
   addWorkspace,
   centerTerm,
   chooseBackend,
+  machineAndItsOneRowShown,
   newSessionInWith,
+  ONE_SESSION_WILL_BE_CLOSED,
   openWorktreeSession,
+  removeWorkspaceConfirming,
   runIn,
   sendShortcut,
   terminalText,
@@ -463,6 +467,38 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+        await addMachine(firstWindow, 'kt-key', 'kuser')
+        const firstTab = await agyTabAtItsPromptOn(firstWindow, 'kt-key')
+        await promptShowsWorkingThenDone(
+          firstWindow,
+          rowOfTab(firstWindow, firstTab),
+          'before the quit'
+        )
+        const { id } = await boundAgyOn(firstWindow, 'kt-key')
+        await quitKoloft()
+        expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${id}`])
+
+        koloftOpensAgainWithNoTabToTakeBack(env)
+        const page = await openKoloftAgain()
+        await machineAndItsOneRowShown(page, 'kt-key')
+        expect(await termIds(page)).toEqual([])
+        await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
   test('E-SSH-A7: Koloft closed while an Antigravity start is still installing agy on the machine, before tmux, leaves the account’s key in no file there', async ({
     env
   }) => {
@@ -586,6 +622,41 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  test('E-SSH-A11: a login variable of another agent that the user set on the machine, such as ANTHROPIC_API_KEY, reaches the Antigravity session there as it reaches any other program there', async ({
+    env
+  }) => {
+    const anotherAgentsLogin = {
+      name: 'ANTHROPIC_API_KEY',
+      value: 'made-up-anthropic-key-on-the-machine'
+    }
+    const nobodysLogin = {
+      name: 'LAB_PLAIN_SETTING',
+      value: 'made-up-plain-setting-on-the-machine'
+    }
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await agyTabAtItsPromptOn(page, 'kt-key')
+        const environ = runOnTarget(
+          lab,
+          'kuser',
+          `tr '\\000' '\\n' < /proc/${agyPidOn(lab, 'kuser')}/environ`
+        )
+        expect(
+          [anotherAgentsLogin, nobodysLogin].map(({ name, value }) =>
+            environ.split('\n').includes(`${name}=${value}`)
+          )
+        ).toEqual([true, true])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        for (const { name, value } of [anotherAgentsLogin, nobodysLogin])
+          everyLoginOnTargetGets(lab, name, value)
+      }
+    )
+  })
+
   // AGY§2 AGY§3 AGY§5 AGY§6 AGY§29
   test('E-SSH-A6: a REAL agy, which Koloft installs on the Linux machine with Google’s installer, starts there in tmux with no Google account (the key of the Mac’s account, made up, and a stand-in model on the machine), binds, takes the title its model gave, answers a turn that shows working then done, and closing its tab ends it there with the key in no file; a worktree session started there next opens agy in the worktree made on the machine, straight on its prompt, though agy’s trust of the project does not reach into that folder (downloads agy and gh, spends nothing)', async ({
     env
@@ -643,6 +714,84 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
       },
       (lab) => {
         runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          TURN_LONGER_THAN_A_MIRROR_PULL_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      }
+    )
+  })
+
+  // AGY§16 AGY§29
+  test('E-SSH-A12: a REAL agy on the Linux machine, started from ⌘P with the title Assist gave, takes that title in its own list there, and its row keeps it while open, once its tab is closed and after Koloft starts again (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    const TITLE = 'Lab named'
+    await withLab(
+      env,
+      async ({ app, page, lab, quitKoloft, openKoloftAgain }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await page.evaluate(() =>
+          window.api.settings.set({
+            sessionMethods: {
+              defaultBackend: 'agy',
+              enabled: { claude: true, codex: true, agy: true }
+            }
+          })
+        )
+        fs.writeFileSync(
+          path.join(env.home, 'fake-claude-assist-reply'),
+          JSON.stringify({ workspace: 3, worktree: 'main', title: TITLE, why: 'the lab project' })
+        )
+        const tabId = await tabOpenedBy(page, async () => {
+          await sendShortcut(app, 'shortcut:command-palette')
+          const askBox = page
+            .locator('.modal.palette')
+            .getByRole('textbox', { name: 'Ask or jump' })
+          await expect(askBox).toBeFocused()
+          await askBox.fill('say the word')
+          await page.keyboard.press('Enter')
+        })
+        const row = rowOfTab(page, tabId)
+        await expect(row).toHaveClass(/\bst-waiting\b/, {
+          timeout: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        await expect(row.locator('.ws-tab-title')).toHaveText(TITLE)
+        const { id } = await boundAgyOn(page, 'kt-key')
+        await expect
+          .poll(
+            () =>
+              lines(
+                runOnTarget(
+                  lab,
+                  'kuser',
+                  `grep -l -r -F '${TITLE}' .gemini/antigravity-cli/annotations || true`
+                )
+              ),
+            { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+          )
+          .toEqual([expect.stringContaining(id)])
+        await sendShortcut(app, 'shortcut:close-tab')
+        const cold = wsRows(page, 'kt-key').first()
+        await expect(cold).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+        await expect(cold.locator('.ws-tab-title')).toHaveText(TITLE)
+        await quitKoloft()
+        const again = await openKoloftAgain()
+        await expect(wsRows(again, 'kt-key').first().locator('.ws-tab-title')).toHaveText(TITLE, {
+          timeout: 60_000
+        })
+      },
+      (lab) => {
         installCurlOnTarget(lab)
         startFakeGeminiOnTarget(
           lab,

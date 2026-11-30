@@ -21,6 +21,7 @@ import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
 import type { CommandOutput } from '@core/agent/commandOutput'
+import type { MachineReach } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import {
@@ -94,11 +95,9 @@ import { codexMachineInstance, codexMachinePackage } from '@agents/codex/main/co
 import {
   buildMachinePackage,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
-  tmuxSessionName,
   removeTabPackagesNoTabNeeds,
   utilShellLine,
   writeTabPassFile,
-  CLAUDE_AUTH_ENV_VARS,
   type MachinePackage
 } from './remote/launch'
 import {
@@ -201,7 +200,7 @@ import { closeAllFileWatchers, closeAllDirWatchers } from './fileWatch'
 import { sanitizeBase } from './gitStatus'
 import { Hosts } from './host/hosts'
 import { localGitOut, localHost } from './host/localHost'
-import { SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST, SshHost } from './host/sshHost'
+import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
@@ -488,6 +487,7 @@ const {
   claudeAsked,
   forgetClaudeAsk,
   claudeAskOf,
+  openAsk,
   endsTheAsk: claudeToolEndsTheAsk,
   askingOf,
   pendingAskOf,
@@ -849,13 +849,7 @@ function handsOnKoloft(_e: unknown, input: { type: string }): void {
 }
 const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
   presence,
-  machines: () => [
-    THIS_MAC,
-    ...new Set([
-      ...ptyMgr.list().flatMap((h) => (h.alive && h.remoteHost ? [h.remoteHost] : [])),
-      ...(codexSessions?.machinesWithTabs() ?? [])
-    ])
-  ],
+  machines: () => [THIS_MAC, ...sessionBackends.machinesWithTabs()],
   mark: async (machine, awakeTabs) => {
     if (machine !== THIS_MAC) return hosts.machine(machine).markOwnerAsleep(awakeTabs)
     if (hookRegDir) markOwnerAsleep(hookRegDir, awakeTabs)
@@ -1334,7 +1328,6 @@ const {
     availability: () => claudeBackend.availability()
   },
   loginEnvReady,
-  CLAUDE_AUTH_ENV_VARS,
   cronTestMs,
   setupLine,
   PLAIN_KOLOFT_SHIM,
@@ -1397,7 +1390,7 @@ function watchPickRequests(pickDir: string): fs.FSWatcher | null {
 }
 
 function machineOfTab(tabId: string): string | undefined {
-  return remoteHostOfTab(tabId) ?? codexSessions?.machineOfTab(tabId)
+  return sessionBackends.machineOfTab(tabId)
 }
 
 function hostOfTab(tabId: string): HostId {
@@ -1452,13 +1445,17 @@ function machineTreeIo(cwd: string): TreeIo {
   }
 }
 
+const machineReach: MachineReach = {
+  poke: (host) => remoteSync?.pokeNow(host),
+  connected: (host) => !!remoteSync?.connected(host)
+}
+
 const machineRemoteDeps = {
   machine: (host: string) => hosts.machine(host),
   hosts: () => workspaceMgr?.remoteTargets().map((t) => t.host) ?? [],
   keyed: pinnedKeyOn,
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
-  gone: (host: string, sessionId: string) =>
-    !!remoteSync?.connected(host) && !remoteSync.alive(host).has(sessionId),
+  alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
   setupLine: () => setupLine(playwrightCliBin),
   hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
@@ -1979,7 +1976,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  claudeAskOf,
+  claudeAskOf: openAsk,
   pendingAskOf,
   answer: answerSession,
   butlerSide,
@@ -2912,7 +2909,7 @@ app.whenReady().then(() => {
       remote: {
         ...machineRemoteDeps,
         machine: (host) => hosts.machine(host),
-        saidWhenTheMachineWantsAPasswordFirst: SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST,
+        saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
         mirrorGemini: (host) => mirrorAgyGemini(userData, host),
         nextPull: (host) => {
           if (!remoteSync) return Promise.resolve()
@@ -3012,9 +3009,8 @@ app.whenReady().then(() => {
     remoteConnected: (host) => remoteSync?.connected(host) ?? false,
     remoteProblem: (host) => remoteSync?.problem(host),
     remoteGit: (host, p) => remoteSync?.gitInfo(host, p),
-    remoteOrphansOf: (wsPath) => claudeStore?.remoteOrphansOf(wsPath) ?? [],
-    killRemoteSession: (host, sessionId) =>
-      claudeBackend.endRemoteTmux(host, tmuxSessionName(sessionId)),
+    sessionsRunningOnTheMachine: (wsPath) => sessionBackends.sessionsRunningOnTheMachine(wsPath),
+    endOnTheMachine: (host, key) => sessionBackends.endOnTheMachine(host, key),
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.parentOfRow(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
@@ -3156,6 +3152,7 @@ app.whenReady().then(() => {
     regDir: hookPaths.regDir
   })
   sessionAsks = asks
+  asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
   const waitsBesidesInstructions = (tabId: string): boolean =>
     runtime.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
   const ownerWaits = {
@@ -3345,8 +3342,7 @@ app.whenReady().then(() => {
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {
-      const codexMachines = new Set(codexSessions?.machinesWithTabs())
-      const live = new Set(codexMachines)
+      const live = new Set(sessionBackends.machinesWithTabs())
       const agentTabsOn = new Set<string>()
       const shellTabsOn = new Map<string, string[]>()
       for (const h of ptyMgr.list()) {
@@ -4286,7 +4282,7 @@ const STILL_RUNNING_ON_THE_MACHINE = 'still running on the machine'
 async function tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult> {
   const host = parseRemoteKey(root)?.host
   if (host && sessionId) {
-    const after = await claudeBackend.waitRemoteGone(host, sessionId)
+    const after = await sessionBackends.waitGoneFromTheMachine(host, sessionId, machineReach)
     if (after === 'alive') return { removed: false, kept: [STILL_RUNNING_ON_THE_MACHINE] }
     if (after === 'unreachable') return machineUnreachable()
   }
