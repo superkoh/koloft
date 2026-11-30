@@ -74,6 +74,8 @@ import {
   trustsIn
 } from './agyAccounts'
 import { readJson } from '../../../main/jsonDrops'
+import type { StatuslinePaths } from '../../../main/statuslineParts'
+import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
@@ -93,6 +95,7 @@ import {
 } from './agyTab'
 import { agyFoldersToMirror } from './agyMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
+import type { AgentId } from '@core/agent/registry'
 import {
   agyConversations,
   agyConversationTitle,
@@ -103,7 +106,8 @@ import {
 } from './agyMachine'
 import type { Machine } from '../../../main/host/machine'
 import { seedAssistMemory } from '../../../main/assistMemory'
-import { NOTICE_ENV, noticeFile, SHELL_WROTE_FIELD } from '@plugins/sessions/main/hooks'
+import { NOTICE_ENV, noticeFile } from '../../../main/hookFiles'
+import { SHELL_WROTE_FIELD } from '@agents/kit/main/hookScriptParts'
 import { formatRemoteKey, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
 import { noteWrite, shellWrittenFiles, wroteEvent, type FileAcc } from '../../../main/touchedFiles'
@@ -152,7 +156,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
   browserEndpoint(tabId: string): string
-  builtInStatusLine(account: string): string | undefined
+  builtInStatusLine(account: string): StatuslinePaths | undefined
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   agent: {
@@ -165,7 +169,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
 
 export interface AgyRemoteDeps {
   machine(host: string): Machine
-  saidWhenTheMachineWantsAPasswordFirst: string
+  saidWhenTheMachineWantsAPasswordFirst(refused: AgentId): string
   hosts(): string[]
   keyed(host: string, pathOnMachine: string): string
   mirrorDir(host: string): string
@@ -659,6 +663,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return `Antigravity CLI ${version} is newer than the version Koloft was tested with (${TESTED_AGY_LINE}.x). It may misbehave.`
   }
 
+  private statusLineWritten?: string
+
+  private statusLineCommand(account: string): string | undefined {
+    const paths = this.deps.builtInStatusLine(account)
+    if (!paths) return undefined
+    this.statusLineWritten ??= setupAgyStatusline(paths)
+    return this.statusLineWritten
+  }
+
   private remoteHistory = new Map<string, HistoryEntry[]>()
 
   private get gemini(): string {
@@ -717,7 +730,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return readAgyConfig(
       remote.machine(key.host),
       picked.account,
-      remote.saidWhenTheMachineWantsAPasswordFirst
+      remote.saidWhenTheMachineWantsAPasswordFirst(this.id)
     ).then((config) => trustsIn(key.path, config.ownSettings, config.ownersSettings))
   }
 
@@ -890,7 +903,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
             ? [cwd]
             : [],
       titleCommand: runWithSh(scripts.title),
-      statusLine: this.deps.builtInStatusLine(pick.account),
+      statusLine: this.statusLineCommand(pick.account),
       apiKey: !!apiKey,
       allowKoloft: !!agent,
       playwrightServers: ownersPlaywrightMcp(gemini),
@@ -1008,7 +1021,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       throw new Error(HELD_ELSEWHERE)
     const [apiKey, config] = await Promise.all([
       this.deps.apiKeyOf(pick.account),
-      readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst)
+      readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id))
     ])
     this.assertStarting()
     const tabId = opts.tabId ?? this.deps.pty.nextId()

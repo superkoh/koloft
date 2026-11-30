@@ -98,7 +98,6 @@ import {
   removeTabPackagesNoTabNeeds,
   utilShellLine,
   writeTabPassFile,
-  CLAUDE_AUTH_ENV_VARS,
   type MachinePackage
 } from './remote/launch'
 import {
@@ -118,7 +117,7 @@ import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
-import { setupStatusline, setupAgyStatusline, statusLineSetting } from './statusline'
+import { setupStatusline, statusLineSetting } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
 import {
   bundledGcm,
@@ -201,7 +200,7 @@ import { closeAllFileWatchers, closeAllDirWatchers } from './fileWatch'
 import { sanitizeBase } from './gitStatus'
 import { Hosts } from './host/hosts'
 import { localGitOut, localHost } from './host/localHost'
-import { SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST, SshHost } from './host/sshHost'
+import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
@@ -1331,7 +1330,6 @@ const {
     availability: () => claudeBackend.availability()
   },
   loginEnvReady,
-  CLAUDE_AUTH_ENV_VARS,
   cronTestMs,
   setupLine,
   PLAIN_KOLOFT_SHIM,
@@ -2620,9 +2618,13 @@ app.whenReady().then(() => {
   startRelay()
   setRelayEnabled(loadSettings().browserControl, ptyTabIds())
 
-  const hookPaths = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookPaths = {
+    ...hookDirs,
+    hookScript: writeClaudeHookScript(hookDirs.hookDir),
+    codexReplyLanguage: writeCodexReplyLanguageScript(hookDirs.hookDir)
+  }
   const statusline = setupStatusline()
-  const agyStatusline = setupAgyStatusline(statusline)
   const playwrightBin = setupPlaywrightCli()
   playwrightCliBin = playwrightBin
   fallbackBin = bundledGhDir()
@@ -2899,7 +2901,7 @@ app.whenReady().then(() => {
       remote: {
         ...machineRemoteDeps,
         machine: (host) => hosts.machine(host),
-        saidWhenTheMachineWantsAPasswordFirst: SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST,
+        saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
         mirrorGemini: (host) => mirrorAgyGemini(userData, host),
         nextPull: (host) => {
           if (!remoteSync) return Promise.resolve()
@@ -2915,7 +2917,7 @@ app.whenReady().then(() => {
       keepSkillsIn,
       pickHome: pickAgyHome,
       apiKeyOf: agyApiKeyOf,
-      builtInStatusLine: () => (loadSettings().statuslineBuiltin ? agyStatusline : undefined),
+      builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
       skipPermissions: () => loadSettings().skipPermissions,
       assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
       browserEndpoint: relayEndpoint,
@@ -5632,6 +5634,8 @@ const {
   setupHooks,
   writeConductorMarker,
   writeTabHookSettings,
+  writeClaudeHookScript,
+  writeCodexReplyLanguageScript,
   resolveWorkspace,
   anotherSessionIn,
   closingTree,
