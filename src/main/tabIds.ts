@@ -1,14 +1,33 @@
 export const TAB_IDS_KEPT_PER_TAB = 8
 
-const keepingTheFirstStarted = (ids: string[], most: number): string[] =>
-  ids.length <= most ? ids : [...ids.slice(0, most - 1), ids[ids.length - 1]]
+const tabsThatAttached = new Set<string>()
 
-export function tabIdList(tabId: string, earlier: string[]): string[] {
-  return keepingTheFirstStarted([tabId, ...earlier], TAB_IDS_KEPT_PER_TAB)
+export function markAttached(tabId: string, attached: boolean): void {
+  if (attached) tabsThatAttached.add(tabId)
+  else tabsThatAttached.delete(tabId)
 }
 
-export function carriedTabIds(newId: string, before: string[], ids: string[]): string[] {
+export function agentStartedUnder(tabId: string, carried: string | undefined): string {
+  return tabsThatAttached.has(tabId) ? (carried ?? tabId) : tabId
+}
+
+const keepingTheFirstStartedAnd = (started: string, ids: string[], most: number): string[] => {
+  if (ids.length <= most) return ids
+  const kept = [...ids.slice(0, most - 1), ids[ids.length - 1]]
+  return kept.includes(started) ? kept : [...ids.slice(0, most - 2), started, ids[ids.length - 1]]
+}
+
+export function tabIdList(tabId: string, earlier: string[], started = tabId): string[] {
+  return keepingTheFirstStartedAnd(started, [tabId, ...earlier], TAB_IDS_KEPT_PER_TAB)
+}
+
+export function carriedTabIds(
+  newId: string,
+  before: string[],
+  ids: string[],
+  started = ids[ids.length - 1]
+): string[] {
   const merged = new Set([...ids, ...before])
   merged.delete(newId)
-  return keepingTheFirstStarted([...merged], TAB_IDS_KEPT_PER_TAB - 1)
+  return keepingTheFirstStartedAnd(started, [...merged], TAB_IDS_KEPT_PER_TAB - 1)
 }
