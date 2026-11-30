@@ -290,7 +290,12 @@ only downloaded the public release.
   route): with only the project in the account folder's `trustedWorkspaces`, agy started
   in `<project>/.claude/worktrees/<name>` stopped on "Accessing workspace: <that folder>
   / Do you trust the contents of this project?"; with that folder listed too it opened on
-  the prompt (one run each).
+  the prompt (one run each). 1.5.20 draws the same question: "Accessing workspace:", the
+  folder, "Do you trust the contents of this project?", "Antigravity CLI requires
+  permission to read, edit, and execute files here.", "> Yes, I trust this folder / No,
+  exit" (2026-11-29, linux-arm64 from the manifest, sha512 checked, Docker with no
+  network, tmux 120×40, API-key route with `onboarding.json`, a fresh one-commit repo,
+  one run).
 - **Resuming behind a first-run screen** (1.4.7, Linux arm64, Docker, tmux, fake
   Gemini server, 2026-10-24): `--conversation=<id>` with the folder missing from
   `trustedWorkspaces` shows the same trust screen, but the title script already runs
