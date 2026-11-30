@@ -649,6 +649,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           () =>
             runOnTarget(lab, 'kuser', 'ls -A .koloft/tabs')
               .split('\n')
+              .filter((name) => [firstTab, tabId].some((tab) => name.startsWith(`${tab}.`)))
               .filter((name) => /\.(exit|screen)$/.test(name)),
           { timeout: 30_000 }
         )

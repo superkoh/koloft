@@ -170,7 +170,7 @@ ${program.whenItEnds ? `  ${program.whenItEnds}\n` : ''}  [ $c = 0 ] || tmux -L 
   echo $c > "${T}.exit"
   exit
 fi
-[ "$1" = ${ENDING_READ} ] && { s=$(cat "${T}.started-by" 2>/dev/null); rm -f "${T}.exit" "${T}.screen" "${T}.started-by"; [ -n "$s" ] && rm -f "${REMOTE_TABS_DIR}/$s.exit" "${REMOTE_TABS_DIR}/$s.screen"; exit 0; }
+[ "$1" = ${ENDING_READ} ] && { E="${T}"; [ -s "${T}.exit" ] || { [ -s "${T}.started-by" ] && E="${REMOTE_TABS_DIR}/$(cat "${T}.started-by")"; }; [ -s "$E.exit" ] && rm -f "$E.exit" "$E.screen"; exit 0; }
 trap 'rm -f "${T}${TAB_PASS_FILE_SUFFIX}"' EXIT
 ${sourceTabPass(spec.tabId)}
 ${onATerminalEvenWhenSshGaveNone('$2', '$3', spec.tabId, `sh '${T}.sh' $1`)}
@@ -316,7 +316,9 @@ for f in *.env *.auth.json; do
   case "$running" in *"/.koloft/tabs/$tab.sh"*) continue ;; esac
   rm -f "$f"
 done
-fresh=$(find . "${REMOTE_HOOK_DIR}" -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)
+fresh=$(find . -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null) || exit 0
+fresh="$fresh
+$(find "${REMOTE_HOOK_DIR}" -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)"
 for f in *.sh; do
   [ -f "$f" ] || continue
   tab=\${f%.sh}
@@ -347,7 +349,7 @@ export function tabPushed(s: MachineTarget & { tabDir: string }): string {
   )
 }
 
-// PLATFORM§33
+// PLATFORM§33 PLATFORM§77
 export function launchLine(s: LaunchLineSpec): string {
   const opts = s.sshOptions.join(' ')
   const host = shq(s.host)
@@ -355,7 +357,7 @@ export function launchLine(s: LaunchLineSpec): string {
   const endingRead = `nohup ssh -n -o BatchMode=yes -o ConnectTimeout=${ENDING_READ_GIVES_UP_CONNECTING_AFTER_S} ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" ${ENDING_READ}" >/dev/null 2>&1`
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
-    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ${endingRead} & exit "$c"; }; ` +
+    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
     `a=attach; ${TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
   )

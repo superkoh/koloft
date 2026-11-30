@@ -1342,7 +1342,9 @@ extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and its project prompt once claude
-ends, and leaves its settings file there.
+ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
+`src/agents/claude/agent.ts`, which the week-old sweep run when a tab is sent
+(`src/main/remote/launch.ts`) reads to keep that settings file.
 
 ## §6 Settings precedence & the statusLine protocol
 

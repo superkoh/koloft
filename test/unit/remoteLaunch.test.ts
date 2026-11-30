@@ -130,6 +130,27 @@ function typeLine(r: Remote, line: string): { status: number | null; stdout: str
   return { status: res.status, stdout: res.stdout }
 }
 
+const RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY = `import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv('/bin/zsh', ['/bin/zsh', '-f', '-i', '-c', sys.argv[1]])
+while True:
+    try:
+        if not os.read(fd, 4096):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`
+
+function typeLineIntoAnInteractiveZsh(r: Remote, line: string): number | null {
+  return spawnSync('python3', ['-c', RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY, line], {
+    env: { HOME: process.env.HOME, PATH: `${r.bin}:/usr/bin:/bin` },
+    stdio: ['ignore', 'ignore', 'ignore'],
+    timeout: 60_000
+  }).status
+}
+
 function typeLineWithStdinOpen(
   r: Remote,
   line: string
@@ -314,23 +335,48 @@ describe('U-LINE-*: the launch line', () => {
     await callsReach(r, 5)
   })
 
-  it('once the line has the code the session ended with, it removes from the machine the code and last screen it read, its own and those of the tab whose session it followed, and leaves the rest of the tab there', async () => {
-    const r = remote()
-    const st = stage(r, { 'run.sh': 'x' }, spec())
-    const tabs = koloft(r, 'tabs')
-    fs.mkdirSync(tabs, { recursive: true })
-    const read = ['T.exit', 'T.screen', 'T.started-by', 'OLD.exit', 'OLD.screen'].map((n) =>
-      path.join(tabs, n)
-    )
-    for (const f of read) fs.writeFileSync(f, 'x')
-    fs.writeFileSync(path.join(tabs, 'T.started-by'), 'OLD')
-    r.fail(4, 3)
-    const res = typeLine(r, st.line())
-    expect(res.status).toBe(3)
-    await vi.waitFor(() => expect(read.filter((f) => fs.existsSync(f))).toEqual([]))
-    expect(fs.existsSync(path.join(tabs, 'T.sh'))).toBe(true)
-    expect(fs.existsSync(path.join(tabs, 'T.json'))).toBe(true)
-  })
+  // PLATFORM§77
+  it.skipIf(!PYTHON_WITH_PTY || !fs.existsSync('/bin/zsh'))(
+    'typed into an interactive zsh, as a tab’s shell is, the line still ends that shell with the session’s code while it clears the code from the machine in the background',
+    async () => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      r.fail(4, 7)
+      expect(typeLineIntoAnInteractiveZsh(r, st.line())).toBe(7)
+      await callsReach(r, 5)
+    },
+    30_000
+  )
+
+  it.each([
+    {
+      ended: 'its own session',
+      left: ['T.exit', 'T.screen', 'T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['T.exit', 'T.screen']
+    },
+    {
+      ended: 'the session of the tab it followed',
+      left: ['T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['OLD.exit', 'OLD.screen']
+    },
+    { ended: 'nothing, as another client took the session over', left: ['T.started-by'], gone: [] }
+  ])(
+    'once the line has its code, having read the ending of $ended, it removes from the machine that code and last screen alone, in the background',
+    async ({ left, gone }) => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      const tabs = koloft(r, 'tabs')
+      fs.mkdirSync(tabs, { recursive: true })
+      for (const n of left) fs.writeFileSync(path.join(tabs, n), n === 'T.started-by' ? 'OLD' : 'x')
+      r.fail(4, 3)
+      expect(typeLine(r, st.line()).status).toBe(3)
+      await callsReach(r, 5)
+      await vi.waitFor(() =>
+        expect(left.filter((n) => !fs.existsSync(path.join(tabs, n)))).toEqual(gone)
+      )
+      expect(fs.existsSync(path.join(tabs, 'T.sh'))).toBe(true)
+    }
+  )
 
   it('a session that failed to start or ended with an error says its exit code and ends at once, waiting for no key, since Koloft keeps the tab and its screen', async () => {
     const r = remote()
