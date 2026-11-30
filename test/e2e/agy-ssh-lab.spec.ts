@@ -467,7 +467,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
-  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
     env
   }) => {
     await withLab(
@@ -487,6 +487,9 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         koloftOpensAgainWithNoTabToTakeBack(env)
         const page = await openKoloftAgain()
         await machineAndItsOneRowShown(page, 'kt-key')
+        await expect(wsRows(page, 'kt-key')).not.toHaveClass(/\bcold\b/, {
+          timeout: AGY_DRAWS_ITS_PROMPT_MS
+        })
         expect(await termIds(page)).toEqual([])
         await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
         await nothingOfTheTabRunsOn(lab, 'kuser')
