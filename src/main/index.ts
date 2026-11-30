@@ -98,7 +98,6 @@ import {
   removeTabPackagesNoTabNeeds,
   utilShellLine,
   writeTabPassFile,
-  CLAUDE_AUTH_ENV_VARS,
   type MachinePackage
 } from './remote/launch'
 import {
@@ -201,7 +200,7 @@ import { closeAllFileWatchers, closeAllDirWatchers } from './fileWatch'
 import { sanitizeBase } from './gitStatus'
 import { Hosts } from './host/hosts'
 import { localGitOut, localHost } from './host/localHost'
-import { SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST, SshHost } from './host/sshHost'
+import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
@@ -485,6 +484,7 @@ const {
   claudeAsked,
   forgetClaudeAsk,
   claudeAskOf,
+  openAsk,
   endsTheAsk: claudeToolEndsTheAsk,
   askingOf,
   pendingAskOf,
@@ -1331,7 +1331,6 @@ const {
     availability: () => claudeBackend.availability()
   },
   loginEnvReady,
-  CLAUDE_AUTH_ENV_VARS,
   cronTestMs,
   setupLine,
   PLAIN_KOLOFT_SHIM,
@@ -1970,7 +1969,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  claudeAskOf,
+  claudeAskOf: openAsk,
   pendingAskOf,
   answer: answerSession,
   butlerSide,
@@ -2903,7 +2902,7 @@ app.whenReady().then(() => {
       remote: {
         ...machineRemoteDeps,
         machine: (host) => hosts.machine(host),
-        saidWhenTheMachineWantsAPasswordFirst: SIGN_IN_THROUGH_A_TAB_THAT_CAN_ASK_FIRST,
+        saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
         mirrorGemini: (host) => mirrorAgyGemini(userData, host),
         nextPull: (host) => {
           if (!remoteSync) return Promise.resolve()
@@ -3147,6 +3146,7 @@ app.whenReady().then(() => {
     regDir: hookPaths.regDir
   })
   sessionAsks = asks
+  asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
   const waitsBesidesInstructions = (tabId: string): boolean =>
     runtime.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
   const ownerWaits = {

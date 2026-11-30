@@ -38,9 +38,6 @@
       "type CodexApproval,",
       "type CodexQuestion,"
     ],
-    "src/agents/codex/main/codexTransport.ts": [
-      "const runtime = new Set(['TERM_SESSION_ID', 'ANT_ACCOUNT', 'GEMINI_API_KEY', ...BROWSER_TAB_ENV])"
-    ],
     "src/agents/kit/main/sessionStore.ts": [
       "(backend: 'codex' | 'agy', label: string) =>",
       "export const agySessionKey = sessionKeyOn('agy', 'Antigravity')",
@@ -77,6 +74,7 @@
       "const questions = questionsOf(claude).length",
       "const { claudeDialog, questionsOf } = d.readers()",
       "d.readers().codexDialog(ask, BACKEND_LABEL[of])",
+      "d.sessionAsks()?.heldAsk(tabId) ?? claudeAsks.get(tabId),",
       "for (let polls = CODEX_REQUEST_TRAILS_ITS_STATUS_POLLS; ; polls--) {",
       "forgetClaudeAsk: (tabId: string): void => {",
       "if (!claude) return undefined",
@@ -89,9 +87,6 @@
       "return { question: questions > 0, questions, text: claudeDialog(claude).text }",
       "type CodexAsk = CodexApproval | CodexQuestion"
     ],
-    "src/main/host/sshHost.ts": [
-      "'This machine wants a password or a new host key first, and an Antigravity tab cannot ask for it yet: sign in through a Claude Code or Codex session there first'"
-    ],
     "src/main/index.ts": [
       "() => agySessions,",
       "() => claudeStore,",
@@ -102,8 +97,6 @@
       ".then((codex) => {",
       "? 'Installing Claude Code failed'",
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
-      "CLAUDE_AUTH_ENV_VARS,",
-      "CLAUDE_AUTH_ENV_VARS,",
       "accounts: claudeAccounts,",
       "agentPlugin: () => (agentToolsOn() ? claudeAgentPlugin : undefined),",
       "agy: () => agyOneShotTarget()",
@@ -139,7 +132,7 @@
       "claudeAgentPlugin = writeAgentPlugin(app.getPath('userData'))",
       "claudeAskEnded(tabId)",
       "claudeAskOf,",
-      "claudeAskOf,",
+      "claudeAskOf: openAsk,",
       "claudeAsked,",
       "claudeBackend,",
       "claudeBackend.endRemoteTmux(host, tmuxSessionName(sessionId)),",
@@ -336,13 +329,8 @@
       "say \"this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \\\\\"bwrap: loopback\\\\\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again.\""
     ],
     "src/main/remote/launch.ts": [
-      "'ANTHROPIC_API_KEY',",
-      "'ANTHROPIC_AUTH_TOKEN'",
-      "'CLAUDE_CODE_OAUTH_TOKEN',",
       "[UTIL_BIN_DIR, SESSION_BIN_DIR, CLAUDE_BIN_DIR].some((bin) => rel.startsWith(bin))",
-      "export const CLAUDE_AUTH_ENV_VARS = [",
-      "export const CLAUDE_BIN_DIR = 'claude-bin/'",
-      "unset ${CLAUDE_AUTH_ENV_VARS.join(' ')} ${TAB_PASS_ENV}"
+      "export const CLAUDE_BIN_DIR = 'claude-bin/'"
     ],
     "src/main/remote/machinePackageFiles.ts": [
       "...replyLanguageFiles(CODEX_REPLY_LANGUAGE_SCRIPT),",
@@ -403,6 +391,7 @@
       "private codexAsks = new Map<string, string | number>()",
       "private postClaudeAsk(tab: string, payload: AskPayload): void {",
       "this.askCard(tab, claudeDialog(payload), askHow(payload, !!this.d.asks.heldAsk(tab))),",
+      "this.codexAsks.delete(tab)",
       "this.codexAsks.delete(tab)",
       "this.codexAsks.delete(tab)",
       "this.codexAsks.set(tab, a.id)",
