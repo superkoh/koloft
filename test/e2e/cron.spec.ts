@@ -1956,10 +1956,27 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       launched: (env) => machineAgyCalls(env)[0],
       flags: ['--model', 'gemini-4-neon', '--dangerously-skip-permissions'],
       says: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.',
-      // AGY§8 AGY§16 AGY§21 AGY§31
+      // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31
+      onTheMachine: {
+        read: (env) => {
+          const file = path.join(machineHome(env), 'fake-agy-api.jsonl')
+          if (!fs.existsSync(file)) return []
+          return fs
+            .readFileSync(file, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map(
+              (line) =>
+                JSON.parse(line) as { method: string; body: { annotations?: { title?: string } } }
+            )
+            .filter((c) => c.method === 'UpdateConversationAnnotations')
+            .map((c) => c.body.annotations?.title)
+        },
+        is: ['Remote report']
+      },
       named:
-        'no name, its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, its row taking agy’s own title',
-      rowTitle: REMOTE_TASK
+        'its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, the job’s name on its row and in agy’s list on the machine',
+      rowTitle: 'Remote report'
     }
   ]
   for (const {
