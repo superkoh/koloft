@@ -388,7 +388,11 @@ only downloaded the public release.
   required. Run 'agy' to log in.`) and the TUI opened on "You are currently not signed
   in. No authentication methods available. ADC authentication failed … 3. Or unset
   AGY_ADC_AUTH env var to use other sign in methods.", and neither sent a request.
-  `GOOGLE_APPLICATION_CREDENTIALS` alone changed nothing. macOS: not probed.
+  `GOOGLE_APPLICATION_CREDENTIALS` alone changed nothing. macOS: not probed. Nor did
+  Gemini CLI's switches, each set beside the key on `-p`: `GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+  `GOOGLE_GENAI_USE_GCA=true` and `GEMINI_MODEL` all left the request on the same
+  model, path and `x-goog-api-key`.
 - `GEMINI_API_KEY` and every other launch variable are visible to hooks (§12) and to
   commands the model runs (§25).
 

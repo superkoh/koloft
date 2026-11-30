@@ -299,16 +299,18 @@ function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): Progra
   return kept
 }
 
-// AGY§6 AGY§9 AGY§25
-function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+// AGY§6
+function withoutAnotherAccountsSignIn(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...given }
+  for (const key of AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT) delete env[key]
+  return env
+}
+
+// AGY§9 AGY§25
+function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = withoutAnotherAccountsSignIn(given)
   for (const key of Object.keys(env)) {
-    if (
-      key.startsWith('KOLOFT_AGY_') ||
-      key.startsWith('ANTIGRAVITY_') ||
-      key === NOTICE_ENV ||
-      AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT.includes(key)
-    )
+    if (key.startsWith('KOLOFT_AGY_') || key.startsWith('ANTIGRAVITY_') || key === NOTICE_ENV)
       delete env[key]
   }
   return env
@@ -321,7 +323,7 @@ const AGY: CliSpec = {
   name: 'Antigravity',
   cliName: 'Antigravity CLI',
   notInstalled: 'Install the Antigravity CLI to start Antigravity sessions.',
-  environment: (env) => env,
+  environment: withoutAnotherAccountsSignIn,
   version: /^(\d+)\.(\d+)\.(\d+)/m,
   testedLine: TESTED_AGY_LINE,
   installedOffPath: (env) => path.join(env.HOME || '', '.local', 'bin', 'agy')

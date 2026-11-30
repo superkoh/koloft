@@ -42,11 +42,13 @@ export function agyHomeOf(userData: string, name: string): string {
 // AGY§7
 export const AGY_FILE_CREDENTIALS: Record<string, string> = { WSL_INTEROP: 'koloft' }
 
+export const AGY_KEY_ENV = 'GEMINI_API_KEY'
+
 // AGY§6
-export const AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT = ['GEMINI_API_KEY', 'AGY_ADC_AUTH']
+export const AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT = [AGY_KEY_ENV, 'AGY_ADC_AUTH']
 
 export function agyAccountEnv(apiKey?: string): Record<string, string> {
-  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}) }
+  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
 
 // AGY§4

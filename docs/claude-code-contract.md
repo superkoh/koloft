@@ -1461,9 +1461,7 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` both set, every request carried
   `x-api-key: <ANTHROPIC_API_KEY>` and no OAuth bearer; with `CLAUDE_CODE_OAUTH_TOKEN`
   and `ANTHROPIC_AUTH_TOKEN`, `Authorization: Bearer <ANTHROPIC_AUTH_TOKEN>`; with
-  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, both headers. So a claude Koloft starts
-  with an account must have the other two cleared first, or a key the user exported
-  wins over the account.
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, both headers.
 - **Auth env vocabulary**: `CLAUDE_CODE_OAUTH_TOKEN` (subscription OAuth),
   `ANTHROPIC_API_KEY` (x-api-key; API keys have no windowed quota buckets), and
   custom Anthropic-compatible endpoints via `ANTHROPIC_BASE_URL` +

@@ -7,7 +7,7 @@ import {
   type ToolTerminalAccount
 } from '@agents/kit/main/toolTerminalShim'
 import { utilTerminalGuard } from '../../../main/utilTerminalGuard'
-import { AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT, agyAccountEnv } from './agyAccounts'
+import { AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT, AGY_KEY_ENV, agyAccountEnv } from './agyAccounts'
 
 // AGY§1
 const AGY_FLAGS_FOLLOWED_BY_A_VALUE = [
@@ -75,7 +75,7 @@ const AGY_UTIL_TERMINAL_ACCOUNT: ToolTerminalAccount = {
       read_keychain "__KOLOFT_KEYCHAIN_NS__${keychainServiceSuffix('agy-home')}" "$pacct"
       [ -n "$ptok" ] ||
         refuse "could not read the key of $pacct from the Keychain. Try again, or add it again in Settings ▸ Accounts."
-      export GEMINI_API_KEY="$ptok"
+      export ${AGY_KEY_ENV}="$ptok"
       ptok=""
     fi
     set -- "--gemini_dir=$phome" "$@"`
