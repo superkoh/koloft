@@ -3895,6 +3895,30 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.rows(repo)).toEqual([])
   })
 
+  it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
+    mocks.runtime.mockRejectedValue(new Error('no agy on this Mac'))
+    writeSummaries(gemini, [
+      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
+    ])
+    appendConversation(gemini, A, [{ type: 'USER_INPUT', content: ownerTyped('on this Mac') }])
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    expect((await sessions.availability()).available).toBe(false)
+    expect((await sessions.historyRows(REMOTE_WS)).map((row) => row.id)).toEqual([
+      agySessionKey(B, 'devbox')
+    ])
+    expect(sessions.rows(repo)).toEqual([])
+  })
+
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [

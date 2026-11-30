@@ -678,9 +678,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   private async readHistory(): Promise<void> {
     if (this.shuttingDown) return
-    if (!this.binary) {
+    let onThisMac = !!this.binary
+    if (!onThisMac) {
       const available = await this.availability()
-      if (!available.available) {
+      onThisMac = available.available
+      if (!onThisMac && runsItsProgramOnThisMac(this.id, 'ssh')) {
         this.historyError = new Error(available.reason ?? `${this.label} CLI is unavailable.`)
         return
       }
@@ -698,6 +700,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const seen = new Map<string, H>()
     const archivedIds = new Set<string>()
     for (const { key, entry, archived } of listing.entries) {
+      if (!onThisMac && !hostOfKey(key)) continue
       seen.set(key, entry)
       if (archived) archivedIds.add(key)
     }

@@ -5,6 +5,7 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   E2E_AGY_ACCOUNT,
   E2E_AGY_ACCOUNT_KEY,
+  addAgyAccount,
   installAgy,
   seedSettings,
   seededAccount,
@@ -90,10 +91,12 @@ interface Lab {
 async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
-  beforeLaunch?: (lab: SshLab) => void
+  beforeLaunch?: (lab: SshLab) => void,
+  thisMac: { hasAgy: boolean } = { hasAgy: true }
 ): Promise<void> {
   seedSettings(env, { hintsOff: true })
-  installAgy(env)
+  if (thisMac.hasAgy) installAgy(env)
+  else addAgyAccount(env)
   const lab = await startSshLab(env)
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
@@ -654,6 +657,43 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         for (const { name, value } of [anotherAgentsLogin, nobodysLogin])
           everyLoginOnTargetGets(lab, name, value)
       }
+    )
+  })
+
+  // AGY§8
+  test('E-SSH-A14: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, tabId), 'from Koloft')
+        await sendShortcut(app, 'shortcut:close-tab')
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        runOnTarget(
+          lab,
+          'kuser',
+          `printf '%s' '{"trustedWorkspaces":["/home/kuser/proj"],"modelProvider":"gemini"}' > .gemini/antigravity-cli/settings.json && cd proj && GEMINI_API_KEY=made-up agy -p 'made on the machine'`
+        )
+        await expect
+          .poll(
+            async () =>
+              (
+                await page.evaluate(() =>
+                  window.api.workspace.historyRows('ssh://kt-key/home/kuser/proj')
+                )
+              ).map((row) => row.title),
+            { timeout: 60_000 }
+          )
+          .toEqual(['made on the machine'])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      },
+      { hasAgy: false }
     )
   })
 

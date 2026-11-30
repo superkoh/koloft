@@ -1,5 +1,6 @@
 import type { ResumePlan } from '@shared/types'
-import { isRemoteKey } from '@shared/remoteKey'
+import { hostOf, isRemoteKey } from '@shared/remoteKey'
+import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { HistoryEntry, StoredRun, StoredSessions } from './storedSessions'
 import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
@@ -31,7 +32,10 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     forgetAvailability: () => sessions.forgetAvailability(),
     list: () => sessions.list(),
     historyRows: async (workspacePath) =>
-      !(await sessions.availability()).available ? [] : sessions.historyRows(workspacePath),
+      !(await sessions.availability()).available &&
+      runsItsProgramOnThisMac(sessions.id, hostOf(workspacePath))
+        ? []
+        : sessions.historyRows(workspacePath),
     create: async (spec) => ({ ok: true, ...(await sessions.launch(spec)) }),
     resume: async (req) => {
       try {
