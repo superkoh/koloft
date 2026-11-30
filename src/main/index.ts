@@ -21,6 +21,7 @@ import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
 import type { CommandOutput } from '@core/agent/commandOutput'
+import type { MachineReach } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import {
@@ -90,11 +91,10 @@ import { carriedTabIds, tabIdList } from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
-import { codexMachineInstance } from '@agents/codex/main/codexMachine'
+import { codexMachineInstance, codexMachinePackage } from '@agents/codex/main/codexMachine'
 import {
   buildMachinePackage,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
-  tmuxSessionName,
   removeTabPackagesNoTabNeeds,
   utilShellLine,
   writeTabPassFile,
@@ -326,6 +326,8 @@ import { agyCatalog } from '@agents/agy/main/agyCatalog'
 import { claudeTools } from '@agents/claude/main/claudeShim'
 import { codexTools } from '@agents/codex/main/codexShim'
 import { agyTools } from '@agents/agy/main/agyShim'
+import { claudeMachinePackage } from '@agents/claude/main/claudeMachinePackage'
+import { agyMachinePackage } from '@agents/agy/main/agyMachinePackage'
 import { claudeSearch, claudeUsage } from '@agents/claude/main/claudeUsage'
 import { codexSearch, codexUsage } from '@agents/codex/main/codexUsage'
 import { agySearch, agyUsage } from '@agents/agy/main/agyUsage'
@@ -378,6 +380,7 @@ import {
   NO_SUCH_ACTION,
   type AgentAccounts,
   type AgentCatalog,
+  type AgentMachinePackage,
   type AgentMain,
   type AgentTools,
   type OneShotTarget
@@ -829,13 +832,7 @@ function handsOnKoloft(_e: unknown, input: { type: string }): void {
 }
 const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
   presence,
-  machines: () => [
-    THIS_MAC,
-    ...new Set([
-      ...ptyMgr.list().flatMap((h) => (h.alive && h.remoteHost ? [h.remoteHost] : [])),
-      ...(codexSessions?.machinesWithTabs() ?? [])
-    ])
-  ],
+  machines: () => [THIS_MAC, ...sessionBackends.machinesWithTabs()],
   mark: async (machine, awakeTabs) => {
     if (machine !== THIS_MAC) return hosts.machine(machine).markOwnerAsleep(awakeTabs)
     if (hookRegDir) markOwnerAsleep(hookRegDir, awakeTabs)
@@ -1137,7 +1134,7 @@ function loginEnvReady(): Promise<void> {
 
 function machinePackage(): MachinePackage {
   if (machinePkg) return machinePkg
-  const pkgFiles = machinePackageFiles()
+  const pkgFiles = machinePackageFiles(agentsMain)
   return (machinePkg = buildMachinePackage(machinePackageBase(app.getPath('userData')), pkgFiles))
 }
 
@@ -1372,7 +1369,7 @@ function watchPickRequests(pickDir: string): fs.FSWatcher | null {
 }
 
 function machineOfTab(tabId: string): string | undefined {
-  return remoteHostOfTab(tabId) ?? codexSessions?.machineOfTab(tabId)
+  return sessionBackends.machineOfTab(tabId)
 }
 
 function hostOfTab(tabId: string): HostId {
@@ -1427,13 +1424,17 @@ function machineTreeIo(cwd: string): TreeIo {
   }
 }
 
+const machineReach: MachineReach = {
+  poke: (host) => remoteSync?.pokeNow(host),
+  connected: (host) => !!remoteSync?.connected(host)
+}
+
 const machineRemoteDeps = {
   machine: (host: string) => hosts.machine(host),
   hosts: () => workspaceMgr?.remoteTargets().map((t) => t.host) ?? [],
   keyed: pinnedKeyOn,
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
-  gone: (host: string, sessionId: string) =>
-    !!remoteSync?.connected(host) && !remoteSync.alive(host).has(sessionId),
+  alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
   setupLine: () => setupLine(playwrightCliBin),
   hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
@@ -1530,6 +1531,11 @@ const tools: Record<BackendId, AgentTools> = {
   codex: codexTools,
   agy: agyTools
 }
+const machinePackages: Record<BackendId, AgentMachinePackage> = {
+  claude: claudeMachinePackage,
+  codex: codexMachinePackage,
+  agy: agyMachinePackage
+}
 const accountsOf: Record<BackendId, AgentAccounts> = {
   claude: claudeAccounts,
   codex: codexAccounts.accounts,
@@ -1574,6 +1580,7 @@ for (const id of SESSION_BACKENDS)
     oneShotTarget: oneShotTargets[id],
     catalog: catalogs[id],
     tools: tools[id],
+    machinePackage: machinePackages[id],
     accounts: accountsOf[id],
     usage: usages[id],
     search: searches[id]
@@ -2977,9 +2984,8 @@ app.whenReady().then(() => {
     remoteConnected: (host) => remoteSync?.connected(host) ?? false,
     remoteProblem: (host) => remoteSync?.problem(host),
     remoteGit: (host, p) => remoteSync?.gitInfo(host, p),
-    remoteOrphansOf: (wsPath) => claudeStore?.remoteOrphansOf(wsPath) ?? [],
-    killRemoteSession: (host, sessionId) =>
-      claudeBackend.endRemoteTmux(host, tmuxSessionName(sessionId)),
+    sessionsRunningOnTheMachine: (wsPath) => sessionBackends.sessionsRunningOnTheMachine(wsPath),
+    endOnTheMachine: (host, key) => sessionBackends.endOnTheMachine(host, key),
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.parentOfRow(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
@@ -3302,8 +3308,7 @@ app.whenReady().then(() => {
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {
-      const codexMachines = new Set(codexSessions?.machinesWithTabs())
-      const live = new Set(codexMachines)
+      const live = new Set(sessionBackends.machinesWithTabs())
       const agentTabsOn = new Set<string>()
       const shellTabsOn = new Map<string, string[]>()
       for (const h of ptyMgr.list()) {
@@ -4243,7 +4248,7 @@ const STILL_RUNNING_ON_THE_MACHINE = 'still running on the machine'
 async function tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult> {
   const host = parseRemoteKey(root)?.host
   if (host && sessionId) {
-    const after = await claudeBackend.waitRemoteGone(host, sessionId)
+    const after = await sessionBackends.waitGoneFromTheMachine(host, sessionId, machineReach)
     if (after === 'alive') return { removed: false, kept: [STILL_RUNNING_ON_THE_MACHINE] }
     if (after === 'unreachable') return machineUnreachable()
   }
