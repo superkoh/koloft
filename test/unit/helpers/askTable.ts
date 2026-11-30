@@ -15,6 +15,11 @@ import {
   type World
 } from './agentTabs'
 import { AskSurfaces, holdAsksOf, runAskHook, SESSION_TITLE, writeHookScript } from './askSurfaces'
+import { codexBackend } from '../../../src/agents/codex/main/backend'
+import { agyBackend } from '../../../src/agents/agy/main/backend'
+import type { ResumeProbes } from '../../../src/main/resumePlan'
+
+const NO_PROBES = {} as ResumeProbes
 
 const PINNED = './ask-text'
 const SID = '11111111-1111-4111-8111-111111111111'
@@ -600,19 +605,16 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
     events: (tabId, event) => surfaces.backends.observe(tabId, event)
   })
   backend.watchLocalHooks(world.regDir)
+  surfaces.adopt(backend)
   await sleep(A_FOLDER_WATCH_GOES_LIVE_WITHIN_MS)
   const script = writeHookScript(world)
   if (kind === 'claude-held') holdAsksOf(world, tab, true)
   const payload = { session_id: SID, ...ask }
   const hook = runAskHook(script, world, tab, payload)
   stops.push(() => hook.child.kill())
-  await vi.waitFor(
-    () =>
-      expect(
-        kind === 'claude-held' ? surfaces.asks.askOf(tab) : surfaces.wiring.claudeAskOf(tab)
-      ).toBeDefined(),
-    { timeout: A_REPLY_IS_SEEN_WITHIN_MS }
-  )
+  await vi.waitFor(() => expect(surfaces.asks.askNow(tab)).toBeDefined(), {
+    timeout: A_REPLY_IS_SEEN_WITHIN_MS
+  })
   surfaces.runtime.recordTurn(tab, 'approval')
   let printed: string | undefined
   void hook.printed.then((out) => {
@@ -628,7 +630,7 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
         : surfaces.timeline.filter((l) => l.includes('(id ')).join('\n'),
     reached: async () => {
       if (kind !== 'claude-held') return surfaces.terminals.reached
-      if (printed === undefined && !surfaces.asks.askOf(tab))
+      if (printed === undefined && !surfaces.asks.askNow(tab))
         await Promise.race([hook.printed, sleep(A_HOOK_SEES_ITS_ANSWER_WITHIN_MS)])
       return [
         ...surfaces.terminals.reached,
@@ -650,7 +652,15 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
   stops.push(() => sessions.stopAll())
   const { id: tab } = await sessions.launch({ kind: 'codex', cwd: ON_THE_MACHINE })
   surfaces.liveTab = tab
-  surfaces.stored.push(sessions)
+  surfaces.adopt(
+    codexBackend(
+      sessions,
+      NO_PROBES,
+      () => NO_PROBES,
+      async () => {},
+      async () => undefined
+    )
+  )
   const wire = codexWires.at(-1)!
   const send = (direction: 'client' | 'server', frame: Record<string, unknown>): void => {
     const head = typeof frame.method === 'string' ? { method: frame.method } : { replyTo: frame.id }
@@ -703,7 +713,7 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
           : [`${later} ms later:`, ...rawFrames])
     ].join('\n'),
     ids: () => {
-      const open = sessions.openApproval(tab) ?? sessions.openQuestion(tab)
+      const open = sessions.openAsk(tab)
       return open
         ? `the app-server's request id: ${JSON.stringify(open.id)}`
         : 'none: Koloft holds no ask it can read'
@@ -734,7 +744,7 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   stops.push(() => sessions.stopAll())
   const { id: tab } = await sessions.launch({ kind: 'agy', cwd: world.repo })
   surfaces.liveTab = tab
-  surfaces.stored.push(sessions)
+  surfaces.adopt(agyBackend(sessions, NO_PROBES, () => NO_PROBES))
   const accountHome = path.join(world.home, 'agy-homes', 'work')
   const tabEnv = (): NodeJS.ProcessEnv => {
     const c = surfaces.terminals.created.find((one) => one.id === tab)!
@@ -789,7 +799,7 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
     raw.push(`its API's trajectory: ${JSON.stringify(ask.api)}`)
   const seen: string[] = []
   const note = (): void => {
-    const id = sessions.openApproval(tab)?.id ?? sessions.openQuestion(tab)?.id
+    const id = sessions.openAsk(tab)?.id
     if (id !== undefined && seen.at(-1) !== String(id)) seen.push(String(id))
   }
   const watching = setInterval(note, 2)

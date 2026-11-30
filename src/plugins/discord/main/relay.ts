@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
+
 import type { Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
@@ -18,21 +18,16 @@ import { toDiscordMarkdown } from './markdown'
 import { CONDUCTOR_ACCENT, type Card } from './cards'
 import type { PlacedAsk } from './buttons'
 import { didNotRun, slashCommandProblem, waitingForAnswer } from '@shared/slashCommands'
-import type { AskPayload } from '@shared/sessionEvent'
+import type { PendingAsk } from '@core/agent/ask'
 import { DISCORD_PREFIX } from '@plugins/discord/api'
 import type { HandOver, HandingMarks, Recipient } from '@plugins/sessions/api'
 import {
   ANSWER_NOT_TAKEN,
   askHow,
-  claudeDialog,
-  codexDialog,
-  howToAnswer,
-  REPLY_YES_OR_NO,
-  type CodexApproval,
-  type CodexQuestion,
+  dialogView,
   type DialogView
 } from '@plugins/sessions/main/dialog'
-import { answerKeysOf, type SessionAsks } from '@plugins/sessions/main/sessionAsks'
+import type { SessionAsks } from '@plugins/sessions/main/sessionAsks'
 
 export const OFFLINE_REPLY = 'Koloft was offline, this message was not delivered.'
 export const butlerAsks = (name: string): string => `❓ **${name}** is waiting for you.`
@@ -65,19 +60,16 @@ export interface RelayDeps {
   backendOf(tabId: string): BackendId | undefined
   status(tabId: string): SessionStatus | undefined
   awaitsInput(tabId: string): boolean
-  pendingApproval(tabId: string): CodexApproval | undefined
-  pendingQuestion(tabId: string): CodexQuestion | undefined
   asks: Pick<
     SessionAsks,
     | 'listen'
     | 'dialogOpen'
     | 'typable'
     | 'takesCommand'
-    | 'askOf'
-    | 'heldAsk'
+    | 'askNow'
+    | 'whoAsks'
     | 'stillAsks'
-    | 'claudeAskAnswerable'
-    | 'dropClaudeAsk'
+    | 'takesAReplyNow'
     | 'answerSession'
   >
   link: Pick<DiscordLink, 'post' | 'upload' | 'react' | 'messages' | 'card'>
@@ -116,7 +108,8 @@ function withoutOne(texts: string[], text: string): string[] {
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
-  private codexAsks = new Map<string, string | number>()
+  private posted = new Map<string, string>()
+  private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
   private quietTurns = new Set<string>()
   private answering = new Map<string, DiscordAnswer>()
@@ -128,8 +121,11 @@ export class DiscordRelay {
 
   constructor(private d: RelayDeps) {
     d.asks.listen({
-      asked: (tab, payload) => this.postClaudeAsk(tab, payload),
-      answerGoingIn: (tab) => void this.codexAsks.delete(tab)
+      asked: (tab, ask) => {
+        this.seenAsAsked.set(tab, ask.id)
+        this.postAsked(tab, ask)
+      },
+      answerGoingIn: (tab) => void this.posted.delete(tab)
     })
   }
 
@@ -170,15 +166,13 @@ export class DiscordRelay {
   roomOpened(tab: string): void {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
-    this.codexAsks.delete(tab)
+    this.posted.delete(tab)
     this.postOpenAsk(tab)
   }
 
   private postOpenAsk(tab: string): void {
-    const asked = this.d.asks.askOf(tab)
-    if (asked) return this.postClaudeAsk(tab, asked)
-    const open = this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab)
-    if (open) return this.codexAsked(tab, open)
+    const open = this.d.asks.askNow(tab)
+    if (open) return this.postAsked(tab, open)
     if (this.d.status(tab) === 'approval' || this.d.awaitsInput(tab)) this.asksUnreadably(tab)
   }
 
@@ -438,46 +432,34 @@ export class DiscordRelay {
     )
   }
 
-  private postClaudeAsk(tab: string, payload: AskPayload): void {
+  private postAsked(tab: string, ask: PendingAsk): void {
     const channelId = this.d.askChannelOf(tab)
-    const stillAsked = this.d.asks.stillAsks(tab)
-    if (channelId && !this.holds(tab))
-      this.postAsk(
-        tab,
-        channelId,
-        this.askCard(tab, claudeDialog(payload), askHow(payload, !!this.d.asks.heldAsk(tab))),
-        stillAsked
-      )
-  }
-
-  codexAsked(tab: string, a: CodexApproval | CodexQuestion): void {
-    const channelId = this.d.askChannelOf(tab)
-    if (!channelId || this.codexAsks.get(tab) === a.id || this.holds(tab)) return
-    this.codexAsks.set(tab, a.id)
-    const view = codexDialog(a, BACKEND_LABEL[this.d.backendOf(tab) ?? 'codex'])
-    const how = 'questions' in a ? howToAnswer(a) : REPLY_YES_OR_NO
+    if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
+    this.posted.set(tab, ask.id)
+    const view = dialogView(ask, this.d.asks.whoAsks(tab))
     this.postAsk(
       tab,
       channelId,
-      this.askCard(tab, view, how),
-      () => (this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab))?.id === a.id
+      this.askCard(tab, view, askHow(ask)),
+      this.d.asks.stillAsks(tab, ask.id)
     )
   }
 
+  askedAtItsState(tab: string, ask: PendingAsk): void {
+    if (this.seenAsAsked.get(tab) !== ask.id) this.postAsked(tab, ask)
+  }
+
   private answerDialog(tab: string, m: DiscordMessage): Promise<string | undefined> | undefined {
-    if (this.d.asks.claudeAskAnswerable(tab)) return this.d.asks.answerSession(tab, m.content)
-    this.d.asks.dropClaudeAsk(tab)
-    const asked = this.codexAsks.get(tab)
-    const open = this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab)
-    if (open?.id !== asked) {
-      this.codexAsks.delete(tab)
-    }
-    if (!open || !answerKeysOf(this.d.backendOf(tab))) return undefined
-    return this.d.asks.answerSession(tab, m.content, { toItsCard: open.id === asked })
+    const posted = this.posted.get(tab)
+    const open = this.d.asks.askNow(tab)
+    if (open?.id !== posted) this.posted.delete(tab)
+    if (!this.d.asks.takesAReplyNow(tab)) return undefined
+    return this.d.asks.answerSession(tab, m.content, { toItsCard: open?.id === posted })
   }
 
   forget(tab: string): void {
-    this.codexAsks.delete(tab)
+    this.posted.delete(tab)
+    this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)

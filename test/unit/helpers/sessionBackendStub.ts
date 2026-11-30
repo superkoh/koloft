@@ -3,6 +3,21 @@ import type { SessionBackend } from '../../../src/core/agent/sessionBackends'
 import { KEEPS_NO_WORKTREE_RECORDS } from '../../../src/core/agent/worktreeRecords'
 import { rowsKeptInMemory } from '../../../src/agents/kit/main/rowsKeptInMemory'
 import type { BackendId, BackendSessionInfo, BackendSessionRow } from '@shared/types'
+import type { AgentAsks } from '../../../src/core/agent/ask'
+
+export const ASKS_NOTHING: AgentAsks = {
+  askNow: () => undefined,
+  pendingAsk: async () => undefined,
+  answer: async () => ({ refused: 'no-ask' }),
+  takesAReplyNow: () => false,
+  waitsOnAnAnswerItsHookHolds: () => false,
+  askGone: () => {},
+  toolRan: () => false,
+  forgetAsks: () => {},
+  answersMayComeFromElsewhere: () => {},
+  askWentUnanswered: () => false,
+  listenToAsks: () => () => {}
+}
 
 export function stubBackend(
   id: BackendId,
@@ -59,7 +74,8 @@ export function stubBackend(
       rows: () => [],
       members: () => new Set<string>(),
       localHistoryFolders: async () => []
-    })
+    }),
+    ...ASKS_NOTHING
   } satisfies SessionBackend
 }
 

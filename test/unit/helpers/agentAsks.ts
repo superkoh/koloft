@@ -1,0 +1,96 @@
+import type { BackendId } from '@shared/types'
+import type { AskPayload } from '@shared/sessionEvent'
+import type { AgentAsks, AnswerKeys } from '../../../src/core/agent/ask'
+import { ClaudeAsks } from '../../../src/agents/claude/main/claudeAsks'
+import { CODEX_ANSWER_KEYS } from '../../../src/agents/codex/main/codexAsk'
+import { AGY_ANSWER_KEYS } from '../../../src/agents/agy/main/backend'
+import {
+  storedAgentAsks,
+  type AnsweredInPlace,
+  type StoredApproval,
+  type StoredQuestion
+} from '../../../src/agents/kit/main/keyAnswers'
+import type { AgentsWithAsks, AgentWithAsks } from '../../../src/plugins/sessions/main/sessionAsks'
+
+export interface AskedQuestion {
+  question: string
+  options: { label: string; description?: string }[]
+  ownWords?: true
+  multiSelect?: true
+}
+
+export interface CodexQuestion {
+  id: string | number
+  questions: AskedQuestion[]
+}
+
+export const stored = (q: CodexQuestion): StoredQuestion => ({
+  id: q.id,
+  questions: q.questions.map((x) => ({
+    question: x.question,
+    options: x.options,
+    takesOwnWords: !!x.ownWords,
+    picksSeveral: !!x.multiSelect
+  }))
+})
+
+type SentInPlace = { error?: string; watch?: boolean }
+
+export interface AgentSide {
+  pendingApproval(tabId: string): StoredApproval | undefined
+  pendingQuestion(tabId: string): CodexQuestion | undefined
+  answerInPlace(tabId: string, reply: string): Promise<SentInPlace | false>
+  showsDialogsClosing(tabId: string): boolean
+}
+
+const takenInPlace = (sent: SentInPlace): AnsweredInPlace =>
+  sent.error !== undefined
+    ? { refused: 'needs-yes-or-no' }
+    : { taken: sent.watch ? 'watch' : 'now' }
+
+export function agentsAsking(
+  regDir: string,
+  backendOf: (tabId: string) => BackendId | undefined,
+  more: Partial<AgentSide> = {}
+): { agents: AgentsWithAsks; given(tabId: string, payload: AskPayload, hook?: string): void } {
+  const side: AgentSide = {
+    pendingApproval: () => undefined,
+    pendingQuestion: () => undefined,
+    answerInPlace: async () => false,
+    showsDialogsClosing: () => false,
+    ...more
+  }
+  const claude = new ClaudeAsks({
+    regDir: () => regDir,
+    showsDialogsClosing: (t) => side.showsDialogsClosing(t),
+    onThisMac: () => true
+  })
+  const storedAgent = (keys: AnswerKeys): AgentAsks =>
+    storedAgentAsks({
+      openAsk: (t) => {
+        const question = side.pendingQuestion(t)
+        return side.pendingApproval(t) ?? (question && stored(question))
+      },
+      keys,
+      answerInPlace: async (t, reply) => {
+        const sent = await side.answerInPlace(t, reply)
+        return sent && takenInPlace(sent)
+      },
+      askWentUnanswered: () => false
+    })
+  const byAgent: Record<BackendId, AgentWithAsks> = {
+    claude: Object.assign(claude, { id: 'claude' as const }),
+    codex: { ...storedAgent(CODEX_ANSWER_KEYS), id: 'codex' },
+    agy: { ...storedAgent(AGY_ANSWER_KEYS), id: 'agy' }
+  }
+  return {
+    agents: {
+      ownerOfTab: (t) => {
+        const backend = backendOf(t)
+        return backend && byAgent[backend]
+      },
+      everyAgent: () => Object.values(byAgent)
+    },
+    given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook)
+  }
+}

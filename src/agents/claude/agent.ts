@@ -118,7 +118,10 @@ export const agent = {
     // CC§20
     refusesATypedSkillMarkedNotUserInvocable: true,
     // CC§31
-    listsTheModelsAnAccountCanRun: false
+    listsTheModelsAnAccountCanRun: false,
+    // CC§14
+    aMouseClickCanAnswerItsDialog: true,
+    itsSessionOnAMachineEndsWhenKoloftQuits: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

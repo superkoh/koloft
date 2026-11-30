@@ -1,3 +1,6 @@
+import type { SessionStatus } from '@shared/types'
+import type { ToolCall } from '@core/moment'
+
 export interface Option {
   label: string
   description?: string
@@ -6,47 +9,84 @@ export interface Option {
 export interface Question {
   question: string
   options: Option[]
-  ownWords?: true
-  multiSelect?: true
-  fewest?: number
-  most?: number
+  takesOwnWords: boolean
+  picksSeveral: boolean
 }
 
-export interface CodexApproval {
-  id: string | number
-  command?: string
-  reason?: string
-  file?: string
-  read?: true
-  plan?: true
+export type AskWhat =
+  | { kind: 'questions'; questions: Question[] }
+  | { kind: 'plan'; plan?: string; refusalTakesWords: boolean }
+  | {
+      kind: 'approval'
+      command?: string
+      file?: { path: string; reads: boolean }
+      tool?: { name: string; nameWithoutItsServer: string }
+      input?: string
+      reason?: string
+    }
+
+export interface PendingAsk {
+  id: string
+  what: AskWhat
 }
 
-export interface Asked {
-  questions: Question[]
+export type AnswerOutcome =
+  | { taken: 'now' }
+  | { taken: 'watch' }
+  | {
+      refused:
+        | 'no-ask'
+        | 'cannot-read-it'
+        | 'cannot-answer-this-kind'
+        | 'on-its-way'
+        | 'started-in-the-terminal'
+        | 'picks-may-still-be-ticked'
+        | 'needs-yes-or-no'
+    }
+  | { refused: 'does-not-fit-the-questions'; questions: Question[] }
+
+export interface AskServices {
+  status(): SessionStatus | undefined
+  awaitsInput(): boolean
+  turnOver(): boolean
+  type(keys: string[], stillWanted?: () => boolean): Promise<boolean>
+  ownerTouchedSince(at: number): boolean
+  ownerTouchedSinceAsked(): boolean
+  answered(reply: string): void
+  goingIn(): void
 }
 
-export interface CodexQuestion extends Asked {
-  id: string | number
+export interface AskEvents {
+  changed(tabId: string): void
+  asked(tabId: string, ask: PendingAsk): void
 }
 
-export interface SentAnswer {
-  error?: string
-  watch?: boolean
+export interface AgentAsks {
+  askNow(tabId: string): PendingAsk | undefined
+  pendingAsk(tabId: string, s: AskServices): Promise<PendingAsk | undefined>
+  answer(tabId: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome>
+  takesAReplyNow(tabId: string, s: AskServices): boolean
+  waitsOnAnAnswerItsHookHolds(tabId: string): boolean
+  askGone(tabId: string, closed: boolean): void
+  toolRan(tabId: string, call: ToolCall): boolean
+  forgetAsks(tabId: string): void
+  answersMayComeFromElsewhere(tabId: string, on: boolean): void
+  askWentUnanswered(tabId: string): boolean
+  listenToAsks(events: AskEvents): () => void
 }
+
+export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
 export const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
 export const NO = /^(n|no|deny|3)[.!]?$/i
 export const REFUSAL = /^(no|deny)\b/i
 
-export const REPLY_YES_OR_NO = 'Reply yes or no.'
-
 export const ESC = '\x1b'
 
-// CODEX§3
-export function codexKeyFor(reply: string): string | undefined {
+export function yesOrNo(reply: string): 'yes' | 'no' | undefined {
   const text = reply.trim()
-  if (YES.test(text)) return 'y'
-  if (NO.test(text)) return ESC
+  if (YES.test(text)) return 'yes'
+  if (NO.test(text)) return 'no'
   return undefined
 }
 
@@ -73,7 +113,7 @@ function pickOf(q: Question, word: string): number {
 }
 
 export function picksFor(q: Question, line: string): number[] | undefined {
-  if (!q.multiSelect) {
+  if (!q.picksSeveral) {
     const pick = pickOf(q, line)
     return pick ? [pick] : undefined
   }
@@ -90,7 +130,7 @@ export function picksFor(q: Question, line: string): number[] | undefined {
 
 export function linesPerQuestion(qs: Question[], reply: string): string[] | undefined {
   const all = replyLines(reply)
-  if (qs.length === 1) return [all.join(qs[0]!.multiSelect ? ', ' : ' ')]
+  if (qs.length === 1) return [all.join(qs[0]!.picksSeveral ? ', ' : ' ')]
   return all.length === qs.length ? all : undefined
 }
 
@@ -101,27 +141,25 @@ export function replyLines(text: string): string[] {
     .filter(Boolean)
 }
 
-export const fewestOf = (q: Question): number => q.fewest ?? 1
-export const mostOf = (q: Question): number => q.most ?? q.options.length
-
 export type QuestionAnswer = { pick: number } | { picks: number[] } | { words: string }
 
 function answerTo(q: Question, line: string): QuestionAnswer | undefined {
   const picks = picksFor(q, line)
-  if (!picks) return q.ownWords && line ? { words: line } : undefined
-  if (!q.multiSelect) return { pick: picks[0]! }
-  return picks.length >= fewestOf(q) && picks.length <= mostOf(q) ? { picks } : undefined
+  if (!picks) return q.takesOwnWords && line ? { words: line } : undefined
+  return q.picksSeveral ? { picks } : { pick: picks[0]! }
 }
 
 // CODEX§20 AGY§14
-export function questionAnswers(q: Asked, reply: string): QuestionAnswer[] | undefined {
-  const lines = linesPerQuestion(q.questions, reply)
+export function questionAnswers(qs: Question[], reply: string): QuestionAnswer[] | undefined {
+  const lines = linesPerQuestion(qs, reply)
   if (!lines) return undefined
-  const answers = q.questions.map((x, i) => answerTo(x, lines[i]))
+  const answers = qs.map((x, i) => answerTo(x, lines[i]))
   return answers.every((a): a is QuestionAnswer => a !== undefined) ? answers : undefined
 }
 
 export interface AnswerKeys {
+  yes: string
+  no: string
   ticks(q: Question, picks: number[]): string[]
   words(q: Question, text: string): string[]
 }
@@ -132,6 +170,6 @@ function keysOf(keys: AnswerKeys, q: Question, a: QuestionAnswer): string[] {
   return keys.words(q, a.words)
 }
 
-export function answerKeys(keys: AnswerKeys, q: Asked, answers: QuestionAnswer[]): string[] {
-  return answers.flatMap((a, i) => keysOf(keys, q.questions[i]!, a))
+export function answerKeys(keys: AnswerKeys, qs: Question[], answers: QuestionAnswer[]): string[] {
+  return answers.flatMap((a, i) => keysOf(keys, qs[i]!, a))
 }

@@ -1,0 +1,446 @@
+import fs from 'fs'
+import path from 'path'
+import { isDeepStrictEqual } from 'util'
+import type { AskPayload } from '@shared/sessionEvent'
+import type { ToolCall } from '@core/moment'
+import { keysFor, typedPieces } from '@core/typeKeys'
+import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
+import { str } from '@core/whatItDid'
+import { sleep } from '@core/sleep'
+import {
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
+  ESC,
+  labelsOf,
+  linesPerQuestion,
+  NO,
+  picksFor,
+  REFUSAL,
+  replyLines,
+  YES,
+  type AgentAsks,
+  type AnswerOutcome,
+  type AskEvents,
+  type AskServices,
+  type AskWhat,
+  type PendingAsk,
+  type Question
+} from '@core/agent/ask'
+import { toolFilePath, withoutMcpServer, WRITE_TOOLS } from './claudeTouchedFiles'
+import { watchJsonDrops, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+
+// CC§14
+export function questionsOf(p: AskPayload): Question[] {
+  const raw = p.tool_input?.questions
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((q): Question[] => {
+    const r = q as { question?: unknown; options?: unknown; multiSelect?: unknown }
+    if (typeof r.question !== 'string') return []
+    return [
+      {
+        question: r.question,
+        options: labelsOf(r.options),
+        takesOwnWords: true,
+        picksSeveral: r.multiSelect === true
+      }
+    ]
+  })
+}
+
+function planOf(p: AskPayload): string | undefined {
+  const plan = p.tool_input?.plan
+  return typeof plan === 'string' ? plan : undefined
+}
+
+const CLAUDE_READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob'])
+
+export function whatOf(p: AskPayload, held: boolean): AskWhat {
+  if (p.tool_name === 'AskUserQuestion') return { kind: 'questions', questions: questionsOf(p) }
+  const plan = planOf(p)
+  if (plan !== undefined) return { kind: 'plan', plan, refusalTakesWords: held }
+  const command = str(p.tool_input?.command)
+  if (command) return { kind: 'approval', command }
+  const file = toolFilePath(p.tool_input)
+  const tool = p.tool_name ?? ''
+  const input = JSON.stringify(p.tool_input ?? {})
+  const read = CLAUDE_READ_TOOLS.has(tool)
+  if (!file || (!read && !WRITE_TOOLS.has(tool))) {
+    const name = tool || 'a tool'
+    return { kind: 'approval', tool: { name, nameWithoutItsServer: withoutMcpServer(name) }, input }
+  }
+  const saysMoreThanThePath = Object.keys(p.tool_input ?? {}).length > 1
+  return {
+    kind: 'approval',
+    file: { path: file, reads: read },
+    ...(saysMoreThanThePath && { input })
+  }
+}
+
+// CC§14
+export function isAskedCall(p: AskPayload, call: ToolCall): boolean {
+  const asked = p.tool_input ?? {}
+  return (
+    p.tool_name === call.name &&
+    Object.entries(call.input).every(([k, v]) => isDeepStrictEqual(asked[k], v))
+  )
+}
+
+function answerOf(q: Question, line: string): string {
+  const picks = picksFor(q, line)
+  return picks ? picks.map((n) => q.options[n - 1]!.label).join(', ') : line
+}
+
+function decision(d: Record<string, unknown>): Record<string, unknown> {
+  return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: d } }
+}
+
+// CC§14
+export function hookAnswer(p: AskPayload, reply: string): Record<string, unknown> {
+  const text = reply.trim()
+  const input = p.tool_input ?? {}
+  if (p.tool_name === 'AskUserQuestion') {
+    const qs = questionsOf(p)
+    const lines = linesPerQuestion(qs, text) ?? replyLines(text)
+    const isLabel = qs.some((q) =>
+      q.options.some((o) => o.label.toLowerCase() === lines[0]?.toLowerCase())
+    )
+    if (REFUSAL.test(text) && !isLabel) return decision({ behavior: 'deny', message: text })
+    const answers = Object.fromEntries(
+      qs.map((q, i) => [q.question, answerOf(q, lines[Math.min(i, lines.length - 1)] ?? text)])
+    )
+    return decision({ behavior: 'allow', updatedInput: { ...input, answers } })
+  }
+  if (YES.test(text)) return decision({ behavior: 'allow', updatedInput: input })
+  return decision({ behavior: 'deny', message: text })
+}
+
+// CC§14
+function drawsTabs(qs: Question[]): boolean {
+  return qs.length !== 1 || qs[0]!.picksSeveral
+}
+
+// CC§14
+const NEXT_QUESTION_AFTER_TICKS = '\t'
+const SUBMIT_ON_THE_REVIEW_PAGE = '1'
+const SHIFT_TAB = 'Shift-Tab'
+const PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK = 2
+
+const presses = (key: string, n: number): string[] => keysFor(Array<string>(n).fill(key))
+
+const rowsUnderTheOptions = (q: Question): number => (q.picksSeveral ? 3 : 2)
+
+// CC§14
+function takesSeveralPicks(p: AskPayload): boolean {
+  return p.tool_name === 'AskUserQuestion' && questionsOf(p).some((q) => q.picksSeveral)
+}
+
+// CC§14
+function backToTheFirstQuestion(qs: Question[]): string[] {
+  const toTheBottomRow = Math.max(...qs.map((q) => q.options.length + rowsUnderTheOptions(q)))
+  const ontoAnOption = Math.max(...qs.map(rowsUnderTheOptions))
+  const pass = [
+    ...presses('Down', toTheBottomRow),
+    ...presses('Up', ontoAnOption),
+    ...presses(SHIFT_TAB, qs.length)
+  ]
+  return Array<string[]>(PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK).fill(pass).flat()
+}
+
+// CC§14
+function emptyTheOwnWordsField(q: Question): string[] {
+  return [
+    ...presses('Down', q.options.length + rowsUnderTheOptions(q)),
+    ...presses('Up', rowsUnderTheOptions(q) - 1),
+    CLEAR_TO_LINE_START
+  ]
+}
+
+// CC§14
+function intoTheFieldOfAFreshQuestion(q: Question): string[] {
+  return q.picksSeveral ? presses('Down', q.options.length) : [String(q.options.length + 1)]
+}
+
+// CC§14
+function questionKeys(q: Question, line: string, emptyItFirst: boolean): string[] {
+  const picks = picksFor(q, line)
+  const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
+  if (picks) {
+    const ontoAnOption = emptyItFirst ? [...emptyTheOwnWordsField(q), ...presses('Up', 1)] : []
+    return [...ontoAnOption, ...picks.map(String), ...moveOn]
+  }
+  const intoTheField = emptyItFirst ? emptyTheOwnWordsField(q) : intoTheFieldOfAFreshQuestion(q)
+  return [...intoTheField, ...typedPieces(line), ...moveOn, '\r']
+}
+
+// CC§14
+const MOST_ROWS_A_PLAN_DIALOG_DRAWS = 5
+
+// CC§14
+function emptyThePlanFeedbackRowFromAnyRow(): string[] {
+  const nextRow = [...presses('Down', 1), CLEAR_TO_LINE_START]
+  return [
+    CLEAR_TO_LINE_START,
+    ...Array<string[]>(MOST_ROWS_A_PLAN_DIALOG_DRAWS - 1)
+      .fill(nextRow)
+      .flat()
+  ]
+}
+
+type KeysOrRefusal = { keys: string[] } | Extract<AnswerOutcome, { refused: string }>
+
+// CC§14
+export function claudeKeysFor(
+  p: AskPayload,
+  reply: string,
+  keysPressedSinceAsked = true
+): KeysOrRefusal {
+  const text = reply.trim()
+  if (p.tool_name === 'AskUserQuestion') {
+    const qs = questionsOf(p)
+    const lines = linesPerQuestion(qs, text)
+    if (!lines) return { refused: 'does-not-fit-the-questions', questions: qs }
+    const answers = qs.flatMap((q, i) =>
+      questionKeys(q, lines[i]!, keysPressedSinceAsked || i === 0)
+    )
+    if (!drawsTabs(qs)) return { keys: answers }
+    const wayBack = keysPressedSinceAsked ? backToTheFirstQuestion(qs) : []
+    return { keys: [...wayBack, ...answers, SUBMIT_ON_THE_REVIEW_PAGE] }
+  }
+  if (p.tool_name === 'ExitPlanMode' && YES.test(text))
+    return { keys: [...emptyThePlanFeedbackRowFromAnyRow(), ...keysFor([SHIFT_TAB])] }
+  if (YES.test(text)) return { keys: ['1'] }
+  if (NO.test(text)) return { keys: [ESC] }
+  return { refused: 'needs-yes-or-no' }
+}
+
+const ANSWERED_WITHOUT_RUNNING = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
+// CC§14
+function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
+  return ANSWERED_WITHOUT_RUNNING.has(p.tool_name ?? '') || !YES.test(reply.trim())
+}
+
+// CC§14
+export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
+  const file = path.join(regDir, `${tabId}.answerable`)
+  if (on) fs.writeFileSync(file, '')
+  else fs.rmSync(file, { force: true })
+}
+
+const ASK_SUFFIX = '.ask.json'
+const ANSWER_SUFFIX = '.answer.json'
+
+const AN_ASK_TRAILS_ITS_STATUS_POLLS = 8
+const AN_ASK_POLL_MS = 250
+
+interface OpenClaudeAsk {
+  id: string
+  payload: AskPayload
+  hook?: string
+  raw: string
+  at: number
+  typedAt?: number
+  typing?: boolean
+  keysSent?: boolean
+}
+
+export interface ClaudeAskDeps {
+  regDir(): string
+  showsDialogsClosing(tabId: string): boolean
+  onThisMac(tabId: string): boolean
+}
+
+export class ClaudeAsks implements AgentAsks {
+  private asks = new Map<string, OpenClaudeAsk>()
+  private askHooks = new Map<string, Set<string>>()
+  private answerable = new Set<string>()
+  private listeners: AskEvents[] = []
+  private watcher: fs.FSWatcher | null = null
+  private taken = 0
+
+  constructor(private d: ClaudeAskDeps) {}
+
+  listenToAsks(events: AskEvents): () => void {
+    this.listeners.push(events)
+    this.watcher ??= this.watchAsks()
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== events)
+      if (this.listeners.length) return
+      this.watcher?.close()
+      this.watcher = null
+    }
+  }
+
+  private hookFile(tab: string, hook: string, suffix: string): string {
+    return path.join(this.d.regDir(), `${tab}.${hook}${suffix}`)
+  }
+
+  waitsOnAnAnswerItsHookHolds(tab: string): boolean {
+    const hooks = this.askHooks.get(tab)
+    if (!hooks) return false
+    for (const hook of hooks)
+      if (!fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))) hooks.delete(hook)
+    return hooks.size > 0
+  }
+
+  private openAsk(tab: string): OpenClaudeAsk | undefined {
+    const ask = this.asks.get(tab)
+    if (!ask?.hook) return ask
+    return fs.existsSync(this.hookFile(tab, ask.hook, ASK_SUFFIX)) ? ask : undefined
+  }
+
+  private pending(ask: OpenClaudeAsk): PendingAsk {
+    return { id: ask.id, what: whatOf(ask.payload, !!ask.hook) }
+  }
+
+  askNow(tab: string): PendingAsk | undefined {
+    const ask = this.openAsk(tab)
+    return ask && this.pending(ask)
+  }
+
+  private shownElsewhere(tab: string, s: AskServices): PendingAsk | undefined {
+    const ask = this.openAsk(tab)
+    return ask && (ask.hook || s.status() === 'approval') ? this.pending(ask) : undefined
+  }
+
+  // CC§14
+  async pendingAsk(tab: string, s: AskServices): Promise<PendingAsk | undefined> {
+    for (let polls = AN_ASK_TRAILS_ITS_STATUS_POLLS; ; polls--) {
+      const ask = this.shownElsewhere(tab, s)
+      if (ask) return ask
+      if (!polls) return undefined
+      if (s.status() !== 'approval' && !s.awaitsInput()) return undefined
+      await sleep(AN_ASK_POLL_MS)
+    }
+  }
+
+  // CC§14
+  private watchAsks(): fs.FSWatcher | null {
+    return watchJsonDrops(this.d.regDir(), (name) => {
+      if (!name.endsWith(ASK_SUFFIX)) return null
+      const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
+      if (!hook) return null
+      if (fs.existsSync(path.join(this.d.regDir(), name)))
+        return (obj): void => this.onAsk(tab, obj as AskPayload, hook)
+      if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
+      return null
+    })
+  }
+
+  given(tab: string, payload: AskPayload): void {
+    this.onAsk(tab, payload)
+  }
+
+  onAsk(tab: string, payload: AskPayload, hook?: string): void {
+    const raw = JSON.stringify(payload)
+    const before = this.asks.get(tab)
+    const same = before && before.hook === hook && before.raw === raw
+    if (same && (before.typedAt === undefined || before.typing)) return
+    if (before?.hook && before.hook !== hook) this.release(tab, before.hook)
+    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at: Date.now() }
+    this.asks.set(tab, ask)
+    if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
+    for (const l of this.listeners) l.changed(tab)
+    const pending = this.pending(ask)
+    for (const l of this.listeners) l.asked(tab, pending)
+  }
+
+  // CC§14
+  takesAReplyNow(tab: string, s: AskServices): boolean {
+    const ask = this.openAsk(tab)
+    if (ask && (!!ask.hook || !(s.turnOver() && !s.awaitsInput()))) return true
+    this.asks.delete(tab)
+    return false
+  }
+
+  private release(tab: string, hook: string, output: unknown = {}): void {
+    if (!fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))) return
+    try {
+      writeWholeBeforeVisible(this.hookFile(tab, hook, ANSWER_SUFFIX), JSON.stringify(output))
+    } catch {}
+  }
+
+  private answerHook(tab: string, output: unknown): void {
+    const hook = this.asks.get(tab)?.hook
+    this.asks.delete(tab)
+    if (hook) this.release(tab, hook, output)
+  }
+
+  // CC§14
+  toolRan(tab: string, call: ToolCall): boolean {
+    const ask = this.asks.get(tab)
+    if (!ask || !isAskedCall(ask.payload, call)) return false
+    this.answerHook(tab, {})
+    return true
+  }
+
+  // CC§12 CC§14
+  async answer(tab: string, _askId: string, reply: string, s: AskServices): Promise<AnswerOutcome> {
+    const ask = this.openAsk(tab)
+    if (!ask)
+      return {
+        refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
+      }
+    if (ask.hook) {
+      this.answerHook(tab, hookAnswer(ask.payload, reply))
+      s.answered(reply)
+      return { taken: 'now' }
+    }
+    const watch = claudeResultComesAtOnce(ask.payload, reply) || this.d.showsDialogsClosing(tab)
+    if (s.turnOver() && !s.awaitsInput()) return { refused: 'no-ask' }
+    const onItsWay =
+      ask.typedAt !== undefined && Date.now() - ask.typedAt < A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    if (ask.typing || onItsWay) return { refused: 'on-its-way' }
+    const ownerTouchedIt = s.ownerTouchedSince(ask.at)
+    const keys = claudeKeysFor(ask.payload, reply, ownerTouchedIt || !!ask.keysSent)
+    if ('refused' in keys) return keys
+    if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
+      return { refused: 'started-in-the-terminal' }
+    ask.keysSent = true
+    if (watch) ask.typedAt = Date.now()
+    else this.asks.delete(tab)
+    s.answered(reply)
+    const startedAt = Date.now()
+    const stillWanted = watch
+      ? (): boolean => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
+      : undefined
+    ask.typing = true
+    try {
+      if (!(await s.type(keys.keys, stillWanted))) {
+        const open = this.asks.get(tab) === ask
+        ask.typedAt = undefined
+        s.answered('')
+        return { refused: open ? 'started-in-the-terminal' : 'no-ask' }
+      }
+    } catch (error) {
+      ask.typedAt = undefined
+      throw error
+    } finally {
+      ask.typing = false
+    }
+    if (watch) ask.typedAt = Date.now()
+    return { taken: watch ? 'watch' : 'now' }
+  }
+
+  askGone(tab: string, closed: boolean): void {
+    const ask = this.asks.get(tab)
+    if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
+  }
+
+  forgetAsks(tab: string): void {
+    this.answerHook(tab, {})
+    this.askHooks.delete(tab)
+    if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
+  }
+
+  // CC§11 CC§14
+  answersMayComeFromElsewhere(tab: string, on: boolean): void {
+    if (!this.d.regDir() || !this.d.onThisMac(tab) || on === this.answerable.has(tab)) return
+    if (on) this.answerable.add(tab)
+    else this.answerable.delete(tab)
+    markAnswerable(this.d.regDir(), tab, on)
+  }
+
+  askWentUnanswered(): boolean {
+    return false
+  }
+}

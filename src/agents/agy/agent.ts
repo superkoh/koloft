@@ -123,7 +123,10 @@ export const agent = {
     // AGY§31
     refusesATypedSkillMarkedNotUserInvocable: false,
     // AGY§21
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // AGY§14
+    aMouseClickCanAnswerItsDialog: false,
+    itsSessionOnAMachineEndsWhenKoloftQuits: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

@@ -17,7 +17,8 @@ import {
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
 import { TurnLog, type SaidLine } from '@shared/turns'
-import type { Asked, CodexApproval, CodexQuestion } from '@core/agent/ask'
+import type { Question } from '@core/agent/ask'
+import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
@@ -229,7 +230,7 @@ export class CodexObservation {
   private approvalThreads = new Map<string | number, string>()
   private approvalAsks = new Map<
     string | number,
-    { command?: string; reason?: string; question?: Asked }
+    { command?: string; reason?: string; question?: { questions: Question[] } }
   >()
   private generation = 0
   private threadId?: string
@@ -328,7 +329,7 @@ export class CodexObservation {
   }
 
   // CODEX§3
-  openApproval(): CodexApproval | undefined {
+  openApproval(): StoredApproval | undefined {
     for (const [id, method] of this.approvals)
       if (method.endsWith('/requestApproval')) return { id, ...this.approvalAsks.get(id) }
     return undefined
@@ -340,7 +341,7 @@ export class CodexObservation {
   }
 
   // CODEX§20
-  openQuestion(): CodexQuestion | undefined {
+  openQuestion(): StoredQuestion | undefined {
     for (const id of this.approvals.keys()) {
       const question = this.approvalAsks.get(id)?.question
       if (question) return { id, ...question }

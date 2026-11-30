@@ -3087,7 +3087,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       say(id, state('blocked', `:kind=permission:msg=${b64(message)}`))
       hook(id, 'PreToolUse', { toolCall: { name: 'edit_file', args: { Path: '/later/tool.md' } } })
       await hooksTaken(id)
-      expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
     expect(pty.write.mock.calls).toEqual(asks.map(([, , , noKey]) => [id, noKey]))
   })
@@ -3101,14 +3101,14 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     }
     await ask('run_command', { CommandLine: 'rm -rf build' }, 'Approve RunCommand: rm -rf build')
     expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf build' })
-    expect(await sessions.answer(id, 'maybe')).toEqual({ error: 'Reply yes or no.' })
-    expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'maybe')).toEqual({ refused: 'needs-yes-or-no' })
+    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     await ask('run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls')
-    expect(await sessions.answer(id, 'yes')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
     const file = path.join(repo, 'a.md')
     await ask('write_to_file', { TargetFile: file }, `Approve WriteToFile: Write: ${file}`)
     expect(sessions.openApproval(id)).toMatchObject({ command: file })
-    expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     expect(pty.write.mock.calls).toEqual([
       [id, '4'],
       [id, '1'],
@@ -3127,7 +3127,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       say(id, state('blocked', `:kind=permission:msg=${b64('Approve a file change')}`))
       expect(sessions.openApproval(id)).toMatchObject({ command: file, file })
       expect(sessions.openApproval(id)?.read).toBeUndefined()
-      expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
   })
 
@@ -3208,13 +3208,19 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       {
         question: 'Which fruit?',
         options: [{ label: 'Apple' }, { label: 'Banana' }],
-        ownWords: true
+        takesOwnWords: true,
+        picksSeveral: false
       },
-      { question: 'Which size?', options: [{ label: 'Small' }], ownWords: true }
+      {
+        question: 'Which size?',
+        options: [{ label: 'Small' }],
+        takesOwnWords: true,
+        picksSeveral: false
+      }
     ])
     expect(await sessions.answer(id, 'banana')).toBe(false)
     expect(sent('HandleCascadeUserInteraction')).toEqual([])
-    expect(await sessions.answer(id, 'banana\nMedium, please')).toEqual({})
+    expect(await sessions.answer(id, 'banana\nMedium, please')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -3250,7 +3256,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         {
           question: 'Which fruit?',
           options: [{ label: 'Apple' }, { label: 'Banana' }],
-          ownWords: true
+          takesOwnWords: true,
+          picksSeveral: false
         }
       ]
     }
@@ -3278,8 +3285,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     const fruits = {
       question: 'Which fruits?',
       options: [{ label: 'Apple' }, { label: 'Banana' }],
-      ownWords: true,
-      multiSelect: true
+      takesOwnWords: true,
+      picksSeveral: true
     }
     expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
     expect(await sessions.answer(id, '1, 2')).toBe(false)
@@ -3303,7 +3310,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
     await vi.waitFor(() => expect(sessions.openQuestion(id)?.id).toBe('t9:2'))
     expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
-    expect(await sessions.answer(id, 'banana, 1')).toEqual({})
+    expect(await sessions.answer(id, 'banana, 1')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -3338,7 +3345,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       reason: '# Plan\n\n1. Do the thing.',
       plan: true
     })
-    expect(await sessions.answer(id, 'yes')).toEqual({})
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'now' })
     expect(sent('SendUserCascadeMessage')).toEqual([
       {
         cascadeId: A,
@@ -3503,7 +3510,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     ])
     expect(sessions.list()[0].nativeSessionId).toBe(A)
     await vi.waitFor(() => expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' }))
-    expect(await sessions.answer(id, 'yes')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
     expect(pty.write).toHaveBeenCalledWith(id, '1')
     mirrored(id, [
       { conversation_id: A, agent_state: 'working' },

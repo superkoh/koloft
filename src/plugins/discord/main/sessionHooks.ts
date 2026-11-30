@@ -49,7 +49,7 @@ export function discordFollowsEachTurn<Ask>(
     relay: MadeLater<{
       turnEnded(tabId: string, turn: Turn): void
       stoppedAsking(tabId: string): void
-      codexAsked(tabId: string, ask: Ask): void
+      askedAtItsState(tabId: string, ask: Ask): void
     }>
     typing: MadeLater<{ refresh(tabId: string): void }>
     rooms: MadeLater<{
@@ -77,7 +77,7 @@ export function discordFollowsEachTurn<Ask>(
     if (next !== 'approval') d.relay()?.stoppedAsking(tabId)
     if (asksOnDiscord && (next === 'approval' || next === 'waiting'))
       void d.pendingAskOf(tabId).then((ask) => {
-        if (ask) return d.relay()?.codexAsked(tabId, ask)
+        if (ask) return d.relay()?.askedAtItsState(tabId, ask)
         if (next === 'approval') d.askUnreadablySoon(tabId)
       })
     if (asksOnDiscord) void d.buttons()?.check(tabId)
