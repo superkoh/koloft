@@ -487,7 +487,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         koloftOpensAgainWithNoTabToTakeBack(env)
         const page = await openKoloftAgain()
         await machineAndItsOneRowShown(page, 'kt-key')
-        await expect(wsRows(page, 'kt-key')).not.toHaveClass(/\bcold\b/, {
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bst-(idle|waiting|working)\b/, {
           timeout: AGY_DRAWS_ITS_PROMPT_MS
         })
         expect(await termIds(page)).toEqual([])
