@@ -124,7 +124,13 @@ import {
 } from '../../../main/hookRouting'
 import { registeredByTabRoot } from './claudeShim'
 import { ClaudeAsks } from './claudeAsks'
-import type { AnswerOutcome, AskEvents, AskServices, PendingAsk } from '@core/agent/ask'
+import type {
+  AnswerOutcome,
+  AskEvents,
+  AskReadings,
+  AskServices,
+  PendingAsk
+} from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import { copyWorktreeIncludes, type ScriptRunner } from '../../../main/sessionWorktrees'
@@ -280,11 +286,21 @@ export class ClaudeBackend implements SessionBackend {
     })
   }
 
+  private emit(tabId: string, event: SessionEvent): void {
+    this.asks.heard(tabId, event)
+    this.d.events(tabId, event)
+    if (event.type === 'asked') this.asks.onAsk(tabId, event.ask)
+  }
+
   askNow(tabId: string): PendingAsk | undefined {
     return this.asks.askNow(tabId)
   }
 
-  pendingAsk(tabId: string, s: AskServices): Promise<PendingAsk | undefined> {
+  askShown(tabId: string): PendingAsk | undefined {
+    return this.asks.askShown(tabId)
+  }
+
+  pendingAsk(tabId: string, s: AskReadings): Promise<PendingAsk | undefined> {
     return this.asks.pendingAsk(tabId, s)
   }
 
@@ -461,7 +477,6 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   observe(tabId: string, event: SessionEvent): void {
-    if (event.type === 'asked') return this.asks.given(tabId, event.ask)
     this.d.tracker.receive(tabId, event)
   }
 
@@ -650,7 +665,7 @@ export class ClaudeBackend implements SessionBackend {
       this.dropStatusLog(this.hookRegDir, tabId)
       removeConductorMarker(this.hookRegDir, tabId)
       if (crashed && sid && !reportedEnd)
-        this.d.events(tabId, { type: 'exited', clean: false, title, sessionId: sid })
+        this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
       return
     }
     this.d.tracker.untrack(tabId)
@@ -688,7 +703,7 @@ export class ClaudeBackend implements SessionBackend {
           const strikes = (goneStrikes.get(tabId) ?? 0) + 1
           if (strikes >= MISSED_SWEEPS_BEFORE_UNTRACK) {
             goneStrikes.delete(tabId)
-            this.d.events(tabId, {
+            this.emit(tabId, {
               type: 'exited',
               clean: false,
               title: this.titleOf(tabId),
@@ -875,7 +890,7 @@ export class ClaudeBackend implements SessionBackend {
     if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
     if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
-    if (event) this.d.events(obj.tabId, event)
+    if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
 
@@ -971,7 +986,7 @@ export class ClaudeBackend implements SessionBackend {
           .list()
           .some((t) => t.tabId === tabId && t.alive && t.sessionId === sessionId)
         if (!still || !this.remoteSessionGone(host, sessionId)) return
-        this.d.events(tabId, {
+        this.emit(tabId, {
           type: 'exited',
           clean: false,
           title: this.titleOf(tabId),
@@ -997,7 +1012,7 @@ export class ClaudeBackend implements SessionBackend {
         this.d.store()?.dropOwnership(sid, `the remote claude ended (${hit.raw.reason})`)
     }
     if (!hit && sid && this.remoteSessionGone(host, sid))
-      this.d.events(tabId, { type: 'exited', clean: false, title, sessionId: sid })
+      this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
     for (const name of new Set([`${tabId}.json`, hit?.name ?? ''])) {
       if (name) fs.rmSync(path.join(mirrorDir, name), { force: true })
     }
@@ -1054,7 +1069,7 @@ export class ClaudeBackend implements SessionBackend {
     // CC§5
     if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId))) return
     if (obj.event === 'end') {
-      this.d.events(obj.tabId, { type: 'exited', clean: true })
+      this.emit(obj.tabId, { type: 'exited', clean: true })
       if (EVICTING_END_REASONS.has(obj.reason ?? '')) {
         const sid = this.sessionIdOf(obj.tabId)
         tracker.untrack(obj.tabId)
@@ -1090,7 +1105,7 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (nextId) store?.onSessionBound(nextId)
     if (nextId)
-      this.d.events(obj.tabId, {
+      this.emit(obj.tabId, {
         type: 'bound',
         key: nextId,
         ...(obj.source === 'compact' &&
@@ -1334,7 +1349,7 @@ export class ClaudeBackend implements SessionBackend {
       if (machine.attachTo) {
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
-        this.d.events(handle.id, { type: 'bound', key: machine.attachTo })
+        this.emit(handle.id, { type: 'bound', key: machine.attachTo })
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,

@@ -121,7 +121,7 @@ export const agent = {
     listsTheModelsAnAccountCanRun: false,
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
-    itsSessionOnAMachineEndsWhenKoloftQuits: false
+    runsItsTerminalAppOnTheMacForATabOnAMachine: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

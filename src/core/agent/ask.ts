@@ -56,6 +56,8 @@ export interface AskServices {
   goingIn(): void
 }
 
+export type AskReadings = Pick<AskServices, 'status' | 'awaitsInput'>
+
 export interface AskEvents {
   changed(tabId: string): void
   asked(tabId: string, ask: PendingAsk): void
@@ -63,7 +65,8 @@ export interface AskEvents {
 
 export interface AgentAsks {
   askNow(tabId: string): PendingAsk | undefined
-  pendingAsk(tabId: string, s: AskServices): Promise<PendingAsk | undefined>
+  askShown(tabId: string): PendingAsk | undefined
+  pendingAsk(tabId: string, s: AskReadings): Promise<PendingAsk | undefined>
   answer(tabId: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean

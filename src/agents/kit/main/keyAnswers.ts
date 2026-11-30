@@ -7,6 +7,7 @@ import {
   type AgentAsks,
   type AnswerKeys,
   type AnswerOutcome,
+  type AskReadings,
   type AskServices,
   type PendingAsk,
   type Question
@@ -136,7 +137,7 @@ const A_REQUEST_POLL_MS = 250
 // CODEX§3 CODEX§20
 async function waitForStoredAsk(
   read: () => StoredAsk | undefined,
-  s: AskServices
+  s: AskReadings
 ): Promise<StoredAsk | undefined> {
   for (let polls = A_REQUEST_TRAILS_ITS_STATUS_POLLS; ; polls--) {
     const ask = read()
@@ -162,7 +163,8 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
   }
   return {
     askNow: now,
-    pendingAsk: async (tabId, s) => {
+    askShown: now,
+    pendingAsk: async (tabId, s: AskReadings) => {
       const ask = await waitForStoredAsk(() => d.openAsk(tabId), s)
       return ask && pendingAskOf(ask)
     },

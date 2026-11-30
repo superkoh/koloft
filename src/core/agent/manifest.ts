@@ -53,7 +53,7 @@ export interface AgentFlags {
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
-  itsSessionOnAMachineEndsWhenKoloftQuits: boolean
+  runsItsTerminalAppOnTheMacForATabOnAMachine: boolean
 }
 
 export interface SkillFolderNames {

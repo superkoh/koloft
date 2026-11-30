@@ -173,8 +173,7 @@ export class SessionBackends {
       case 'turn-ended':
         return this.lifecycle.turnEnded(tabId, event.turn)
       case 'asked':
-        this.lifecycle.asked(tabId, String(++this.questionsAsked))
-        break
+        return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
     }

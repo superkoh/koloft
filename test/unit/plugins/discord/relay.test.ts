@@ -18,6 +18,10 @@ import type { AskPayload } from '../../../../src/shared/sessionEvent'
 import { pendingAskOf, type StoredApproval } from '../../../../src/agents/kit/main/keyAnswers'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
 
+const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
+const toolDone = (asks: SessionAsks, tab: string, call: ToolCall): void => {
+  for (const agent of agentsOf.get(asks)!.everyAgent()) agent.toolRan(tab, call)
+}
 const givenTo = new WeakMap<
   SessionAsks,
   (tab: string, payload: AskPayload, hook?: string) => void
@@ -42,6 +46,8 @@ import {
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
+import type { ToolCall } from '../../../../src/core/moment'
+import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { waitingForAnswer } from '../../../../src/shared/slashCommands'
 import { noteSent, opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
@@ -180,6 +186,7 @@ function setup(
   const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
+  agentsOf.set(asks, agents)
   watching.push(asks.watchAsks())
   asks.listen({
     asksChanged: (t) => void asksChanged.push(t),
@@ -505,7 +512,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
     drop(askFile, { tool_name: 'ExitPlanMode', tool_input: { plan: 'p', planFilePath: '/p' } })
     await vi.waitFor(() => expect(posts).toHaveLength(1))
-    asks.toolDone(TAB, { name: 'ExitPlanMode', input: {} })
+    toolDone(asks, TAB, { name: 'ExitPlanMode', input: {} })
     expect(JSON.parse(fs.readFileSync(answerFile, 'utf8'))).toEqual({})
     fs.rmSync(answerFile)
     relay.onMessage(message('401', OWNER, 'yes'))

@@ -1,5 +1,5 @@
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
-import type { PendingAsk } from '@core/agent/ask'
+import type { AgentAsks, PendingAsk } from '@core/agent/ask'
 import { askLine } from './rowActivity'
 
 interface DialogView {
@@ -7,21 +7,27 @@ interface DialogView {
 }
 
 export interface AskWiringDeps<View extends DialogView> {
-  runtime(): Pick<SessionRuntime, 'statusOf'>
-  sessionAsks(): {
-    askNow(tabId: string): PendingAsk | undefined
-    pendingAsk(tabId: string): Promise<PendingAsk | undefined>
-  } | null
+  runtime(): Pick<SessionRuntime, 'statusOf' | 'awaitsInput'>
+  agents(): { ownerOfTab(tabId: string): AgentAsks | undefined; everyAgent(): AgentAsks[] }
   view(tabId: string, ask: PendingAsk): View
 }
 
 export function askWiring<View extends DialogView>(d: AskWiringDeps<View>) {
+  const agentOf = (tabId: string): AgentAsks | undefined =>
+    d.agents().ownerOfTab(tabId) ??
+    d
+      .agents()
+      .everyAgent()
+      .find((a) => a.askNow(tabId) ?? a.askShown(tabId))
   const pendingAskOf = async (tabId: string): Promise<PendingAsk | undefined> =>
-    d.sessionAsks()?.pendingAsk(tabId)
+    agentOf(tabId)?.pendingAsk(tabId, {
+      status: () => d.runtime().statusOf(tabId),
+      awaitsInput: () => d.runtime().awaitsInput(tabId)
+    })
   return {
     askingOf: (tabId: string): string | undefined => {
       if (d.runtime().statusOf(tabId) !== 'approval') return undefined
-      const ask = d.sessionAsks()?.askNow(tabId)
+      const ask = agentOf(tabId)?.askShown(tabId)
       return ask && askLine(ask)
     },
     pendingAskOf,
@@ -32,7 +38,7 @@ export function askWiring<View extends DialogView>(d: AskWiringDeps<View>) {
       return { question: questions > 0, questions, text: d.view(tabId, ask).text }
     },
     dialogOf: async (tabId: string): Promise<View | undefined> => {
-      const ask = d.sessionAsks()?.askNow(tabId) ?? (await pendingAskOf(tabId))
+      const ask = agentOf(tabId)?.askNow(tabId) ?? (await pendingAskOf(tabId))
       return ask && d.view(tabId, ask)
     }
   }

@@ -126,7 +126,7 @@ export const agent = {
     listsTheModelsAnAccountCanRun: true,
     // AGY§14
     aMouseClickCanAnswerItsDialog: false,
-    itsSessionOnAMachineEndsWhenKoloftQuits: false
+    runsItsTerminalAppOnTheMacForATabOnAMachine: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

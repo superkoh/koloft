@@ -145,7 +145,7 @@ export class AskSurfaces {
     this.backends = new SessionBackends(lifecycle)
     this.wiring = askWiring({
       runtime: () => this.runtime,
-      sessionAsks: () => this.asks,
+      agents: () => this.backends,
       view: (tabId, ask) => dialogView(ask, BACKEND_LABEL[o.backendOf(tabId) ?? 'claude'])
     })
     this.asks = new SessionAsks({

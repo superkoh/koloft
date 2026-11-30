@@ -1,7 +1,6 @@
 import type { BackendId, SessionStatus } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import type { ToolCall } from '@core/moment'
 import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
@@ -104,10 +103,6 @@ export class SessionAsks {
     return this.agentOf(tab)?.askNow(tab)
   }
 
-  async pendingAsk(tab: string): Promise<PendingAsk | undefined> {
-    return this.agentOf(tab)?.pendingAsk(tab, this.services(tab))
-  }
-
   dialogOpen(tab: string): boolean {
     return !!this.askNow(tab)
   }
@@ -151,12 +146,6 @@ export class SessionAsks {
 
   takesAReplyNow(tab: string): boolean {
     return !!this.agentOf(tab)?.takesAReplyNow(tab, this.services(tab))
-  }
-
-  toolDone(tab: string, call: ToolCall): boolean {
-    let endsTheAsk = false
-    for (const a of this.d.agents.everyAgent()) endsTheAsk = a.toolRan(tab, call) || endsTheAsk
-    return endsTheAsk
   }
 
   answerSession(

@@ -21,11 +21,17 @@ import {
   type SessionAskDeps
 } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { typeKeys } from '../../../../src/core/typeKeys'
+import type { ToolCall } from '../../../../src/core/moment'
+import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
 import { ClaudeAsks } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
 
+const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
+const toolDone = (asks: SessionAsks, tab: string, call: ToolCall): void => {
+  for (const agent of agentsOf.get(asks)!.everyAgent()) agent.toolRan(tab, call)
+}
 const givenTo = new WeakMap<
   SessionAsks,
   (tab: string, payload: AskPayload, hook?: string) => void
@@ -76,6 +82,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
   const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
+  agentsOf.set(asks, agents)
   watching.push(asks.watchAsks())
   asks.listen({
     asksChanged: (t) => void asksChanged.push(t),
@@ -140,7 +147,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     drop(hookFile(MANAGED, 'ask', '2'), next)
     await vi.waitFor(() => expect(fs.existsSync(hookFile(MANAGED, 'answer', '1'))).toBe(true))
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
-    asks.toolDone(MANAGED, { name: 'Bash', input: BASH.tool_input })
+    toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
     watcher()
@@ -174,7 +181,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
 
     onAsk(asks, MANAGED, BASH)
     expect(await asks.answerSession(MANAGED, 'maybe later')).toBe('Reply yes or no.')
-    asks.toolDone(MANAGED, { name: 'Bash', input: BASH.tool_input })
+    toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(await asks.answerSession(MANAGED, 'yes')).toBe(SHOWS_NO_DIALOG)
   })
 

@@ -462,7 +462,7 @@ export class KoloftInbox {
     if (!c.where.machine) return true
     if (this.d.marks().some((m) => m.sessionId === c.session && m.stoppedByRestart)) return true
     const live = c.session ? this.d.liveTabOf(c.session) : undefined
-    return !!live && agentManifest(live.backend).flags.itsSessionOnAMachineEndsWhenKoloftQuits
+    return !!live && agentManifest(live.backend).flags.runsItsTerminalAppOnTheMacForATabOnAMachine
   }
 
   // CC§3 CODEX§34 AGY§14

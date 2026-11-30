@@ -7,6 +7,7 @@ import type { AgentAsks } from '../../../src/core/agent/ask'
 
 export const ASKS_NOTHING: AgentAsks = {
   askNow: () => undefined,
+  askShown: () => undefined,
   pendingAsk: async () => undefined,
   answer: async () => ({ refused: 'no-ask' }),
   takesAReplyNow: () => false,

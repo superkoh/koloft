@@ -229,15 +229,12 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
   })
 
   // CC§14
-  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle, and its whole question reaches the agent of its tab', () => {
+  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle', () => {
     const sink = lifecycle()
     const registry = new SessionBackends(sink)
-    const observe = vi.fn()
-    registry.register({ ...stubBackend('claude'), hasTab: () => true, observe })
     const ask = { tool_name: 'Bash', tool_input: { command: 'make' } }
     registry.observe('tab', sessionEventFromHook('ask', undefined, undefined, ask)!)
     expect(sink.asked).toHaveBeenCalledWith('tab', expect.any(String))
-    expect(observe).toHaveBeenCalledWith('tab', { type: 'asked', ask })
     expect(sessionEventFromHook('ask', undefined, undefined, undefined)).toBeNull()
   })
 

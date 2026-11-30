@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
-import type { AskPayload } from '@shared/sessionEvent'
+import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
 import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
@@ -20,6 +20,7 @@ import {
   type AgentAsks,
   type AnswerOutcome,
   type AskEvents,
+  type AskReadings,
   type AskServices,
   type AskWhat,
   type PendingAsk,
@@ -256,6 +257,7 @@ export class ClaudeAsks implements AgentAsks {
   private listeners: AskEvents[] = []
   private watcher: fs.FSWatcher | null = null
   private taken = 0
+  private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -297,15 +299,17 @@ export class ClaudeAsks implements AgentAsks {
     return ask && this.pending(ask)
   }
 
-  private shownElsewhere(tab: string, s: AskServices): PendingAsk | undefined {
-    const ask = this.openAsk(tab)
-    return ask && (ask.hook || s.status() === 'approval') ? this.pending(ask) : undefined
+  askShown(tab: string): PendingAsk | undefined {
+    const open = this.openAsk(tab)
+    if (open?.hook) return this.pending(open)
+    const given = this.given.get(tab)
+    return given && { id: given.id ?? '', what: whatOf(given.payload, false) }
   }
 
   // CC§14
-  async pendingAsk(tab: string, s: AskServices): Promise<PendingAsk | undefined> {
+  async pendingAsk(tab: string, s: AskReadings): Promise<PendingAsk | undefined> {
     for (let polls = AN_ASK_TRAILS_ITS_STATUS_POLLS; ; polls--) {
-      const ask = this.shownElsewhere(tab, s)
+      const ask = this.askShown(tab)
       if (ask) return ask
       if (!polls) return undefined
       if (s.status() !== 'approval' && !s.awaitsInput()) return undefined
@@ -326,17 +330,24 @@ export class ClaudeAsks implements AgentAsks {
     })
   }
 
-  given(tab: string, payload: AskPayload): void {
-    this.onAsk(tab, payload)
+  heard(tab: string, event: SessionEvent): void {
+    if (event.type === 'asked')
+      this.given.set(tab, { payload: event.ask, raw: JSON.stringify(event.ask) })
+    else if (event.type === 'prompt' || event.type === 'bound') this.given.delete(tab)
   }
 
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
-    if (same && (before.typedAt === undefined || before.typing)) return
+    const given = this.given.get(tab)
+    if (same && (before.typedAt === undefined || before.typing)) {
+      if (!hook && given?.raw === raw) given.id = before.id
+      return
+    }
     if (before?.hook && before.hook !== hook) this.release(tab, before.hook)
     const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at: Date.now() }
+    if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
     for (const l of this.listeners) l.changed(tab)
@@ -367,10 +378,10 @@ export class ClaudeAsks implements AgentAsks {
 
   // CC§14
   toolRan(tab: string, call: ToolCall): boolean {
+    const given = this.given.get(tab)
     const ask = this.asks.get(tab)
-    if (!ask || !isAskedCall(ask.payload, call)) return false
-    this.answerHook(tab, {})
-    return true
+    if (ask && isAskedCall(ask.payload, call)) this.answerHook(tab, {})
+    return !!given && isAskedCall(given.payload, call)
   }
 
   // CC§12 CC§14
@@ -422,11 +433,13 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   askGone(tab: string, closed: boolean): void {
+    this.given.delete(tab)
     const ask = this.asks.get(tab)
     if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
   }
 
   forgetAsks(tab: string): void {
+    this.given.delete(tab)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
@@ -434,7 +447,8 @@ export class ClaudeAsks implements AgentAsks {
 
   // CC§11 CC§14
   answersMayComeFromElsewhere(tab: string, on: boolean): void {
-    if (!this.d.regDir() || !this.d.onThisMac(tab) || on === this.answerable.has(tab)) return
+    if (!this.d.regDir() || (on && !this.d.onThisMac(tab)) || on === this.answerable.has(tab))
+      return
     if (on) this.answerable.add(tab)
     else this.answerable.delete(tab)
     markAnswerable(this.d.regDir(), tab, on)

@@ -324,7 +324,10 @@ describe('CodexObservation', () => {
       },
       0
     )
-    expect(f.observer.openQuestion()).toEqual({ id: 0, questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }] })
+    expect(f.observer.openQuestion()).toEqual({
+      id: 0,
+      questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }]
+    })
     f.observer.receive('client', { id: 0, result: { answers: { colour: { answers: ['Green'] } } } })
     expect(f.observer.openQuestion()).toBeUndefined()
 

@@ -485,8 +485,11 @@ const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
 const { askingOf, pendingAskOf, ownerAsleepAsked, dialogOf } = askWiring({
   runtime: () => runtime,
-  sessionAsks: () => sessionAsks,
-  view: (tabId, ask) => dialogView(ask, sessionAsks?.whoAsks(tabId) ?? '')
+  agents: () => sessionBackends,
+  view: (tabId, ask) => {
+    const owner = sessionBackends.ownerOfTab(tabId)
+    return dialogView(ask, owner ? BACKEND_LABEL[owner.id] : '')
+  }
 })
 let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
 let agySessions: ReturnType<typeof buildAgySessions> | null = null
@@ -2783,7 +2786,9 @@ app.whenReady().then(() => {
   })
   runtime.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
   tracker.on('tool-done', ({ tabId, ...call }: ToolCall & { tabId: string }) => {
-    const endsTheAsk = sessionAsks?.toolDone(tabId, call) ?? false
+    const endsTheAsk = sessionBackends
+      .everyAgent()
+      .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
     if (endsTheAsk) askEnded(tabId)
     announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
   })
