@@ -50,6 +50,7 @@ export const agent = {
   // CODEX§14
   trustQuestion: 'do you trust the contents of this directory?',
   ownLogFolderNames: [],
+  tabFilesItsLaterProcessesRead: [],
   atTopOfSessionFolder: { internalNames: [], internalNameEndings: [], foldersMadeEmptyAhead: [] },
   // CODEX§10 CODEX§38
   envOfItsSessionThatMisleadsWhatStartsInside: {

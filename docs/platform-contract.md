@@ -4264,3 +4264,19 @@ into a shell variable and deletes it before the machine's setup, and writes it b
 only just before it starts tmux, whose new session's script reads and deletes it at once
 (a start that lands on a session already running leaves it until its own end); sending a
 tab deletes such files left over an hour ago whose tab has no script running.
+
+## §76 A tmux server shows the command line of the client that started it
+
+- **The server process keeps its first client's argv for as long as it lives.** In the
+  `koloft-e2e-sshd` Docker image (Debian 12, tmux 3.3a), after
+  `tmux -L koloft new-session -d -s k-x 'sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60'`,
+  `ps -A -o args=` listed the server as
+  `tmux -L koloft new-session -d -s k-x sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60`,
+  next to the pane's own processes. Every later session on that socket runs under the same
+  server, so its line still names the first tab after that tab's own script is gone.
+- Measured 2026-11-29, one run.
+
+Koloft dependents: the sweep run when a tab is sent (`SWEEP_FILES_NO_RUNNING_TAB_READS`,
+`src/main/remote/launch.ts`) drops every `tmux` line from the process list before asking
+whether a running process names a tab, so the tab that started the server is not kept
+for good.

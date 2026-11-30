@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import { AGENT_MANIFESTS } from '@core/agent/registry'
 import {
   PYTHON3_HAS_PTY,
   REMOTE_ENV_LINES,
@@ -135,6 +136,7 @@ const TAB_SCRIPT_DIR_RE = REMOTE_TABS_DIR.replace(/^\$HOME/, '').replace(
   '\\$&'
 )
 const ENDING_READ = 'ending-read'
+const ENDING_READ_GIVES_UP_CONNECTING_AFTER_S = 10
 const AGENT_EXIT_255_PASSED_AS = SSH_LINK_BROKE_EXIT - 1
 const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
 
@@ -296,27 +298,32 @@ const PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN = 1
 
 const SECRET_FILES_NO_TAB_READS_AFTER_MIN = 60
 const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
-const SETTINGS_A_BACKGROUND_SESSION_MAY_START_FROM = '.json'
 
-// PLATFORM§75 CC§5
+const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
+const removeTheTabsFiles = readLaterByAnAgent.length
+  ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
+  : `rm -f "$tab".*`
+
+// PLATFORM§75 PLATFORM§76
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
-running=$(ps -A -o args= 2>/dev/null) || running=$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\000' ' ')
+running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)
 [ -n "$running" ] || exit 0
+running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')
 for f in *.env *.auth.json; do
   [ -f "$f" ] && [ -n "$(find "$f" -mmin +${SECRET_FILES_NO_TAB_READS_AFTER_MIN} 2>/dev/null)" ] || continue
   case "$f" in *.env) tab=\${f%.env} ;; *) tab=\${f%.auth.json} ;; esac
   case "$running" in *"/.koloft/tabs/$tab.sh"*) continue ;; esac
   rm -f "$f"
 done
+fresh=$(find . "${REMOTE_HOOK_DIR}" -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)
 for f in *.sh; do
   [ -f "$f" ] || continue
   tab=\${f%.sh}
-  case "$running" in *"$tab"*) continue ;; esac
+  case "$running$fresh" in *"/$tab."*) continue ;; esac
   s=$(cat "$tab.started-by" 2>/dev/null)
-  [ -n "$s" ] && case "$running" in *"$s"*) continue ;; esac
-  [ -z "$(find . "${REMOTE_HOOK_DIR}" -maxdepth 1 -name "$tab.*" -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)" ] || continue
-  for g in "$tab".*; do [ "$g" = "$tab${SETTINGS_A_BACKGROUND_SESSION_MAY_START_FROM}" ] || rm -f "$g"; done
+  [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
+  ${removeTheTabsFiles}
   rm -f "${REMOTE_HOOK_DIR}/$tab"${NOTICE_SUFFIX}*
 done
 exit 0`
@@ -345,10 +352,10 @@ export function launchLine(s: LaunchLineSpec): string {
   const opts = s.sshOptions.join(' ')
   const host = shq(s.host)
   const run = `ssh -tt ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" $a $COLUMNS $LINES"`
-  const endingRead = `ssh -n -o BatchMode=yes ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" ${ENDING_READ}" >/dev/null 2>&1`
+  const endingRead = `nohup ssh -n -o BatchMode=yes -o ConnectTimeout=${ENDING_READ_GIVES_UP_CONNECTING_AFTER_S} ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" ${ENDING_READ}" >/dev/null 2>&1`
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
-    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ${endingRead}; exit "$c"; }; ` +
+    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ${endingRead} & exit "$c"; }; ` +
     `a=attach; ${TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
   )
