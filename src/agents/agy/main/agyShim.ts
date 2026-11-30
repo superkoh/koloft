@@ -7,7 +7,7 @@ import {
   type ToolTerminalAccount
 } from '@agents/kit/main/toolTerminalShim'
 import { utilTerminalGuard } from '../../../main/utilTerminalGuard'
-import { agyAccountEnv } from './agyAccounts'
+import { AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT, agyAccountEnv } from './agyAccounts'
 
 // AGY§1
 const AGY_FLAGS_FOLLOWED_BY_A_VALUE = [
@@ -69,7 +69,7 @@ export const AGY_UTIL_TERMINAL_REFUSAL = utilTerminalRefusesInteractive(
 // AGY§6 AGY§7
 const AGY_UTIL_TERMINAL_ACCOUNT: ToolTerminalAccount = {
   reachesTheModel: AGY_PRINT_OUTSIDE_A_SUBCOMMAND,
-  useIt: `unset GEMINI_API_KEY
+  useIt: `unset ${AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT.join(' ')}
     ${exportsOf(agyAccountEnv())}
     if [ "$(pick_field kind)" = "apikey" ]; then
       read_keychain "__KOLOFT_KEYCHAIN_NS__${keychainServiceSuffix('agy-home')}" "$pacct"

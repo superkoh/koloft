@@ -57,6 +57,7 @@ import {
   TranscriptFollower
 } from './agyStore'
 import {
+  AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   agyAccountEnv,
   agyJsonText,
   agyOnboardingFile,
@@ -306,7 +307,7 @@ function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       key.startsWith('KOLOFT_AGY_') ||
       key.startsWith('ANTIGRAVITY_') ||
       key === NOTICE_ENV ||
-      key === 'GEMINI_API_KEY'
+      AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT.includes(key)
     )
       delete env[key]
   }

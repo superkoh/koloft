@@ -598,7 +598,8 @@ exit ${opts.claudeExit ?? 0}
         SHELL: path.join(bin, 'fish'),
         ANTHROPIC_API_KEY: 'stale-machine-key',
         ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
-        GEMINI_API_KEY: 'stale-machine-key'
+        GEMINI_API_KEY: 'stale-machine-key',
+        AGY_ADC_AUTH: '1'
       },
       timeout: 30_000
     })
@@ -923,7 +924,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(handed.slice(-2)).toEqual(['/opt/rc only/bin', "/home/u/it's/bin"])
   })
 
-  it("an Antigravity tab puts Koloft's settings, hooks and carried sign-in into its account's folder on the machine, links the machine user's own conversations there, runs agy with Koloft's API key and never the machine's own, with its status frames off since no one on the Mac reads them, and a reconnect attaches by the name agy's title script gave the tmux session", () => {
+  // AGY§6
+  it("an Antigravity tab puts Koloft's settings, hooks and carried sign-in into its account's folder on the machine, links the machine user's own conversations there, runs agy with Koloft's API key and never the machine's own key or its switch to Application Default Credentials, which would replace the account, with its status frames off since no one on the Mac reads them, and a reconnect attaches by the name agy's title script gave the tmux session", () => {
     const tabFiles = {
       'T.settings.json': '{"koloft":1}',
       'T.hooks.json': '{"hooks":{}}'
@@ -951,6 +953,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const account = path.join(b.home, '.koloft', 'agy', "o'brien")
     expect(b.argv()).toEqual([`--gemini_dir=${account}`, '--csrf_token=x', 'say hi'])
     expect(b.env().GEMINI_API_KEY).toBe('koloft-key')
+    expect(b.env().AGY_ADC_AUTH).toBeUndefined()
     expect(b.env()[AGY_KEY_FROM_KOLOFT]).toBeUndefined()
     expect(b.env()[AGY_SIGN_IN_FROM_KOLOFT]).toBeUndefined()
     expect(b.env().AGY_CLI_OSC7501).toBe('off')
@@ -970,7 +973,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
 
-  it("an Antigravity tab started without an API key runs agy without the machine's own key", () => {
+  // AGY§6
+  it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
     const b = box(
       spec({
         program: agyTab({
@@ -990,6 +994,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     )
     expect(b.run().status).toBe(0)
     expect(b.env().GEMINI_API_KEY).toBeUndefined()
+    expect(b.env().AGY_ADC_AUTH).toBeUndefined()
   })
 
   // AGY§12 AGY§17
