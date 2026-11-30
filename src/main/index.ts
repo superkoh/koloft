@@ -483,13 +483,10 @@ const terminalOutput = new TerminalOutput({
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
-const { askingOf, pendingAskOf, ownerAsleepAsked, dialogOf } = askWiring({
+const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked, dialogOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends,
-  view: (tabId, ask) => {
-    const owner = sessionBackends.ownerOfTab(tabId)
-    return dialogView(ask, owner ? BACKEND_LABEL[owner.id] : '')
-  }
+  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
 })
 let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
 let agySessions: ReturnType<typeof buildAgySessions> | null = null
@@ -1958,7 +1955,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  pendingAskOf,
+  pendingAskOf: shownAskOf,
   answer: answerSession,
   butlerSide,
   watching: () => attention.watching()
@@ -4497,6 +4494,7 @@ const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { asks: string; at: number }>()
 
 function questionSeenAt(tabId: string): number | undefined {
+  if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
   const open = sessionAsks?.askNow(tabId)?.what
   if (open?.kind !== 'questions') return undefined
   const asks = JSON.stringify(open.questions)

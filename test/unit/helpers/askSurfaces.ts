@@ -146,7 +146,7 @@ export class AskSurfaces {
     this.wiring = askWiring({
       runtime: () => this.runtime,
       agents: () => this.backends,
-      view: (tabId, ask) => dialogView(ask, BACKEND_LABEL[o.backendOf(tabId) ?? 'claude'])
+      view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
     })
     this.asks = new SessionAsks({
       showsPromptBeforeBind: () => false,
@@ -288,7 +288,7 @@ export class AskSurfaces {
               ? { tabId, backend: o.backendOf(tabId)! }
               : undefined
           },
-          pendingAskOf: this.wiring.pendingAskOf,
+          pendingAskOf: this.wiring.shownAskOf,
           answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
           butlerSide: () => false,
           watching: () => null

@@ -309,7 +309,12 @@ export class ClaudeAsks implements AgentAsks {
   // CC§14
   async pendingAsk(tab: string, s: AskReadings): Promise<PendingAsk | undefined> {
     for (let polls = AN_ASK_TRAILS_ITS_STATUS_POLLS; ; polls--) {
-      const ask = this.askShown(tab)
+      const open = this.openAsk(tab)
+      const ask = open?.hook
+        ? this.pending(open)
+        : s.status() === 'approval'
+          ? this.askShown(tab)
+          : undefined
       if (ask) return ask
       if (!polls) return undefined
       if (s.status() !== 'approval' && !s.awaitsInput()) return undefined
