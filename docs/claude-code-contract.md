@@ -1455,6 +1455,15 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   checked). A claude-fable-5 probe takes 4.0–5.1 s
   (n=8, three accounts; network floor 80–180 ms — the model itself is the cost);
   a probe consumes ~23 input tokens.
+- **A key in the environment beats an OAuth token there.** Measured 2026-11-29 on
+  2.1.332 (linux-arm64, npm, Docker, scratch `HOME`, made-up values, `claude -p ok
+  --max-turns 1` against a local stand-in for `ANTHROPIC_BASE_URL`): with
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` both set, every request carried
+  `x-api-key: <ANTHROPIC_API_KEY>` and no OAuth bearer; with `CLAUDE_CODE_OAUTH_TOKEN`
+  and `ANTHROPIC_AUTH_TOKEN`, `Authorization: Bearer <ANTHROPIC_AUTH_TOKEN>`; with
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, both headers. So a claude Koloft starts
+  with an account must have the other two cleared first, or a key the user exported
+  wins over the account.
 - **Auth env vocabulary**: `CLAUDE_CODE_OAUTH_TOKEN` (subscription OAuth),
   `ANTHROPIC_API_KEY` (x-api-key; API keys have no windowed quota buckets), and
   custom Anthropic-compatible endpoints via `ANTHROPIC_BASE_URL` +

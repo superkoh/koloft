@@ -597,6 +597,7 @@ exit ${opts.claudeExit ?? 0}
         PATH: '/usr/bin:/bin',
         SHELL: path.join(bin, 'fish'),
         ANTHROPIC_API_KEY: 'stale-machine-key',
+        ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
         GEMINI_API_KEY: 'stale-machine-key'
       },
       timeout: 30_000
@@ -1392,7 +1393,8 @@ cat "$p" >> "$L/prompt"
   })
 
   // CC§10
-  it("warms claude's server-side settings once, with the account but with its key in no file meanwhile, on a machine that has never run it", () => {
+  // CC§7
+  it("warms claude's server-side settings once, with the account and never the machine's own key, which claude would take over the account's, and with the account's key in no file meanwhile, on a machine that has never run it", () => {
     const b = box(spec({ env: accountEnv('oauth', 'bravo', 'sk-ant-oat01-warm') }))
     const res = b.run()
 
@@ -1406,6 +1408,8 @@ cat "$p" >> "$L/prompt"
       b.order().findIndex((l) => l.includes('new-session'))
     )
     expect(b.envAt(1).CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-warm')
+    expect(b.envAt(1).ANTHROPIC_API_KEY).toBeUndefined()
+    expect(b.envAt(1).ANTHROPIC_AUTH_TOKEN).toBeUndefined()
     expect(b.tabEnvSeenAt(1)).toBe(false)
     expect(b.envAt(2).CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-warm')
     expect(fs.existsSync(path.join(b.tabs, 'T.env'))).toBe(false)
