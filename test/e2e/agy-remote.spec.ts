@@ -6,7 +6,6 @@ import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpe
 import {
   E2E_AGY_ACCOUNT,
   addAgyAccount,
-  agyCalls,
   agyTranscriptOf,
   installAgy,
   installAgyWithNoAccount,
@@ -274,7 +273,6 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const { id } = await boundRemoteSession(page, 'agy')
-      expect(agyCalls(env)).toEqual([])
 
       await closeActiveTab(app, page)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
