@@ -606,15 +606,15 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
   })
 
-  it('starts a very hard Antigravity task on argon, saying so, when the account lists no carbon, and an xhigh neon task on argon at high', async () => {
+  it('starts a very hard Antigravity task on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
     const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
-    const argon = { id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as const }
+    const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
     const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
     const has = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
         fableLeft: true,
         listed: [
-          { ...argon, efforts: [...argon.efforts] },
+          { ...hydrogen, efforts: [...hydrogen.efforts] },
           { ...carbon, efforts: [...carbon.efforts] }
         ]
       }
@@ -622,19 +622,21 @@ describe('koloft session new: the starter picks the model and effort', () => {
     await has.verb(hard, from('me'))
     expect(has.launched[0]).toMatchObject({ model: 'gemini-4-carbon', effort: 'high' })
     const lacks = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { fableLeft: true, listed: [{ ...argon, efforts: [...argon.efforts] }] }
+      pickFacts: { fableLeft: true, listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }] }
     })
     const reply = await lacks.verb(hard, from('me'))
-    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
-    expect(reply.text).toContain('This account has no carbon model, so it runs on gemini-4-argon.')
+    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
+    expect(reply.text).toContain(
+      'This account has no carbon model, so it runs on gemini-4-hydrogen.'
+    )
     const extraHigh = await lacks.verb(
       ['new', '--model', 'neon', '--effort', 'xhigh', '--', 'go'],
       from('me')
     )
     expect(extraHigh.exit).toBe(0)
-    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
+    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
     expect(extraHigh.text).toContain(
-      'This account has no neon model, so it runs on gemini-4-argon at high.'
+      'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
     )
   })
 
@@ -673,11 +675,11 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
     expect(reply.exit).toBe(EXIT_USAGE)
     expect(reply.text).toContain("astra is one of Codex's models")
-    const argon = await verb(
-      ['new', '--model', 'argon', '--effort', 'medium', '--', 'go'],
+    const hydrogen = await verb(
+      ['new', '--model', 'hydrogen', '--effort', 'medium', '--', 'go'],
       from('me')
     )
-    expect(argon.text).toContain("argon is one of Antigravity's models")
+    expect(hydrogen.text).toContain("hydrogen is one of Antigravity's models")
     expect(launched).toEqual([])
   })
 

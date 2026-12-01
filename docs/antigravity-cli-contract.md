@@ -1564,8 +1564,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   in 2.9 s (22 thinking tokens), and with no `--effort` in 5.8 s; `--effort max` exited 1 before any request: `gemini-4-neon
   has no "max" effort (available: low, medium, high, xhigh)`. Hydrogen's efforts are read
   off its ids only, not run. That an account without Neon lists Argon, as this one
-  still does, is inferred, not checked: Carbon was not open to every account (above),
-  so Koloft's normal tier runs Argon where Neon is missing.
+  still did that day, is inferred, not checked: Carbon was not open to every account
+  (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
   route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
   Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
@@ -1584,8 +1584,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `gemini-4-argon` `medium` 84 / 83 / 83 right, 2–3 asks read as news (two of them in
   every run), mean 10.3 s, 2–8 calls over 15 s; `gemini-3.8-flash` `medium` 81 / 80 / 81
   right, 1–2 asks read as news, mean 9.4 s, 5–7 over 15 s. So within Assist's 15 s the
-  default model answers about half the time; the turn judgement runs on
-  `gemini-4-argon` at `medium` and the other jobs on `gemini-3.8-flash` at `low`.
+  default model answered about half the time (the 1.5.21 entry below says what Assist
+  runs on now).
 - `-p --conversation <id> --model gemini-3.8-flash --effort low` continued a
   conversation a default-model `-p` had started in the same folder: `num_turns` 2, and
   the answer named the earlier turn's word (same day and build). Which model the second
@@ -1595,8 +1595,38 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;
   `gemini-4-neon` `medium` 81 / 82 / 83, 1–3 asks read as news, mean 14.3 s, 25–27
   over 15 s (about 1,000 thinking tokens a call); `gemini-4-neon` `low` 81 / 80 / 82,
-  2–3 asks read as news, mean 9.6 s, 2–4 over 15 s, one-tap replies on 22–24. So the
-  turn judgement stays on Argon at `medium` while Neon runs the normal session tier.
+  2–3 asks read as news, mean 9.6 s, 2–4 over 15 s, one-tap replies on 22–24.
+- **Argon and Flash gone from a signed-in account; Hydrogen runs Assist** (2026-12-01,
+  agy 1.5.21 on macOS, which had updated itself that night; the same copied-token route
+  and account). `agy models` prints 20 rows: `gemini-4-neon-{high,xhigh,medium,low}`,
+  `gemini-4-carbon-{medium,high,low}`, `gemini-4-hydrogen-{high,xhigh,medium,low}`,
+  `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` ("Orchestrator (Carbon)"),
+  `gemini-pro-orchestrator-argon`, `claude-opus-5-5-{low,medium,high}`,
+  `claude-sonnet-5-5-{low,medium,high}`; no `gemini-4-argon`, no `gemini-3.8-flash`, no
+  `gemini-3.1-pro`, no `gpt-oss-120b-medium`. Each of those three exits 1 before any
+  request: with `--effort`, `error: invalid model selection (--model "<m>" --effort
+  "<e>"): --effort is not supported for model "<m>"` (2.6 s for Flash at `low`, 7.0 s for
+  Argon at `medium`); without, `model <m> is not recognized as a known model or custom
+  model in settings` and the list of labels (2.0–2.4 s). On the API-key route (a
+  throwaway `--gemini_dir` holding `{"modelProvider":"gemini"}`, a made-up
+  `GEMINI_API_KEY`, no network) the same 1.5.21 binary still lists 25 rows: Neon, Carbon,
+  Hydrogen, Argon, 3.8 / 3.7 / 3.6 Flash and 3.1 Pro. So the three left the list the
+  Google account is served, not the binary. Whether an older binary signed in to the same
+  account still gets them: not probed (no older binary on that Mac). That Hydrogen is on
+  every signed-in account, as Argon was taken to be, is inferred from its being on both
+  routes, not checked on a second account.
+  `-p "Reply with the single word OK."`: `gemini-4-hydrogen` `low` 4.5 s (0 thinking
+  tokens), `gemini-4-neon` `low` 5.6 s, no `--model` 6.4 s. Koloft's 24 ⌘P route lines
+  (`test/unit/sessionRoute.real.test.ts`, one at a time, Assist's 15 s): `gemini-3.8-flash`
+  `low` as shipped, 12 of 24 with no answer (the refusal, then the run with no `--model`,
+  outlast 15 s); `gemini-4-hydrogen` `low` 24 / 24, 151 s in all; `gemini-4-neon` `low`
+  22 / 24, 218 s, two over 15 s; `gemini-4-carbon` `low` 22 / 24, 234 s, two over 15 s. The
+  turn judgement bench above (three runs, four at a time): `gemini-4-hydrogen` `low`
+  82 / 82 / 84 right, 1 / 1 / 0 asks read as news, mean 5.3 s, none over 15 s, one-tap
+  replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
+  as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
+  on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
+  and Hydrogen stands in where an account lacks Neon.
 
 ## §22 Errors and retries
 
