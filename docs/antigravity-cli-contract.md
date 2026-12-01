@@ -1603,15 +1603,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` ("Orchestrator (Carbon)"),
   `gemini-pro-orchestrator-argon`, `claude-opus-5-5-{low,medium,high}`,
   `claude-sonnet-5-5-{low,medium,high}`; no `gemini-4-argon`, no `gemini-3.8-flash`, no
-  `gemini-3.1-pro`, no `gpt-oss-120b-medium`. Each of those three exits 1 before any
-  request: with `--effort`, `error: invalid model selection (--model "<m>" --effort
+  `gemini-3.1-pro`, no `gpt-oss-120b-medium`. `--model gemini-4-argon`,
+  `gemini-3.8-flash` and `gemini-3.1-pro` each exit 1 before any request
+  (`gpt-oss-120b` was not run): with `--effort`, `error: invalid model selection (--model "<m>" --effort
   "<e>"): --effort is not supported for model "<m>"` (2.6 s for Flash at `low`, 7.0 s for
-  Argon at `medium`); without, `model <m> is not recognized as a known model or custom
-  model in settings` and the list of labels (2.0–2.4 s). On the API-key route (a
+  Argon at `medium`); without, the same `error: invalid model selection (--model "<m>"
+  --effort "")` start, then `model <m> is not recognized as a known model or custom model
+  in settings` and the list of labels (2.0–2.4 s). On the API-key route (a
   throwaway `--gemini_dir` holding `{"modelProvider":"gemini"}`, a made-up
   `GEMINI_API_KEY`, no network) the same 1.5.21 binary still lists 25 rows: Neon, Carbon,
-  Hydrogen, Argon, 3.8 / 3.7 / 3.6 Flash and 3.1 Pro. So the three left the list the
-  Google account is served, not the binary. Whether an older binary signed in to the same
+  Hydrogen, Argon, 3.8 / 3.7 / 3.6 Flash and 3.1 Pro. So Argon, Flash and 3.1 Pro left
+  the list the Google account is served, not the binary. Whether an older binary signed in to the same
   account still gets them: not probed (no older binary on that Mac). That Hydrogen is on
   every signed-in account, as Argon was taken to be, is inferred from its being on both
   routes, not checked on a second account.

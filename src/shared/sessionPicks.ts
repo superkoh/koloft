@@ -45,10 +45,12 @@ export interface PickFacts {
 export const knownEfforts = (values: unknown[]): CronEffort[] =>
   CRON_EFFORTS.filter((e) => values.includes(e))
 
-const lastKnown = (backend: BackendId): ListedModel[] =>
+const namedAsListed = (backend: BackendId, onEveryAccountOnly: boolean): ListedModel[] =>
   NAMED_MODELS[backend]
-    .filter((m) => !m.notOnEveryAccount)
+    .filter((m) => !onEveryAccountOnly || !m.notOnEveryAccount)
     .map((m) => ({ id: m.id, efforts: [...effortsFor(backend, m.id)] }))
+
+const lastKnown = (backend: BackendId): ListedModel[] => namedAsListed(backend, true)
 
 function versionOf(id: string): number[] {
   return (id.match(/\d+(?:\.\d+)*/)?.[0] ?? '0').split('.').map(Number)
@@ -129,7 +131,7 @@ export function familyEfforts(
   backend: BackendId,
   listed: ListedModel[] | undefined
 ): Record<string, CronEffort[]> {
-  const list = listed?.length ? listed : lastKnown(backend)
+  const list = listed?.length ? listed : namedAsListed(backend, false)
   return Object.fromEntries(
     familyNamesOf(backend).flatMap((family) => {
       const model = runsOn(backend, family, list).model
@@ -151,10 +153,17 @@ const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string 
     ? familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
     : undefined
 
+const onceOnEveryAccount = (backend: BackendId, model: string): boolean =>
+  (agentManifest(backend).modelsSomeAccountsNoLongerList ?? []).some(
+    (id) => id === model || id.endsWith(`-${model}`)
+  )
+
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
   listsModels(backend) &&
-  (familyModelOf(backend, model) || !!familyOfAModelSomeAccountsLack(backend, model))
+  (familyModelOf(backend, model) ||
+    onceOnEveryAccount(backend, model) ||
+    !!familyOfAModelSomeAccountsLack(backend, model))
 
 export function resolveOwnPick(
   backend: BackendId,

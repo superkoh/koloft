@@ -93,6 +93,23 @@ describe('the model and thinking a session the owner starts runs on', () => {
     })
   })
 
+  // AGY§21
+  it('starts a model or family saved before a signed-in account stopped listing it on Antigravity’s own model, saying so, and on it where the account still lists it', () => {
+    const signedIn = [{ id: 'gemini-4-hydrogen', efforts: LMH }]
+    for (const model of ['flash', 'argon', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+      expect(resolveOwnPick('agy', { model, effort: 'low' }, signedIn)).toEqual({
+        pick: { effort: 'low' },
+        note: `This account has no ${model} model, so it runs on Antigravity's own model.`
+      })
+    const apiKey = [...signedIn, { id: 'gemini-3.8-flash', efforts: LMH }]
+    expect(resolveOwnPick('agy', { model: 'flash', effort: 'low' }, apiKey)).toEqual({
+      pick: { model: 'gemini-3.8-flash', effort: 'low' }
+    })
+    expect(resolveOwnPick('codex', { model: 'mistral' }, [])).toEqual({
+      pick: { model: 'mistral' }
+    })
+  })
+
   it('passes a full model name the owner typed straight through', () => {
     expect(resolveOwnPick('codex', { model: 'gpt-7-nova' }, [])).toEqual({
       pick: { model: 'gpt-7-nova' }
@@ -162,11 +179,11 @@ describe('the model and thinking a session the owner starts runs on', () => {
       expect(needsTheAccountsModels('agy', 'gemini-4-carbon')).toBe(true)
       expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen')).toBe(false)
       expect(needsTheAccountsModels('codex', 'gpt-6-astra')).toBe(false)
-      expect(
-        resolveOwnPick('agy', { model: 'gemini-3.1-pro', effort: 'high' }, [HYDROGEN])
-      ).toEqual({
-        pick: { model: 'gemini-3.1-pro', effort: 'high' }
-      })
+      expect(resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON])).toEqual(
+        {
+          pick: { model: 'gemini-4-hydrogen', effort: 'high' }
+        }
+      )
     })
   })
 
@@ -174,6 +191,14 @@ describe('the model and thinking a session the owner starts runs on', () => {
     expect(familyEfforts('agy', [{ id: 'gemini-4-hydrogen', efforts: LMH }])).toEqual({
       hydrogen: LMH,
       neon: LMH,
+      carbon: LMH
+    })
+  })
+
+  it('offers each Antigravity family its own thinking levels while the account’s models cannot be read', () => {
+    expect(familyEfforts('agy', undefined)).toEqual({
+      hydrogen: [...LMH, 'xhigh'],
+      neon: [...LMH, 'xhigh'],
       carbon: LMH
     })
   })
