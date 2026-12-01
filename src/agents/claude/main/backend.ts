@@ -15,6 +15,7 @@ import type {
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
+  barePath,
   formatRemoteKey,
   hostOf,
   isAbsoluteOnHost,
@@ -138,6 +139,7 @@ import {
   occupantName,
   planResume,
   rebuildsTheWorktree,
+  THE_SESSION_FOLDER_IS_MISSING,
   worktreeFolderAround,
   worktreeHomeRoot,
   type ResumeProbes
@@ -1078,6 +1080,7 @@ export class ClaudeBackend implements SessionBackend {
     const asked = typeof opts.cwd === 'string' ? opts.cwd : ''
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
+    else if (!opts.resumeSessionId) await this.refuseAWorktreeFolderThatIsGone(root)
     return this.createTab({
       tabId: opts.tabId,
       root,
@@ -1191,6 +1194,14 @@ export class ClaudeBackend implements SessionBackend {
     if (this.d.resumeProbes.recorded?.(tree)) throw new Error(A_NAME_WITH_A_RECOVERY_RECORD)
     if (this.d.worktreesBeingPrepared.has(preparedKeyOf(tree)))
       throw new Error(A_FOLDER_BEING_PREPARED)
+  }
+
+  private async refuseAWorktreeFolderThatIsGone(folder: string): Promise<void> {
+    if (!worktreeFolderAround(barePath(folder))) return
+    const host = this.d.hosts.of(folder)
+    await whenNobodyPrepares(this.d.worktreesBeingPrepared, preparedKeyOf(folder))
+    if (!(await host.dirExistsOrThrow(host.keyed(folder))))
+      throw new Error(THE_SESSION_FOLDER_IS_MISSING)
   }
 
   private async mainCheckoutOn(where: string): Promise<string> {

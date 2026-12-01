@@ -42,7 +42,8 @@ import {
   dirExistsSync as dirExists,
   occupantName,
   rebuildsTheWorktree,
-  ResumeRefused
+  ResumeRefused,
+  THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
 import type { CliRuntime } from '../../../main/cliRuntime'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
@@ -873,7 +874,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       throw new Error(available.reason)
     let cwd = opts.cwd
     if (typeof cwd !== 'string' || !isAbsoluteOnHost(cwd) || !(await this.dirThere(cwd)))
-      throw new ResumeRefused('cwd-missing', 'The session folder is missing.')
+      throw new ResumeRefused('cwd-missing', THE_SESSION_FOLDER_IS_MISSING)
     const workspace = this.workspaceFor(cwd)
     if (opts.resumeSessionId && this.aliveTabFor(opts.resumeSessionId))
       throw new Error(`This ${this.label} session is already open.`)
