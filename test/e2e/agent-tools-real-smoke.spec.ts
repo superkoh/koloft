@@ -76,7 +76,7 @@ const SIGNED_IN_CODEX_HOME = process.env.KOLOFT_SMOKE_CODEX_HOME ?? ''
 const HAVE_REAL_CODEX =
   fs.existsSync(REAL_CODEX) && fs.existsSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
 const NEEDS_REAL_CODEX =
-  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, its refresh token swapped for a dummy)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -1305,7 +1305,7 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
   }) => {
     test.skip(
       !HAVE_REAL_CODEX || !HAVE_PLAYWRIGHT_MCP,
-      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied, without its refresh token) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
+      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied, its refresh token swapped for a dummy) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
     )
     test.setTimeout(4 * A_REAL_MODEL_TURN_MS + 180_000)
     useRealCodex(env, [env.workspaces.a])

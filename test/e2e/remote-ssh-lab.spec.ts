@@ -2449,7 +2449,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   }) => {
     test.skip(
       !fs.existsSync(REAL_CODEX) || !fs.existsSync(REAL_CODEX_AUTH),
-      'set KOLOFT_SMOKE_CODEX (the real codex on this Mac) and KOLOFT_SMOKE_CODEX_AUTH (a signed-in auth.json; it is copied without its refresh token)'
+      'set KOLOFT_SMOKE_CODEX (the real codex on this Mac) and KOLOFT_SMOKE_CODEX_AUTH (a signed-in auth.json; it is copied with its refresh token swapped for a dummy)'
     )
     test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
     const binary = path.join(env.fakeBin, 'codex')

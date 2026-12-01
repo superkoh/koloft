@@ -490,7 +490,7 @@ export function addCodexAccount(env: E2EEnv, authJson: string): void {
 
 const A_REFRESH_TOKEN_CODEX_CANNOT_SPEND = 'copied-without-its-refresh-token'
 
-// CODEX§15
+// CODEX§15 CODEX§16
 export function addCopyOfCodexLoginThatCannotRefresh(env: E2EEnv, authJsonFile: string): void {
   const login = JSON.parse(fs.readFileSync(authJsonFile, 'utf8')) as {
     tokens?: Record<string, unknown> | null
