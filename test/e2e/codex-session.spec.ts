@@ -1044,12 +1044,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       fs.copyFileSync(notes, path.join(env.workspaces.a, 'NOTES.md'))
 
       await codexRows(page).click()
+      await expect(codexRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await page.waitForTimeout(A_REMOVAL_WOULD_HAVE_FINISHED_MS)
       expect(fs.existsSync(tree)).toBe(true)
 
       await claudeRows(page).click()
+      await expect(claudeRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(claudeRows(page)).toHaveClass(/cold/)
       await codexRows(page).click()
