@@ -14,5 +14,5 @@ When the owner has to choose or answer something, ask with {{question-tool}}: it
 
 export const SLOT_ADDITIONS = {
   // AGY§9
-  'koloft-help-new-conversation-also': ' (or /new in Antigravity)'
+  'koloft-help-new-conversation-also': ' or /new in Antigravity'
 }

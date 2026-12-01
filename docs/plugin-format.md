@@ -371,7 +371,7 @@ A text is put together for one of two kinds of reader. The caller says which by 
 | Reader | Examples | What the text may take |
 |---|---|---|
 | one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`); the butler's role and the sentences it is told later (`fillsGained`), for the agent it runs on | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
-| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
+| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints, the prompt of a helper the butler starts (given no facts) | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
 
 A place left empty on purpose is written out, never left to a missing entry: an agent with
 nothing to say for a slot each agent fills gives it the text `''` (Claude Code's
@@ -536,7 +536,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot any agent adds to | `koloft-help-session-new-examples` | listed by Sessions core; an example line under `koloft session new` that uses the agent's own model names |
 | slot any agent adds to | `koloft-help-own-message-tool` | listed by Sessions core; a line of "How to talk to a session you started" for an agent whose sessions reach each other with a tool of its own |
 | slot any agent adds to | `koloft-help-send-but-own-message-tool` | listed by Sessions core; the half sentence under `koloft session send` for the same tool |
-| slot any agent adds to | `koloft-help-new-conversation-also` | listed by Sessions core; a bracket under `koloft session command` for an agent's own command that starts a new conversation |
+| slot any agent adds to | `koloft-help-new-conversation-also` | listed by Sessions core; " or" and an agent's own command that starts a new conversation, after "/clear" under `koloft session command` |
 | slot any agent adds to | `koloft-help-command-arguments-example` | listed by Sessions core; a bracket there with an example of a command and its argument |
 | slot any agent adds to | `koloft-help-git-at-the-main-checkout-refused-by` | listed by Sessions core; a bracket under `koloft session close` for an agent that refuses git aimed at the main checkout from a worktree session |
 | slot any agent adds to | `koloft-help-secret-url-like` | listed by Passwords and sign-in; half a sentence under `koloft secret url` naming a command that signs in that way |

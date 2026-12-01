@@ -64,7 +64,7 @@ How to talk to a session you started:{{koloft-help-own-message-tool}}
     Any other pair (a ${KINDS_WITHOUT_ONE} session${whenAny(KINDS_WITH_A_MESSAGE_TOOL_OF_THEIR_OWN, (kinds) => `, or a ${kinds} session talking to one`)}): use "koloft session send".
 
 koloft session send <id or name> "<message>"
-    Send a message to any session in any workspace: ${EVERY_KIND}{{koloft-help-send-but-own-message-tool}}. A closed one is resumed first${whenAny(KINDS_THAT_MIGHT_NOT_TAKE_A_MESSAGE_WHILE_THEIR_TURN_RUNS, (kinds) => `, and ${/^[AEIOU]/.test(kinds) ? 'an' : 'a'} ${kinds} session only gets it once its turn has ended`)}; then you are told "Will deliver when … is ready." at once, and if it never gets there you hear "[Koloft] Could not deliver to …" later.
+    Send a message to any session in any workspace: ${EVERY_KIND}{{koloft-help-send-but-own-message-tool}}. A closed one is resumed first${whenAny(KINDS_THAT_MIGHT_NOT_TAKE_A_MESSAGE_WHILE_THEIR_TURN_RUNS, (kinds) => `, and ${kinds} sessions only get it once their turn has ended`)}; then you are told "Will deliver when … is ready." at once, and if it never gets there you hear "[Koloft] Could not deliver to …" later.
     Report back to the session that started you, with the id it gave you. If it is not running, Koloft starts it again first.
     Example: koloft session send 0199c3f2-7a41-7c30-9e55-1d2b8f6a0c11 "Tell me what you found."
 
