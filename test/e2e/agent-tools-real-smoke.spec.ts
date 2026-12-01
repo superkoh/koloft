@@ -75,6 +75,8 @@ const REAL_CODEX = process.env.KOLOFT_SMOKE_CODEX ?? ''
 const SIGNED_IN_CODEX_HOME = process.env.KOLOFT_SMOKE_CODEX_HOME ?? ''
 const HAVE_REAL_CODEX =
   fs.existsSync(REAL_CODEX) && fs.existsSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
+const NEEDS_REAL_CODEX =
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -708,10 +710,7 @@ test.describe('KOLOFT_PORT_OFFSET reaches the REAL agent’s own shell in a work
   test('a real Codex in a worktree Koloft made gets the ignored files .worktreeinclude lists, and echoes, with its shell tool, the port offset of that worktree’s name', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await theAgentsOwnShellSeesItsWorktreesPortOffset(
       env,
       'other',
@@ -771,7 +770,7 @@ test.describe('REAL Claude Code and Codex tabs keep the owner’s language: opt-
       backend: 'other' as const,
       useReal: useRealCodex,
       have: HAVE_REAL_CODEX,
-      skip: 'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)',
+      skip: NEEDS_REAL_CODEX,
       said: (env: E2EEnv) => {
         const shims = path.join(env.userData, 'codex-open')
         return savedWords(fs.readdirSync(shims).map((dir) => path.join(shims, dir, 'said')))
@@ -812,10 +811,7 @@ test.describe('a REAL Codex in a repository picked for a Koloft git account: opt
   test("a real Codex turn's git, inside its sandbox, reaches the server with the picked account's token through Koloft", async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
     const github = await startFakeGithub()
     const token = 'gho_real_codex_bob'
@@ -870,10 +866,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   test('a real Codex starts a child session in a worktree, then closes it for good while it stays open itself', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closesTheSessionItStarted(env, 'other', useRealCodex)
   })
 
@@ -890,10 +883,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   test('a real Codex is refused while its worktree holds a new file, then closes itself for good: tab, row, worktree and branch', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await refusedThenClosedForGood(env, 'other', useRealCodex)
   })
 })
@@ -917,10 +907,7 @@ test.describe('✎ comment on a Changes hunk with the REAL claude and codex: opt
   test('a real Codex holds the hunk comment in its composer unsent, and the next Enter sends path, diff fence, hunk and the two-line note as one message, which the model obeys', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await aHunkCommentWaitsForEnterThenGoesAsOneMessage(
       env,
       'other',
@@ -944,10 +931,7 @@ test.describe('two ✎ comments on a rendered Markdown file with the REAL claude
   test('a real Codex holds two passage comments and their notes in its composer unsent, and the next Enter sends them all as one message', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await twoPassageCommentsWaitForOneEnter(env, 'other', useRealCodex, CODEX_TRANSCRIPT)
   })
 })
@@ -1001,10 +985,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   test('a real Codex puts the failing checks of PR #3 on lines of their own after a passage comment and its note that still wait in its composer, and one Enter sends both as one message', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksSentAfterACommentStartOnLinesOfTheirOwnInCodex(env)
   })
@@ -1028,10 +1009,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   test('a real Codex holds the failing checks of PR #3 in its composer unsent, and the question typed after them goes with them as one message, which the model answers from the log excerpt', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksWaitForEnterThenGoWithTheTypedQuestion(
       env,
@@ -1071,10 +1049,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   test('a real Codex session started with skip permission prompts on runs with approvals and the sandbox off, and resumed after its tab closed still writes a file outside its workspace with no question', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(3 * A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
     fs.appendFileSync(
@@ -1145,10 +1120,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   test("a real Codex tab is handed the koloft skill from Koloft's own folder, never the owner's Codex home, and reads it when asked", async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1238,10 +1210,7 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
   test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, which Koloft closes with Esc and says so; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(240_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1287,10 +1256,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
   test('the turn is over but the child agent it spawned still runs, so the row shows ↻; /status from koloft session command is typed at once and its answer comes back while the child still runs; once the child ends the ↻ goes', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + A_CHILD_REPORTS_ITS_END_WITHIN_MS + 240_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1661,30 +1627,21 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
   test('a real Codex worktree session closed before any turn takes its worktree folder and worktree-<name> branch with it', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, undefined, false)
   })
 
   test('a real Codex worktree session that only answered takes its worktree folder and branch with it when closed', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, JUST_ANSWER, false)
   })
 
   test('a real Codex worktree session that wrote a file keeps its worktree folder and branch when closed', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, WRITE_A_FILE, true)
   })
 })
