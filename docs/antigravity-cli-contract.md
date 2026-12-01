@@ -290,7 +290,12 @@ only downloaded the public release.
   route): with only the project in the account folder's `trustedWorkspaces`, agy started
   in `<project>/.claude/worktrees/<name>` stopped on "Accessing workspace: <that folder>
   / Do you trust the contents of this project?"; with that folder listed too it opened on
-  the prompt (one run each).
+  the prompt (one run each). 1.5.20 draws the same question: "Accessing workspace:", the
+  folder, "Do you trust the contents of this project?", "Antigravity CLI requires
+  permission to read, edit, and execute files here.", "> Yes, I trust this folder / No,
+  exit" (2026-11-29, linux-arm64 from the manifest, sha512 checked, Docker with no
+  network, tmux 120×40, API-key route with `onboarding.json`, a fresh one-commit repo,
+  one run).
 - **Resuming behind a first-run screen** (1.4.7, Linux arm64, Docker, tmux, fake
   Gemini server, 2026-10-24): `--conversation=<id>` with the folder missing from
   `trustedWorkspaces` shows the same trust screen, but the title script already runs
@@ -380,6 +385,19 @@ only downloaded the public release.
 - `AGY_ADC_AUTH=1` uses `GOOGLE_APPLICATION_CREDENTIALS`; a missing or bad file only
   logs `adcAuth: failed …`, then `-p` says `authentication required` (exit 1). A
   working ADC: not probed.
+- **`AGY_ADC_AUTH=1` replaces every other sign-in, the API-key route too.** Measured
+  2026-11-29 on 1.5.10 (linux-arm64, Docker, scratch `HOME`, `modelProvider: "gemini"`,
+  a made-up `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` at a local stand-in): without it
+  `-p` and the TUI both reached the stand-in and answered; with `AGY_ADC_AUTH=1`, alone
+  or with a bad `GOOGLE_APPLICATION_CREDENTIALS`, `-p` exited 1 (`Error: authentication
+  required. Run 'agy' to log in.`) and the TUI opened on "You are currently not signed
+  in. No authentication methods available. ADC authentication failed … 3. Or unset
+  AGY_ADC_AUTH env var to use other sign in methods.", and neither sent a request.
+  `GOOGLE_APPLICATION_CREDENTIALS` alone changed nothing, and neither did Gemini CLI's
+  switches, each set beside the key on `-p`: `GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+  `GOOGLE_GENAI_USE_GCA=true` and `GEMINI_MODEL` all left the request on the same
+  model, path and `x-goog-api-key`. None of this was probed on macOS.
 - `GEMINI_API_KEY` and every other launch variable are visible to hooks (§12) and to
   commands the model runs (§25).
 
@@ -489,6 +507,12 @@ only downloaded the public release.
     tool result holding `"(From the butler, Koloft's AI, for your owner."`. Koloft
     dependent: the hook's list of openings that are not the owner's words (§12) matches
     the butler's opening, `Koloft's` included, by its raw text.
+  - Characters past ASCII are written as raw UTF-8 too, never as `\u` escapes: agy
+    1.5.10 (Linux arm64 in Docker, `--network none`, `agy -p` with a prompt holding
+    `«先把侧栏修好»`, `中文` and `’`; the model call failed, the `USER_INPUT` line was
+    written before it, 2026-11-29) wrote all three as typed in `transcript.jsonl` and
+    `transcript_full.jsonl`. Koloft dependent: the hook finds the owner's words an English
+    handover holds by the raw `«` `»` around them (§12).
   - What the token fields hold (2026-10-19, agy 1.3.6, `agy -p` against a fake model
     server, two calls checked against what it sent): `input_tokens =
     promptTokenCount − cachedContentTokenCount` (cached already taken out, unlike

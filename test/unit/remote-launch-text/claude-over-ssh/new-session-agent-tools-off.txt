@@ -91,7 +91,7 @@ if [ -n "$account_env" ]; then
   # CC§10
   if ! grep -q cachedGrowthBookFeatures "$CJ"; then
     echo '[Koloft] first run on this machine: fetching Claude settings (a few seconds)'
-    ( set -a; eval "$account_env"; set +a
+    ( unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN; set -a; eval "$account_env"; set +a
       if command -v timeout >/dev/null 2>&1; then timeout 60 claude -p ok --max-turns 1; else claude -p ok --max-turns 1; fi ) >/dev/null 2>&1
   fi
 fi
