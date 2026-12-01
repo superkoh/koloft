@@ -5443,7 +5443,11 @@ const startedPlugins: PluginsStarted = startPlugins(
           saveEveryWorkspaceVersions(saved.versions)
           return { ok: true }
         },
-        worktrees: async (p) => (await workspaceMgr?.worktrees(p)) ?? [],
+        worktrees: async (p) => {
+          const host = parseRemoteKey(p)?.host
+          if (host) await remoteSync?.gitNow(host)
+          return (await workspaceMgr?.worktrees(p)) ?? []
+        },
         dirExists: (dir) => hosts.of(dir).dirExists(dir)
       }
     },
