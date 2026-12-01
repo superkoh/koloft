@@ -4,7 +4,8 @@ import { cronPickFor, ownPickModels, takesOwnDefaults } from '../../src/shared/s
 import {
   familyEfforts,
   needsTheAccountsModels,
-  resolveOwnPick
+  resolveOwnPick,
+  resolvePick
 } from '../../src/shared/sessionPicks'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
@@ -94,13 +95,27 @@ describe('the model and thinking a session the owner starts runs on', () => {
   })
 
   // AGY§21
-  it('starts a model or family saved before a signed-in account stopped listing it on Antigravity’s own model, saying so, and on it where the account still lists it', () => {
+  it('starts a model or family saved before a signed-in account stopped listing it on Hydrogen, saying so, and on it where the account still lists it', () => {
     const signedIn = [{ id: 'gemini-4-hydrogen', efforts: LMH }]
-    for (const model of ['flash', 'argon', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+    for (const model of [
+      'flash',
+      'argon',
+      'gemini-4-argon',
+      'gemini-4-argon-low',
+      'gemini-3.8-flash',
+      'gemini-3.1-pro'
+    ])
       expect(resolveOwnPick('agy', { model, effort: 'low' }, signedIn)).toEqual({
-        pick: { effort: 'low' },
-        note: `This account has no ${model} model, so it runs on Antigravity's own model.`
+        pick: { model: 'gemini-4-hydrogen', effort: 'low' },
+        note: `This account has no ${model} model, so it runs on gemini-4-hydrogen.`
       })
+    expect(
+      resolvePick('agy', { model: 'flash', effort: 'low' }, { fableLeft: true, listed: signedIn })
+    ).toEqual({
+      ok: true,
+      pick: { model: 'gemini-4-hydrogen', effort: 'low' },
+      note: 'This account has no flash model, so it runs on gemini-4-hydrogen.'
+    })
     const apiKey = [...signedIn, { id: 'gemini-3.8-flash', efforts: LMH }]
     expect(resolveOwnPick('agy', { model: 'flash', effort: 'low' }, apiKey)).toEqual({
       pick: { model: 'gemini-3.8-flash', effort: 'low' }

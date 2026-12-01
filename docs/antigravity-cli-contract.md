@@ -1628,7 +1628,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
-  and Hydrogen stands in where an account lacks Neon.
+  and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
+  from the three that left.
 
 ## §22 Errors and retries
 

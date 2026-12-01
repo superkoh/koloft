@@ -84,11 +84,21 @@ function runsOn(
   const instead =
     wanted === hard
       ? stand
-      : wanted === stand
+      : wanted === stand || onceOnEveryAccount(backend, wanted)
         ? agentManifest(backend).normalTaskFamilyEveryAccountHas
         : undefined
   return { model: instead ? runsOn(backend, instead, listed).model : undefined, fellBack: true }
 }
+
+const withoutItsEffort = (id: string): string => {
+  const cut = id.lastIndexOf('-')
+  return isCronEffort(id.slice(cut + 1)) ? id.slice(0, cut) : id
+}
+
+const onceOnEveryAccount = (backend: BackendId, model: string): boolean =>
+  (agentManifest(backend).modelsSomeAccountsNoLongerList ?? []).some(
+    (id) => id === withoutItsEffort(model) || id.endsWith(`-${model}`)
+  )
 
 const runsInstead = (read: boolean, wanted: string, instead: string): string =>
   read
@@ -152,11 +162,6 @@ const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string 
   namedModel(backend, id)?.notOnEveryAccount
     ? familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
     : undefined
-
-const onceOnEveryAccount = (backend: BackendId, model: string): boolean =>
-  (agentManifest(backend).modelsSomeAccountsNoLongerList ?? []).some(
-    (id) => id === model || id.endsWith(`-${model}`)
-  )
 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
