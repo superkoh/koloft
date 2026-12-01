@@ -67,6 +67,7 @@ import type { RemoteSync } from '../../../main/remote/sync'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
+import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
 import {
@@ -351,34 +352,28 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   quitWaitsForIt(): boolean {
-    return this.remoteTabsWithNoTranscriptHere().length > 0
+    return this.liveRemoteTabsWithNoTranscriptHere().length > 0
   }
 
   async endBeforeQuit(): Promise<void> {
-    const ends = this.remoteTabsWithNoTranscriptHere().flatMap(({ host, tmuxName }) => {
-      const id = sessionIdOfTmux(tmuxName)
-      return id
-        ? [
-            this.d.hosts
-              .machine(host)
-              .runScript(END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH, [id, tmuxName])
-          ]
-        : []
-    })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
+    const ends = this.liveRemoteTabsWithNoTranscriptHere().map(({ host, tmuxName, sessionId }) =>
+      this.d.hosts
+        .machine(host)
+        .runScript(END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH, [sessionId, tmuxName])
+    )
+    await within(
       Promise.allSettled(ends),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, QUIT_WAITS_FOR_THE_MACHINES_MS)
-      })
-    ])
-    clearTimeout(timer)
+      QUIT_WAITS_FOR_THE_MACHINES_MS,
+      'a machine did not answer before the quit'
+    )
   }
 
-  private remoteTabsWithNoTranscriptHere(): RemoteTab[] {
-    return this.d.tracker.list().flatMap(({ tabId, sessionId }) => {
+  private liveRemoteTabsWithNoTranscriptHere(): (RemoteTab & { sessionId: string })[] {
+    return this.d.tracker.list().flatMap(({ tabId, sessionId: bound, alive }) => {
       const remote = this.d.tracker.remoteOf(tabId)
-      return remote && !this.d.tracker.transcriptExists(sessionId) ? [remote] : []
+      const sessionId = remote && sessionIdOfTmux(remote.tmuxName)
+      if (!sessionId || !alive || !this.d.remoteSync()?.connected(remote.host)) return []
+      return this.d.tracker.transcriptExists(bound) ? [] : [{ ...remote, sessionId }]
     })
   }
 

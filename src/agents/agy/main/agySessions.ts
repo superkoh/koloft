@@ -1161,7 +1161,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (this.shuttingDown) {
       const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
       // ADR-0044
-      if (noConversationSeenYet) await this.endTmuxThere(host, tmuxName)
+      if (noConversationSeenYet && this.deps.remote.connected(host))
+        await this.endTmuxThere(host, tmuxName)
       return
     }
     // ADR-0044

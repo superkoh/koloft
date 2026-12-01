@@ -6,7 +6,7 @@ import { remoteBase } from '../../../main/remote/paths'
 export const REMOTE_CLAUDE_PROJECTS = '.claude/projects'
 const PROJECTS_MIRROR = 'projects'
 
-// CC§2
+// CC§2 ADR-0044
 export const END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH = `for f in "$HOME/${REMOTE_CLAUDE_PROJECTS}"/*/"$1.jsonl"; do [ -e "$f" ] && exit 0; done
 tmux -L koloft kill-session -t "$2" 2>/dev/null
 exit 0`
