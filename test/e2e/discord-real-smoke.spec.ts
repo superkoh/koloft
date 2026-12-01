@@ -3,7 +3,12 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { addCodexAccount, installGhForWorkspaceA, seedSettings, type E2EEnv } from './helpers/env'
+import {
+  addCopyOfCodexLoginThatCannotRefresh,
+  installGhForWorkspaceA,
+  seedSettings,
+  type E2EEnv
+} from './helpers/env'
 import {
   gitCommitAll,
   gitInit,
@@ -46,7 +51,7 @@ const HAVE_REAL_CODEX =
 const NEEDS_REAL_CLAUDE =
   'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
 const NEEDS_REAL_CODEX =
-  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -105,7 +110,7 @@ function useRealCodex(env: E2EEnv): void {
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
   fs.mkdirSync(home, { recursive: true })
-  addCodexAccount(env, fs.readFileSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'), 'utf8'))
+  addCopyOfCodexLoginThatCannotRefresh(env, path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
   // CODEX§11
   fs.writeFileSync(
     path.join(home, 'config.toml'),

@@ -6,7 +6,7 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
-  addCodexAccount,
+  addCopyOfCodexLoginThatCannotRefresh,
   installRealGhThatOnlyReads,
   seedGitAccount,
   seedSettings,
@@ -122,7 +122,7 @@ function useRealCodex(env: E2EEnv, trusted: string[]): void {
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
   fs.mkdirSync(home, { recursive: true })
-  addCodexAccount(env, fs.readFileSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'), 'utf8'))
+  addCopyOfCodexLoginThatCannotRefresh(env, path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
   // CODEX§11
   fs.writeFileSync(
     path.join(home, 'config.toml'),
@@ -710,7 +710,7 @@ test.describe('KOLOFT_PORT_OFFSET reaches the REAL agent’s own shell in a work
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await theAgentsOwnShellSeesItsWorktreesPortOffset(
       env,
@@ -771,7 +771,7 @@ test.describe('REAL Claude Code and Codex tabs keep the owner’s language: opt-
       backend: 'other' as const,
       useReal: useRealCodex,
       have: HAVE_REAL_CODEX,
-      skip: 'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)',
+      skip: 'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)',
       said: (env: E2EEnv) => {
         const shims = path.join(env.userData, 'codex-open')
         return savedWords(fs.readdirSync(shims).map((dir) => path.join(shims, dir, 'said')))
@@ -814,7 +814,7 @@ test.describe('a REAL Codex in a repository picked for a Koloft git account: opt
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
     const github = await startFakeGithub()
@@ -872,7 +872,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await closesTheSessionItStarted(env, 'other', useRealCodex)
   })
@@ -892,7 +892,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await refusedThenClosedForGood(env, 'other', useRealCodex)
   })
@@ -919,7 +919,7 @@ test.describe('✎ comment on a Changes hunk with the REAL claude and codex: opt
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await aHunkCommentWaitsForEnterThenGoesAsOneMessage(
       env,
@@ -946,7 +946,7 @@ test.describe('two ✎ comments on a rendered Markdown file with the REAL claude
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await twoPassageCommentsWaitForOneEnter(env, 'other', useRealCodex, CODEX_TRANSCRIPT)
   })
@@ -1003,7 +1003,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksSentAfterACommentStartOnLinesOfTheirOwnInCodex(env)
@@ -1030,7 +1030,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksWaitForEnterThenGoWithTheTypedQuestion(
@@ -1073,7 +1073,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.setTimeout(3 * A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1147,7 +1147,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1240,7 +1240,7 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.setTimeout(240_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1289,7 +1289,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     test.setTimeout(A_REAL_MODEL_TURN_MS + A_CHILD_REPORTS_ITS_END_WITHIN_MS + 240_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1339,7 +1339,7 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
   }) => {
     test.skip(
       !HAVE_REAL_CODEX || !HAVE_PLAYWRIGHT_MCP,
-      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
+      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied, without its refresh token) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
     )
     test.setTimeout(4 * A_REAL_MODEL_TURN_MS + 180_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1663,7 +1663,7 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await closedCodexWorktree(env, undefined, false)
   })
@@ -1673,7 +1673,7 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await closedCodexWorktree(env, JUST_ANSWER, false)
   })
@@ -1683,7 +1683,7 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
   }) => {
     test.skip(
       !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, without its refresh token)'
     )
     await closedCodexWorktree(env, WRITE_A_FILE, true)
   })
