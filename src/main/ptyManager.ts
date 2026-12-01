@@ -354,8 +354,8 @@ export class PtyManager extends EventEmitter {
         .map((command) => shortEnoughToType(command) + '\r')
         .join('')
     } catch (err) {
-      for (const file of sourcedFiles) fs.rmSync(file, { force: true })
       this.kill(id)
+      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
       throw err
     }
     const lines = typeOnceTheShellReads((text) => {

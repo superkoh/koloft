@@ -390,7 +390,7 @@ describe('PtyManager handles after the pty exits', () => {
       )
     })
 
-    it('a line too long to type is written to a file and that write fails after an earlier one worked', () => {
+    it('a line too long to type is written to a file and that write fails after an earlier one worked', async () => {
       const mgr = new PtyManager()
       const write = fs.writeFileSync
       const written: string[] = []
@@ -409,7 +409,7 @@ describe('PtyManager handles after the pty exits', () => {
         })
       )
       expect(written).toHaveLength(1)
-      expect(fs.existsSync(written[0])).toBe(false)
+      await vi.waitFor(() => expect(fs.existsSync(written[0])).toBe(false))
     })
   })
 })
