@@ -494,6 +494,12 @@ only downloaded the public release.
     tool result holding `"(From the butler, Koloft's AI, for your owner."`. Koloft
     dependent: the hook's list of openings that are not the owner's words (§12) matches
     the butler's opening, `Koloft's` included, by its raw text.
+  - Characters past ASCII are written as raw UTF-8 too, never as `\u` escapes: agy
+    1.5.10 (Linux arm64 in Docker, `--network none`, `agy -p` with a prompt holding
+    `«先把侧栏修好»`, `中文` and `’`; the model call failed, the `USER_INPUT` line was
+    written before it, 2026-11-29) wrote all three as typed in `transcript.jsonl` and
+    `transcript_full.jsonl`. Koloft dependent: the hook finds the owner's words an English
+    handover holds by the raw `«` `»` around them (§12).
   - What the token fields hold (2026-10-19, agy 1.3.6, `agy -p` against a fake model
     server, two calls checked against what it sent): `input_tokens =
     promptTokenCount − cachedContentTokenCount` (cached already taken out, unlike
