@@ -61,7 +61,7 @@ import type { PtyManager } from '../../../main/ptyManager'
 import type { SessionTracker } from './sessionTracker'
 import type { ClaudeSessionStore } from './claudeSessionStore'
 import type { Hosts } from '../../../main/host/hosts'
-import type { Host } from '../../../main/host/host'
+import type { Host, RemoteTab } from '../../../main/host/host'
 import type { Machine } from '../../../main/host/machine'
 import type { RemoteSync } from '../../../main/remote/sync'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
@@ -69,7 +69,11 @@ import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
-import { claudeRecordsFolder, mirrorProjectsRoot } from './claudeMirror'
+import {
+  claudeRecordsFolder,
+  END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH,
+  mirrorProjectsRoot
+} from './claudeMirror'
 import { CLAUDE_HOOK_FILE, CLAUDE_STATUS_LINE_FILE } from './claudeMachinePackage'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import {
@@ -183,6 +187,7 @@ const SESSION_END_SETTLE_MS = 800
 // CC§1
 const EVICTING_END_REASONS = new Set(['prompt_input_exit', 'logout'])
 const REMOTE_EXIT_SLACK_MS = 30_000
+const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 
@@ -346,10 +351,36 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   quitWaitsForIt(): boolean {
-    return false
+    return this.remoteTabsWithNoTranscriptHere().length > 0
   }
 
-  async endBeforeQuit(): Promise<void> {}
+  async endBeforeQuit(): Promise<void> {
+    const ends = this.remoteTabsWithNoTranscriptHere().flatMap(({ host, tmuxName }) => {
+      const id = sessionIdOfTmux(tmuxName)
+      return id
+        ? [
+            this.d.hosts
+              .machine(host)
+              .runScript(END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH, [id, tmuxName])
+          ]
+        : []
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.allSettled(ends),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, QUIT_WAITS_FOR_THE_MACHINES_MS)
+      })
+    ])
+    clearTimeout(timer)
+  }
+
+  private remoteTabsWithNoTranscriptHere(): RemoteTab[] {
+    return this.d.tracker.list().flatMap(({ tabId, sessionId }) => {
+      const remote = this.d.tracker.remoteOf(tabId)
+      return remote && !this.d.tracker.transcriptExists(sessionId) ? [remote] : []
+    })
+  }
 
   flushSync(): void {}
 

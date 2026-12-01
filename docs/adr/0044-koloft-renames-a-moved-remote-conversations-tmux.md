@@ -32,7 +32,11 @@ tab's start deletes the file, so a name left by an earlier run of that tab id ne
 reaches a kill. Antigravity tabs read the file in a separate ssh call first and
 kill under that name, so a launch of the conversation it names waits for the kill; they
 pass their tab as well, so the kill reads the file again in case a rename landed after
-that read.
+that read. The one kill that does neither is Koloft's quit ending an Antigravity tab it has
+seen no conversation for, so still under its first `m-` name: it kills that name alone,
+with no read of the file and no tab passed. A first prompt sent just before the quit has
+had agy's hook rename the session to its conversation's `k-` name, and that conversation
+outlives the quit like any other; the file, read, would name it.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft

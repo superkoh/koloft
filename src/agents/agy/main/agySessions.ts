@@ -79,7 +79,7 @@ import type { StatuslinePaths } from '../../../main/statuslineParts'
 import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
-import { TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
+import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { AgyApi, agentStateUpdate, type AgyBackgroundTask, type PendingInteraction } from './agyApi'
 import {
   AGY_HOOK_FILE,
@@ -1158,7 +1158,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     } catch (error) {
       this.deps.error(`Could not remove the files of an Antigravity tab on ${host}: ${error}`)
     }
-    if (this.shuttingDown) return
+    if (this.shuttingDown) {
+      const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
+      // ADR-0044
+      if (noConversationSeenYet) await this.endTmuxThere(host, tmuxName)
+      return
+    }
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
     await this.endTmuxThere(host, named?.trim() || tmuxName, run.tabId)
