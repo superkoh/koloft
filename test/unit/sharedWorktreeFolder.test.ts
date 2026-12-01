@@ -330,6 +330,21 @@ describe.each(SIDES)(
       atWork = null
       await expect(s.claudePlan()).resolves.toMatchObject({ action: 'direct' })
     })
+
+    it('offers a new worktree name no agent keeps a recovery record for, and resuming there is not refused', async () => {
+      const s = sharedFolder(side, undefined, (dir) =>
+        dir === side.at(s.tree) ? 'A Codex session at work' : null
+      )
+      git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+      const made = await s.theirs.create(side.at(repo), 'foo-2')
+      git('worktree', 'remove', '--force', barePath(made.worktreePath))
+      git('branch', '-D', 'worktree-foo-2')
+      const plan = await s.claudePlan()
+      expect(plan).toMatchObject({ action: 'dialog', renamedName: 'foo-3' })
+      await expect(
+        s.claudeResumesRenamed((plan as { renamedName: string }).renamedName)
+      ).resolves.toMatchObject({ ok: true })
+    })
   }
 )
 

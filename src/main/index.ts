@@ -1479,6 +1479,7 @@ function machineProbes(cwd: string): ResumeProbes {
   return {
     dirExists: (p) => host.dirExists(host.keyed(p)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
+    recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
   }
 }

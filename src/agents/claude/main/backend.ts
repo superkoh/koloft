@@ -50,6 +50,7 @@ import {
   KEEPS_NO_WORKTREE_RECORDS
 } from '@core/agent/worktreeRecords'
 import { projectInfoFor } from '../../../main/projectInfo'
+import { realThroughItsParent } from '../../../main/treeRemovals'
 import {
   A_PASS_WITH_NO_ROWS,
   type RowsPass,
@@ -1211,7 +1212,12 @@ export class ClaudeBackend implements SessionBackend {
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
     const store = this.d.store()
-    return planResume(store?.findRow(sessionId), this.d.resumeProbes, store?.bucketDirOf(sessionId))
+    const probes = this.d.resumeProbes
+    return planResume(
+      store?.findRow(sessionId),
+      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      store?.bucketDirOf(sessionId)
+    )
   }
 
   private async machineResumePlan(host: Host, sessionId: string): Promise<ResumePlan> {
@@ -1223,6 +1229,7 @@ export class ClaudeBackend implements SessionBackend {
       {
         dirExists: (p) => host.dirExists(host.keyed(p)),
         occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
       this.d.store()?.bucketDirOf(sessionId)
