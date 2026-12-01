@@ -358,6 +358,26 @@ describe('PtyManager handles after the pty exits', () => {
     mocks.state.exit?.({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
+
+  it('ends the login shell it already spawned when the launch line cannot be built (a failed write), and still refuses the start with that error', () => {
+    const mgr = new PtyManager()
+    const kill = vi.spyOn(mocks.proc, 'kill')
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    expect(() =>
+      mgr.create({
+        kind: 'claude',
+        koloftShim: SHIM,
+        cwd: os.tmpdir(),
+        launchCommand: () => {
+          throw full
+        }
+      })
+    ).toThrow(full)
+    expect(mocks.spawn).toHaveBeenCalledTimes(1)
+    expect(kill).toHaveBeenCalledTimes(1)
+    expect(mgr.list()).toEqual([])
+    kill.mockRestore()
+  })
 })
 
 describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {

@@ -337,8 +337,14 @@ export class PtyManager extends EventEmitter {
 
     let titlePoll: ReturnType<typeof setInterval> | undefined
 
-    const launchCommand =
-      typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+    let launchCommand: string | undefined
+    try {
+      launchCommand =
+        typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+    } catch (err) {
+      this.kill(id)
+      throw err
+    }
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
       if (Buffer.byteLength(command) <= LONGEST_LINE_A_BUSY_TTY_KEEPS) return command
