@@ -385,6 +385,19 @@ only downloaded the public release.
 - `AGY_ADC_AUTH=1` uses `GOOGLE_APPLICATION_CREDENTIALS`; a missing or bad file only
   logs `adcAuth: failed …`, then `-p` says `authentication required` (exit 1). A
   working ADC: not probed.
+- **`AGY_ADC_AUTH=1` replaces every other sign-in, the API-key route too.** Measured
+  2026-11-29 on 1.5.10 (linux-arm64, Docker, scratch `HOME`, `modelProvider: "gemini"`,
+  a made-up `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` at a local stand-in): without it
+  `-p` and the TUI both reached the stand-in and answered; with `AGY_ADC_AUTH=1`, alone
+  or with a bad `GOOGLE_APPLICATION_CREDENTIALS`, `-p` exited 1 (`Error: authentication
+  required. Run 'agy' to log in.`) and the TUI opened on "You are currently not signed
+  in. No authentication methods available. ADC authentication failed … 3. Or unset
+  AGY_ADC_AUTH env var to use other sign in methods.", and neither sent a request.
+  `GOOGLE_APPLICATION_CREDENTIALS` alone changed nothing, and neither did Gemini CLI's
+  switches, each set beside the key on `-p`: `GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+  `GOOGLE_GENAI_USE_GCA=true` and `GEMINI_MODEL` all left the request on the same
+  model, path and `x-goog-api-key`. None of this was probed on macOS.
 - `GEMINI_API_KEY` and every other launch variable are visible to hooks (§12) and to
   commands the model runs (§25).
 

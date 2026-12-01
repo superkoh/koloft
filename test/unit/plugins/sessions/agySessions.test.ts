@@ -475,8 +475,8 @@ describe('AgySessions launch', () => {
     expect(JSON.parse(fs.readFileSync(settings, 'utf8')).modelProvider).toBe('gemini')
   })
 
-  // AGY§9 AGY§25
-  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables from the environment before launching a new tab", async () => {
+  // AGY§6 AGY§9 AGY§25
+  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables, and agy's switch to Application Default Credentials that would replace the account, from the environment before launching a new tab", async () => {
     const ancestor = {
       KOLOFT_AGY_LOG: '/ancestor/agy.jsonl',
       KOLOFT_AGY_START: '/ancestor/agy-session-start.json',
@@ -485,7 +485,8 @@ describe('AgySessions launch', () => {
       KOLOFT_NOTICE: '/ancestor/tab.notice',
       ANTIGRAVITY_AGENT: '1',
       ANTIGRAVITY_CONVERSATION_ID: B,
-      GEMINI_API_KEY: 'ancestor-key'
+      GEMINI_API_KEY: 'ancestor-key',
+      AGY_ADC_AUTH: '1'
     }
     mocks.runtime.mockResolvedValueOnce({
       binary: '/fixture/agy',
@@ -505,6 +506,7 @@ describe('AgySessions launch', () => {
     expect(env.ANTIGRAVITY_AGENT).toBeUndefined()
     expect(env.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined()
     expect(env.GEMINI_API_KEY).toBeUndefined()
+    expect(env.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('does not start without a usable account', async () => {
