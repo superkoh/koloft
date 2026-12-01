@@ -724,8 +724,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   async historyRows(workspace: string): Promise<BackendSessionRow[]> {
     await this.refreshHistory()
     if (this.historyError) throw this.historyError
+    const onTheMachine = new Set(this.sessionsRunningOnTheMachine(workspace))
     return this.rows(workspace).filter(
-      (r) => !r.running && !this.members().has(r.id) && !this.archivedIds.has(r.id)
+      (r) =>
+        !r.running &&
+        !onTheMachine.has(r.id) &&
+        !this.members().has(r.id) &&
+        !this.archivedIds.has(r.id)
     )
   }
 
