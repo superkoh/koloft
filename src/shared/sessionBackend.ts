@@ -111,6 +111,10 @@ export function messagingOf(backend: BackendId, remote: boolean): Messaging {
   return MESSAGING[backend][remote ? 'ssh' : 'local']
 }
 
+export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {
+  return agentManifest(backend).flags.aMessageSentDuringATurnWaitsForATurnOfItsOwn
+}
+
 export function talksWithItsOwnTool(backend: BackendId): boolean {
   return agentManifest(backend).flags.sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool
 }

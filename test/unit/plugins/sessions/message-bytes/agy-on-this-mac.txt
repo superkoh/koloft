@@ -37,10 +37,10 @@ agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":
 
 === the butler sends for the owner (an owed reply is recorded) ===
 the butler sees: exit 0: Sent to Target.
-the target ends a turn that did not take the message: paid back now: true
+the target ends a turn that did not take the message: paid back now: false
 agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"(From the butler, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is the butler's and is not the owner's decision:) Please check the build."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) An unrelated reply.\\n(Koloft message koloft-session-1)\\n</cross-session-message>\"}}\n"
-the target ends a turn that took the message: paid back now: false
+the target ends a turn that took the message: paid back now: true
+Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) The build is green.\\n(Koloft message koloft-session-1)\\n</cross-session-message>\"}}\n"
 
 === Koloft's own notice (a restart cut the run off) ===
 delivered: true
