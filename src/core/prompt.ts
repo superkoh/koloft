@@ -66,12 +66,14 @@ export const fillsGained = (
   slots: readonly string[],
   was: PromptState,
   now: PromptState,
-  values: PromptContext['values']
+  values: PromptContext['values'],
+  agent?: BackendId
 ): string[] =>
   slots.flatMap((slot) =>
     BLOCKS_IN_LIST_ORDER.filter(
-      (listed) => listed.block.slot === slot && holdsIn(now, listed) && !holdsIn(was, listed)
-    ).map(({ block }) => fillSlots(block.text, { facts: now.facts, values }))
+      (listed) =>
+        listed.block.slot === slot && holdsIn(now, listed, agent) && !holdsIn(was, listed, agent)
+    ).map(({ block }) => fillSlots(block.text, { agent, facts: now.facts, values }))
   )
 
 export function fillSlots(text: string, context: PromptContext = {}): string {

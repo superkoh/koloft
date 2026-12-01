@@ -365,14 +365,13 @@ fills:
 
 Inside a text, `{{name}}` (lowercase letters and hyphens) marks a place for more text.
 
-A text is put together for one of three kinds of reader. The caller says which by giving
+A text is put together for one of two kinds of reader. The caller says which by giving
 `agent` or leaving it out; nothing else in the format names a reader.
 
 | Reader | Examples | What the text may take |
 |---|---|---|
-| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`) | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
-| an agent the caller does not know (no `agent`) | the butler's role and the sentences it is told later (`fillsGained`); the butler runs on any agent, and its text is put together without asking which | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
-| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints | the same as the row above |
+| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`); the butler's role and the sentences it is told later (`fillsGained`), for the agent it runs on | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
+| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
 
 A place left empty on purpose is written out, never left to a missing entry: an agent with
 nothing to say for a slot each agent fills gives it the text `''` (Claude Code's
@@ -482,7 +481,7 @@ fact names that hold) and `values` (a map from a name to a text). It works in th
 slot of its own. Todo's `koloft todo` method uses it: Discord fills its
 `{{todo-method-phone}}`.
 
-`fillsGained(slots, was, now, values)` gives the filled text of each block in those slots
+`fillsGained(slots, was, now, values, agent)` gives the filled text of each block in those slots
 that is kept in state `now` but was dropped in state `was`, slot by slot in the order given,
 one text per block. A state names which plugins are on (`on`, a map from plugin id; a plugin
 it leaves out counts as it is now) and which facts hold (`facts`). `values` are the values
@@ -490,9 +489,9 @@ the caller gives when it puts the whole text together, so a block gets the same 
 the same values both ways. Only the blocks are weighed against the two states: a `{{…}}`
 inside a block is filled from the switches as they are now, with the facts of `now`, so `now`
 should be the state the prompt is put together in today. It does not join an `-or-list`
-slot's items, and gives no agent, so it suits slots whose blocks need no agent: a block
-there with `whenAgentFlag`, or a slot each agent fills, makes it throw. The butler uses it,
-with its name as the one value, to tell a conversation that is already running the sentences
+slot's items. `agent` is optional and is the agent reading the text, as in `composePrompt`:
+without it, a block with `whenAgentFlag`, or a slot each agent fills, makes it throw. The
+butler uses it, with its name as the one value and the agent it runs on, to tell a conversation that is already running the sentences
 a plugin turned on, or a fact that came to hold, adds to its prompt.
 
 For example, the slot `owners-ai-koloft` is filled by Sessions core, GitHub, Discord and
@@ -525,6 +524,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `owners-ai-itself-koloft` | Sessions core, Discord; sentences in the butler's prompt about the `koloft` command that only the butler itself gets (its helpers' prompt gives this slot the value `''`) |
 | slot | `owners-ai-folder-koloft` | Sessions core, Scheduled tasks, GitHub, Discord, Todo; sentences in the butler's prompt that hold for every session in its folder, so its helpers get them too |
 | slot | `owners-ai-koloft` | Sessions core, GitHub, Discord, Todo; sentences in the butler's prompt about the `koloft` command |
+| slot | `owners-ai-discord-arrives-as` | Discord; half a sentence in its part of the butler's prompt, for an agent that answers yes to `passedOnMessageShowsAsFromAnotherSession` |
 | slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where the butler itself reads the reply (its own `koloft session answer`, and its report of what Koloft answered while the owner slept) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |

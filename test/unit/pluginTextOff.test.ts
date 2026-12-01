@@ -30,7 +30,7 @@ function turnOff(ids: readonly string[]) {
 const everyText = (): Record<string, string> => ({
   help: agentGuide(),
   'skill description': agentSkillDescription(),
-  butler: butlerRole(BUTLER, [DISCORD_BOUND]),
+  butler: butlerRole(BUTLER, 'claude', [DISCORD_BOUND]),
   helper: butlerHelperRole(BUTLER),
   'todo method': todoMethod(),
   ...Object.fromEntries(SESSION_BACKENDS.map((b) => [`${b} session`, koloftPrompt(b)]))
@@ -83,7 +83,7 @@ describe('the text an agent gets when optional plugins are turned off', () => {
       help: agentGuide(),
       skill: agentPluginFiles()['skills/koloft/SKILL.md']
     }).toEqual(before)
-    await expect(butlerRole(BUTLER, [DISCORD_BOUND])).toMatchFileSnapshot(
+    await expect(butlerRole(BUTLER, 'claude', [DISCORD_BOUND])).toMatchFileSnapshot(
       './prompt-text/todo-off/butler-discord-bound.txt'
     )
     await expect(butlerHelperRole(BUTLER)).toMatchFileSnapshot('./prompt-text/todo-off/helper.txt')
@@ -92,13 +92,13 @@ describe('the text an agent gets when optional plugins are turned off', () => {
   it('with Passwords and sign-in off, koloft help and the koloft skill lose passwords, codes, sign-ins and robot checks, pinned, and the rest stays as it was', async () => {
     const before = {
       sessions: SESSION_BACKENDS.map((b) => koloftPrompt(b)),
-      butler: butlerRole(BUTLER, [DISCORD_BOUND]),
+      butler: butlerRole(BUTLER, 'claude', [DISCORD_BOUND]),
       helper: butlerHelperRole(BUTLER)
     }
     turnOff(['passwords'])
     expect({
       sessions: SESSION_BACKENDS.map((b) => koloftPrompt(b)),
-      butler: butlerRole(BUTLER, [DISCORD_BOUND]),
+      butler: butlerRole(BUTLER, 'claude', [DISCORD_BOUND]),
       helper: butlerHelperRole(BUTLER)
     }).toEqual(before)
     await expect(agentGuide()).toMatchFileSnapshot('./prompt-text/passwords-off/koloft-help.txt')
@@ -121,7 +121,7 @@ describe('the text an agent gets when optional plugins are turned off', () => {
     await expect(files['koloft-prompt.md']).toMatchFileSnapshot(
       './prompt-text/github-off/claude-prompt-file.md'
     )
-    await expect(butlerRole(BUTLER, [DISCORD_BOUND])).toMatchFileSnapshot(
+    await expect(butlerRole(BUTLER, 'claude', [DISCORD_BOUND])).toMatchFileSnapshot(
       './prompt-text/github-off/butler-discord-bound.txt'
     )
     await expect(butlerHelperRole(BUTLER)).toMatchFileSnapshot(
@@ -131,8 +131,10 @@ describe('the text an agent gets when optional plugins are turned off', () => {
 
   it('with Discord off, koloft help, the koloft skill, every session prompt, the butler and its helper lose Discord, pinned, and the butler bound to a channel reads as one with none', async () => {
     turnOff(['discord'])
-    expect(butlerRole(BUTLER, [DISCORD_BOUND])).toBe(butlerRole(BUTLER))
-    await expect(butlerRole(BUTLER)).toMatchFileSnapshot('./prompt-text/discord-off/butler.txt')
+    expect(butlerRole(BUTLER, 'claude', [DISCORD_BOUND])).toBe(butlerRole(BUTLER, 'claude'))
+    await expect(butlerRole(BUTLER, 'claude')).toMatchFileSnapshot(
+      './prompt-text/discord-off/butler.txt'
+    )
     await expect(butlerHelperRole(BUTLER)).toMatchFileSnapshot(
       './prompt-text/discord-off/helper.txt'
     )
