@@ -274,14 +274,15 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
 - **2.1.333 has the same hook events, end reasons and start sources as 2.1.332.**
   2026-12-01, `strings` of the darwin-arm64 and linux-arm64 builds beside 2.1.332's, and
   `--help` run on darwin-arm64: the same 34 hook event names in the same order
-  (`PreSkillShellCommand`, which 2.1.332 added, still last), the same SessionEnd reasons
+  (`PreSkillShellCommand`, new in 2.1.332 by `strings` beside 2.1.331 on 2026-11-25,
+  still last), the same SessionEnd reasons
   and SessionStart sources, no slash command new or gone (`/radio` and `/stickers` now
   belong to a built-in plugin), no `CLAUDE_CODE_*` or `ANTHROPIC_*` name gone and 17
   `CLAUDE_CODE_*` names new, none of them spelled in `src/`. 49 of the 52 `--help` pages
   (the root command and every subcommand two levels down) are byte-identical; the other
-  three changed only wording. Every flag that takes a value in the root `--help` is in
-  the shim's `CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE`, and `--version` still prints
-  `2.1.333 (Claude Code)`.
+  three changed only wording, so `--help` names no new flag; the binary adds two hidden
+  ones, `--launch-model-request` and `--instruction-dirs`, used by background and runner
+  launches (`strings`). `--version` still prints `2.1.333 (Claude Code)`.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -658,8 +659,9 @@ Unless a bullet below says more, it is inferred, not checked.
     build beside 2.1.332): the same `compact_boundary`, the `isCompactSummary` record
     starting "This session is being continued…", and the `<local-command-stdout>` record
     `Compacted (ctrl+o to see full summary)` with one line per hook; the hooks fired
-    PreCompact, SessionStart `compact`, PostCompact on both. The 2.1.333 changelog's
-    "door `compaction`" change is about mods reading that output, not about the file.
+    PreCompact, SessionStart `compact`, PostCompact on both. The 2.1.333 changelog line
+    about where `/compact`'s output reaches a mod (its "door") changes what a mod is
+    handed, not what the file holds.
   - A `~/.claude/commands/<n>.md` command writes a `<command-message>` user record and
     its body as a `user` `isMeta` record, then a normal turn.
   - `/clear` writes its `<command-name>` record and an empty stdout into the new id's
@@ -2289,8 +2291,8 @@ other bullets of §9 were not re-measured on this build.
   `--name "带 空格 的 名字"` was listed by ListAgents under that name, and a
   SendMessage to that bare name was delivered (its transcript holds the reply
   `GOT PROBE-SPACE-123`).
-- **Since 2.1.333 a tool list given as several values can stop a `-p` launch, but only
-  when no prompt is on the command line.** 2026-12-01, darwin-arm64, a stand-in Messages
+- **Since 2.1.333 a tool list given as several values can stop a `-p` launch when no
+  prompt comes before the list.** 2026-12-01, darwin-arm64, a stand-in Messages
   API, a scratch `HOME`, beside 2.1.332: Assist's exact one-shot argv (`--tools ''`,
   prompt on stdin) printed only the answer, nothing on stderr, exited 0 and sent
   `"tools": []` on both builds (2 runs each); `scripts/code-review.mjs`'s `--allowedTools
@@ -2299,16 +2301,16 @@ other bullets of §9 were not re-measured on this build.
   answered on 2.1.332, and on 2.1.333 exited 1 at once with `"Edit some-thing" was read
   as a value of --allowedTools, not as a prompt · …` and `Claude Code stopped before
   granting tools · for a tool list, repeat --allowedTools before it`; with `hi` before
-  the flag both builds answered. So the stop fires on a later list value that does not
-  look like a tool name. The changelog: "Changed `--allowedTools` and `--tools` to stop
-  the launch on some lists given as several values".
+  the flag both builds answered. A prompt after the list (`--tools Read Edit "say hi
+  please"`) exited 1 on both builds, with different errors; the same with
+  `--allowedTools` was not run. The changelog: "Changed `--allowedTools` and `--tools`
+  to stop the launch on some lists given as several values".
 - **On 2.1.333 a `-p` run stops its background work once nothing reads its output.**
   `strings` (2026-12-01, darwin-arm64, not run): the line "Nothing reads the output any
   more; stopping background tasks", behind the remote flag `tengu_lonely_heron` and off
   with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`, needs the reader gone and no subagent
-  running. Every `-p` Koloft runs reads stdout to the end (or, for the remote warm-up,
-  runs no tool), and none reads `stream-json`, whose new `keep_alive` lines it would
-  otherwise meet.
+  running. Whether output sent to `/dev/null` counts as nothing reading it is not
+  probed yet; `stream-json` output now also carries `keep_alive` lines (changelog).
 - **A one-shot `claude -p --model haiku` makes a usable title in 2–5 s.** Measured
   2026-10-08, CC 2.1.295, through Koloft's shim with the account balancer: 20 real
   first messages of agent-started sessions, task on stdin, each answered in 2.1–5.0 s
@@ -3148,8 +3150,8 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `cc-plugin-keep-awake`, `cc-plugin-example-prompts`); turned off means
   `enabledPlugins["cc-plugin-<name>@builtin"]: false` in the settings, on by default.
   In its `strings` (darwin-arm64 and linux-arm64, 2026-12-01) the progress and title
-  plugins hook only the window title (`ui.title`), and the title mark adds nothing while
-  the reports are on; the 7501 builder and the startup `ESC ] 7501 ; ? BEL` query are the
+  plugins hook only the window title (`ui.title`), and the title mark adds nothing once
+  the terminal has answered the 7501 query; the 7501 builder and the startup `ESC ] 7501 ; ? BEL` query are the
   same code as 2.1.332's once minified names are evened out, on both platforms. Run the
   same day on darwin-arm64 beside 2.1.332 (a python pty with `pyte`, a stand-in Messages
   API, `PROGRAM_STATUS_REPLY` sent before the DA1 reply, `--permission-mode default`, a
@@ -3501,11 +3503,14 @@ sessions.
     was held and, unanswered, dropped after 60 s on both, and only 2.1.333 then wrote a
     `system`/`informational` record "A held message was dropped because nobody answered
     in time. To wait longer, change "Dialog expiry" in /config." (`dialogExpiry` takes
-    `60s`, `5m`, `10m` or `never`; 5 minutes when unset, read with `strings`). The
-    envelope pattern, the held texts and the sender's and receiver's limits read the same
-    as 2.1.332's (`strings`, darwin-arm64 and linux-arm64); the `-p` stderr line above
-    that ends `Claude has not seen it.` is no longer in 2.1.333's `strings` (its new
-    wording not run).
+    `60s`, `5m`, `10m` or `never`; 5 minutes when unset, read with `strings`), so a held
+    message has expired after 5 minutes by default on both builds. Whether the same
+    setting also closes a permission or question dialog is not probed yet. The envelope
+    pattern, `Held peer message`, the mode-mismatch and "Deliver this message to Claude"
+    texts and the sender's and receiver's limits read the same as 2.1.332's (`strings`,
+    darwin-arm64 and linux-arm64). The `-p` stderr line above that ends `Claude has not
+    seen it.` (2.1.328 to 2.1.332) is no longer in 2.1.333's `strings`; its new wording
+    was not run.
 - **A message reaches a receiver whose turn ended with background work still running.**
   2026-10-08, CC 2.1.294, interactive receivers in a pty with a scratch `HOME` and an
   OAuth token, `--dangerously-skip-permissions`, model haiku. One receiver's first turn
