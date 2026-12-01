@@ -202,10 +202,6 @@ export function codexWalled(limits: CodexLimits): boolean {
   return limits.reached === true || codexHeaviest(limits) >= 1
 }
 
-export function codexBackAt(limits: CodexLimits): number {
-  return backAtOf(limits.windows)
-}
-
 export interface HomeRoom {
   keepsResumedSession: boolean
   walled: boolean
