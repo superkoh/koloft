@@ -438,6 +438,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   occupantOf(dir: string): string | null {
     for (const run of this.runs.values()) {
       const info = run.info
+      if (run.resource && samePlace(run.resource.worktreePath, dir))
+        return info ? occupantName(info) : this.startingSessionName()
       if (!info) {
         if (samePlace(run.cwd, dir)) return this.startingSessionName()
         continue

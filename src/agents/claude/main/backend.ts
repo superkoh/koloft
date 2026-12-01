@@ -138,6 +138,7 @@ import {
   occupantName,
   planResume,
   rebuildsTheWorktree,
+  worktreeFolderAround,
   worktreeHomeRoot,
   type ResumeProbes
 } from '../../../main/resumePlan'
@@ -440,7 +441,8 @@ export class ClaudeBackend implements SessionBackend {
     const target = path.resolve(dir)
     for (const s of this.d.tracker.list()) {
       if (!s.alive || s.remote) continue
-      if (s.treeRoot && path.resolve(s.treeRoot) === target) return occupantName(s)
+      const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
@@ -1240,7 +1242,8 @@ export class ClaudeBackend implements SessionBackend {
     for (const s of this.d.tracker.list()) {
       if (!s.alive || !s.remote) continue
       const onMachine = (p: string): string => formatRemoteKey(s.remote!.host, p)
-      if (onMachine(s.cwd) === dir || onMachine(s.treeRoot) === dir) return occupantName(s)
+      const places = [s.cwd, s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p !== undefined && onMachine(p) === dir)) return occupantName(s)
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
