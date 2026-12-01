@@ -2333,6 +2333,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
+      await expect(codexRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
