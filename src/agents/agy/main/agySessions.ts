@@ -1568,6 +1568,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const host = parseRemoteKey(workspace)?.host
     if (!host) return []
     const running = this.deps.remote.alive(host)
+    if (running.size === 0) return []
     return this.rows(workspace).flatMap((r) =>
       r.nativeSessionId && running.has(r.nativeSessionId) ? [r.id] : []
     )
