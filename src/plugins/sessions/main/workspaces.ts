@@ -608,7 +608,7 @@ export class WorkspaceManager {
       let now: RowsNow | undefined
       const answers = await pass.in(
         { path: ws.path, realPath: scanPath, worktreeDirs: async () => (await readGit()).wtDirs },
-        () => (now ??= this.rowsNow(key))
+        () => (now ??= this.rowsNow(ws.path, key))
       )
       const { isGit } = await readGit()
       for (const answer of answers) for (const id of answer.ids) wsBySession.set(id, ws.path)
@@ -656,13 +656,14 @@ export class WorkspaceManager {
     this.deps.onRescanned?.(this.layout.workspaces.map((w) => w.path))
   }
 
-  private rowsNow(key: RemoteKey | null): RowsNow {
+  private rowsNow(wsPath: string, key: RemoteKey | null): RowsNow {
     const bindings = this.deps.runningBindings()
     return {
       bindings,
       running: new Set([
         ...bindings.keys(),
-        ...((key && this.deps.remoteRunning?.(key.host)) || [])
+        ...((key && this.deps.remoteRunning?.(key.host)) || []),
+        ...((key && this.deps.sessionsRunningOnTheMachine?.(wsPath)) || [])
       ]),
       hidden: (id) => this.deps.hiddenRow?.(id) ?? false
     }

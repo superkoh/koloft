@@ -78,7 +78,7 @@ read_keychain() {
 }
     pick_account agy "No Antigravity account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts."
     phome="$(pick_field home)"
-    unset GEMINI_API_KEY
+    unset GEMINI_API_KEY AGY_ADC_AUTH
     export WSL_INTEROP="koloft"
     if [ "$(pick_field kind)" = "apikey" ]; then
       read_keychain "koloft-dev-agy-home" "$pacct"

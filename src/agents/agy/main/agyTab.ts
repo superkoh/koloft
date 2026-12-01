@@ -2,7 +2,12 @@ import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
 import { agent } from '../agent'
 import { AGY_APP_DIR, TOP_LEVEL_ROWS } from './agyStore'
-import { SHARED_FILES, SHARED_FOLDERS } from './agyAccounts'
+import {
+  AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+  AGY_KEY_ENV,
+  SHARED_FILES,
+  SHARED_FOLDERS
+} from './agyAccounts'
 import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { CSRF_HEADER, SERVICE } from './agyApi'
@@ -21,7 +26,6 @@ import {
 } from '../../../main/remote/paths'
 import { STATUS_RELAY_FILE } from '../../../main/remote/statusRelay'
 
-const AGY_KEY_ENV = 'GEMINI_API_KEY'
 const AGY_STATUS_FRAMES_ENV = 'AGY_CLI_OSC7501'
 export const AGY_KEY_FROM_KOLOFT = 'KOLOFT_AGY_KEY'
 export const AGY_SIGN_IN_FROM_KOLOFT = 'KOLOFT_AGY_SIGN_IN'
@@ -146,7 +150,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ensureTool: agent.command,
     beforeTmux: '',
     whenItEnds: s.start ? `rm -f ${START_OF_THIS_RUN}` : '',
-    envThatWouldSignItInAsAnotherAccount: [AGY_KEY_ENV],
+    envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
     files: {
       [file('settings.json')]: s.settings,
       [file('hooks.json')]: s.hooks,
