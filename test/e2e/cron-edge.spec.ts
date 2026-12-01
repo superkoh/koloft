@@ -1134,8 +1134,8 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await edOpenForm(first.page)
       await expect(edFormRow(first.page, 'Where it runs').locator('p.field-hint.warn')).toHaveText(
         'Koloft cannot see that Claude trusts this folder. Start one session here first — a ' +
-          'scheduled run would stall on Claude\'s "do you trust this project?" question and ' +
-          'be stopped at the deadline.'
+          'scheduled run would stall on Claude\'s "Quick safety check: Is this a project you ' +
+          'created or one you trust?" question and be stopped at the deadline.'
       )
       expect(await edErrors(first.page)).toEqual([])
       await edField(first.page, 'Name').fill(JOB)

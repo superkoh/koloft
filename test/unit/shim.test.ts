@@ -926,11 +926,12 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     expect(r.realArgs).toBeNull()
   })
 
-  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported', async () => {
+  // AGY§6
+  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials', async () => {
     const r = await runShimPick(
       ['--model', 'x', '-p', 'say hi'],
       { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
-      { ...UTIL, GEMINI_API_KEY: 'from-a-profile' },
+      { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
       'agy'
     )
     expect(r.status).toBe(0)
@@ -943,6 +944,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     ])
     expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
     expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
+    expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('agy -p on a key account gets the key from this build’s Keychain, never on stdio', async () => {
