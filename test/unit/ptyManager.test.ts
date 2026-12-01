@@ -359,24 +359,58 @@ describe('PtyManager handles after the pty exits', () => {
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
 
-  it('ends the login shell it already spawned when the launch line cannot be built (a failed write), and still refuses the start with that error', () => {
-    const mgr = new PtyManager()
-    const kill = vi.spyOn(mocks.proc, 'kill')
+  describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
     const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
-    expect(() =>
-      mgr.create({
-        kind: 'claude',
-        koloftShim: SHIM,
-        cwd: os.tmpdir(),
-        launchCommand: () => {
-          throw full
-        }
+    const tooLongToType = `echo ${'x'.repeat(2000)}`
+    let kill: MockInstance
+    beforeEach(() => {
+      kill = vi.spyOn(mocks.proc, 'kill')
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+    const refusedLeavesNothing = (mgr: PtyManager, start: () => unknown): void => {
+      expect(start).toThrow(full)
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(kill).toHaveBeenCalledTimes(1)
+      expect(mgr.list()).toEqual([])
+    }
+
+    it('the launch line itself writes the tab files and that write fails', () => {
+      const mgr = new PtyManager()
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          launchCommand: () => {
+            throw full
+          }
+        })
+      )
+    })
+
+    it('a line too long to type is written to a file and that write fails after an earlier one worked', () => {
+      const mgr = new PtyManager()
+      const write = fs.writeFileSync
+      const written: string[] = []
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (written.length > 0) throw full
+        written.push(String(file))
+        return write(file, ...rest)
       })
-    ).toThrow(full)
-    expect(mocks.spawn).toHaveBeenCalledTimes(1)
-    expect(kill).toHaveBeenCalledTimes(1)
-    expect(mgr.list()).toEqual([])
-    kill.mockRestore()
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          setupCommand: tooLongToType,
+          launchCommand: tooLongToType
+        })
+      )
+      expect(written).toHaveLength(1)
+      expect(fs.existsSync(written[0])).toBe(false)
+    })
   })
 })
 
