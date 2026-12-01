@@ -47,8 +47,8 @@ export const agent = {
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
-  // CODEX§14
-  trustQuestion: 'do you trust the contents of this directory?',
+  // CODEX§11
+  trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
   atTopOfSessionFolder: { internalNames: [], internalNameEndings: [], foldersMadeEmptyAhead: [] },
   // CODEX§10 CODEX§38

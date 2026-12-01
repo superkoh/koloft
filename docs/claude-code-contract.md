@@ -2469,7 +2469,15 @@ other bullets of §9 were not re-measured on this build.
   2.1.328, which does not draw that line for the same folder; hooks given only through
   `--settings` add no line, and a trust entry written beforehand still skips the
   question. Measured 2026-11-20 on 2.1.328 and 2.1.329, a python pty drawn through
-  `pyte`, a scratch `HOME`, a stand-in Messages API, one run per case. A worktree
+  `pyte`, a scratch `HOME`, a stand-in Messages API, one run per case. **2.1.332 draws
+  the same words** under "Accessing workspace: <folder>": "Quick safety check: Is this a
+  project you created or one you trust? (Like your own code, a well-known open source
+  project, or work from your team). If not, take a moment to review what's in this
+  folder first." then "Claude Code'll be able to read, edit, and execute files here.",
+  "Security guide", the two options and "Enter to confirm · Esc to cancel" (2026-11-29,
+  Linux arm64 from `npm pack`, Docker with no network, tmux 120×40, a scratch `HOME`
+  with `hasCompletedOnboarding` and a made-up `apiKeyHelper`, a fresh one-commit repo,
+  one run, the screen read at 12 s). A worktree
   created under an already-trusted repo inherits the trust and asks nothing. Anything
   automated that launches CC in a folder for the first time therefore stalls on a
   question. The answer is recorded in `~/.claude.json` as
