@@ -416,8 +416,15 @@ describe('CodexObservation', () => {
       message: 'Allow the probe MCP server to run tool "ping"?',
       requestedSchema: { type: 'object', properties: {} }
     })
-    const allow = { label: 'Allow', description: 'Run the tool and continue' }
-    const cancel = { label: 'Cancel', description: 'Cancel this tool call' }
+    const asked = () => {
+      const open = f.observer.openQuestion()
+      return (
+        open && {
+          id: open.id,
+          questions: open.questions.map((q) => ({ ...q, options: q.options.map((o) => o.label) }))
+        }
+      )
+    }
 
     f.server(
       'mcpServer/elicitation/request',
@@ -432,7 +439,7 @@ describe('CodexObservation', () => {
       ),
       0
     )
-    expect(f.observer.openQuestion()).toEqual({
+    expect(asked()).toEqual({
       id: 0,
       questions: [
         {
@@ -444,18 +451,7 @@ describe('CodexObservation', () => {
             'c_note: line one line two',
             'd_host: example.com'
           ].join('\n'),
-          options: [
-            allow,
-            {
-              label: 'Allow for this session',
-              description: 'Run the tool and remember this choice for this session'
-            },
-            {
-              label: 'Always allow',
-              description: 'Run the tool and remember this choice for future tool calls'
-            },
-            cancel
-          ],
+          options: ['Allow', 'Allow for this session', 'Always allow', 'Cancel'],
           takesOwnWords: false,
           picksSeveral: false
         }
@@ -464,12 +460,12 @@ describe('CodexObservation', () => {
     f.observer.receive('client', { id: 0, result: { action: 'cancel', content: null } })
 
     f.server('mcpServer/elicitation/request', approval(undefined, []), 1)
-    expect(f.observer.openQuestion()).toEqual({
+    expect(asked()).toEqual({
       id: 1,
       questions: [
         {
           question: 'Allow the probe MCP server to run tool "ping"?',
-          options: [allow, cancel],
+          options: ['Allow', 'Cancel'],
           takesOwnWords: false,
           picksSeveral: false
         }

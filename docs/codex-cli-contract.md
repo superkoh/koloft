@@ -3758,10 +3758,13 @@ so its folders were not writable by default.
     probe.ping / Error: user cancelled MCP tool call", the model got that line as the
     tool's output and the turn went on to complete; no "Conversation interrupted". `y`
     sent nothing in 6 s. No key sent `decline`.
-  - With `default_tools_approval_mode = "prompt"` on the entry the request has no
-    `persist`, and the screen has only `1. Allow` and `2. Cancel`: `2` sent the cancel
-    above, `1` the accept (0.169.0) and the next call asked again. A request whose
-    `persist` holds only one of the two was not seen.
+  - With `default_tools_approval_mode = "prompt"` on the entry the request's `_meta` has
+    no `persist` key at all (not `null`), and the screen has only `1. Allow` and
+    `2. Cancel`: `2` sent the cancel above, `1` the accept (0.169.0) and the next call
+    asked again. `"writes"` gives the same request and the same two rows (0.161.0,
+    0.169.0). A tool marked `destructiveHint: true, openWorldHint: true` under no mode
+    gets `persist: ["session","always"]` and the four rows (0.169.0, 0.173.0). A request
+    whose `persist` holds only one of the two was not seen.
   - The parameters: the first three of `tool_params_display` in its order (it lists
     them sorted by name), each `display_name: value`; nothing says more were left out.
     A string shows bare, its newlines as spaces (`c_note: line one line two`); any
