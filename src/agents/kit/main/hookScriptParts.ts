@@ -139,7 +139,8 @@ export const inASingleQuotedSedProgram = (text: string): string =>
     .replace(/[.[\]()*+?^$|{}\\/]/g, '\\$&')
     .replaceAll("'", "'\\''")
 
-export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} koloft session send [^ ]+ ${inASingleQuotedSedProgram(RESULT_PLACEHOLDER)}\\\\n\\\\n`
+export const HAND_BACK_LINE_ERE = `koloft session send [^ ]+ ${inASingleQuotedSedProgram(RESULT_PLACEHOLDER)}\\\\n\\\\n`
+export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} ${HAND_BACK_LINE_ERE}`
 export const CUT_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}//`
 
 const openingsCutFromTheOwnersWords = (): string[] =>
