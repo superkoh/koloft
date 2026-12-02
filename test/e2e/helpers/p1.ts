@@ -1110,6 +1110,12 @@ export async function removeWorkspaceConfirming(
   await expect(head).toHaveCount(0, { timeout: 30_000 })
 }
 
+export async function forceCloseItsOneRowWithNoTab(page: Page, wsName: string): Promise<void> {
+  await openMenu(page, wsRows(page, wsName))
+  await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
+  await page.locator('.modal', { hasText: 'Session unreachable' }).locator('.btn-primary').click()
+}
+
 export async function menuItemTexts(page: Page): Promise<string[]> {
   const texts = await page.locator('.menu .mi:not(.head)').allTextContents()
   return texts.map((t) => t.replace(/\s+/g, ' ').trim())
