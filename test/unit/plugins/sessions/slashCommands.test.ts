@@ -346,6 +346,27 @@ describe('a slash command typed into a session', () => {
     expect(posts[0]).toContain('here is its screen:\n```\nModel: gpt-5\n›\n```')
   })
 
+  it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {
+    const { slash, typed, posts } = setup({
+      backendOf: () => 'codex',
+      screen: async () => ['', 'Model: gpt-5', '›', '']
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+    expect(typed).toEqual(['\x05\x15', '/status', '\x1b', '\r', '\x1b', 'q', '\x05\x15'])
+    expect(posts).toHaveLength(1)
+  })
+
+  it('in Claude, whose command output lands in its transcript, nothing is read off its screen or pressed before 8 seconds, though the screen already shows an answer', async () => {
+    const { slash, typed, posts } = setup({
+      screen: async () => [RULE, '❯ ', RULE, '  Total cost: $0.01']
+    })
+    await slash.typeWhenIdle(child, '/cost', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+    expect(typed).toEqual(commandKeys('/cost', 'claude'))
+    expect(posts).toEqual([])
+  })
+
   it('posts the screen of a session that printed nothing readable and opened no panel', async () => {
     const { slash, posts } = setup({
       backendOf: () => 'codex',
