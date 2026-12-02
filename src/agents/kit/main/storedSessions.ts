@@ -11,8 +11,13 @@ import type {
   SessionResumeRequest
 } from '@shared/types'
 import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES } from '@shared/types'
-import { BACKEND_LABEL, identityOf, sourceOf } from '@shared/sessionBackend'
-import { isAbsoluteOnHost, isRemoteKey } from '@shared/remoteKey'
+import {
+  BACKEND_LABEL,
+  identityOf,
+  runsItsProgramOnThisMac,
+  sourceOf
+} from '@shared/sessionBackend'
+import { hostOf, isAbsoluteOnHost, isRemoteKey } from '@shared/remoteKey'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { Turn } from '@shared/turns'
 import type { SearchCandidate } from '@core/agent/search'
@@ -673,9 +678,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   private async readHistory(): Promise<void> {
     if (this.shuttingDown) return
-    if (!this.binary) {
+    let onThisMac = !!this.binary
+    if (!onThisMac) {
       const available = await this.availability()
-      if (!available.available) {
+      onThisMac = available.available
+      if (!onThisMac && runsItsProgramOnThisMac(this.id, 'ssh')) {
         this.historyError = new Error(available.reason ?? `${this.label} CLI is unavailable.`)
         return
       }
@@ -693,6 +700,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const seen = new Map<string, H>()
     const archivedIds = new Set<string>()
     for (const { key, entry, archived } of listing.entries) {
+      if (!onThisMac && !hostOfKey(key)) continue
       seen.set(key, entry)
       if (archived) archivedIds.add(key)
     }
@@ -859,7 +867,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     await this.waitForPrevious(opts.resumeSessionId)
     const available = await this.availability()
     this.assertStarting()
-    if (!available.available) throw new Error(available.reason)
+    if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? '')))
+      throw new Error(available.reason)
     let cwd = opts.cwd
     if (typeof cwd !== 'string' || !isAbsoluteOnHost(cwd) || !(await this.dirThere(cwd)))
       throw new ResumeRefused('cwd-missing', 'The session folder is missing.')

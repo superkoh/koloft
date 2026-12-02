@@ -2964,7 +2964,7 @@ app.whenReady().then(() => {
     sessionBackends.register(agyBackend(agySessions, resumeProbes, machineProbes))
     void agySessions
       .availability()
-      .then((agy) => (agy.available ? agySessions!.refreshHistory() : undefined))
+      .then(() => agySessions!.refreshHistory())
       .catch((error) => sendToRenderer(CH.toast.show, String(error)))
   }
   if (codexSessions) {
