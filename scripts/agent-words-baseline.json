@@ -208,7 +208,6 @@
       "id: 'codex',",
       "if (!codex.available) return",
       "if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null",
-      "if (before && s.backendId === 'codex')",
       "if (codexSessions) {",
       "import createTranscriptSearchWorker from '@agents/claude/main/transcriptSearchWorker?nodeWorker'",
       "import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'",

@@ -2151,7 +2151,10 @@ fake Gemini server with MCP servers that logged their start.
 
 Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
-rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`).
+rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag
+`aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected`, `false`
+(`src/agents/agy/agent.ts`), so the Workbench browser keeps its client when a new
+conversation takes over the tab.
 
 ## §31 Skills
 

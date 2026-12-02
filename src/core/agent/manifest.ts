@@ -56,6 +56,7 @@ export interface AgentFlags {
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
   aOneShotRunSometimesAnswersLate: boolean
+  aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
 }
 
 export interface SkillFolderNames {
