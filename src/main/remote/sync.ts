@@ -1,4 +1,5 @@
 import { mapAtMost } from '@core/mapAtMost'
+import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
 import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
 import {
@@ -25,6 +26,7 @@ const STAY_FAST_AFTER_WORK_OR_INPUT_MS = 30_000
 const ROUNDS_FROM_THE_BELL_AT_LEAST_APART_MS = 300
 const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
+const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
 const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
 
 const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
@@ -67,6 +69,7 @@ interface HostState {
   git: Map<string, RemoteGitInfo>
   tmp?: MachineTmp
   gitAt: number
+  waitingForGit: (() => void)[]
   connected: boolean
   failures: number
   problem?: string
@@ -96,6 +99,10 @@ interface Watch {
 
 const UNWATCHED_BEFORE_ITS_FIRST_STAMP = '\0'
 
+function letGo(waiting: (() => void)[]): void {
+  for (const done of waiting) done()
+}
+
 function gitKey(git: Map<string, RemoteGitInfo>): string {
   return JSON.stringify([...git])
 }
@@ -120,6 +127,7 @@ export class RemoteSync {
       if (st.timer) clearTimeout(st.timer)
       this.silenceBell(st)
       this.roundOver(st)
+      letGo(st.waitingForGit.splice(0))
     }
     this.hosts.clear()
   }
@@ -235,6 +243,15 @@ export class RemoteSync {
     this.next(host, st, 0)
   }
 
+  gitNow(host: string): Promise<void> {
+    const st = this.hosts.get(host)
+    if (this.stopped || !st?.connected) return Promise.resolve()
+    const answered = new Promise<void>((done) => st.waitingForGit.push(done))
+    if (st.running) st.again = true
+    else this.next(host, st, 0)
+    return within(answered, LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS, host).catch(() => undefined)
+  }
+
   typedInto(host: string): void {
     const st = this.hosts.get(host)
     if (this.stopped || !st) return
@@ -296,6 +313,7 @@ export class RemoteSync {
           alive: new Set(),
           git: new Map(),
           gitAt: 0,
+          waitingForGit: [],
           connected: false,
           failures: 0,
           dueAt: 0,
@@ -325,6 +343,7 @@ export class RemoteSync {
         if (st.timer) clearTimeout(st.timer)
         this.silenceBell(st)
         this.roundOver(st)
+        letGo(st.waitingForGit.splice(0))
         this.hosts.delete(host)
         this.stampsOfUnwatched.delete(host)
       }
@@ -342,9 +361,13 @@ export class RemoteSync {
     st.timer = undefined
     if (this.stopped || st.running) return
     const target = this.deps.targets().find((t) => t.host === host)
-    if (!target) return this.roundOver(st)
+    if (!target) {
+      letGo(st.waitingForGit.splice(0))
+      return this.roundOver(st)
+    }
     st.running = true
     const waiting = st.waitingForNextPull.splice(0)
+    const gitWanted = st.waitingForGit.splice(0)
     try {
       const before = {
         connected: st.connected,
@@ -352,7 +375,7 @@ export class RemoteSync {
         alive: [...st.alive].sort().join(','),
         git: gitKey(st.git)
       }
-      const askGit = Date.now() - st.gitAt >= GIT_INTERVAL_MS
+      const askGit = gitWanted.length > 0 || Date.now() - st.gitAt >= GIT_INTERVAL_MS
       const watched = [...(this.watches.get(host)?.keys() ?? [])]
       const subfoldersNow = (folder: FolderSplitByWorkspace): string[] =>
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
@@ -395,6 +418,7 @@ export class RemoteSync {
         st.failures++
         st.problem = problemOf(hb)
       }
+      letGo(gitWanted.splice(0))
       if (st.connected) {
         const pull = async (
           which: string,
@@ -468,6 +492,7 @@ export class RemoteSync {
     } finally {
       st.running = false
       st.endedAt = Date.now()
+      letGo(gitWanted)
       for (const done of waiting) done()
       this.roundOver(st)
       if (this.stopped) return
