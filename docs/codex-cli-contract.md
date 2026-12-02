@@ -3723,10 +3723,62 @@ so its folders were not writable by default.
     probe MCP server to run tool "stamp_note"?`, `1. Allow / 2. Allow for this session /
     3. Always allow / 4. Cancel`, `enter to submit | esc to cancel`; it takes a digit or
     Enter, not `y`), and so is `message`. 0.167.0's `_meta` adds `tool_name` and
-    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`); Koloft reads
-    no `_meta`. Koloft never presses `y` for it: `openApproval` in
-    `codexObservation.ts` counts only `*/requestApproval`, and `codexQuestionOf` drops a
-    form with no fields.
+    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+- **What each key on that question sends, and which choices it has.** 2026-12-01,
+  codex-cli 0.161.0, 0.169.0 and 0.173.0 (npm `darwin-arm64` builds for 0.161.0 and
+  0.173.0), a throwaway `HOME` and `CODEX_HOME` with no login, `model_provider` a fake
+  Responses server (`wire_api = "responses"`, a made-up `env_key`) that answered the
+  first turn with a call to the MCP tool; a tiny stdio MCP server (`[mcp_servers.probe]`,
+  one tool `ping` with no annotations, so `auto` mode asks); `approval_policy =
+  "on-request"`, `sandbox_mode = "workspace-write"`. The real TUI ran in a python pty
+  (120×40, `pyte`) with `--remote ws://…` to a relay in front of `codex app-server --stdio`
+  that logged every frame. Each key its own write, 0.4 s apart; one run per cell, every
+  key below on all three builds.
+  - The request: `{id, method: "mcpServer/elicitation/request", params: {threadId,
+    turnId, serverName: "probe", mode: "form", _meta: {codex_approval_kind:
+    "mcp_tool_call", persist: ["session","always"], tool_name: "ping",
+    tool_description, tool_params, tool_params_display: [{name, value,
+    display_name}]}, message: "Allow the probe MCP server to run tool \"ping\"?",
+    requestedSchema: {type: "object", properties: {}}}}`. `tool_name` is missing on
+    0.161.0; `tool_params_display` is on all three. `thread/status/changed` with
+    `activeFlags: ["waitingOnApproval"]` comes a few ms before it.
+  - The screen: "Field 1/1", the `message`, a blank line, the parameters, a blank
+    line, `1. Allow  Run the tool and continue`, `2. Allow for this session  Run the
+    tool and remember this choice for this session`, `3. Always allow  Run the tool and
+    remember this choice for future tool calls`, `4. Cancel  Cancel this tool call`,
+    "enter to submit | esc to cancel".
+  - A digit answers at once, with no Enter. `1` and Enter (the highlight starts on row 1)
+    sent `{action: "accept", content: null, _meta: null}`; the tool ran, and its next call
+    in the thread asked again. `2` sent `{action: "accept", _meta: {persist: "session"}}`
+    and `3` `{action: "accept", _meta: {persist: "always"}}`; the next call in the thread
+    ran with no question, and after `3` the `CODEX_HOME`'s `config.toml` held
+    `[mcp_servers.probe.tools.ping] approval_mode = "approve"`. `4`, Esc and Ctrl+C sent
+    `{action: "cancel", content: null, _meta: {codex_approval_cancellation_reason:
+    "user"}}` (`_meta: null` on 0.161.0): the tool did not run, the screen read "Failed
+    probe.ping / Error: user cancelled MCP tool call", the model got that line as the
+    tool's output and the turn went on to complete; no "Conversation interrupted". `y`
+    sent nothing in 6 s. No key sent `decline`.
+  - With `default_tools_approval_mode = "prompt"` on the entry the request's `_meta` has
+    no `persist` key at all (not `null`), and the screen has only `1. Allow` and
+    `2. Cancel`: `2` sent the cancel above, `1` the accept (0.169.0) and the next call
+    asked again. `"writes"` gives the same request and the same two rows (0.161.0,
+    0.169.0). A tool marked `destructiveHint: true, openWorldHint: true` under no mode
+    gets `persist: ["session","always"]` and the four rows (0.169.0, 0.173.0). A request
+    whose `persist` holds only one of the two was not seen.
+  - The parameters: the first three of `tool_params_display` in its order (it lists
+    them sorted by name), each `display_name: value`; nothing says more were left out.
+    A string shows bare, its newlines as spaces (`c_note: line one line two`); any
+    other value as JSON with a space after each `:` and `,` (`{"a": 1, "b": "two"}`,
+    `["x", "y"]`, `3`, `true`); an empty string as `c_empty:`. A value longer than 60
+    characters shows as its first 57 and `...` (seen on a string; 0.169.0, 120 columns
+    only). `display_name` was the name even where the input schema gave a `title`. How
+    the screen shows several spaces or tabs in a row, and the key order of an object with
+    number-like keys, were not tried.
+  Koloft dependents: `toolApprovalOf` in `src/agents/codex/main/codexAsk.ts` copies the
+  choices, their order and the `name: value` layout from this screen, and answers by
+  digit. It lists every parameter, whole, since the owner may pick "Always allow" from a
+  card with no screen in sight. Recheck this screen on every new Codex, since a row added
+  or moved while `persist` stays the same sends the owner's digit to another choice.
 - **The same with the real Playwright MCP, checked 2026-11-02** on codex-cli 0.166.0 and
   `@playwright/mcp` 0.0.84 (`--headless --isolated`, installed into a scratch folder), a
   Node script driving `codex app-server` in a temporary `CODEX_HOME` holding a copied
