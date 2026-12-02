@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   centerTerm,
   newSessionInWith,
@@ -18,45 +18,38 @@ test.setTimeout(120_000)
 
 const NOT_JSON = '{ "version": 1, "members": '
 
-interface BrokenAgent {
+interface Agent {
   id: BackendId
   name: AgentName
-  file: string
-  line: string
+  store?: { file: string; line: string }
 }
 
-const BROKEN: BrokenAgent[] = [
+const AGENTS: Agent[] = [
+  { id: 'claude', name: 'Claude' },
   {
     id: 'codex',
     name: 'Codex',
-    file: 'sessions.json',
-    line: 'Codex session data could not be loaded; the original file is preserved.'
+    store: {
+      file: 'sessions.json',
+      line: 'Codex session data could not be loaded; the original file is preserved.'
+    }
   },
   {
     id: 'agy',
     name: 'Antigravity',
-    file: 'agy-sessions.json',
-    line: 'Antigravity session data could not be loaded; the original file is preserved.'
+    store: {
+      file: 'agy-sessions.json',
+      line: 'Antigravity session data could not be loaded; the original file is preserved.'
+    }
   }
 ]
 
-const ALL: { id: BackendId; name: AgentName }[] = [
-  { id: 'claude', name: 'Claude' },
-  { id: 'codex', name: 'Codex' },
-  { id: 'agy', name: 'Antigravity' }
-]
-
 function installAllThree(env: E2EEnv): void {
-  installCodex(env)
-  installAgy(env)
-  trustInAgy(env, env.workspaces.a)
+  for (const agent of AGENTS) installAgentFor(env, agent.name, env.workspaces.a)
   seedSettings(env, { hintsOff: true })
 }
 
-async function startedSessionAnswersAPromptAndBinds(
-  page: Page,
-  agent: { id: BackendId; name: AgentName }
-): Promise<void> {
+async function startedSessionBindsOnItsFirstLine(page: Page, agent: Agent): Promise<void> {
   const before = (await shownCenterTerm(page))?.id
   await newSessionInWith(page, 'ws-a', agent.name)
   let tabId: string | undefined
@@ -83,13 +76,14 @@ async function startedSessionAnswersAPromptAndBinds(
 }
 
 test.describe('one agent whose saved session data is broken does not take the other agents down', () => {
-  for (const broken of BROKEN) {
-    test(`with ${broken.file} unreadable, Settings ▸ Sessions says ${broken.name}'s session data could not be loaded, the file is left as it was, and Claude and the third agent still start sessions that bind`, async ({
+  for (const broken of AGENTS) {
+    const store = broken.store
+    if (!store) continue
+    test(`with ${store.file} unreadable, Settings ▸ Sessions says ${broken.name}'s session data could not be loaded, the file is left as it was through quit, and Claude and the third agent still start sessions that bind`, async ({
       env
     }) => {
       installAllThree(env)
-      const file = path.join(env.userData, broken.file)
-      fs.mkdirSync(env.userData, { recursive: true })
+      const file = path.join(env.userData, store.file)
       fs.writeFileSync(file, NOT_JSON)
       const app = await launchApp(env)
       try {
@@ -100,17 +94,17 @@ test.describe('one agent whose saved session data is broken does not take the ot
         const row = page.locator('.set-row', {
           has: page.getByRole('switch', { name: `Enable ${broken.name}`, exact: true })
         })
-        await expect(row.locator('.set-lab')).toContainText(broken.line)
+        await expect(row.locator('.set-lab')).toContainText(store.line)
         await page.keyboard.press('Escape')
         await expect(page.locator('.modal')).toHaveCount(0)
 
-        for (const other of ALL.filter((a) => a.id !== broken.id)) {
-          await startedSessionAnswersAPromptAndBinds(page, other)
+        for (const other of AGENTS.filter((a) => a !== broken)) {
+          await startedSessionBindsOnItsFirstLine(page, other)
         }
-        expect(fs.readFileSync(file, 'utf8')).toBe(NOT_JSON)
       } finally {
         await quitAndClose(app)
       }
+      expect(fs.readFileSync(file, 'utf8')).toBe(NOT_JSON)
     })
   }
 })
