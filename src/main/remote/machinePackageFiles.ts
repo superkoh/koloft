@@ -28,9 +28,9 @@ export function machinePackageFiles(agents: AgentsMain): Record<string, string |
   if (passwordsOn())
     for (const [name, text] of Object.entries(SUDO_SHIM_FILES))
       pkgFiles[`${SESSION_BIN_DIR}${name}`] = text
-  for (const [rel, text] of Object.entries(agentPluginFiles()))
+  for (const [rel, text] of Object.entries(agentPluginFiles(agents)))
     pkgFiles[`${AGENT_PLUGIN_DIR}${rel}`] = text
-  for (const [rel, text] of Object.entries(docsPluginFiles()))
+  for (const [rel, text] of Object.entries(docsPluginFiles(agents)))
     pkgFiles[`${DOCS_PLUGIN_DIR}${rel}`] = text
   let statusLineBundleRead = true
   try {

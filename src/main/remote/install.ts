@@ -3,7 +3,8 @@ import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
-import type { EnsureOnTheMachine } from '@core/agent/agentsMain'
+import type { EnsureOnTheMachine, HeartbeatPiece } from '@core/agent/agentsMain'
+import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
 export const NODE_VERSION = '22.12.0'
@@ -268,16 +269,9 @@ set -gq allow-passthrough on
 set -g set-clipboard on
 ${TMUX_PASSES_THE_PANE_TITLE_ON.map((option) => `set -g ${option}\n`).join('')}`
 
-export interface MachineTmp {
-  tmpRoot: string
-  uid: number
-}
-
 // PLATFORM§37
 export const FINGERPRINT = `fp() { stat -c '%.9Y %s' "$1" 2>/dev/null || stat -f '%Fm %z' "$1"; }`
 
-const UID_LINE = 'uid '
-const TMP_LINE = 'tmp '
 const STAMP_LINE = 'stamp '
 const TRANSCRIPTS_LINE = 'transcripts '
 const HOOKS_LINE = 'hooks '
@@ -299,17 +293,14 @@ const EACH_SHELLS_FOREGROUND_AND_FOLDER =
   'shift; k=$((k - 1)); done'
 // PLATFORM§37
 const A_REMOVED_FOLDER_ON_LINUX = ' (deleted)'
-const CLAUDE_TMP_BASE =
-  'if [ "$(uname)" = Darwin ]; then b="${CLAUDE_CODE_TMPDIR:-/tmp}"; ' +
-  'else b="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}"; fi'
 // PLATFORM§37
 const EVERY_FILE_STAMPED =
   'if stat -c %s / >/dev/null 2>&1; then st="stat -c %n:%.9Y:%s"; else st="stat -f %N:%Fm:%z"; fi; ' +
   'stamped() { find "$@" -type f -exec $st {} + 2>/dev/null; }'
 const HOOK_DIR_SUM = `stamped "${REMOTE_HOOK_DIR}" | cksum`
 
-// CC§2
 export function heartbeatCmd(
+  pieces: readonly HeartbeatPiece[],
   paths: string[],
   watched: string[] = [],
   byWorkspace: { folder: string; subfolders: string[] }[] = [],
@@ -317,7 +308,7 @@ export function heartbeatCmd(
   shellTabs: string[] = []
 ): string {
   return remoteAnswerCommand(
-    `echo "${UID_LINE}$(id -u)"; ${CLAUDE_TMP_BASE}; echo "${TMP_LINE}$(cd "$b" && pwd -P)"; ` +
+    pieces.map((piece) => `${piece.shell}; `).join('') +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -386,10 +377,13 @@ export interface ShellReport {
   cwd: string
 }
 
-export function parseHeartbeat(stdout: string): {
+export function parseHeartbeat(
+  stdout: string,
+  pieces: readonly HeartbeatPiece[]
+): {
   alive: string[]
   git: Map<string, RemoteGitInfo>
-  tmp?: MachineTmp
+  saidByAgent: Map<AgentId, string[]>
   stamps: string[]
   mirrors: MirrorStamps
   shells: ShellReport[]
@@ -401,8 +395,9 @@ export function parseHeartbeat(stdout: string): {
   const toolShells: string[] = []
   const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
-  let uid = NaN
-  let tmpRoot = ''
+  const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
+  const pieceOf = (line: string): HeartbeatPiece | undefined =>
+    pieces.find((piece) => piece.linesStartWith.some((start) => line.startsWith(start)))
   let current: { path: string; isGit: boolean; real?: string; lines: string[] } | null = null
   const flush = (): void => {
     if (!current) return
@@ -415,13 +410,12 @@ export function parseHeartbeat(stdout: string): {
   }
   for (const raw of stdout.split('\n')) {
     const line = raw.replace(/\r$/, '')
+    const piece = current ? undefined : pieceOf(line)
     if (line.startsWith('== ')) {
       flush()
       current = { path: line.slice(3), isGit: false, lines: [] }
-    } else if (!current && line.startsWith(UID_LINE)) {
-      uid = parseInt(line.slice(UID_LINE.length), 10)
-    } else if (!current && line.startsWith(TMP_LINE)) {
-      tmpRoot = line.slice(TMP_LINE.length)
+    } else if (piece) {
+      saidByAgent.get(piece.id)?.push(line)
     } else if (!current && line.startsWith(STAMP_LINE)) {
       stamps.push(line.slice(STAMP_LINE.length))
     } else if (!current && line.startsWith(TRANSCRIPTS_LINE)) {
@@ -454,7 +448,7 @@ export function parseHeartbeat(stdout: string): {
   return {
     alive,
     git,
-    tmp: tmpRoot && uid >= 0 ? { tmpRoot, uid } : undefined,
+    saidByAgent,
     stamps,
     mirrors,
     shells,

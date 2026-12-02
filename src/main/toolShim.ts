@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import type { BackendId } from '@shared/types'
+import type { ToolShim, ToolShimAsk, ToolShimFolders } from './agentServices'
 import { writeAgentShim } from './agentShim'
 import {
   SHORT_TMP_DIR,
@@ -12,33 +12,10 @@ import {
 } from './leftovers'
 import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './jsonDrops'
 import { openDropHandler } from '@core/openDrop'
-import { removeOpenShim, writeOpenShim, type OpenShim } from './openShimScript'
-
-export interface ToolShimDeps {
-  openShimRoot: string
-  playwrightBin: string
-  gitBin?: string
-  ghWrapper: string
-}
-
-export interface ToolShim {
-  shim: OpenShim
-  release(): void
-}
+import { removeOpenShim, writeOpenShim } from './openShimScript'
 
 // CODEX§12
-export function startToolShim(
-  deps: ToolShimDeps,
-  opts: {
-    backend: BackendId
-    cannotWriteTheRequest: string
-    userZdotdir?: string
-    open: (target: string) => void
-    agent?: (dir: string, name: string, raw: unknown) => void
-    drop?: DropHandlerFor
-    rules?: string
-  }
-): ToolShim {
+export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
   const shim = writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
@@ -60,16 +37,15 @@ export function startToolShim(
         opts.rules
       )
     const opens = oncePerName(() => openDropHandler(opts.open))
-    const dropped = opts.drop && oncePerName(opts.drop)
     const isOpenDrop = (name: string): boolean =>
-      !name.startsWith('req-') && !name.startsWith('res-') && !opts.drop?.(name)
+      !name.startsWith('req-') && !name.startsWith('res-')
     const requests = oncePerName((name) =>
       agent ? (obj): void => agent(shim.requestDir, name, obj) : null
     )
     const handlerFor: DropHandlerFor = (name) => {
       if (name.startsWith('req-')) return requests(name)
       if (name.startsWith('res-')) return null
-      return dropped?.(name) ?? opens(name)
+      return opens(name)
     }
     const drops = watchAndSweepJsonDrops(shim.requestDir, handlerFor, undefined, isOpenDrop)
     return {
