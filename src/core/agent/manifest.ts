@@ -128,6 +128,7 @@ export interface AgentManifest {
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
   howToStopItsBackgroundTasks: string
+  flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags
   pureFunctions: AgentPureFunctions
   accountKinds: readonly AccountKindFacts[]

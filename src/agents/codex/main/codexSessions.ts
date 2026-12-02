@@ -58,8 +58,6 @@ import {
   machineTrustedFolderFlags,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
-  permissionFlags,
-  PERMISSIONS,
   playwrightCacheRootOverride,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
@@ -68,6 +66,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
+import { permissionFlags, PERMISSIONS } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,

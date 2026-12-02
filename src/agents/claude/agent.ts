@@ -95,6 +95,8 @@ export const agent = {
   commandWithItsChoiceAfterIt: '/model haiku',
   howToStopItsBackgroundTasks:
     'Stop them in the session (ctrl+b lists background tasks) to free the resources.',
+  // CC§9
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     resumeCanWaitOnAQuestionBeforeAnySign: false,
     conversationStartsAtFirstPrompt: false,
