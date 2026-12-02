@@ -12,6 +12,9 @@ div.acct-list.costs-list
       small
         {display: block; color: rgb(144, 139, 132); overflow-x: hidden; overflow-y: hidden; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px; margin: 1px 0px 0px 0px}
         "2 sessions"
+    span.acct-badge.claude
+      {display: flex; color: rgb(236, 150, 112); background-color: rgba(236, 150, 112, 0.18); align-items: center; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; font-weight: 700; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(236, 150, 112, 0.45); border-radius: 5px; padding: 1px 7px 1px 7px}
+      "CLAUDE"
     span.tk
       {display: block; color: rgb(144, 139, 132); min-width: 58px; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px; text-align: right}
       "1.54M"
