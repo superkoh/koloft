@@ -155,7 +155,6 @@
     "src/main/index.ts": [
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
       "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
-      "if (before && s.backendId === 'codex')",
       "loadSettings().sessionMethods.enabled.agy",
       "return { defaults, familyEfforts: familyEfforts('agy', listed) }"
     ],

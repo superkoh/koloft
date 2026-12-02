@@ -5130,5 +5130,7 @@ twice (one watched for 5 s only), macOS `/new` once, Linux `/clear` once.
 - `/new` behaved exactly as `/clear`. `/resume`, `/fork` and an MCP server over HTTP were
   not probed.
 
-Koloft dependents: none yet. Today only a Codex tab drops the Workbench browser's old
-client when a new session takes over the tab (CODEX§26).
+Koloft dependents: the manifest flag
+`aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected` is `false`
+(`src/agents/claude/agent.ts`), so the Workbench browser keeps its client when a new
+session takes over a Claude Code tab; a Codex tab drops it (CODEX§26).

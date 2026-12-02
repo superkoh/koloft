@@ -713,8 +713,11 @@ function syncRelayBindings(all: SessionInfo[]): void {
     const before = boundSessions.get(s.tabId)
     if (before === s.sessionId) continue
     boundSessions.set(s.tabId, s.sessionId)
-    // CODEX§26
-    if (before && s.backendId === 'codex')
+    if (
+      before &&
+      agentManifest(s.backendId).flags
+        .aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected
+    )
       relayClientEvicted(s.tabId, 'a new session took over this tab')
     relayTabRebound(s.tabId, s.sessionId || null)
   }
