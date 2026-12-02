@@ -45,6 +45,7 @@ import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 
@@ -232,6 +233,7 @@ beforeEach(() => {
   })
   let tab = 0
   deps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: {
       nextId: vi.fn(() => 'pty-reserved'),
       create: vi.fn(() => ({ id: `pty-${++tab}` })),
