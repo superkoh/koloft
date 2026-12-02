@@ -303,7 +303,9 @@ export class ClaudeAsks implements AgentAsks {
     const open = this.openAsk(tab)
     if (open?.hook) return this.pending(open)
     const given = this.given.get(tab)
-    return given && { id: given.id ?? '', what: whatOf(given.payload, false) }
+    return given?.id === undefined
+      ? undefined
+      : { id: given.id, what: whatOf(given.payload, false) }
   }
 
   // CC§14

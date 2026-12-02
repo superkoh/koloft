@@ -2,6 +2,7 @@ import type { AttentionEvent, BackendId } from '@shared/types'
 import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
+  OPEN_STATES,
   type InboxAction,
   type InboxAnswers,
   type InboxBlock,
@@ -416,6 +417,7 @@ export class KoloftInbox {
   private finished = new Map<string, { reply: string; forTheOwner: boolean }>()
   private planAskedAgain = new Set<string>()
   private askIdOfCard = new Map<string, string>()
+  private postAgain = new Set<string>()
 
   constructor(private d: KoloftInboxDeps) {
     d.inbox.register(KOLOFT_SOURCE)
@@ -519,7 +521,7 @@ export class KoloftInbox {
 
   private async post(m: AttentionEvent, retry: boolean): Promise<void> {
     const key = signalKey(m)
-    if (this.building.has(key)) return
+    if (this.building.has(key)) return void this.postAgain.add(key)
     this.building.add(key)
     try {
       const s = this.d.sessionOfTab(m.tabId)
@@ -549,12 +551,15 @@ export class KoloftInbox {
       return
     } finally {
       this.building.delete(key)
+      if (this.postAgain.delete(key)) void this.post(m, false)
     }
   }
 
   private rememberAskOf(key: string, askId: string | undefined): void {
-    for (const k of this.askIdOfCard.keys())
-      if (this.d.inbox.find(KOLOFT, k)?.state !== 'needs-you') this.askIdOfCard.delete(k)
+    for (const k of this.askIdOfCard.keys()) {
+      const state = this.d.inbox.find(KOLOFT, k)?.state
+      if (!state || !OPEN_STATES.includes(state)) this.askIdOfCard.delete(k)
+    }
     if (askId === undefined) this.askIdOfCard.delete(key)
     else this.askIdOfCard.set(key, askId)
   }

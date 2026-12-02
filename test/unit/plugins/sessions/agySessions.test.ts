@@ -3119,6 +3119,31 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.answer(id, 'yes')).toBe(false)
   })
 
+  it('an ask whose blocked status comes again keeps its id, and only a new tool call asking gets a new one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const id = await boundTab()
+      const runCommand = async (): Promise<void> => {
+        hook(id, 'PreToolUse', { toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } })
+        await hooksTaken(id)
+      }
+      const blocked = (): void => {
+        vi.setSystemTime(Date.now() + 1000)
+        say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
+      }
+      await runCommand()
+      blocked()
+      const first = sessions.openApproval(id)?.id
+      blocked()
+      expect(sessions.openApproval(id)?.id).toBe(first)
+      await runCommand()
+      blocked()
+      expect(sessions.openApproval(id)?.id).not.toBe(first)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // AGY§13
   it("names the file in an approval for agy 1.4.7's write_file and edit_file, from their Path", async () => {
     const id = await boundTab()

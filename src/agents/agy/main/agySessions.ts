@@ -194,6 +194,7 @@ interface AgyAsk {
   pending?: PendingInteraction
   plan?: string
   noKey?: string
+  fromTool?: AgyRun['lastTool']
 }
 
 interface AgyCommand {
@@ -2996,6 +2997,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.waiting = {
       pending,
       noKey: fromHook.noKey,
+      fromTool: fromHook.fromTool,
       ...(pending.kind !== 'question'
         ? {
             approval: {
@@ -3025,12 +3027,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§12 AGY§13 AGY§26
   private askFromHook(run: AgyRun, status: ProgramStatus): AgyAsk {
-    const id = `hook:${Date.now()}`
     const tool = run.lastTool
+    const sameCall = run.waiting?.fromTool === tool ? run.waiting : undefined
+    const id = (sameCall?.approval ?? sameCall?.question)?.id ?? `hook:${Date.now()}`
     if (status.kind === 'question' && tool?.name === 'ask_question') {
       const raw = record(tool.args).questions
       const asked = (Array.isArray(raw) && raw.length ? raw : [undefined]).map(record)
       return {
+        fromTool: tool,
         question: {
           id,
           questions: asked.map((q) =>
@@ -3051,6 +3055,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           argOf(tool.args, 'AbsolutePath'))
         : undefined
     return {
+      fromTool: tool,
       noKey: noKeyFor(status.msg, tool?.name),
       approval: {
         id,

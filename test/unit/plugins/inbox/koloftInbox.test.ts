@@ -8,6 +8,7 @@ import {
   DENY_AFTER_STOP,
   SHOW_PLAN_AGAIN,
   KoloftInbox,
+  KOLOFT_SOURCE,
   replyFor,
   type KoloftAsk,
   type KoloftInboxDeps
@@ -31,7 +32,7 @@ function host(sent: [string, string][] = []): InboxHost {
   }
 }
 
-const CARD_KEY = 'ask:s-t1:1'
+const CARD_KEY = 'ask:s-t1:100'
 
 const twoQuestions: KoloftAsk & { id: string } = {
   id: 'ask-1',
@@ -456,5 +457,58 @@ describe('koloft inbox — a session posts and moves its own cards', () => {
     koloft.rebound('tab-1', 's1')
     await run(['move', 'pr-8', 'closed', '--', 'Merged'], caller('s1'))
     expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Merged', session: 's1' })
+  })
+})
+
+describe('Koloft source — an ask card answers only the ask it shows', () => {
+  const approval = (id: string): KoloftAsk & { id: string } => ({
+    id,
+    kind: 'approval',
+    command: 'npm test'
+  })
+  const answeringWorld = (over: Partial<KoloftInboxDeps> = {}) => {
+    const gave: (string | undefined)[] = []
+    const w = world({
+      askOf: async () => approval('ask-1'),
+      answer: async (_tab, _reply, askId) => void gave.push(askId),
+      ...over
+    })
+    return { w, gave }
+  }
+
+  it('the same ask asked again while its card was still being read is read again, so the card answers the ask open now', async () => {
+    let open = 'ask-1'
+    let release!: () => void
+    let held: Promise<void> | undefined = new Promise((r) => (release = r))
+    const reads: string[] = []
+    const { w, gave } = answeringWorld({
+      askOf: async () => {
+        const now = open
+        reads.push(now)
+        await held
+        return approval(now)
+      }
+    })
+    w.mark([asking])
+    await vi.waitFor(() => expect(reads).toEqual(['ask-1']))
+    open = 'ask-2'
+    held = undefined
+    w.koloft.asked('t1')
+    release()
+    await vi.waitFor(() => expect(reads).toEqual(['ask-1', 'ask-2']))
+    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
+    await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)
+    expect(gave).toEqual(['ask-2'])
+  })
+
+  it('a card the butler moved to In progress still answers only its own ask after other cards come and go', async () => {
+    const { w, gave } = answeringWorld()
+    w.mark([asking])
+    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
+    w.inbox.move({ source: KOLOFT_SOURCE.id }, CARD_KEY, 'in-progress')
+    w.mark([asking, { ...asking, tabId: 't2', sessionId: 's-t2' }])
+    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(2))
+    await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)
+    expect(gave).toEqual(['ask-1'])
   })
 })

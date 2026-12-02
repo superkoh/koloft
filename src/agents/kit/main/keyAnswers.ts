@@ -88,8 +88,9 @@ export class KeyAnswers {
     s: AskServices,
     inPlace: () => Promise<AnsweredInPlace | false>
   ): Promise<AnswerOutcome> {
-    const open = openAsk()
-    if (open && String(open.id) !== askId) return { refused: 'not-this-ask' }
+    const anotherAsk = (ask: StoredAsk | undefined): boolean =>
+      ask !== undefined && String(ask.id) !== askId
+    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     const done = await inPlace()
     if (done !== false) {
@@ -98,6 +99,7 @@ export class KeyAnswers {
       return done
     }
     const ask = openAsk()
+    if (anotherAsk(ask)) return { refused: 'not-this-ask' }
     if (ask && !('questions' in ask)) {
       const said = yesOrNo(reply)
       if (!said) return { refused: 'needs-yes-or-no' }
