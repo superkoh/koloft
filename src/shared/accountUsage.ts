@@ -242,6 +242,10 @@ export function homeRoom(
   }
 }
 
+export function homeWalled(a: Pick<AccountView, 'limits' | 'quota'>, nowSec: number): boolean {
+  return !!homeRoom(a, nowSec)?.walled
+}
+
 export function codexResetOffered(a: AccountView): boolean {
   return (
     a.status === 'ok' &&
@@ -391,7 +395,7 @@ export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexP
   const live = usableAccounts(members, SIGN_IN_FOLDER_KINDS)
   const M = live.filter((a) => a.limits !== undefined)
   const limitsOf = (a: AccountView): CodexLimits => a.limits as CodexLimits
-  const walledRows = M.filter((a) => codexWalled(limitsOf(a)))
+  const walledRows = M.filter((a) => homeWalled(a, nowSec))
   const mean = (xs: number[]): number => xs.reduce((s, x) => s + x, 0) / xs.length
   const minutes = [...new Set(M.flatMap((a) => limitsOf(a).windows.map((w) => w.minutes)))].sort(
     (x, y) => x - y
@@ -410,7 +414,9 @@ export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexP
     usable: live.length - walledRows.length,
     walled: walledRows.length,
     tension: M.length
-      ? mean(M.map((a) => (codexWalled(limitsOf(a)) ? 1 : Math.min(codexHeaviest(limitsOf(a)), 1))))
+      ? mean(
+          M.map((a) => (walledRows.includes(a) ? 1 : Math.min(heaviestOf(limitsOf(a).windows), 1)))
+        )
       : 0,
     windows: minutes.map((m) => ({
       minutes: m,

@@ -167,6 +167,7 @@ export class DiscordRelay {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
     this.posted.delete(tab)
+    this.unreadable.delete(tab)
     this.postOpenAsk(tab)
   }
 
