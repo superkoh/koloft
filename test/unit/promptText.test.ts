@@ -13,6 +13,7 @@ import {
   inputNotProbed
 } from '../../src/plugins/sessions/main/sessionAsks'
 import { handoverPreamble } from '../../src/plugins/sessions/main/handoverPreamble'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const PINNED = './prompt-text'
 const RULES = 'Docs: sonnet, low.\nNever start a Codex session for work in src/renderer.'
@@ -91,7 +92,7 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
   ] as const)(
     'every file of the %s, which holds its skill (and, for koloft, the prompt file every Claude session reads)',
     async (plugin, files) => {
-      const written = files()
+      const written = files(everyAgentWithItsOwnToolsAndMachinePackage())
       await pin(Object.keys(written).sort().join('\n'), `${plugin}/_files`)
       for (const [rel, text] of Object.entries(written)) await pin(text, `${plugin}/${rel}`)
     }
