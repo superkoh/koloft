@@ -6,7 +6,7 @@ import type {
   SessionSearchHit,
   WorkspaceRows
 } from '../../src/shared/types'
-import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
+import { PLACEHOLDER_TITLES } from '../../src/shared/types'
 import {
   completeMention,
   matchesQuery,
@@ -89,7 +89,7 @@ describe('command palette: session rows', () => {
 
   it('shows the live title of a running session, and the saved one while the live title is still the placeholder', () => {
     const rows = [ws(`${HOME}/a`, [row('r1', { running: true }), row('r2', { running: true })])]
-    const sessions = [live('r1', 't1', 'renamed live'), live('r2', 't2', PLACEHOLDER_SESSION_TITLE)]
+    const sessions = [live('r1', 't1', 'renamed live'), live('r2', 't2', PLACEHOLDER_TITLES.claude)]
     const items = paletteSessions(rows, sessions, [], [])
     expect(items.map((i) => i.title)).toEqual(['renamed live', 'title r2'])
   })

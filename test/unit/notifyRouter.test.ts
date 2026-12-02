@@ -7,6 +7,7 @@ import {
   type Settings
 } from '../../src/shared/types'
 import { SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
+import { AGENT_OF_UNNAMED_OLD_DATA } from '../../src/core/agent/registry'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 
 const ev = (kind: AttentionKind): AttentionEvent => ({ tabId: 'tab-A', kind, at: 1 })
@@ -95,6 +96,16 @@ describe('notificationTitle — what the OS notification is headed with', () => 
         PLACEHOLDER_TITLES[backendId]
       )
     }
+  })
+
+  it('an untitled session whose key is a bare id, as an older agent stores it, is named by that agent’s placeholder title', () => {
+    expect(notificationTitle({ ...ev('exited'), sessionId: 'a1b2c3' }, noTab)).toBe(
+      PLACEHOLDER_TITLES[AGENT_OF_UNNAMED_OLD_DATA!]
+    )
+  })
+
+  it('an untitled mark whose agent nothing names is named as just a session, never after some agent', () => {
+    expect(notificationTitle(ev('approval'), noTab)).toBe('A session')
   })
 
   it('an untitled mark with no session is named by the placeholder title of the agent its tab runs', () => {
