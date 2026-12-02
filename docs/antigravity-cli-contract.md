@@ -1669,7 +1669,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   API-key route); `/model` a picker with an effort slider; `/help` the version, the
   sign-in kind ("Gemini API key"), workspace, project config path, log path,
   conversation id. Esc closes `/usage` quietly and prints "⎿ Exited /<cmd> command"
-  for `/model`, `/help`, `/config`; 7501 does not change.
+  for `/model`, `/help`, `/config`; 7501 does not change. Rechecked 2026-12-01 on agy
+  1.5.21 (the manifest's Linux arm64 build, sha512 checked, Docker with no network, tmux
+  120×40, the API-key route against a stand-in Gemini server; `/help` typed, Esc, Enter
+  in a conversation that had one turn): its card (version, sign-in kind, workspace,
+  project config, log file, conversation id, "Quick Reference") was on screen, and its
+  phrases "Quick Reference" and "understands your codebase" were in no file under
+  `conversations/`, `brain/` or `log/` of the `--gemini_dir` folder (only in agy's own
+  `builtin/skills/agy-customizations/SKILL.md`), while an MCP tool's reply from the same
+  conversations was in `conversations/<id>.db` and the `brain/<id>/` transcripts.
 - `-p` runs these without a model call or a conversation (output as text, or as
   `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 33 keys:
   agentMode, allowNonWorkspaceAccess, altScreenMode, artifactReviewPolicy,
@@ -2123,6 +2131,23 @@ fake Gemini server with MCP servers that logged their start.
   agy was started with, `PLAYWRIGHT_MCP_CDP_ENDPOINT`, `KOLOFT_TAB_ID` and
   `GEMINI_API_KEY` among them, with nothing in the entry's `env`; the same after
   `/clear`, in `--dangerously-skip-permissions`, and on the macOS build in the tart VM.
+- **A stdio MCP server lives on through `/clear` and `/new`.** 2026-12-01, agy 1.5.21 (the
+  manifest's Linux arm64 build, sha512 checked), the e2e SSH lab image in Docker with no
+  network, a non-root user, tmux 120×40, `--gemini_dir`, the API-key route against a
+  stand-in Gemini server that answers the prompt `callping` with `call_mcp_tool
+  {ServerName: "probe", ToolName: "ping", Arguments: {}}`; `config/mcp_config.json` naming
+  one stdio server `probe` (a small Node script that logs its pid, every JSON-RPC line,
+  stdin end, each signal and its exit, and on its first `tools/call` opens a TCP
+  connection to a local listener that takes one client and refuses a second, as Koloft's
+  browser relay does), `"permissions":{"allow":["mcp(probe/*)"]}` in the folder's
+  `antigravity-cli/settings.json`. The server started with agy (before any prompt) and
+  answered `server/discover`, `initialize`, `tools/list`. Two rounds in one agy — the
+  prompt, `/clear`, the prompt; then the prompt, `/new`, the prompt — with the process
+  list read every 10 s for 90 s after each: one `probe` process all along, it answered all four calls (same pid, its one
+  connection to the listener still open), it got no signal and no stdin end, and no
+  second one started — while `conversations/` gained a new `<id>.db` at each `/clear` and
+  `/new` (a new presence lock was seen after `/clear`; after `/new` only the db was
+  looked at). macOS: not probed.
 
 Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow

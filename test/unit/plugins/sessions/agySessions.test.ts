@@ -12,7 +12,7 @@ import {
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
-import { agySessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
   agyTranscript,
   annotationFile,
@@ -33,6 +33,7 @@ import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
 vi.mock('../../../../src/main/cliRuntime', () => ({ resolveCliRuntime: mocks.runtime }))
 vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
@@ -297,6 +298,7 @@ beforeEach(() => {
   })
   runtime = new SessionRuntime()
   const deps: AgySessionDeps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as unknown as AgySessionDeps['pty'],
     runtime,
     projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
