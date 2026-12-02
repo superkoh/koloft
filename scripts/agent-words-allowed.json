@@ -1,0 +1,176 @@
+[
+  {
+    "file": "src/core/agent/usage.ts",
+    "text": "claudeCalls?: PackedCalls",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a value Claude Code's code saved on the owner's disk keeps its name; renaming it would make every owner's usage files be read again"
+  },
+  {
+    "file": "src/main/gitCredentialManager.ts",
+    "text": "GCM_BITBUCKET_AUTHMODES: 'oauth',",
+    "namesAnAgent": false,
+    "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
+  },
+  {
+    "file": "src/main/index.ts",
+    "text": "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
+    "namesAnAgent": true,
+    "reason": "waits for #2801: Codex and Antigravity read a slash command's output from the screen in two different ways; making it one way changes what an Antigravity tab answers and how long it takes"
+  },
+  {
+    "file": "src/main/index.ts",
+    "text": "fable: 'unknown',",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved"
+  },
+  {
+    "file": "src/main/layoutMigrate.ts",
+    "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: 'claude' is the tab kind the first layout file format wrote, when Claude Code was the only agent; reading an old file must match it whichever agents exist today"
+  },
+  {
+    "file": "src/main/leftoverProcesses.ts",
+    "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
+    "namesAnAgent": true,
+    "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
+  },
+  {
+    "file": "src/plugins/workbench/main/pageRules.ts",
+    "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/preload/guest.ts",
+    "text": "if (!list || list.some((b) => b.brand === 'Google Chrome')) return list",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/preload/guest.ts",
+    "text": "return chromium ? [...list, { brand: 'Google Chrome', version: chromium.version }] : list",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/renderer/src/closeSession.ts",
+    "text": "if (backend === 'claude' && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)",
+    "namesAnAgent": true,
+    "reason": "waits for #2779: exit 78 reads as no account only for Claude Code tabs until a probe shows codex and agy never exit 78 on their own"
+  },
+  {
+    "file": "src/renderer/src/components/AssistSetup.tsx",
+    "text": "Koloft remembers your answer. Your own Claude settings stay as they are.",
+    "namesAnAgent": true,
+    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
+  },
+  {
+    "file": "src/renderer/src/components/SessionDefaultsDialog.tsx",
+    "text": "\"Where the project's own AGENTS.md or CLAUDE.md says otherwise, an agent may follow that file instead.\"",
+    "namesAnAgent": true,
+    "reason": "waits for #2776: built from the manifests the sentence would also name GEMINI.md, a change of words the owner picks"
+  },
+  {
+    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
+    "text": "Adds <code>--dangerously-skip-permissions</code> to Claude and Antigravity when Koloft",
+    "namesAnAgent": true,
+    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
+  },
+  {
+    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
+    "text": "injects an account, and starts new Codex sessions with{' '}",
+    "namesAnAgent": true,
+    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
+  },
+  {
+    "file": "src/shared/accountUsage.ts",
+    "text": "'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'",
+    "namesAnAgent": true,
+    "reason": "waits for #2779: exit 78 reads as no account only for Claude Code tabs until a probe shows codex and agy never exit 78 on their own"
+  },
+  {
+    "file": "src/shared/butlerStart.ts",
+    "text": "if (backend !== 'claude' && !backendAvailable(inputs.installed, backend))",
+    "namesAnAgent": true,
+    "reason": "waits for #2775: why the butler skips the is-it-installed check for Claude Code is not known; checking all three changes what the butler row says"
+  },
+  {
+    "file": "src/shared/preview.ts",
+    "text": "/\\/(CLAUDE|AGENTS|SKILL)\\.md$/,",
+    "namesAnAgent": true,
+    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
+  },
+  {
+    "file": "src/shared/preview.ts",
+    "text": "/\\/\\.claude\\/(skills|agents|commands)\\//,",
+    "namesAnAgent": true,
+    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
+  },
+  {
+    "file": "src/shared/preview.ts",
+    "text": "/\\/\\.claude\\/projects\\/[^/]+\\/memory\\//,",
+    "namesAnAgent": true,
+    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
+  },
+  {
+    "file": "src/shared/sessionBackend.ts",
+    "text": "agy: {",
+    "namesAnAgent": true,
+    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+  },
+  {
+    "file": "src/shared/sessionBackend.ts",
+    "text": "claude: {",
+    "namesAnAgent": true,
+    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+  },
+  {
+    "file": "src/shared/sessionBackend.ts",
+    "text": "codex: {",
+    "namesAnAgent": true,
+    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "? { fableCheckedAt: a.fableCheckedAt }",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'",
+    "namesAnAgent": false,
+    "reason": "the Chrome Web Store's address, not an agent's vendor"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fable: 'yes' | 'no' | 'unknown'",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fableCheckedAt?: number",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/worktreeName.ts",
+    "text": "export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: every agent's worktrees live in this folder on the owner's disk; the path stays, held in one constant"
+  }
+]

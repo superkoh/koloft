@@ -17,6 +17,7 @@ import {
   walk,
   withoutCasts
 } from './source-imports.mjs'
+import { ALLOWED, lineKey, namingEntriesOf, readAllowed } from './agent-words-allowed.mjs'
 
 const ROOT = process.cwd()
 const MANIFEST_LIST = AGENT_LIST
@@ -207,12 +208,21 @@ function typecheck(dir, config) {
     tsc.on('close', (code) => {
       const errors = output
         .split('\n')
-        .map((line) => /^(?:(.+?)\(\d+,\d+\): )?error TS\d+/.exec(line))
-        .filter(Boolean)
-        .map((m) => (m[1] ? path.relative(dir, path.resolve(dir, m[1])) : `(${config} itself)`))
+        .map((text) => ({ text, m: /^(?:(.+?)\((\d+),\d+\): )?error TS\d+/.exec(text) }))
+        .filter(({ m }) => m)
+        .map(({ text, m }) => ({
+          file: m[1] ? path.relative(dir, path.resolve(dir, m[1])) : `(${config} itself)`,
+          line: m[2] ? Number(m[2]) : undefined,
+          text
+        }))
       if (code !== 0 && errors.length === 0)
         return reject(new CannotRun(`tsc -p ${config} failed with no error line:\n${output}`))
-      resolve({ errors: errors.length, files: [...new Set(errors)].sort(byCodeUnit), output })
+      resolve({
+        errors: errors.length,
+        files: [...new Set(errors.map((e) => e.file))].sort(byCodeUnit),
+        each: errors,
+        output
+      })
     })
   })
 }
@@ -274,6 +284,36 @@ function countBy(items) {
 
 const said = (c) => `${c.files.length} files, ${c.errors} errors`
 
+function allowedLineOf(allowed, error) {
+  const entries = namingEntriesOf(allowed, error.file)
+  if (error.line === undefined || entries.length === 0) return undefined
+  const text = fs.readFileSync(path.join(ROOT, error.file), 'utf8').split('\n')[error.line - 1]
+  return text === undefined ? undefined : entries.find((a) => a.text === lineKey(text))
+}
+
+function sortedOut(allowed, checks) {
+  const byText = new Map(checks.flatMap((c) => c.each).map((e) => [e.text, e]))
+  const letThrough = []
+  const left = []
+  for (const error of byText.values()) {
+    const entry = allowedLineOf(allowed, error)
+    if (entry) letThrough.push({ error, entry })
+    else left.push(error)
+  }
+  return { letThrough, left }
+}
+
+const LEFT_HELP = [
+  'Deleting an agent’s folder and its entries in the lists of agents must leave the rest of src',
+  'typechecking (ADR-0054). How to fix:',
+  '- Move the code that needs this agent into its folder, src/agents/<id>/, or ask the agent list',
+  '  (src/core/agent/registry.ts) or the agents’ manifests instead.',
+  `- A line that must stay as it is goes in ${ALLOWED} with namesAnAgent: true and a reason that`,
+  '  cites the open issue it waits for or the ADR that keeps it (see `npm run check:agent-words`).',
+  '  An error on that line is then let through. A line allowed as a false hit (namesAnAgent:',
+  '  false) lets no error through.'
+]
+
 function report(runs) {
   const rows = [
     ['', 'files with an error', ...CHECKS.map((c) => c.label), 'ledger markers left in src'],
@@ -290,7 +330,7 @@ function report(runs) {
   ]
   const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)))
   const out = [
-    'check-agent-removal: each agent deleted in turn from a copy of the repo, both typechecks run (only reports: it fails only when the copy with nothing deleted does not typecheck)',
+    'check-agent-removal: each agent deleted in turn from a copy of the repo, both typechecks run; an error passes only on a line allowed by name as one that names an agent',
     ...rows.map(
       (row) =>
         '  ' +
@@ -317,6 +357,13 @@ function report(runs) {
         for (const f of r.either.filter((f) => areaOf(f) === area)) out.push(`      ${f}`)
       }
     }
+  const letThrough = runs.flatMap((r) => r.letThrough ?? [])
+  out.push(
+    `  errors let through, each on a line allowed by name in ${ALLOWED}: ${letThrough.length}`
+  )
+  for (const r of runs)
+    for (const { error, entry } of r.letThrough ?? [])
+      out.push(`    ${r.label}: ${error.file}:${error.line}  ${entry.text}`)
   return out.join('\n')
 }
 
@@ -331,6 +378,8 @@ async function main() {
     cannotRun(`cannot load ${MANIFEST_LIST} (${e.message})`)
   }
   const owners = ledgerOwners(manifests)
+  const read = readAllowed(ROOT)
+  if (read.error) cannotRun(read.error)
   const files = repoFiles()
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agent-removal-'))
   try {
@@ -351,7 +400,8 @@ async function main() {
         ...plan,
         checks,
         either: [...new Set(checks.flatMap((c) => c.files))].sort(byCodeUnit),
-        markers: plan.folder ? markersLeft(plan.dir, owned) : null
+        markers: plan.folder ? markersLeft(plan.dir, owned) : null,
+        ...(plan.folder && sortedOut(read.allowed, checks))
       }
     })
     console.log(report(runs))
@@ -360,6 +410,20 @@ async function main() {
       console.error(
         `check-agent-removal: with ${NOTHING_DELETED} the copy should typecheck clean, but it does not:\n` +
           control.checks.map((c) => c.output).join('\n')
+      )
+      process.exitCode = 1
+      return
+    }
+    const failed = runs.filter((r) => r.left?.length > 0)
+    if (failed.length > 0) {
+      console.error(
+        [
+          ...failed.flatMap((r) => [
+            `check-agent-removal: deleting ${r.label} leaves ${r.left.length} errors on lines not allowed by name:`,
+            ...r.left.map((e) => `  ${e.text}`)
+          ]),
+          ...LEFT_HELP
+        ].join('\n')
       )
       process.exitCode = 1
     }

@@ -5,7 +5,7 @@ import os from 'os'
 import path from 'path'
 
 const script = path.resolve(__dirname, '../../scripts/check-agent-words.mjs')
-const BASELINE = 'scripts/agent-words-baseline.json'
+const ALLOWED = 'scripts/agent-words-allowed.json'
 
 const createdDirs: string[] = []
 afterEach(() => {
@@ -15,13 +15,9 @@ afterEach(() => {
 const manifest = (id: string, anyCase: string[], wholeWord: string[], quoted: string[]): string =>
   `export const agent = { id: '${id}', wordsThatNameMe: ${JSON.stringify({ anyCase, wholeWord, quoted })} }\n`
 
-type Baseline = {
-  awaitingMove?: Record<string, string>
-  allowed?: { file: string; text: string; reason: string }[]
-  lines?: Record<string, string[]>
-}
+type Entry = { file: string; text: string; namesAnAgent?: boolean; reason?: string }
 
-function fixtureRepo(files: Record<string, string>, baseline?: Baseline): string {
+function fixtureRepo(files: Record<string, string>, allowed?: Entry[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agent-words-'))
   createdDirs.push(dir)
   const all: Record<string, string> = {
@@ -40,9 +36,9 @@ function fixtureRepo(files: Record<string, string>, baseline?: Baseline): string
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
     fs.writeFileSync(path.join(dir, rel), text)
   }
-  if (baseline) {
+  if (allowed) {
     fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true })
-    fs.writeFileSync(path.join(dir, BASELINE), JSON.stringify(baseline))
+    fs.writeFileSync(path.join(dir, ALLOWED), JSON.stringify(allowed))
   }
   return dir
 }
@@ -60,131 +56,94 @@ function check(
   }
 }
 
-const readBaseline = (dir: string): Required<Baseline> =>
-  JSON.parse(fs.readFileSync(path.join(dir, BASELINE), 'utf8'))
+const readAllowed = (dir: string): Entry[] =>
+  JSON.parse(fs.readFileSync(path.join(dir, ALLOWED), 'utf8'))
 
 const lines = (...l: string[]): string => l.join('\n') + '\n'
 
+const FALSE_HIT: Entry = {
+  file: 'src/main/a.ts',
+  text: "mode: 'tok'",
+  namesAnAgent: false,
+  reason: 'a git host sign-in mode'
+}
+const KEPT_NAME: Entry = {
+  file: 'src/renderer/b.css',
+  text: '.badge.beta { color: red; }',
+  namesAnAgent: true,
+  reason: 'waits for #12'
+}
+
 describe('check-agent-words', () => {
-  it('passes when every line that names an agent outside its folder is in the baseline, and prints the counts', () => {
+  it('passes when every line that names an agent outside its folder is allowed by name, and says how many name an agent and how many are false hits', () => {
     const dir = fixtureRepo(
       {
-        'src/main/a.ts': lines("if (id === 'alpha') run()", 'const x = 1'),
+        'src/main/a.ts': lines("mode: 'tok'", 'const x = 1'),
         'src/renderer/b.css': lines('.badge.beta { color: red; }')
       },
-      {
-        lines: {
-          'src/main/a.ts': ["if (id === 'alpha') run()"],
-          'src/renderer/b.css': ['.badge.beta { color: red; }']
-        }
-      }
+      [FALSE_HIT, KEPT_NAME]
     )
     const r = check(dir)
     expect(r.code).toBe(0)
-    expect(r.out).toMatch(/\b1 lines in 1 files\b.*\b1 lines in 1 files\b/)
+    expect(r.out).toContain('2 allowed by name')
+    expect(r.out).toContain('1 name an agent, 1 are false hits')
   })
 
-  it('fails on a new line that names an agent in any code file, saying where agent code goes and how to add a reasoned exception', () => {
-    const dir = fixtureRepo(
-      {
-        'src/main/a.ts': lines('const x = 1', 'const alphaHome = 2'),
-        'src/main/b.mjs': lines("export const id = 'beta'")
-      },
-      {}
-    )
-    const r = check(dir)
-    expect(r.code).toBe(1)
-    expect(r.reported).toEqual(['src/main/a.ts:2', 'src/main/b.mjs:1'])
-    expect(r.out).toContain('src/agents/<id>/')
-    expect(r.out).toContain('npm run check:agent-words -- --accept-new')
-  })
-
-  it('fails when a line naming an agent is deleted and another added in the same file: one cannot pay for the other', () => {
-    const dir = fixtureRepo(
-      { 'src/main/a.ts': lines('const betaTwo = 2') },
-      { lines: { 'src/main/a.ts': ['const betaOne = 1'] } }
-    )
-    const r = check(dir)
-    expect(r.code).toBe(1)
-    expect(r.reported).toEqual(['src/main/a.ts:1'])
-    expect(r.out).toContain('src/main/a.ts  const betaOne = 1')
-  })
-
-  it('counts a changed line that already named an agent as new, and the same line twice as two', () => {
-    const dir = fixtureRepo(
-      { 'src/main/a.ts': lines('useAlpha(1)', 'useAlpha(1)', 'useAlpha(2)') },
-      { lines: { 'src/main/a.ts': ['useAlpha(1)', 'useAlpha(3)'] } }
-    )
-    expect(check(dir).reported).toEqual(['src/main/a.ts:2', 'src/main/a.ts:3'])
-  })
-
-  it('fails on a baseline entry the code no longer has, and --prune drops it without taking in new lines', () => {
-    const dir = fixtureRepo(
-      { 'src/main/a.ts': lines('const fresh = beta') },
-      { lines: { 'src/main/a.ts': ['const gone = alpha'] } }
-    )
-    const before = check(dir)
-    expect(before.code).toBe(1)
-    expect(before.out).toContain('src/main/a.ts  const gone = alpha')
-    const pruned = check(dir, '--prune')
-    expect(pruned.code).toBe(1)
-    expect(pruned.reported).toEqual(['src/main/a.ts:1'])
-    expect(readBaseline(dir).lines).toEqual({})
-  })
-
-  it('takes new lines into the baseline only with --accept-new', () => {
-    const dir = fixtureRepo({ 'src/main/a.ts': lines('const a = alpha', 'const b = beta') }, {})
-    expect(check(dir, '--accept-new').code).toBe(0)
-    expect(readBaseline(dir).lines).toEqual({
-      'src/main/a.ts': ['const a = alpha', 'const b = beta']
+  it('fails on a line that names an agent in any code file, with no file of allowed lines at all, saying where agent code goes and how to allow a line by name', () => {
+    const dir = fixtureRepo({
+      'src/main/a.ts': lines('const x = 1', 'const alphaHome = 2'),
+      'src/main/b.mjs': lines("export const id = 'beta'"),
+      'src/renderer/c.css': lines('.badge.alpha { color: red; }')
     })
-    expect(check(dir).code).toBe(0)
-  })
-
-  it('does not check a file on the awaiting-move list at all, checks a new agent-named file that is not on it, and fails on a listed file that is gone', () => {
-    const dir = fixtureRepo(
-      {
-        'src/main/alphaTrust.ts': lines('export const alphaTrust = 1', 'const b = beta'),
-        'src/main/alphaNew.ts': lines('export const alphaNew = 1')
-      },
-      { awaitingMove: { 'src/main/alphaTrust.ts': 'alpha', 'src/main/alphaMoved.ts': 'alpha' } }
-    )
     const r = check(dir)
-    expect(r.reported).toEqual(['src/main/alphaNew.ts:1'])
-    expect(r.out).toContain('awaitingMove src/main/alphaMoved.ts (no such file any more)')
+    expect(r.code).toBe(1)
+    expect(r.reported).toEqual(['src/main/a.ts:2', 'src/main/b.mjs:1', 'src/renderer/c.css:1'])
+    expect(r.out).toContain('src/agents/<id>/')
+    expect(r.out).toContain(ALLOWED)
+    expect(r.out).toContain('npm run check:agent-removal')
   })
 
-  it('stops with exit 2 and names the file when the baseline cannot be read', () => {
-    const dir = fixtureRepo({ 'src/main/a.ts': lines('const x = 1') }, {})
-    fs.writeFileSync(path.join(dir, BASELINE), '<<<<<<< HEAD\n{}\n')
-    const r = check(dir)
-    expect(r.code).toBe(2)
-    expect(r.out).toContain(BASELINE)
-  })
-
-  it('lets a line allowed by name through once per entry, and fails when that line is gone', () => {
-    const allowed = [
-      { file: 'src/main/a.ts', text: "mode: 'tok'", reason: 'a git host sign-in mode' }
-    ]
-    expect(check(fixtureRepo({ 'src/main/a.ts': lines("mode: 'tok'") }, { allowed })).code).toBe(0)
+  it('lets a line allowed by name through once per entry, and fails when an allowed line is gone until --prune drops it', () => {
+    expect(check(fixtureRepo({ 'src/main/a.ts': lines("mode: 'tok'") }, [FALSE_HIT])).code).toBe(0)
     const twice = check(
-      fixtureRepo({ 'src/main/a.ts': lines("mode: 'tok'", "mode: 'tok'") }, { allowed })
+      fixtureRepo({ 'src/main/a.ts': lines("mode: 'tok'", "mode: 'tok'") }, [FALSE_HIT])
     )
     expect(twice.reported).toEqual(['src/main/a.ts:2'])
-    const gone = check(fixtureRepo({ 'src/main/a.ts': lines('mode: 1') }, { allowed }))
-    expect(gone.code).toBe(1)
-    expect(gone.out).toContain("allowed src/main/a.ts  mode: 'tok' (no such line any more)")
+    const dir = fixtureRepo({ 'src/main/a.ts': lines("mode: 'tok' ") }, [FALSE_HIT, KEPT_NAME])
+    const before = check(dir)
+    expect(before.code).toBe(1)
+    expect(before.out).toContain('src/renderer/b.css  .badge.beta { color: red; }')
+    const pruned = check(dir, '--prune')
+    expect(pruned.code).toBe(0)
+    expect(readAllowed(dir)).toEqual([FALSE_HIT])
+  })
+
+  it('stops with exit 2, naming the file, when the allowed lines cannot be read, an entry does not say whether it names an agent, or one that names an agent cites no issue and no ADR', () => {
+    const broken = fixtureRepo({ 'src/main/a.ts': lines('const x = 1') }, [])
+    fs.writeFileSync(path.join(broken, ALLOWED), '<<<<<<< HEAD\n[]\n')
+    const unreadable = check(broken)
+    expect(unreadable.code).toBe(2)
+    expect(unreadable.out).toContain(ALLOWED)
+    const { namesAnAgent: _left, ...noKind } = FALSE_HIT
+    expect(check(fixtureRepo({}, [noKind])).out).toContain('"namesAnAgent" must be true')
+    const uncited = check(fixtureRepo({}, [{ ...KEPT_NAME, reason: 'kept for now' }]))
+    expect(uncited.code).toBe(2)
+    expect(uncited.out).toContain('cites the issue it waits for or the ADR that keeps it')
+    expect(
+      check(
+        fixtureRepo({ 'src/renderer/b.css': lines(KEPT_NAME.text) }, [
+          { ...KEPT_NAME, reason: 'ADR-0054: a value on disk' }
+        ])
+      ).code
+    ).toBe(0)
   })
 
   it('lets an agent folder name itself but not another agent, checks kit as common code, and never checks the list', () => {
-    const dir = fixtureRepo(
-      {
-        'src/agents/alpha/main/start.ts': lines('const alphaOwn = 1', 'const betaThere = 2'),
-        'src/agents/beta/renderer/ui.tsx': lines("const k = 'tok'", 'const t = beta_tool'),
-        'src/agents/kit/shared.ts': lines('const fromKit = alpha')
-      },
-      {}
-    )
+    const dir = fixtureRepo({
+      'src/agents/alpha/main/start.ts': lines('const alphaOwn = 1', 'const betaThere = 2'),
+      'src/agents/beta/renderer/ui.tsx': lines("const k = 'tok'", 'const t = beta_tool'),
+      'src/agents/kit/shared.ts': lines('const fromKit = alpha')
+    })
     expect(check(dir).reported).toEqual([
       'src/agents/alpha/main/start.ts:2',
       'src/agents/kit/shared.ts:1'
@@ -206,7 +165,7 @@ describe('check-agent-words', () => {
           'kind = `tok`'
         )
       },
-      {}
+      []
     )
     expect(check(dir).reported).toEqual([
       'src/main/a.ts:1',
@@ -224,7 +183,7 @@ describe('check-agent-words', () => {
         'src/renderer/a.tsx': lines('{/* CODEX§5 */}'),
         'src/renderer/a.css': lines('/* CODEX§5 */')
       },
-      {}
+      []
     )
     expect(check(dir).reported).toEqual(['src/main/a.ts:3'])
   })
@@ -240,7 +199,7 @@ describe('check-agent-words', () => {
           'type Others = Exclude<SessionBackend, typeof picked>'
         )
       },
-      {}
+      []
     )
     expect(check(dir).reported).toEqual([
       'src/main/a.ts:1',

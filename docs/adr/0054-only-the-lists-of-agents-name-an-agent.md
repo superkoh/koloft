@@ -11,10 +11,10 @@ typed by `src/core/agent/manifest.ts`. Parts that several agents share go in
 `src/agents/kit/`, which names no agent. Outside an agent's own folder only the lists of
 agents may name an agent: `src/agents/list.ts` (the manifests), `src/agents/starts.ts` (each
 agent's main-process code), `src/agents/uis.ts` (each agent's UI parts) and the worker's
-list below. `kit/`,
-`starts.ts` and `uis.ts` each appear with the first thing put in them. Code written before
-this decision still names agents in many other files; issue #2410 removes those names step
-by step, and new code adds none. The rest of the app
+list below. A line elsewhere that still names an agent is listed in
+`scripts/agent-words-allowed.json`, each with its reason: a value on disk below, or an
+open issue it waits for, where making it name no agent would change what a user sees or
+gets. The rest of the app
 reads agents through `src/core/agent/registry.ts`, which imports the list, so the window
 has the manifests at build time and never asks the main process for them.
 
@@ -30,7 +30,10 @@ the main thread, and `node:sqlite` reads only synchronously.
 
 A value an agent's code saved on the owner's disk keeps its name, even where common code
 types it: the usage cache's `claudeCalls` field is read only by Claude Code's code, and
-renaming it would make every owner's usage files be read again.
+renaming it would make every owner's usage files be read again. The same holds for the
+`fable` fields of a saved account, the `claude` tab kind of the first layout file format
+(written when Claude Code was the only agent), and `.claude/worktrees`, the folder every
+agent's worktrees live in.
 
 The agent id type is derived from the list. A manifest is written
 `as const satisfies AgentManifest` and never annotated with the type, which would widen

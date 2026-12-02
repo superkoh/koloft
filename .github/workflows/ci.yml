@@ -43,6 +43,8 @@ jobs:
 
       - run: npm run check:agent-imports
 
+      - run: npm run check:agent-removal
+
       - run: npm run typecheck
 
       - run: npm run test:unit
