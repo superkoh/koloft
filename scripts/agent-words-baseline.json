@@ -84,17 +84,17 @@
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "agy: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "claude: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "codex: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/types.ts",

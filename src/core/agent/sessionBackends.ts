@@ -319,7 +319,7 @@ export class SessionBackends {
   }
 
   ownerWordsQuotedBy(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
-    return this.adapters.get(backend)?.ownerWordsItQuotes(tabId) ?? null
+    return this.get(backend).ownerWordsItQuotes(tabId)
   }
 
   send(backend: BackendId, tabId: string, m: MessageToSend): Promise<SendOutcome> {
