@@ -121,6 +121,8 @@ export class AskSurfaces {
   marks: AttentionEvent[] = []
   ownerTouchedTheTerminal = false
   askChannel: string | undefined = CHANNEL
+  respondsStarted = 0
+  private responsesHeld: Promise<void> | undefined
   private ipcHandlers = new Map<string, (...args: unknown[]) => unknown>()
   private ipcListeners = new Map<string, (...args: unknown[]) => void>()
   private messages = 0
@@ -182,6 +184,8 @@ export class AskSurfaces {
       dialogText: async (tabId) => (await this.wiring.dialogOf(tabId))?.text,
       answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
       respond: async (_i, body) => {
+        this.respondsStarted++
+        await this.responsesHeld
         const text = (body as { data?: { content?: string } }).data?.content
         if (text) this.said.push(`privately, under the button: ${text}`)
       },
@@ -346,6 +350,15 @@ export class AskSurfaces {
       customId
     } satisfies DiscordInteraction
     await this.buttons.press(i)
+  }
+
+  holdDiscordResponses(): () => void {
+    let release!: () => void
+    this.responsesHeld = new Promise<void>((r) => (release = r))
+    return () => {
+      this.responsesHeld = undefined
+      release()
+    }
   }
 
   pressInbox(card: InboxCard, action: string, answers: InboxAnswers = {}): void {

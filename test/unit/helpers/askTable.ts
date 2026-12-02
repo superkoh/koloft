@@ -579,7 +579,12 @@ interface Raised {
   raw: string
   ids(): string
   reached(): Promise<string[]>
+  answeredElsewhere(): Promise<string>
+  askedAgain(): Promise<void>
 }
+
+const anotherAsk = (now: string | number | undefined, before: string | number | undefined) =>
+  now !== undefined && now !== before
 
 function surfacesFor(kind: Kind, sessionId: string): AskSurfaces {
   const s: AskSurfaces = new AskSurfaces(world, {
@@ -610,17 +615,24 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   const script = writeHookScript(world)
   if (kind === 'claude-held') holdAsksOf(world, tab, true)
   const payload = { session_id: SID, ...ask }
-  const hook = runAskHook(script, world, tab, payload)
-  stops.push(() => hook.child.kill())
-  await vi.waitFor(() => expect(surfaces.asks.askNow(tab)).toBeDefined(), {
-    timeout: A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  surfaces.runtime.recordTurn(tab, 'approval')
-  let printed: string | undefined
-  void hook.printed.then((out) => {
-    printed = out
-    if (kind === 'claude-held' && out) surfaces.runtime.recordTurn(tab, 'working')
-  })
+  const printed: (string | undefined)[] = []
+  const hooks: Promise<string>[] = []
+  const askOnce = async (): Promise<void> => {
+    const before = surfaces.asks.askNow(tab)?.id
+    const hook = runAskHook(script, world, tab, payload)
+    stops.push(() => hook.child.kill())
+    const n = hooks.push(hook.printed) - 1
+    printed.push(undefined)
+    void hook.printed.then((out) => {
+      printed[n] = out
+      if (kind === 'claude-held' && out) surfaces.runtime.recordTurn(tab, 'working')
+    })
+    await vi.waitFor(() => expect(anotherAsk(surfaces.asks.askNow(tab)?.id, before)).toBe(true), {
+      timeout: A_REPLY_IS_SEEN_WITHIN_MS
+    })
+    surfaces.runtime.recordTurn(tab, 'approval')
+  }
+  await askOnce()
   return {
     tab,
     raw: `PermissionRequest hook input: ${JSON.stringify({ hook_event_name: 'PermissionRequest', ...payload })}`,
@@ -630,13 +642,22 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
         : surfaces.timeline.filter((l) => l.includes('(id ')).join('\n'),
     reached: async () => {
       if (kind !== 'claude-held') return surfaces.terminals.reached
-      if (printed === undefined && !surfaces.asks.askNow(tab))
-        await Promise.race([hook.printed, sleep(A_HOOK_SEES_ITS_ANSWER_WITHIN_MS)])
+      const last = printed.length - 1
+      if (printed[last] === undefined && !surfaces.asks.askNow(tab))
+        await Promise.race([hooks[last], sleep(A_HOOK_SEES_ITS_ANSWER_WITHIN_MS)])
       return [
         ...surfaces.terminals.reached,
-        ...(printed === undefined ? [] : [`the hook printed to Claude Code: ${printed}`])
+        ...printed.flatMap((out) =>
+          out === undefined ? [] : [`the hook printed to Claude Code: ${out}`]
+        )
       ]
-    }
+    },
+    answeredElsewhere: async () => {
+      await surfaces.asks.answerSession(tab, 'yes')
+      if (kind === 'claude-held') await hooks.at(-1)
+      return 'answered "yes" from elsewhere (as the butler or the Inbox would)'
+    },
+    askedAgain: askOnce
   }
 }
 
@@ -700,7 +721,11 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
     const timer = setTimeout(sendTheRequest, later)
     stops.push(() => clearTimeout(timer))
   }
-  surfaces.terminals.takes = () => send('client', { id: CODEX_REQUEST_ID, result: {} })
+  const answerTheOpenRequest = (): void => {
+    const open = sessions.openAsk(tab)
+    if (open) send('client', { id: open.id, result: {} })
+  }
+  surfaces.terminals.takes = answerTheOpenRequest
   const rawFrames = frames.map((f) => `app-server frame: ${JSON.stringify(f)}`)
   return {
     tab,
@@ -718,7 +743,20 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
         ? `the app-server's request id: ${JSON.stringify(open.id)}`
         : 'none: Koloft holds no ask it can read'
     },
-    reached: async () => surfaces.terminals.reached
+    reached: async () => surfaces.terminals.reached,
+    answeredElsewhere: async () => {
+      answerTheOpenRequest()
+      await vi.waitFor(() => expect(sessions.openAsk(tab)).toBeUndefined())
+      return 'answered in its own terminal: the TUI replied to the request'
+    },
+    askedAgain: async () => {
+      send('server', {
+        id: CODEX_REQUEST_ID + 1,
+        method: ask.method,
+        params: { threadId: THREAD, turnId: 't1', ...ask.params }
+      })
+      await vi.waitFor(() => expect(sessions.openAsk(tab)?.id).toBe(CODEX_REQUEST_ID + 1))
+    }
   }
 }
 
@@ -772,24 +810,30 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
     )
   }
   const raw: string[] = []
-  if (ask.tool) {
+  const input = ask.tool && {
+    conversationId: CONVERSATION,
+    workspacePaths: [world.repo],
+    toolCall: ask.tool
+  }
+  const callTheTool = async (): Promise<void> => {
+    if (!input) return
     const hooks = JSON.parse(
       fs.readFileSync(path.join(accountHome, 'config', 'hooks.json'), 'utf8')
     ).koloft
     const [first] = hooks.PreToolUse
-    const input = { conversationId: CONVERSATION, workspacePaths: [world.repo], toolCall: ask.tool }
     execFileSync('/bin/sh', ['-c', (first.hooks ?? [first])[0].command], {
       input: JSON.stringify(input),
       env: tabEnv(),
       encoding: 'utf8'
     })
-    raw.push(`PreToolUse hook input: ${JSON.stringify(input)}`)
     const log = tabEnv().KOLOFT_AGY_LOG!
     const size = fs.statSync(log).size
     await vi.waitFor(() => expect(sessions['runs'].get(tab)?.log['offset']).toBe(size), {
       timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS
     })
   }
+  await callTheTool()
+  if (input) raw.push(`PreToolUse hook input: ${JSON.stringify(input)}`)
   if (ask.plan !== undefined)
     raw.push(`brain/<conversation>/plan.md, waiting for review: ${JSON.stringify(ask.plan)}`)
   raw.push(
@@ -825,7 +869,35 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
       ...apiCalls
         .filter((c) => ANSWERED_THROUGH_THE_API.includes(c.method))
         .map((c) => `through its API, ${c.method}: ${JSON.stringify(c.body)}`)
-    ]
+    ],
+    answeredElsewhere: async () => {
+      say(agyState('working'))
+      await vi.waitFor(() => expect(sessions.openAsk(tab)).toBeUndefined())
+      return 'answered in its own terminal: its 7501 status went back to working'
+    },
+    askedAgain: async () => {
+      const before = sessions.openAsk(tab)?.id ?? seen.at(-1)
+      trajectory = aStepLater(ask.api)
+      await callTheTool()
+      say(blocked(ask.status.kind, ask.status.msg))
+      await vi.waitFor(
+        () => {
+          expect(anotherAsk(sessions.openAsk(tab)?.id, before)).toBe(true)
+          if (kind === 'agy-api' && ask.api !== undefined)
+            expect(sessions['runs'].get(tab)?.waiting?.pending).toBeDefined()
+        },
+        { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
+      )
+    }
+  }
+}
+
+function aStepLater(api: unknown): unknown {
+  const t = api as { steps?: unknown[] } | undefined
+  if (!t?.steps) return api
+  return {
+    ...t,
+    steps: [...t.steps.slice(0, -1), { status: 'CORTEX_STEP_STATUS_DONE' }, ...t.steps.slice(-1)]
   }
 }
 
@@ -1194,6 +1266,77 @@ async function refusalsOf(kind: Kind): Promise<string> {
     )
   )
   return lines.join('\n')
+}
+
+async function discordCardOfTheFirstAsk(kind: Kind): Promise<string> {
+  const raised = await raise(kind, RUN_A_COMMAND)
+  const { tab } = raised
+  await settledDiscordCard()
+  const card = surfaces.cards.at(-1)!
+  const release = surfaces.holdDiscordResponses()
+  const started = surfaces.respondsStarted
+  const pressed = surfaces.pressButton(card, 0)
+  await vi.waitFor(() => expect(surfaces.respondsStarted).toBeGreaterThan(started))
+  const how = await raised.answeredElsewhere()
+  await raised.askedAgain()
+  const second = surfaces.asks.askNow(tab)?.id
+  const reachedBefore = (await raised.reached()).length
+  const saidBefore = surfaces.said.length
+  release()
+  await pressed
+  await sleep(SETTLES_MS)
+  return [
+    `--- the first card's "Yes" pressed; before Koloft passed it on, the first ask ${how}, and the same ask came again ---`,
+    field('Discord said', surfaces.said.slice(saidBefore).join('\n')),
+    field('what reached the agent', (await raised.reached()).slice(reachedBefore).join('\n')),
+    field(
+      'the second ask',
+      surfaces.asks.askNow(tab)?.id === second ? 'still open' : 'no longer open'
+    )
+  ].join('\n')
+}
+
+async function inboxCardOfTheFirstAsk(kind: Kind): Promise<string> {
+  const raised = await raise(kind, RUN_A_COMMAND)
+  const { tab } = raised
+  await settledDiscordCard()
+  surfaces.markAsking(tab)
+  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.actions.length).toBeGreaterThan(0), {
+    timeout: A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS + A_REPLY_IS_SEEN_WITHIN_MS
+  })
+  surfaces.pressInbox(surfaces.inboxCards()[0], 'allow')
+  const how = await raised.answeredElsewhere()
+  await raised.askedAgain()
+  const second = surfaces.asks.askNow(tab)?.id
+  const reachedBefore = (await raised.reached()).length
+  await sleep(UNDO_MS + SETTLES_MS)
+  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.press?.step).not.toBe('working'))
+  const inbox = surfaces.inboxCards()[0]
+  return [
+    `--- the first Inbox card's "Allow" pressed; within its ${UNDO_MS / 1000} s undo, the first ask ${how}, and the same ask came again ---`,
+    field('the Inbox card', `${inbox.state}, ${inbox.status}`),
+    field('the Inbox card notes', inbox.note?.text),
+    field('what reached the agent', (await raised.reached()).slice(reachedBefore).join('\n')),
+    field(
+      'the second ask',
+      surfaces.asks.askNow(tab)?.id === second ? 'still open' : 'no longer open'
+    )
+  ].join('\n')
+}
+
+export async function pinAnOldCardAfterTheSameAskAgain(): Promise<void> {
+  const parts: string[] = [
+    '# A card of an ask that is gone, pressed while the same ask is open again: the old card must not answer the new ask'
+  ]
+  for (const kind of KINDS)
+    parts.push(
+      sameOnEveryRun(
+        `## ${SECTION_TITLE[kind]}\n${await discordCardOfTheFirstAsk(kind)}\n${await inboxCardOfTheFirstAsk(kind)}`
+      )
+    )
+  await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(
+    `${PINNED}/two-asks-with-the-same-text.txt`
+  )
 }
 
 export async function pinRefusals(): Promise<void> {
