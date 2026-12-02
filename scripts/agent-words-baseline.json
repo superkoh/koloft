@@ -302,7 +302,6 @@
     "src/shared/accountUsage.ts": [
       "'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'",
       ": fableExhausted(u)",
-      "? mean(M.map((a) => (codexWalled(limitsOf(a)) ? 1 : Math.min(codexHeaviest(limitsOf(a)), 1))))",
       "CodexLimits,",
       "codexWalled(a.limits) &&",
       "const fable = !u.hasOi",
@@ -314,7 +313,6 @@
       "const rows = usableAccounts(views, ['oauth', ...SIGN_IN_FOLDER_KINDS])",
       "const subs = usableAccounts(views, ['oauth'])",
       "const tfable = F.length",
-      "const walledRows = M.filter((a) => codexWalled(limitsOf(a)))",
       "export const FABLE_STOP = 0.97",
       "export function codexHeaviest(limits: CodexLimits): number {",
       "export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexPoolSnapshot {",
