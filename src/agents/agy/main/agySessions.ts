@@ -2991,7 +2991,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.waiting = fromHook
     const pending = await run.api?.pending(id).catch(() => undefined)
     if (!pending || run.waiting !== fromHook) return
-    const askId = `${pending.trajectoryId}:${pending.stepIndex}`
+    const askId = (fromHook.approval ?? fromHook.question)!.id
     const questions = pending.questions ?? []
     run.waiting = {
       pending,

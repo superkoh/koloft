@@ -851,9 +851,13 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   say(blocked(ask.status.kind, ask.status.msg))
   note()
   if (kind === 'agy-api' && ask.api !== undefined)
-    await vi.waitFor(() => expect(seen.at(-1)).not.toMatch(/^hook:/), {
-      timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS
-    })
+    await vi.waitFor(
+      () =>
+        ask.plan === undefined
+          ? expect(sessions['runs'].get(tab)?.waiting?.pending).toBeDefined()
+          : expect(seen.at(-1)).toMatch(/^plan:/),
+      { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
+    )
   else if (kind === 'agy-api' && ask.plan === undefined)
     await vi.waitFor(
       () => expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true),

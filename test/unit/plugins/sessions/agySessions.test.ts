@@ -3154,7 +3154,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     trajectory = waitingStep({ permission: { resource: { action: 'read_file', target: file } } })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
-    await vi.waitFor(() => expect(sessions.openApproval(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     const approval = sessions.openApproval(id)
     expect(approval).toMatchObject({ command: file, file, read: true })
     expect(approval?.reason).toBeUndefined()
@@ -3175,7 +3175,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm test')}`))
-    await vi.waitFor(() => expect(sessions.openApproval(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openApproval(id)).toMatchObject({ command: 'npm test' })
     await sessions.answer(id, 'yes')
     expect(sent('HandleCascadeUserInteraction')).toEqual([
@@ -3205,7 +3205,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() => expect(sessions.openQuestion(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openQuestion(id)?.questions).toEqual([
       {
         question: 'Which fruit?',
@@ -3310,7 +3310,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       }
     })
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
-    await vi.waitFor(() => expect(sessions.openQuestion(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
     expect(await sessions.answer(id, 'banana, 1')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
