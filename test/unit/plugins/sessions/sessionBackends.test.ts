@@ -80,7 +80,7 @@ describe('session backend boundary', () => {
     ])
   })
 
-  it('walks the agents in the order of the list of agents, whatever order they were registered in, wherever its answer has an order or the first answer wins', async () => {
+  it('lists sessions, finds the folder occupant and the tab owner, forgets availability, adopts rows and reads history in the order of the list of agents, whatever order they were registered in', async () => {
     const registry = new SessionBackends(lifecycle())
     const walked: string[] = []
     for (const id of [...SESSION_BACKENDS].reverse())
