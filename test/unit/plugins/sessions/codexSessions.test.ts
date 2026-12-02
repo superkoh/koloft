@@ -36,6 +36,7 @@ import {
 import { execFileSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
+import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
@@ -1241,6 +1242,34 @@ describe('CodexSessions', () => {
       expect(fs.existsSync(path.join(made.worktreePath, 'file.txt'))).toBe(true)
       expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).not.toBe('')
       await expect(starting).resolves.toMatchObject({ cwd: made.worktreePath })
+    }
+  )
+
+  it.each([
+    {
+      how: 'in a subfolder of it',
+      folderIn: (tree: string): string => {
+        fs.mkdirSync(path.join(tree, 'pkg'))
+        return path.join(tree, 'pkg')
+      }
+    },
+    {
+      how: 'through a symlink to it',
+      folderIn: (tree: string): string => {
+        fs.symlinkSync(tree, path.join(directory, 'link-to-foo'))
+        return path.join(directory, 'link-to-foo')
+      }
+    }
+  ])(
+    'closing a tab whose untouched worktree a second session of the same agent was started $how keeps the folder before that session binds',
+    async ({ folderIn }) => {
+      const made = await untouchedWorktreeFoo()
+      deps.projectInfo = projectInfoFor
+      await sessions.launch({ kind: 'codex', cwd: folderIn(made.worktreePath) })
+      await closeTheOtherTabIn(made)
+
+      expect(fs.existsSync(path.join(made.worktreePath, 'file.txt'))).toBe(true)
+      expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).not.toBe('')
     }
   )
 

@@ -11,7 +11,7 @@
 <div class="tbu-pop" style="left: 8px; bottom: 774px;">
 <div class="tbu-pop-head">
 <span>⟨Account usage⟩</span>
-<span class="age">⟨not probed yet⟩</span>
+<span class="age">⟨updated just now⟩</span>
 </div>
 <div class="tbu-rows">
 <div class="tbu-pop-head">

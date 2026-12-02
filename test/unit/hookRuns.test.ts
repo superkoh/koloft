@@ -572,3 +572,24 @@ describe('a message the butler passes on is not the owner’s words in any agent
     expect(fs.readdirSync(reg)).toEqual([`${TAB}.agy.jsonl`])
   })
 })
+
+describe("Koloft's notice for a local tab whose agent was started again under a new id", () => {
+  it('moves what the agent before never read in front of the first notice for the new one, and never tells it twice', async () => {
+    const before = noticeFile(reg, 'pty-before')
+    await localNotice(before).leave('main moved once')
+    const now = localNotice(noticeFile(reg, TAB), before)
+
+    expect(await now.leave('main moved again')).toEqual({
+      kept: 'fresh',
+      unread: 'main moved once\n\n'
+    })
+    expect(fs.readdirSync(reg)).toEqual([`${TAB}.notice`])
+    expect(fs.readFileSync(noticeFile(reg, TAB), 'utf8')).toBe(
+      'main moved once\\n\\nmain moved again\\n\\n'
+    )
+    expect(await now.leave('a third', 'main moved once\n\nmain moved again, and a third')).toEqual({
+      kept: 'merged',
+      unread: ''
+    })
+  })
+})

@@ -1,5 +1,6 @@
 == the pill
 <button class="tbu" aria-label="2 accounts, pool 20%, highest 20%, 2 usable, 2 fable spent" aria-expanded="true">
+<span class="tbu-group">
 <span class="tbu-bar total">
 <i class="tbu-fable" style="height: 100%;">
 </i>
@@ -23,6 +24,7 @@
 </i>
 <i class="tbu-gap" style="bottom: 20%;">
 </i>
+</span>
 </span>
 </button>
 == its panel

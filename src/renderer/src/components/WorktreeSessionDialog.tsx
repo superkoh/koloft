@@ -260,8 +260,16 @@ export function WorktreeSessionDialog({
     else void doPull(backend)
   }
 
+  const [enterWhileLoading, setEnterWhileLoading] = useState<{ other: boolean } | null>(null)
+  useEffect(() => {
+    if (!loaded || !enterWhileLoading) return
+    setEnterWhileLoading(null)
+    startOrList(enterWhileLoading.other, choice, submit, () => actionable && setListOpen(true))
+  }, [loaded, enterWhileLoading])
+
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (confirm !== null || locked) return
+    if (e.key !== 'Enter') setEnterWhileLoading(null)
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setHot((h) => moveHot(h, names, query, 'down'))
@@ -270,7 +278,8 @@ export function WorktreeSessionDialog({
       setHot((h) => moveHot(h, names, query, 'up'))
     } else if (e.key === 'Enter' && !isComposing(e)) {
       e.preventDefault()
-      startOrList(e.shiftKey, choice, submit, () => actionable && setListOpen(true))
+      if (!loaded) setEnterWhileLoading({ other: e.shiftKey })
+      else startOrList(e.shiftKey, choice, submit, () => actionable && setListOpen(true))
     }
   }
 

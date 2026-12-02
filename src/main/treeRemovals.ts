@@ -2,7 +2,7 @@ import path from 'path'
 import { realpathSafe } from './projectInfo'
 import { within } from '@core/within'
 
-function keyOf(dir: string): string {
+export function realThroughItsParent(dir: string): string {
   return `${realpathSafe(path.dirname(dir))}/${path.basename(dir)}`
 }
 
@@ -16,11 +16,11 @@ export class TreeRemovals {
   }
 
   has(dir: string): boolean {
-    return !!this.removalHolding(keyOf(dir))
+    return !!this.removalHolding(realThroughItsParent(dir))
   }
 
   async settled(dir: string): Promise<void> {
-    const key = keyOf(dir)
+    const key = realThroughItsParent(dir)
     for (let r = this.removalHolding(key); r; r = this.removalHolding(key))
       await r.catch(() => undefined)
   }
@@ -33,7 +33,7 @@ export class TreeRemovals {
   }
 
   async run<T>(tree: string, work: () => Promise<T>): Promise<T> {
-    const key = keyOf(tree)
+    const key = realThroughItsParent(tree)
     for (let r = this.removalHolding(key); r; r = this.removalHolding(key))
       await r.catch(() => undefined)
     const done = Promise.resolve().then(work)
