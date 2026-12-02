@@ -1,8 +1,9 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect } from '../helpers/app'
-import { openMenu, seedJsonl } from '../helpers/p1'
+import { openMenu, readCalls, seedJsonl } from '../helpers/p1'
 import {
   gitWorktreeAdd,
   launchSettled,
@@ -417,6 +418,29 @@ test.describe('C8 New Worktree Session dialog and the ⇧⌘N entrance that reac
       await row.click()
       await expect(dlg).toHaveCount(0)
       await expect(rows).toHaveCount(before + 1, { timeout: 60_000 })
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('a listed worktree removed while C8 is open is refused when picked, and no session starts elsewhere', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const pinned = pinWorkspaces(env, [{ name: 'repo-one', kind: 'git' }])
+    gitWorktreeAdd(pinned.paths['repo-one'], 'gone')
+
+    const { app, page } = await launchSettled(env)
+    try {
+      const dlg = await openC8(app, page, 'repo-one')
+      await waitForAsyncWorktreeListToLand(dlg, 'gone')
+      execFileSync('git', ['worktree', 'remove', '--force', '.claude/worktrees/gone'], {
+        cwd: pinned.paths['repo-one']
+      })
+
+      await wtRow(dlg, 'gone').click()
+      await expect(dlg).toContainText('The session folder is missing.', { timeout: 20_000 })
+      expect(readCalls(env)).toEqual([])
     } finally {
       await app.close().catch(() => {})
     }

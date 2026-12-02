@@ -2,3 +2,8 @@
 .wl-agent.codex {
   --c: #2fc4b2;
 }
+.acct-badge.codex {
+  color: var(--violet);
+  border-color: var(--violet-line);
+  background: var(--violet-soft);
+}

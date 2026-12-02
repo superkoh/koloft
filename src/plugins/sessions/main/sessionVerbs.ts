@@ -28,10 +28,10 @@ import {
   BACKEND_LABEL,
   PEER_TRAITS,
   SESSION_BACKENDS,
+  aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
   identityOf,
   kindsOf,
-  messagingOf,
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
@@ -1043,7 +1043,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const owed = assist
       ? {
           owner: assist,
-          asked: messagingOf(t.backend, !!t.remote) === 'queue' ? text : undefined
+          asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
         }
       : undefined
     const sent = await repliesOwed.owing(tab, owed, () =>

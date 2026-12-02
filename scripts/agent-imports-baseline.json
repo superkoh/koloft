@@ -89,5 +89,5 @@
       "StoredSessionDeps.workspaceInstructions": "D1"
     }
   },
-  "messagingOf": { "src/plugins/sessions/main/sessionVerbs.ts": 1 }
+  "messagingOf": {}
 }

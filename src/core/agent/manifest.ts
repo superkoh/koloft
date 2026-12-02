@@ -44,6 +44,7 @@ export interface AgentFlags {
   passedOnMessageShowsAsFromAnotherSession: boolean
   sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: boolean
   mightNotTakeAMessageWhileItsTurnRuns: boolean
+  aMessageSentDuringATurnWaitsForATurnOfItsOwn: boolean
   commandsItRunsCanHaveATerminalOfTheirOwn: boolean
   runsCommandsInASandboxWhereSudoCannotStart: boolean
   questionToolTakesNoOptionDescriptions: boolean

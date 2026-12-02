@@ -705,7 +705,8 @@ const carriedAgentStart = new Map<string, string>()
 
 const startedUnderOf = (tabId: string): string =>
   sleepers.get(tabId)?.startedUnder ??
-  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1))
+  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1)) ??
+  tabId
 
 const tabIdsOf = (tabId: string): string[] =>
   tabIdList(
@@ -1457,6 +1458,7 @@ function machineProbes(cwd: string): ResumeProbes {
   return {
     dirExists: (p) => host.dirExists(host.keyed(p)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
+    recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
   }
 }
@@ -1723,8 +1725,16 @@ function syncSessionsOf(all: SessionInfo[]): SyncSession[] {
 
 function noticeOf(tabId: string): NoticeFile | undefined {
   const host = machineOfTab(tabId)
-  if (host) return hosts.machine(host).notice(tabIdsOf(tabId))
-  return hookRegDir ? localNotice(noticeFile(hookRegDir, tabId)) : undefined
+  const carried = carriedAgentStart.get(tabId)
+  if (host) {
+    const started = agentStartedUnder(tabId, carried)
+    return started
+      ? hosts.machine(host).notice([started], carried)
+      : hosts.machine(host).notice(tabIdsOf(tabId), startedUnderOf(tabId))
+  }
+  return hookRegDir
+    ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
+    : undefined
 }
 
 const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
@@ -2841,7 +2851,7 @@ app.whenReady().then(() => {
     },
     realFilesOn,
     changed: sessionsChanged,
-    pinnedWorkspaces: () => workspaceMgr?.pinnedPathList() ?? [],
+    pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
     replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -5401,7 +5411,11 @@ const startedPlugins: PluginsStarted = startPlugins(
           saveEveryWorkspaceVersions(saved.versions)
           return { ok: true }
         },
-        worktrees: async (p) => (await workspaceMgr?.worktrees(p)) ?? [],
+        worktrees: async (p) => {
+          const host = parseRemoteKey(p)?.host
+          if (host) await remoteSync?.gitNow(host)
+          return (await workspaceMgr?.worktrees(p)) ?? []
+        },
         dirExists: (dir) => hosts.of(dir).dirExists(dir)
       }
     },

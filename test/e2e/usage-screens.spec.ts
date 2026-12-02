@@ -106,7 +106,7 @@ test.describe('top-bar usage: the capsule and its panel for every agent', () => 
     const { app, page } = await launchAtFixedTime(env)
     try {
       await waitBooted(page)
-      await expect(usageCapsule(page).locator('.tbu-group')).toHaveCount(2, { timeout: 20_000 })
+      await expect(usageCapsule(page).locator('.tbu-group')).toHaveCount(3, { timeout: 20_000 })
       await expect(usageCapsule(page)).toHaveAttribute('aria-label', /Antigravity/, {
         timeout: 20_000
       })
