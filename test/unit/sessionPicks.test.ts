@@ -9,7 +9,7 @@ import {
 } from '../../src/shared/sessionPicks'
 import { NAMED_MODELS, effortsFor } from '../../src/shared/cronModels'
 import { CRON_EFFORTS } from '../../src/shared/efforts'
-import { TASK_TIERS } from '../../src/core/agent/manifest'
+import { TASK_TIERS, type ModelPick } from '../../src/core/agent/manifest'
 import { AGENT_IDS, type AgentId } from '../../src/core/agent/registry'
 import { codexListedModels } from '../../src/agents/codex/main/codexSessions'
 import { agyListedModels } from '../../src/agents/agy/main/agyAccounts'
@@ -48,8 +48,14 @@ function claudePickerWithItsAllowance(left: boolean): AccountPicker {
   )
 }
 
-const factsFor = (_backend: AgentId, left: boolean, listed?: ListedModel[]): PickFacts => ({
-  fableLeft: claudePickerWithItsAllowance(left).fableLeft(),
+const STAND_IN_OF: Record<AgentId, (left: boolean) => ModelPick | null> = {
+  claude: (left) => claudePickerWithItsAllowance(left).standInForTheVeryHardModel(),
+  codex: () => null,
+  agy: () => null
+}
+
+const factsFor = (backend: AgentId, left: boolean, listed?: ListedModel[]): PickFacts => ({
+  standInForTheVeryHardModel: STAND_IN_OF[backend](left),
   ...(listed && { listed })
 })
 

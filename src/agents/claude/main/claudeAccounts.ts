@@ -480,7 +480,6 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }
 
   return {
-    picker,
     pickForLaunch,
     pickedAccountEnv,
     shimAccountRefusals,

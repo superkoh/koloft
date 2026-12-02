@@ -7,6 +7,11 @@
       "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
     },
     {
+      "file": "src/main/index.ts",
+      "text": "fable: 'unknown',",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
       "file": "src/plugins/workbench/main/pageRules.ts",
       "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
       "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
@@ -23,8 +28,33 @@
     },
     {
       "file": "src/shared/types.ts",
+      "text": "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "? { fableCheckedAt: a.fableCheckedAt }",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
       "text": "export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'",
       "reason": "the Chrome Web Store's address, not an agent's vendor"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fable: 'yes' | 'no' | 'unknown'",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fableCheckedAt?: number",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
     }
   ],
   "lines": {
@@ -131,8 +161,6 @@
       "endAgyOneShots(path.join(app.getPath('userData'), 'agy-one-shots'))",
       "endAgyOneShots,",
       "env: { ...agySessions?.defaultEnv, ...agyAccountEnv(apiKey) },",
-      "fable: 'unknown',",
-      "fableLeft: picker.fableLeft(),",
       "file: path.join(userData, 'agy-sessions.json'),",
       "for (const home of codexHomes(userData)) prepareCodexHome(home, codexSharedConfig())",
       "for (const stored of [codexSessions, agySessions])",
@@ -344,25 +372,12 @@
       "codex: { local: 'queue', ssh: 'queue' },",
       "return session?.details?.codex?.observation === 'degraded'"
     ],
-    "src/shared/sessionPicks.ts": [
-      "const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }",
-      "fableLeft: boolean",
-      "if (backend === 'claude' && asked.model === hard.model && !facts.fableLeft)",
-      "note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`",
-      "pick: WITHOUT_FABLE,"
-    ],
     "src/shared/types.ts": [
-      "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
-      "? { fableCheckedAt: a.fableCheckedAt }",
       "codex?: { observation: 'live' | 'degraded' }",
       "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
       "export interface ClaudeSessionInfo extends BackendSessionInfo {",
       "export interface CodexLimitWindow {",
       "export interface CodexLimits {",
-      "export type FableCapability = 'yes' | 'no' | 'unknown'",
-      "fable: FableCapability",
-      "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
-      "fableCheckedAt?: number",
       "limits?: CodexLimits",
       "windows: CodexLimitWindow[]"
     ],

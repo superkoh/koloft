@@ -157,7 +157,7 @@ export class AccountPicker {
     return this.deps.now() - snap.at <= maxAgeMs ? snap : undefined
   }
 
-  fableLeft(): boolean {
+  private fableLeft(): boolean {
     const nowSec = Math.floor(this.deps.now() / 1000)
     const subs = this.eligible('oauth')
     return (
