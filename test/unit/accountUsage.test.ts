@@ -1,24 +1,16 @@
 import { describe, it, expect } from 'vitest'
 import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
 import {
-  codexPoolSnapshot,
-  codexResetOffered,
   hardLimited,
   meterLevel,
-  capsuleGlyph,
-  meteredArmed,
   oldestAt,
   autoProbeDue,
-  capsuleAria,
   popoverX,
   windowTone,
   accountWalled,
-  poolSnapshot,
-  sublineFor,
   AUTO_PROBE_MS,
   STALE_MS,
   GRACE,
-  FABLE_STOP,
   CAP,
   hasUsableAccount,
   noUsableAccountLead,
@@ -27,6 +19,15 @@ import {
   launchLine,
   launchUsageProbe
 } from '../../src/shared/accountUsage'
+import {
+  FABLE_STOP,
+  capsuleAria,
+  capsuleGlyph,
+  meteredArmed,
+  poolSnapshot,
+  sublineFor
+} from '../../src/agents/claude/shared/usageMeters'
+import { codexPoolSnapshot, codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { meta } from './helpers/accounts'
 
 // ADR-0030

@@ -1,16 +1,13 @@
 import type { AccountView, UsageSnapshot } from '@shared/types'
+import { METERED_NOTE, accountWalled, meterLevel, type MeterLevel } from '@shared/accountUsage'
 import {
   FABLE_STOP,
-  METERED_NOTE,
-  accountWalled,
   capsuleAria,
   fableExhausted,
   meteredArmed,
-  meterLevel,
   poolSnapshot,
-  sublineFor,
-  type MeterLevel
-} from '@shared/accountUsage'
+  sublineFor
+} from '../shared/usageMeters'
 import { probeErrorLabel, resetLabel } from '@shared/usageWords'
 import type {
   AgentUsageUi,

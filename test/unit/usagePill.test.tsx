@@ -2,7 +2,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
 import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
-import { CAP, FABLE_STOP, STALE_MS } from '../../src/shared/accountUsage'
+import { CAP, STALE_MS } from '../../src/shared/accountUsage'
+import { FABLE_STOP } from '../../src/agents/claude/shared/usageMeters'
 import {
   ShapePill,
   groupsSpoken,

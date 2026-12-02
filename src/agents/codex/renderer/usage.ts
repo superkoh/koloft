@@ -2,9 +2,6 @@ import type { AccountView, CodexLimitWindow, CodexLimits } from '@shared/types'
 import {
   FIVE_HOUR_MINUTES,
   METERED_NOTE,
-  codexHeaviest,
-  codexPoolSnapshot,
-  codexResetOffered,
   homeWalled,
   meterLevel,
   resetElapsed,
@@ -24,6 +21,7 @@ import type {
 import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
+import { codexHeaviest, codexPoolSnapshot, codexResetOffered } from '../shared/usageMeters'
 
 // CODEX§15
 function balanceLabel(l: CodexLimits, nowMs: number): string {
