@@ -4,6 +4,7 @@ import type { AgentChoice } from './agentChoice'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
+import { hasAnAccountOf } from '@shared/accountUsage'
 import { ofEachAgent } from '@core/agent/registry'
 import {
   coversTerminalWhileResuming,
@@ -409,9 +410,11 @@ export default function App(): JSX.Element {
     }
   }, [toolsChanged])
   const sessionMethods = useStore((s) => s.settings.sessionMethods)
+  const accounts = useStore((s) => s.accounts)
   const launchable = useMemo(
-    () => launchMenus(sessionMethods, probed && ((b) => probed[b])),
-    [probed, sessionMethods]
+    () =>
+      launchMenus(sessionMethods, probed && ((b) => probed[b]), (b) => hasAnAccountOf(accounts, b)),
+    [probed, sessionMethods, accounts]
   )
 
   const startSession = useCallback(

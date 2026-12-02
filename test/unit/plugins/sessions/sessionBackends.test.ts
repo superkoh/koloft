@@ -406,28 +406,43 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
     (...ids: BackendId[]) =>
     (b: BackendId): boolean =>
       ids.includes(b)
+  const every = (): boolean => true
 
-  it('with only Codex on this Mac, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex', () => {
-    const menus = launchMenus(methods('claude'), only('codex'))
+  it('with only Codex on this Mac and an account of every agent, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex and Antigravity', () => {
+    const menus = launchMenus(methods('claude'), only('codex'), every)
     expect(menus.local).toEqual({ listed: ['codex'], named: null, sole: 'codex' })
     expect(menus.ssh).toEqual({
-      listed: ['claude', 'codex'],
-      named: ['claude', 'codex'],
+      listed: ['claude', 'codex', 'agy'],
+      named: ['claude', 'codex', 'agy'],
       sole: 'claude'
     })
   })
 
-  it('a remote workspace offers Codex and Antigravity only when this Mac has them, as their tabs need this Mac', () => {
-    expect(launchMenus(methods('agy'), only()).ssh).toEqual({
+  it('a remote workspace offers Codex only when this Mac has it, as its tab runs codex on this Mac, and offers Claude Code and Antigravity when this Mac has them or they have an account', () => {
+    expect(launchMenus(methods('agy'), only(), every).ssh).toEqual({
+      listed: ['claude', 'agy'],
+      named: ['agy', 'claude'],
+      sole: 'agy'
+    })
+    expect(launchMenus(methods('claude'), only('codex', 'agy'), only()).ssh.listed).toEqual([
+      'codex',
+      'agy'
+    ])
+    expect(launchMenus(methods('claude'), only('claude'), only()).ssh.listed).toEqual(['claude'])
+  })
+
+  it('with none of their programs on this Mac, a remote workspace offers only the agents that have an account, and the default one when none has', () => {
+    expect(launchMenus(methods('claude'), only(), only('claude')).ssh.listed).toEqual(['claude'])
+    expect(launchMenus(methods('claude'), only(), only('agy')).ssh).toEqual({
+      listed: ['agy'],
+      named: null,
+      sole: 'agy'
+    })
+    expect(launchMenus(methods('claude'), only(), only()).ssh).toEqual({
       listed: ['claude'],
       named: null,
       sole: 'claude'
     })
-    expect(launchMenus(methods('claude'), only('codex', 'agy')).ssh.listed).toEqual([
-      'claude',
-      'codex',
-      'agy'
-    ])
   })
 })
 
