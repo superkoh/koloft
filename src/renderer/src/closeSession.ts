@@ -1,5 +1,6 @@
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import { SHIM_FOUND_NO_ACCOUNT_EXIT, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '@shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
+import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
 import type { SessionInfo, TabKind, TerminalExit } from '@shared/types'
 
@@ -102,9 +103,10 @@ export function unexpectedExitNotice(
   everBound: boolean
 ): string {
   const agent = BACKEND_LABEL[backend]
+  const noAccount = agentUi(backend).shimFindsNoAccount
   // ADR-0030
-  if (backend === 'claude' && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
-    return exit.accountIssue || SHIM_FOUND_NO_ACCOUNT_NOTICE
+  if (noAccount.inItsSessionTab && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
+    return exit.accountIssue || noAccount.notice
   // PLATFORM§29
   const how = exit.signal ? `killed by signal ${exit.signal}` : `exit code ${exit.exitCode}`
   if (!everBound) return `${agent} closed before the session started (${how})`
