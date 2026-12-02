@@ -1,13 +1,13 @@
 import type { AccountKind, AccountMeta, UsageSnapshot } from '@shared/types'
 import {
   accountLine,
-  fableExhausted,
   fiveHourStopped,
   keepsResumedSession,
   meteredTag,
   resetElapsed,
   usableAccounts
 } from '@shared/accountUsage'
+import { fableExhausted } from '../shared/usageMeters'
 import { leximaxFinalists, type Candidate, type Score } from '../../../main/usageProbe'
 import {
   SCORE_PER_LIVE_SESSION,

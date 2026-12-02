@@ -146,7 +146,8 @@ export const agent = {
       storesAPastedKeyItself: true,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: true
     }
   ]
 } as const satisfies AgentManifest

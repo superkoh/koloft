@@ -1,7 +1,7 @@
 import type {
   AccountKind,
   AccountView,
-  CodexLimits,
+  WindowLimits,
   QuotaBucket,
   UsageSnapshot
 } from '../../../src/shared/types'
@@ -96,7 +96,7 @@ export const CLAUDE_SETS: Record<string, AccountView[]> = {
   ]
 }
 
-function limits(l: Partial<CodexLimits>): CodexLimits {
+function limits(l: Partial<WindowLimits>): WindowLimits {
   return {
     windows: [
       { minutes: 300, used: 0.25, resetsAt: S + 4 * HOUR + 30 * MIN },
