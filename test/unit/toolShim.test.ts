@@ -65,7 +65,12 @@ describe('startToolShim', () => {
           playwrightBin: path.join(base, 'playwright'),
           ghWrapper: path.join(base, 'gh')
         },
-        { backend, cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend], open: () => {} }
+        {
+          backend,
+          cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
+          open: () => {},
+          agent: undefined
+        }
       )
       expect(fs.readdirSync(openShimRoot).sort()).toEqual(
         [names.live, names.someoneElse, path.basename(started.shim.shimDir)].sort()
@@ -124,7 +129,12 @@ describe('startToolShim', () => {
           playwrightBin: path.join(base, 'playwright'),
           ghWrapper: path.join(base, 'gh')
         },
-        { backend: 'codex', cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex, open }
+        {
+          backend: 'codex',
+          cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
+          open,
+          agent: undefined
+        }
       )
       const { requestDir } = started.shim
       const urls = ['https://one.test/', 'https://two.test/', 'https://three.test/']

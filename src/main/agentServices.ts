@@ -149,10 +149,10 @@ export interface ToolShimFolders {
 export interface ToolShimAsk {
   backend: BackendId
   cannotWriteTheRequest: string
-  userZdotdir: string | undefined
+  userZdotdir?: string
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
-  rules: string | undefined
+  rules?: string
 }
 
 export interface KoloftSessions {

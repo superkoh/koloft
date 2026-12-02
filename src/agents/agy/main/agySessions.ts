@@ -915,7 +915,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       {
         backend: 'agy',
         cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
-        userZdotdir: undefined,
         open: (target) => this.deps.events(tabId, { type: 'open', target }),
         agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
         rules

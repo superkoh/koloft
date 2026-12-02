@@ -261,6 +261,45 @@ it("hands on the claude tool calls in flight the machine's heartbeat lists, and 
   expect(said.at(-1)).toEqual([])
 })
 
+it('keeps the lines each agent asked the heartbeat for, never as a tmux session, until the next answered heartbeat, through a failed one, and forgets them once the machine is no longer a target', async () => {
+  let pinned = [target]
+  sync = new RemoteSync({
+    run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
+    rsync: () => Promise.resolve(rsyncAnswer),
+    targets: () => pinned,
+    heartbeatPieces: () => [
+      { id: 'claude', shell: 'echo "tmp /x"', linesStartWith: ['tmp '] },
+      { id: 'codex', shell: '', linesStartWith: [] }
+    ],
+    onChange: () => {},
+    listen: () => () => {}
+  })
+  answers.push(
+    () => Promise.resolve(ok('tmp /x\nk-aaa\n')),
+    () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }),
+    () => Promise.resolve(ok('k-aaa\n'))
+  )
+  answerWhenQueueEmpty = () => Promise.resolve(ok('k-aaa\n'))
+  sync.start()
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  expect(sync.heartbeatSaid('devbox', 'codex')).toEqual([])
+  expect([...sync.alive('devbox')]).toEqual(['aaa'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(false)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(true)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
+  answers.push(() => Promise.resolve(ok('tmp /y\n')))
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /y'])
+  pinned = []
+  await tick(2000)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
+})
+
 // CC§2
 it('pulls the slug of the path the machine resolved, not the one that was pinned', async () => {
   answerWhenQueueEmpty = () =>

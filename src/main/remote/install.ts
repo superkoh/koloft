@@ -401,7 +401,6 @@ export function parseHeartbeat(
   const saidByAgent = new Map<AgentId, string[]>()
   const pieceOf = (line: string): HeartbeatPiece | undefined =>
     pieces.find((piece) => piece.linesStartWith.some((start) => line.startsWith(start)))
-  let piece: HeartbeatPiece | undefined
   let current: { path: string; isGit: boolean; real?: string; lines: string[] } | null = null
   const flush = (): void => {
     if (!current) return
@@ -414,11 +413,14 @@ export function parseHeartbeat(
   }
   for (const raw of stdout.split('\n')) {
     const line = raw.replace(/\r$/, '')
+    const piece = current ? undefined : pieceOf(line)
     if (line.startsWith('== ')) {
       flush()
       current = { path: line.slice(3), isGit: false, lines: [] }
-    } else if (!current && (piece = pieceOf(line))) {
-      saidByAgent.set(piece.id, [...(saidByAgent.get(piece.id) ?? []), line])
+    } else if (piece) {
+      const said = saidByAgent.get(piece.id)
+      if (said) said.push(line)
+      else saidByAgent.set(piece.id, [line])
     } else if (!current && line.startsWith(STAMP_LINE)) {
       stamps.push(line.slice(STAMP_LINE.length))
     } else if (!current && line.startsWith(TRANSCRIPTS_LINE)) {
