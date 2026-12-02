@@ -30,6 +30,7 @@ export function codexBackend(
       // CODEX§6
       worktreeExitWatch: () => undefined,
       showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
+      queueDrained: (tabId) => sessions.queueDrained(tabId),
       ...storedAgentAsks({
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: CODEX_ANSWER_KEYS,

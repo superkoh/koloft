@@ -469,6 +469,10 @@ export class ClaudeBackend implements SessionBackend {
     return false
   }
 
+  queueDrained(): boolean {
+    return true
+  }
+
   sessionGone(): boolean {
     return true
   }

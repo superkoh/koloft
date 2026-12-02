@@ -46,6 +46,7 @@ export function agyBackend(
       // AGY§35
       worktreeExitWatch: () => undefined,
       showsAPanel: async () => undefined,
+      queueDrained: () => true,
       ...storedAgentAsks({
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: AGY_ANSWER_KEYS,

@@ -3044,7 +3044,7 @@ app.whenReady().then(() => {
     ...tabState,
     turnOver: (tabId) => runtime.turnOver(tabId),
     showsPromptBeforeBind,
-    queueDrained: (tabId) => codexSessions?.queueDrained(tabId) ?? true,
+    queueDrained: (tabId) => sessionBackends.queueDrained(tabId),
     touchedSinceAsked: (tabId) => {
       const asked = questionSeenAt(tabId)
       return asked !== undefined && ownerTouchedSince(tabId, asked)

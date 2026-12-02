@@ -99,6 +99,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   flushSync(): void
   beforeWorkspaceRemoved(workspace: string): Promise<void>
   showsPromptBeforeBind(tabId: string): boolean
+  queueDrained(tabId: string): boolean
   sessionGone(key: string): boolean
   noticeRemoteExits(host: string, sessionIds: string[]): void
   mirrorPulled(host: string): void
@@ -381,6 +382,10 @@ export class SessionBackends {
 
   showsPromptBeforeBind(tabId: string): boolean {
     return this.builtInListOrder().some((backend) => backend.showsPromptBeforeBind(tabId))
+  }
+
+  queueDrained(tabId: string): boolean {
+    return this.ownerOfTab(tabId)?.queueDrained(tabId) ?? true
   }
 
   sessionStillThere(key: string, foundOrRunning: ReadonlySet<string>): boolean {
