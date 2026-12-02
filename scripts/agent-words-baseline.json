@@ -7,6 +7,11 @@
       "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
     },
     {
+      "file": "src/main/layoutMigrate.ts",
+      "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
+      "reason": "'claude' is the tab kind the first layout file format itself wrote, which reading an old file must match whichever agents exist today (issue #2410)"
+    },
+    {
       "file": "src/plugins/workbench/main/pageRules.ts",
       "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
       "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
@@ -28,12 +33,6 @@
     }
   ],
   "lines": {
-    "src/agents/kit/main/sessionStore.ts": [
-      "(backend: 'codex' | 'agy', label: string) =>",
-      "export const agySessionKey = sessionKeyOn('agy', 'Antigravity')",
-      "export const codexSessionKey = sessionKeyOn('codex', 'Codex')",
-      "private keyOf: KeyOf = codexSessionKey"
-    ],
     "src/core/agent/usage.ts": ["claudeCalls?: PackedCalls"],
     "src/main/agentPlugin.ts": [
       "[AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\\n`",
@@ -222,11 +221,6 @@
       "} from '@agents/claude/main/claudeSessionRegistry'",
       "} from '@agents/codex/main/codexAccounts'"
     ],
-    "src/main/layoutMigrate.ts": [
-      "function claudeKeysBecomeMembers(v4: LayoutV4): LayoutV5 {",
-      "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
-      "return claudeKeysBecomeMembers(toV4(raw, deps))"
-    ],
     "src/main/leftoverProcesses.ts": ["return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')"],
     "src/main/remote/install.ts": [
       "'else b=\"${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}\"; fi'",
@@ -367,7 +361,6 @@
       "? { fableCheckedAt: a.fableCheckedAt }",
       "codex?: { observation: 'live' | 'degraded' }",
       "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
-      "export interface ClaudeSessionInfo extends BackendSessionInfo {",
       "export interface CodexLimitWindow {",
       "export interface CodexLimits {",
       "export type FableCapability = 'yes' | 'no' | 'unknown'",
