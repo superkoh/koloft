@@ -125,7 +125,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     }),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: null,
+    failureBesideBars: l && a.probeError ? probeErrorLabel(a.probeError) : null,
     action: resetAction(a)
   }
 }

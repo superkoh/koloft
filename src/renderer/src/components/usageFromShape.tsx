@@ -394,7 +394,10 @@ function TopBarRow({
           )}
         </div>
       ) : (
-        <Bars bars={u.bars} after={u.topBar.after} />
+        <Bars
+          bars={u.bars}
+          after={u.failureBesideBars ? [...u.topBar.after, [u.failureBesideBars]] : u.topBar.after}
+        />
       )}
       {lined && u.topBar.after.map((n, i) => <RowNote key={i} text={n} />)}
       {confirm && (

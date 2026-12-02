@@ -59,7 +59,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     })),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: null,
+    failureBesideBars: quota.length > 0 && a.probeError ? probeErrorLabel(a.probeError) : null,
     action: null
   }
 }

@@ -131,6 +131,7 @@
 <span class="m-pct">⟨10⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨Gemini Models · 7d⟩⟨ resets ⟩⟨3-9 09:30⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>
 <div class="tbu-row dim">

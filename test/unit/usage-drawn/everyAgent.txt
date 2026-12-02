@@ -848,6 +848,9 @@
 </span>
 <span class="tbu-cell-sub" aria-hidden="true">⟨3-8 10:30⟩</span>
 </div>
+<div class="tbu-cell span">
+<span class="tbu-cell-sub">⟨Probe failed: network⟩</span>
+</div>
 </div>
 </div>
 <div class="tbu-row">
@@ -1003,6 +1006,7 @@
 <span class="m-pct">⟨10⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨Gemini Models · 7d⟩⟨ resets ⟩⟨3-9 09:30⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>
 <div class="tbu-row dim">
