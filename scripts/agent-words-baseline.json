@@ -147,18 +147,5 @@
       "reason": "#2410 (plan, section 11): every agent's worktrees live in this folder on the owner's disk; the path stays, held in one constant"
     }
   ],
-  "lines": {
-    "src/main/index.ts": [
-      "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
-      "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
-      "loadSettings().sessionMethods.enabled.agy",
-      "return { defaults, familyEfforts: familyEfforts('agy', listed) }"
-    ],
-    "src/renderer/src/components/SessionDefaultsDialog.tsx": [
-      "(b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)"
-    ],
-    "src/shared/accountUsage.ts": [
-      "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
-    ]
-  }
+  "lines": { "src/main/index.ts": ["backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'"] }
 }
