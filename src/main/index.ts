@@ -3350,10 +3350,10 @@ app.whenReady().then(() => {
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) => {
-      const agent = backendIdOf(ptyMgr.get(tabId)?.kind)
-      const name = agent && sessionBackends.get(agent).accountItPicked(tabId)
-      if (!name) return undefined
-      return ACCOUNT_KINDS_OF[agent].some(
+      const agent = sessionBackends.ownerOfTab(tabId)
+      const name = agent?.accountItPicked(tabId)
+      if (!agent || !name) return undefined
+      return ACCOUNT_KINDS_OF[agent.id].some(
         (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
       )
         ? name
