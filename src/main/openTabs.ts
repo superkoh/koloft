@@ -10,6 +10,7 @@ export interface OpenTab {
   cwd: string
   asleep?: true
   tabIds?: string[]
+  startedUnder?: string
 }
 
 export interface OpenTabs {
@@ -30,7 +31,9 @@ function isOpenTab(v: unknown): v is OpenTab {
     typeof t.cwd === 'string' &&
     (t.tabIds === undefined ||
       (Array.isArray(t.tabIds) &&
-        t.tabIds.every((id) => typeof id === 'string' && /^\S+$/.test(id))))
+        t.tabIds.every((id) => typeof id === 'string' && /^\S+$/.test(id)))) &&
+    (t.startedUnder === undefined ||
+      (typeof t.startedUnder === 'string' && /^\S+$/.test(t.startedUnder)))
   )
 }
 

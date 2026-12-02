@@ -92,7 +92,7 @@
       "() => claudeStore,",
       "() => codexSessions,",
       "() => path.dirname(codexSharedConfig()),",
-      ".then((agy) => (agy.available ? agySessions!.refreshHistory() : undefined))",
+      ".then(() => agySessions!.refreshHistory())",
       ".then((codex) => {",
       "? 'Installing Claude Code failed'",
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
@@ -513,7 +513,6 @@
       "const tfable = F.length",
       "const walledRows = M.filter((a) => codexWalled(limitsOf(a)))",
       "export const FABLE_STOP = 0.97",
-      "export function codexBackAt(limits: CodexLimits): number {",
       "export function codexHeaviest(limits: CodexLimits): number {",
       "export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexPoolSnapshot {",
       "export function codexResetOffered(a: AccountView): boolean {",
@@ -557,7 +556,6 @@
       "const OUTSIDE_LOCAL_CLAUDE: Capabilities = {",
       "local: OUTSIDE_LOCAL_CLAUDE,",
       "local: OUTSIDE_LOCAL_CLAUDE,",
-      "return host === 'local' || backend !== 'claude'",
       "return session?.details?.codex?.observation === 'degraded'"
     ],
     "src/shared/sessionPicks.ts": [

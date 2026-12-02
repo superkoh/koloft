@@ -5,6 +5,7 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   E2E_AGY_ACCOUNT,
   E2E_AGY_ACCOUNT_KEY,
+  addAgyAccount,
   installAgy,
   seedSettings,
   seededAccount,
@@ -90,10 +91,12 @@ interface Lab {
 async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
-  beforeLaunch?: (lab: SshLab) => void
+  beforeLaunch?: (lab: SshLab) => void,
+  thisMac: { hasAgy: boolean } = { hasAgy: true }
 ): Promise<void> {
   seedSettings(env, { hintsOff: true })
-  installAgy(env)
+  if (thisMac.hasAgy) installAgy(env)
+  else addAgyAccount(env)
   const lab = await startSshLab(env)
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
@@ -502,6 +505,34 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  test('E-SSH-A14: quitting Koloft ends there an Antigravity tab on the machine that was never given a prompt, with its agy and relay, as a local tab ends with Koloft, and keeps running the one that was', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab, quitKoloft }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const prompted = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, prompted), 'before the quit')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const agy = agyPidOn(lab, 'kuser')
+        const untouched = await agyTabAtItsPromptOn(page, 'kt-key')
+        expect(tmuxSessionsOn(lab, 'kuser').sort()).toEqual([`k-${id}`, `m-${untouched}-t`].sort())
+
+        await quitKoloft()
+        await expect
+          .poll(() => tmuxSessionsOn(lab, 'kuser'), { timeout: 30_000 })
+          .toEqual([`k-${id}`])
+        await expect.poll(() => agyAndItsRelayOn(lab, 'kuser').length, { timeout: 30_000 }).toBe(2)
+        expect(agyPidOn(lab, 'kuser')).toBe(agy)
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
   test('E-SSH-A7: Koloft closed while an Antigravity start is still installing agy on the machine, before tmux, leaves the account’s key in no file there', async ({
     env
   }) => {
@@ -657,6 +688,43 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         for (const { name, value } of [anotherAgentsLogin, nobodysLogin])
           everyLoginOnTargetGets(lab, name, value)
       }
+    )
+  })
+
+  // AGY§8
+  test('E-SSH-A14: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, tabId), 'from Koloft')
+        await sendShortcut(app, 'shortcut:close-tab')
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        runOnTarget(
+          lab,
+          'kuser',
+          `printf '%s' '{"trustedWorkspaces":["/home/kuser/proj"],"modelProvider":"gemini"}' > .gemini/antigravity-cli/settings.json && cd proj && GEMINI_API_KEY=made-up agy -p 'made on the machine'`
+        )
+        await expect
+          .poll(
+            async () =>
+              (
+                await page.evaluate(() =>
+                  window.api.workspace.historyRows('ssh://kt-key/home/kuser/proj')
+                )
+              ).map((row) => row.title),
+            { timeout: 60_000 }
+          )
+          .toEqual(['made on the machine'])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      },
+      { hasAgy: false }
     )
   })
 

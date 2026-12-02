@@ -50,6 +50,7 @@ export const agent = {
   // CODEX§11
   trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
+  tabFilesItsLaterProcessesRead: [],
   atTopOfSessionFolder: { internalNames: [], internalNameEndings: [], foldersMadeEmptyAhead: [] },
   // CODEX§10 CODEX§38
   envOfItsSessionThatMisleadsWhatStartsInside: {
@@ -124,7 +125,9 @@ export const agent = {
     // CODEX§17
     refusesATypedSkillMarkedNotUserInvocable: false,
     // CODEX§14
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // ADR-0039 CODEX§16
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

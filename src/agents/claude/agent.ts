@@ -52,6 +52,8 @@ export const agent = {
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
+  // CC§5
+  tabFilesItsLaterProcessesRead: ['.json'],
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
@@ -120,7 +122,8 @@ export const agent = {
     // CC§20
     refusesATypedSkillMarkedNotUserInvocable: true,
     // CC§31
-    listsTheModelsAnAccountCanRun: false
+    listsTheModelsAnAccountCanRun: false,
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

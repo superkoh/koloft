@@ -87,7 +87,7 @@ import {
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
-import { carriedTabIds, tabIdList } from './tabIds'
+import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
@@ -718,12 +718,22 @@ let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
 const earlierTabIds = new Map<string, string[]>()
+const carriedAgentStart = new Map<string, string>()
+
+const startedUnderOf = (tabId: string): string =>
+  sleepers.get(tabId)?.startedUnder ??
+  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1))
 
 const tabIdsOf = (tabId: string): string[] =>
-  tabIdList(tabId, earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [])
+  tabIdList(
+    tabId,
+    earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [],
+    startedUnderOf(tabId)
+  )
 
-function carryTabIds(newId: string, ids: string[]): void {
-  earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids))
+function carryTabIds(newId: string, ids: string[], started: string | undefined): void {
+  earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids, started))
+  if (started) carriedAgentStart.set(newId, started)
 }
 
 function openTabOf(s: SessionInfo): OpenTab {
@@ -732,7 +742,8 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
-    tabIds: tabIdsOf(s.tabId)
+    tabIds: tabIdsOf(s.tabId),
+    startedUnder: startedUnderOf(s.tabId)
   }
 }
 
@@ -747,7 +758,8 @@ function rememberOpenTabs(all = allSessions()): void {
       kind,
       title: '',
       cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id)
+      tabIds: tabIdsOf(h.id),
+      startedUnder: startedUnderOf(h.id)
     })
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
@@ -810,7 +822,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (tab.tabIds) carryTabIds(newId, tab.tabIds)
+    if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
   }
   if (woken.length) tabLifecycle.emit('woken')
 }
@@ -2755,7 +2767,11 @@ app.whenReady().then(() => {
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     tabLifecycle.emit('exit', exit)
     touchedAt.delete(e.id)
-    if (!restarting) earlierTabIds.delete(e.id)
+    if (!restarting) {
+      earlierTabIds.delete(e.id)
+      carriedAgentStart.delete(e.id)
+      markAttached(e.id, false)
+    }
     ownerTouchedAt.delete(e.id)
     questionSeen.delete(e.id)
     if (answerable.delete(e.id) && hookRegDir) markAnswerable(hookRegDir, e.id, false)
@@ -2948,7 +2964,7 @@ app.whenReady().then(() => {
     sessionBackends.register(agyBackend(agySessions, resumeProbes, machineProbes))
     void agySessions
       .availability()
-      .then((agy) => (agy.available ? agySessions!.refreshHistory() : undefined))
+      .then(() => agySessions!.refreshHistory())
       .catch((error) => sendToRenderer(CH.toast.show, String(error)))
   }
   if (codexSessions) {
@@ -4362,8 +4378,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       return
     }
-    const ranUnder = savedOpenTabs.tabs.find((t) => t.sessionId === id)?.tabIds
-    if (ranUnder && reopenedTab) carryTabIds(reopenedTab, ranUnder)
+    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
+    if (saved?.tabIds && reopenedTab) carryTabIds(reopenedTab, saved.tabIds, saved.startedUnder)
     if (id === active) pushToSessions.activateTab(resumed.tabId)
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
   }
@@ -4948,8 +4964,10 @@ function registerIpc(): void {
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
-      carryTabIds(newTabId, tabIdsOf(oldTabId))
+      carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
+      carriedAgentStart.delete(oldTabId)
+      markAttached(oldTabId, false)
     }
   })
 

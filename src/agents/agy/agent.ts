@@ -52,6 +52,7 @@ export const agent = {
   trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8
   ownLogFolderNames: [AGY_LOGS_FOLDER],
+  tabFilesItsLaterProcessesRead: [],
   // AGY§8 AGY§19
   atTopOfSessionFolder: {
     internalNames: [AGY_LOGS_FOLDER, AGY_UPLOADS_FOLDER],
@@ -125,7 +126,9 @@ export const agent = {
     // AGY§31
     refusesATypedSkillMarkedNotUserInvocable: false,
     // AGY§21
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // AGY§29
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

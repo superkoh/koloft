@@ -113,6 +113,9 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 
 const SSH_LINK_BROKE_EXIT = 255
 
+const callsReach = (r: Remote, n: number): Promise<void> =>
+  vi.waitFor(() => expect(r.calls()).toBe(n))
+
 const koloft = (r: Remote, ...rest: string[]): string =>
   path.join(r.machineHome, '.koloft', ...rest)
 
@@ -125,6 +128,27 @@ function typeLine(r: Remote, line: string): { status: number | null; stdout: str
     timeout: 60_000
   })
   return { status: res.status, stdout: res.stdout }
+}
+
+const RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY = `import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv('/bin/zsh', ['/bin/zsh', '-f', '-i', '-c', sys.argv[1]])
+while True:
+    try:
+        if not os.read(fd, 4096):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`
+
+function typeLineIntoAnInteractiveZsh(r: Remote, line: string): number | null {
+  return spawnSync('python3', ['-c', RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY, line], {
+    env: { HOME: process.env.HOME, PATH: `${r.bin}:/usr/bin:/bin` },
+    stdio: ['ignore', 'ignore', 'ignore'],
+    timeout: 60_000
+  }).status
 }
 
 function typeLineWithStdinOpen(
@@ -196,13 +220,13 @@ function stage(r: Remote, files: Record<string, string | Buffer>, s: TabSpec) {
 }
 
 describe('U-LINE-*: the launch line', () => {
-  it('once the machine package is on the machine, a tab takes one ssh to push its package and one to run; before that the machine package goes first and the tab package after it, every ssh before the run reading a pipe and never the terminal keystrokes', () => {
+  it('once the machine package is on the machine, a tab takes one ssh to push its package, one to run and one in the background once it has ended; before that the machine package goes first and the tab package after it, every ssh before the run reading a pipe and never the terminal keystrokes', async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'echo hi\n', 'theme.json': '{}' }, spec())
     const first = typeLine(r, st.line())
 
     expect(first.status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
     expect(r.argv(2).at(-1)).toContain(st.pkg.name)
     expect(fs.readFileSync(koloft(r, st.pkg.name, 'run.sh'), 'utf8')).toBe('echo hi\n')
     expect(r.argv(3).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
@@ -220,21 +244,21 @@ describe('U-LINE-*: the launch line', () => {
     const st2 = stage(r, { 'run.sh': 'echo hi\n', 'theme.json': '{}' }, spec({ tabId: 'T2' }))
     const again = typeLine(r, st2.line())
     expect(again.status).toBe(0)
-    expect(r.calls()).toBe(6)
-    expect(r.argv(5).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
+    await callsReach(r, 8)
+    expect(r.argv(6).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
     expect(fs.existsSync(koloft(r, 'tabs', 'T2.sh'))).toBe(true)
-    expect(r.argv(6)).toContain('-tt')
+    expect(r.argv(7)).toContain('-tt')
   })
 
-  it('on a machine whose login shell prints a greeting, the tab still starts and the machine package goes over only once', () => {
+  it('on a machine whose login shell prints a greeting, the tab still starts and the machine package goes over only once', async () => {
     const r = remote()
     r.greet('Welcome to the box')
     const st = stage(r, { 'run.sh': 'x' }, spec())
     expect(typeLine(r, st.line()).status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
     const st2 = stage(r, { 'run.sh': 'x' }, spec({ tabId: 'T2' }))
     expect(typeLine(r, st2.line()).status).toBe(0)
-    expect(r.calls()).toBe(6)
+    await callsReach(r, 8)
   })
 
   // PLATFORM§3
@@ -287,13 +311,13 @@ describe('U-LINE-*: the launch line', () => {
     }
   })
 
-  it("reconnects only on ssh’s own link-broke code, turning claude's mouse and paste modes off before the notice, and reconnecting attaches", () => {
+  it("reconnects only on ssh’s own link-broke code, turning claude's mouse and paste modes off before the notice, and reconnecting attaches", async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     r.fail(4, SSH_LINK_BROKE_EXIT)
     const res = typeLine(r, st.line())
     expect(res.status).toBe(0)
-    expect(r.calls()).toBe(5)
+    await callsReach(r, 6)
     expect(r.argv(5).at(-1)).toContain(`T.sh" attach`)
     expect(res.stdout).toContain('\u001b[?1000l')
     expect(res.stdout).toContain('\u001b[?2004l')
@@ -302,14 +326,57 @@ describe('U-LINE-*: the launch line', () => {
     )
   }, 20_000)
 
-  it('a Claude that exits on its own ends the line with Claude’s code', () => {
+  it('a Claude that exits on its own ends the line with Claude’s code', async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     r.fail(4, 7)
     const res = typeLine(r, st.line())
     expect(res.status).toBe(7)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
   })
+
+  // PLATFORM§77
+  it.skipIf(!PYTHON_WITH_PTY || !fs.existsSync('/bin/zsh'))(
+    'typed into an interactive zsh, as a tab’s shell is, the line still ends that shell with the session’s code while it clears the code from the machine in the background',
+    async () => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      r.fail(4, 7)
+      expect(typeLineIntoAnInteractiveZsh(r, st.line())).toBe(7)
+      await callsReach(r, 5)
+    },
+    30_000
+  )
+
+  it.each([
+    {
+      ended: 'its own session',
+      left: ['T.exit', 'T.screen', 'T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['T.exit', 'T.screen']
+    },
+    {
+      ended: 'the session of the tab it followed',
+      left: ['T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['OLD.exit', 'OLD.screen']
+    },
+    { ended: 'nothing, as another client took the session over', left: ['T.started-by'], gone: [] }
+  ])(
+    'once the line has its code, having read the ending of $ended, it removes from the machine that code and last screen alone, in the background',
+    async ({ left, gone }) => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      const tabs = koloft(r, 'tabs')
+      fs.mkdirSync(tabs, { recursive: true })
+      for (const n of left) fs.writeFileSync(path.join(tabs, n), n === 'T.started-by' ? 'OLD' : 'x')
+      r.fail(4, 3)
+      expect(typeLine(r, st.line()).status).toBe(3)
+      await callsReach(r, 5)
+      await vi.waitFor(() =>
+        expect(left.filter((n) => !fs.existsSync(path.join(tabs, n)))).toEqual(gone)
+      )
+      expect(fs.existsSync(path.join(tabs, 'T.sh'))).toBe(true)
+    }
+  )
 
   it('a session that failed to start or ended with an error says its exit code and ends at once, waiting for no key, since Koloft keeps the tab and its screen', async () => {
     const r = remote()
@@ -434,6 +501,94 @@ describe('the Workbench shell of a remote session', () => {
     }
     expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
+  })
+
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, and its notices, but keeps Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    const tabs = path.join(r.machineHome, '.koloft', 'tabs')
+    const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const aDayAgo = new Date(Date.now() - 24 * 60 * 60_000)
+    const noOtherProcessNamesIt = `pty-${crypto.randomBytes(4).toString('hex')}`
+    const tab = (n: number): string => `${noOtherProcessNamesIt}-${n}`
+    const leave = (dir: string, name: string, when = aWeekAndADayAgo): string => {
+      const file = path.join(dir, name)
+      fs.writeFileSync(file, name.endsWith('.started-by') ? tab(9) : 'x')
+      fs.utimesSync(file, when, when)
+      return file
+    }
+    const everyFileOf = (id: string): string[] => [
+      ...[
+        '.sh',
+        '.exit',
+        '.screen',
+        '.started-by',
+        '.tmux',
+        '.owner.md',
+        '.prompt.md',
+        '.prompt.4242.md',
+        '.start.4242.json',
+        '.settings.json',
+        '.hooks.json',
+        '.onboarding.json'
+      ].map((suffix) => leave(tabs, `${id}${suffix}`)),
+      leave(hooks, `${id}.notice`),
+      leave(hooks, `${id}.notice.turn`)
+    ]
+    const ended = everyFileOf(tab(1))
+    const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
+    const running = everyFileOf(tab(2))
+    const takenBackFromRunning = everyFileOf(tab(3))
+    const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
+    fs.writeFileSync(takenBackBy, tab(2))
+    fs.utimesSync(takenBackBy, aWeekAndADayAgo, aWeekAndADayAgo)
+    const endedWhileItsLinkWasDown = [
+      ...everyFileOf(tab(4)),
+      leave(tabs, `${tab(4)}.exit`, aDayAgo)
+    ]
+    const inABackgroundSession = everyFileOf(tab(5))
+    const startedTheTmuxServer = everyFileOf(tab(6))
+
+    const started = path.join(r.dir, 'running-started')
+    const stillRunning = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `: > ${JSON.stringify(started)}; sleep 30; :`,
+        path.join(tabs, `${tab(2)}.sh`),
+        `--settings=${path.join(tabs, `${tab(5)}.json`)}`
+      ],
+      { detached: true, stdio: 'ignore' }
+    )
+    const serverUp = path.join(r.dir, 'tmux-server-started')
+    const tmuxServer = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `: > ${JSON.stringify(serverUp)}; sleep 30; :`,
+        'new-session',
+        `sh ${path.join(tabs, `${tab(6)}.sh`)} run`
+      ],
+      { argv0: 'tmux', detached: true, stdio: 'ignore' }
+    )
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(started) && fs.existsSync(serverUp)).toBe(true))
+      typeLine(r, shellLine(r))
+    } finally {
+      process.kill(-stillRunning.pid!)
+      process.kill(-tmuxServer.pid!)
+    }
+    expect([...ended, ...startedTheTmuxServer].filter((f) => fs.existsSync(f))).toEqual([])
+    const kept = [
+      settingsOfEnded,
+      ...running,
+      ...takenBackFromRunning,
+      ...endedWhileItsLinkWasDown,
+      ...inABackgroundSession
+    ]
+    expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
   it("hands the machine the session tab's id this Mac gave the shell, so a server started there still counts as the session's after a Koloft restart", () => {
@@ -1482,11 +1637,11 @@ cat "$p" >> "$L/prompt"
 })
 
 describe('remote commands under a fish login shell', () => {
-  it("every remote command string — the launch line's ssh commands, the heartbeat and the kill — still works when the remote login shell is fish: no bare export, { } or $$ outside sh -c", () => {
+  it("every remote command string — the launch line's ssh commands, the heartbeat and the kill — still works when the remote login shell is fish: no bare export, { } or $$ outside sh -c", async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     expect(typeLine(r, st.line()).status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
 
     const machineHome = mkroot('fishhome')
     const machineBin = path.join(machineHome, '.local', 'bin')

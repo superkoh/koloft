@@ -53,6 +53,7 @@ export interface AgentFlags {
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
+  itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
 }
 
 export interface SkillFolderNames {
@@ -108,6 +109,7 @@ export interface AgentManifest {
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]
+  tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   modelEveryAccountTakes?: string

@@ -610,7 +610,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // PLATFORM§35
-  test('E-SSH-57: a Claude Code tab a reopened Koloft attached to again, whose claude then dies, says claude’s own exit code and shows the screen claude left, as a tab Koloft never closed does', async ({
+  test('E-SSH-57: a Claude Code tab a reopened Koloft attached to again, whose claude then dies, says claude’s own exit code and shows the screen claude left, as a tab Koloft never closed does, and once it has, that code and screen are gone from the machine', async ({
     env
   }) => {
     const said = 'left on the screen before Koloft closed'
@@ -644,6 +644,16 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         .poll(() => terminalText(page, tabId), { timeout: 60_000 })
         .toContain('stopped with exit code 137')
       expect(await terminalText(page, tabId)).toContain(answered)
+      await expect
+        .poll(
+          () =>
+            runOnTarget(lab, 'kuser', 'ls -A .koloft/tabs')
+              .split('\n')
+              .filter((name) => [firstTab, tabId].some((tab) => name.startsWith(`${tab}.`)))
+              .filter((name) => /\.(exit|screen)$/.test(name)),
+          { timeout: 30_000 }
+        )
+        .toEqual([])
     })
   })
 
