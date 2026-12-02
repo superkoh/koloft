@@ -3049,9 +3049,15 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   cached `.claude.json`), and an `xterm.js` reply changes the pacing, not whether the
   scroll region is used — the 2.1.319 `xterm.js` condition did not hold here, on either
   build.
+- **The `tui` setting still takes only `default` and `fullscreen` on 2.1.327**, though
+  that release names the non-fullscreen renderer `/tui classic`: `"tui": "classic"` in
+  `settings.json` opens a blocking "Settings Error … tui: Invalid value. Expected one of:
+  "default", "fullscreen"" on 2.1.325 and 2.1.327 alike. With no `tui` setting both
+  started fullscreen (`ESC[?1049h`); `"default"` gave the classic renderer on 2.1.327.
+  2026-11-18, a Mac pty, one run each; `/tui classic` typed as a command not run.
 - **Scrolling a fullscreen session still does not tear on 2.1.333 and 2.1.334.** The tear
-  measurement two bullets up (hidden Koloft window at 72×49, a resumed 600-turn
-  fullscreen session, wheel, trackpad and 14-tab runs), darwin-arm64:
+  measurement of the synchronized-output bullet above (hidden Koloft window at 72×49, a
+  resumed 600-turn fullscreen session, wheel, trackpad and 14-tab runs), darwin-arm64:
   - 2.1.333 (2026-12-01): with Koloft's launch as it ships 0 paints tore and claude
     opened a median 38 synchronized frames per one-tab wheel run; with
     `CLAUDE_CODE_FORCE_SYNC_OUTPUT` taken out 37 tore (wheel 12, trackpad 18, 14 tabs 7)
@@ -3060,12 +3066,6 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
     wheel run; with the switch taken out 34 tore and none came synchronized. `strings` of
     2.1.334 (darwin-arm64 and linux-arm64) still read `CLAUDE_CODE_FORCE_SYNC_OUTPUT` in
     the same code, and the `Apple_Terminal` checks are the same as 2.1.333's.
-- **The `tui` setting still takes only `default` and `fullscreen` on 2.1.327**, though
-  that release names the non-fullscreen renderer `/tui classic`: `"tui": "classic"` in
-  `settings.json` opens a blocking "Settings Error … tui: Invalid value. Expected one of:
-  "default", "fullscreen"" on 2.1.325 and 2.1.327 alike. With no `tui` setting both
-  started fullscreen (`ESC[?1049h`); `"default"` gave the classic renderer on 2.1.327.
-  2026-11-18, a Mac pty, one run each; `/tui classic` typed as a command not run.
 - **With `TERM_PROGRAM=Apple_Terminal`, fullscreen claude asks for the cursor position
   (`ESC[?6n`) about every 200 ms, idle or not, as long as something answers it; with
   `TERM_PROGRAM` unset it never asks, and still draws in true colour (`38;2;`).** Same
