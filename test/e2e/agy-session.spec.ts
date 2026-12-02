@@ -1320,10 +1320,12 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('a Gemini key an older Koloft left in the Keychain when it deleted an account is cleared by a new Google sign-in under that name, which opens agy with no Gemini key and no API key route', async ({
+  test("a Gemini key an older Koloft left in the Keychain when it deleted an account is cleared by a new Google sign-in under that name, which opens agy with no API key route and without the Gemini key or agy's switch to Application Default Credentials that the user's own environment holds", async ({
     env
   }) => {
     installAgyWithNoAccount(env)
+    env.launchEnv.GEMINI_API_KEY = 'from-the-users-shell'
+    env.launchEnv.AGY_ADC_AUTH = '1'
     addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, 'left', 'AIza-left-behind')
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
@@ -1334,6 +1336,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
       const signIn = await signInWithGoogleAs(page, env, 'left')
       expect(signIn.env.GEMINI_API_KEY).toBe(false)
+      expect(signIn.env.AGY_ADC_AUTH).toBeUndefined()
       expect(apiKeyRouteOf(signIn.geminiDir)).toBeUndefined()
       expect(fs.readFileSync(env.keychainFile, 'utf8')).not.toContain('AIza-left-behind')
     } finally {
