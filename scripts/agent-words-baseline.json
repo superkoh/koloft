@@ -181,7 +181,6 @@
       "function notifyExpired(name: string, label = 'Claude'): void {",
       "hookScript: writeClaudeHookScript(hookDirs.hookDir),",
       "id: 'claude',",
-      "if (before && s.backendId === 'codex')",
       "import createTranscriptSearchWorker from '@agents/claude/main/transcriptSearchWorker?nodeWorker'",
       "import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'",
       "import { claudeAccountsOf } from '@agents/claude/main/claudeAccounts'",

@@ -131,7 +131,9 @@ export const agent = {
     // ADR-0039 CODEX§16
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
     // CODEX§15
-    aOneShotRunSometimesAnswersLate: true
+    aOneShotRunSometimesAnswersLate: true,
+    // CODEX§26
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
