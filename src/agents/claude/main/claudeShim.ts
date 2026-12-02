@@ -160,7 +160,7 @@ for a in "$@"; do
   fi
   case "$a" in
     --version|-v|-h|--help|--help-all|mcp|config|doctor|update|install|setup-token) noinj=1 ;;
-    --dangerously-skip-permissions|--permission-mode|--permission-mode=*) hasperm=1 ;;
+    ${[...agent.flagsThatSkipItsPermissionPrompts, '--permission-mode', '--permission-mode=*'].join('|')}) hasperm=1 ;;
     -p|--print) hasp=1 ;;
   esac
   case "$a" in

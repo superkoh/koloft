@@ -11,6 +11,7 @@ import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
 import { backendAvailable } from '@shared/sessionBackend'
 import {
   AGENT_IDS,
+  AGENT_MANIFESTS,
   accountKindFacts,
   agentManifest,
   agentOfAccountKind,
@@ -220,11 +221,11 @@ export function AccountsPane(): JSX.Element {
           <b>Skip permission prompts</b>
           <small>
             Starts each new session with its agent’s own flag for this:{' '}
-            {AGENT_IDS.map((id, i) => (
-              <Fragment key={id}>
+            {AGENT_MANIFESTS.map((agent, i) => (
+              <Fragment key={agent.id}>
                 {i > 0 && ', '}
-                {agentManifest(id).shortProductName}{' '}
-                <code>{agentManifest(id).flagsThatSkipItsPermissionPrompts.join(' ')}</code>
+                {agent.shortProductName}{' '}
+                <code>{agent.flagsThatSkipItsPermissionPrompts.join(' ')}</code>
               </Fragment>
             ))}
             . Never overrides permission flags you pass yourself.

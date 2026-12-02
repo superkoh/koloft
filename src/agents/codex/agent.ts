@@ -100,6 +100,7 @@ export const agent = {
     backToAnEmptyBox: [ESC, CLOSE_PAGER, EMPTY_THE_BOX]
   },
   howToStopItsBackgroundTasks: 'Stop these tasks in the Codex session to free the resources.',
+  // CODEX§11
   flagsThatSkipItsPermissionPrompts: permissionFlags(PERMISSIONS.bypass),
   flags: {
     // CODEX§9
