@@ -271,7 +271,6 @@
       "type ClaudeSessionStoreDeps",
       "} from '@agents/claude/main/claudeSessionStore'"
     ],
-    "src/renderer/src/accounts.css": [".acct-badge.nofable {"],
     "src/renderer/src/closeSession.ts": [
       "if (backend === 'claude' && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)"
     ],
@@ -288,16 +287,6 @@
     ],
     "src/renderer/src/components/settings/AssistSection.tsx": [
       "'A small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more thinking is slower; when no answer comes, Koloft does the job without AI.'"
-    ],
-    "src/renderer/src/components/usageFromShape.tsx": [
-      "className=\"tbu-fable\"",
-      "endpoint: 'custom',",
-      "planLacks: 'nofable'"
-    ],
-    "src/renderer/src/topbarUsage.css": [
-      ".tbu-bar.stale .tbu-fable {",
-      ".tbu-bar.total .tbu-fable {",
-      ".tbu-fable {"
     ],
     "src/shared/accountUsage.ts": [
       "'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'",
