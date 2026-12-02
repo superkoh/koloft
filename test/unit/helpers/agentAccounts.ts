@@ -12,5 +12,6 @@ export const accountsThatAreNeverAsked: AgentAccounts = {
   folderSaysItRunsOnAKey: asked,
   signIn: asked,
   cancelSignIn: asked,
-  act: asked
+  act: asked,
+  standInForTheVeryHardModel: asked
 }

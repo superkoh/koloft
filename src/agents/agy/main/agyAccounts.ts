@@ -588,7 +588,8 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           deps
         ),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name)
+      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
+      standInForTheVeryHardModel: () => null
     } satisfies AgentAccounts
   }
 }
