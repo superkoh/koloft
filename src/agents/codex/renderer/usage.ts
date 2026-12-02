@@ -152,8 +152,7 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       agent.name,
       subscriptions.filter((a) => a.status === 'ok' && a.limits && codexWalled(a.limits)).length
     ),
-    fallbackBarLit: false,
-    pillBarsGrouped: true
+    fallbackBarLit: false
   }
 }
 

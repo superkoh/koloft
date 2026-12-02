@@ -76,8 +76,7 @@ function group(accounts: readonly AccountView[]): UsageGroup {
       agent.name,
       measured.filter((a) => a.status === 'ok' && a.quota?.length && heaviest(a.quota) >= 1).length
     ),
-    fallbackBarLit: false,
-    pillBarsGrouped: true
+    fallbackBarLit: false
   }
 }
 

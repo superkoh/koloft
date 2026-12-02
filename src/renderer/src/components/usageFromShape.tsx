@@ -141,8 +141,8 @@ export function ShapePill({ groups, now }: { groups: ShownGroup[]; now: number }
     <>
       {groups.map((g) => {
         const total = g.group.total && totalLook(g.group.total, now)
-        const bars = (
-          <>
+        return (
+          <span key={g.id} className="tbu-group">
             {total && <PillBar look={total} total />}
             {g.pill.map((r) => (
               <PillBar key={`${r.a.kind}:${r.a.name}`} look={rowLook(r, now)} />
@@ -155,14 +155,7 @@ export function ShapePill({ groups, now }: { groups: ShownGroup[]; now: number }
                 <i className="tbu-fill acc" style={{ height: '100%' }} />
               </span>
             )}
-          </>
-        )
-        return g.group.pillBarsGrouped ? (
-          <span key={g.id} className="tbu-group">
-            {bars}
           </span>
-        ) : (
-          <Fragment key={g.id}>{bars}</Fragment>
         )
       })}
     </>

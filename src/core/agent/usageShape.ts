@@ -82,7 +82,6 @@ export interface UsageGroup {
   total: UsageTotal | null
   spoken: string
   fallbackBarLit: boolean
-  pillBarsGrouped: boolean
 }
 
 export interface AgentUsageUi {

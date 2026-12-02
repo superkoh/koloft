@@ -1,5 +1,6 @@
 == the pill
 <button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled; 12 Codex accounts, 3 walled; 6 Antigravity accounts, 1 walled" aria-expanded="true">
+<span class="tbu-group">
 <span class="tbu-bar total stale">
 <i class="tbu-fill warn" style="height: 79%;">
 </i>
@@ -63,6 +64,7 @@
 <span class="tbu-bar">
 <i class="tbu-fill" style="height: 60%;">
 </i>
+</span>
 </span>
 <span class="tbu-group">
 <span class="tbu-bar total stale">

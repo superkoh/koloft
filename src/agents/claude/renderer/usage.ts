@@ -173,8 +173,7 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       oldestAt: p.oldestAt
     },
     spoken: capsuleAria(subscriptions, nowMs),
-    fallbackBarLit: meteredArmed([...accounts], Math.floor(nowMs / 1000)),
-    pillBarsGrouped: false
+    fallbackBarLit: meteredArmed([...accounts], Math.floor(nowMs / 1000))
   }
 }
 
