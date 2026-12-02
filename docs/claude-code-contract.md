@@ -3023,15 +3023,7 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   in their line numbers. With Koloft's launch as it ships, 0 of 226 paints tore and
   claude opened a median 37 synchronized frames per one-tab wheel run; with
   `CLAUDE_CODE_FORCE_SYNC_OUTPUT` taken out of the launch, 32 tore (wheel 6 of 110,
-  trackpad 19 of 73, 14 tabs 7 of 110) and none came synchronized. Still so on 2.1.333
-  (2026-12-01, the same measurement, darwin-arm64): with Koloft's launch as it ships 0
-  paints tore and claude opened a median 38 synchronized frames per one-tab wheel run;
-  with the switch taken out 37 tore (wheel 12, trackpad 18, 14 tabs 7) and none came
-  synchronized. Still so on 2.1.334 (2026-12-02, the same measurement, darwin-arm64):
-  0 paints tore with a median 38 synchronized frames per one-tab wheel run; with the
-  switch taken out 34 tore and none came synchronized. `strings` of 2.1.334
-  (darwin-arm64 and linux-arm64) still read `CLAUDE_CODE_FORCE_SYNC_OUTPUT` in the same
-  code, and the `Apple_Terminal` checks are the same as 2.1.333's.
+  trackpad 19 of 73, 14 tabs 7 of 110) and none came synchronized.
 - **Up to 2.1.325 the cheap scroll (a scroll region, `ESC[<top>;<bottom>r`, and
   `ESC[<n>S`/`T`, then only the rows that came into view) needs synchronized output on,
   no tmux, zellij or JetBrains terminal, and `CLAUDE_CODE_DECSTBM` set or the remote flag
@@ -3057,6 +3049,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   cached `.claude.json`), and an `xterm.js` reply changes the pacing, not whether the
   scroll region is used — the 2.1.319 `xterm.js` condition did not hold here, on either
   build.
+- **Scrolling a fullscreen session still does not tear on 2.1.333 and 2.1.334.** The tear
+  measurement two bullets up (hidden Koloft window at 72×49, a resumed 600-turn
+  fullscreen session, wheel, trackpad and 14-tab runs), darwin-arm64:
+  - 2.1.333 (2026-12-01): with Koloft's launch as it ships 0 paints tore and claude
+    opened a median 38 synchronized frames per one-tab wheel run; with
+    `CLAUDE_CODE_FORCE_SYNC_OUTPUT` taken out 37 tore (wheel 12, trackpad 18, 14 tabs 7)
+    and none came synchronized.
+  - 2.1.334 (2026-12-02): 0 paints tore with a median 38 synchronized frames per one-tab
+    wheel run; with the switch taken out 34 tore and none came synchronized. `strings` of
+    2.1.334 (darwin-arm64 and linux-arm64) still read `CLAUDE_CODE_FORCE_SYNC_OUTPUT` in
+    the same code, and the `Apple_Terminal` checks are the same as 2.1.333's.
 - **The `tui` setting still takes only `default` and `fullscreen` on 2.1.327**, though
   that release names the non-fullscreen renderer `/tui classic`: `"tui": "classic"` in
   `settings.json` opens a blocking "Settings Error … tui: Invalid value. Expected one of:
