@@ -380,6 +380,19 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
         expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('main moved again\\n\\n')
       })
 
+      it('moves what the agent before never read to the id its new agent reads, even when a notice already waits there', async () => {
+        leftBefore('pty-before', 'main moved once')
+        leftBefore('pty-now', 'main moved again')
+        const left = await machine()
+          .notice(['pty-now'], 'pty-before')
+          .leave('a file changed', 'main moved again, and a file changed')
+        expect(left).toEqual({ kept: 'merged', unread: 'main moved once\n\n' })
+        expect(fs.readdirSync(hookDir())).toEqual(['pty-now.notice'])
+        expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again, and a file changed\\n\\n'
+        )
+      })
+
       it('moves what the agent started there before never read to the id its new agent reads', async () => {
         leftBefore('pty-before', 'main moved once')
         fs.writeFileSync(`${copy('pty-before')}.turn`, 'main moved once\\n\\n')

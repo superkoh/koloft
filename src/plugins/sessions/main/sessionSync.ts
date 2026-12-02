@@ -202,7 +202,8 @@ export class SessionSync {
       const merged = remembered && copyOf(remembered)
       if (merged) add(merged)
       const { kept, unread } = await file.leave(noticeText(fresh), merged && noticeText(merged))
-      this.notices.set(tabId, kept === 'merged' && merged ? merged : { ...fresh, unread })
+      const now = kept === 'merged' && merged ? merged : fresh
+      this.notices.set(tabId, { ...now, unread: `${unread}${now.unread ?? ''}` })
     })
   }
 

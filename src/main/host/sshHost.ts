@@ -507,20 +507,24 @@ const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
 IFS= read -r fresh; IFS= read -r merged
 u="$1"; shift
-t="$merged"; k=merged
+t="$merged"; k=merged; own=""
 [ -n "$merged" ] || k=fresh
-for id in "$@"; do [ -f "${remoteNoticeFile('$id')}" ] || k=fresh; done
+for id in "$@"; do
+  [ -f "${remoteNoticeFile('$id')}" ] || k=fresh
+  [ "$id" = "$u" ] && own=1
+done
+[ "$k" = fresh ] && t="$fresh"
 before=""
-if [ "$k" = fresh ]; then
-  [ -n "$u" ] && before=$(cat "${remoteNoticeFile('$u')}" 2>/dev/null)
-  t="$before$fresh"
+if [ -n "$u" ] && { [ -z "$own" ] || [ "$k" = fresh ]; }; then
+  g="${remoteNoticeFile('$u')}"
+  mv -f "$g" "$g.$$" 2>/dev/null && before=$(cat "$g.$$") && rm -f "$g.$$"
+  [ -n "$own" ] || rm -f "$g${NOTICE_THIS_TURN}"
 fi
+t="$before$t"
 for id in "$@"; do
   f="${remoteNoticeFile('$id')}"
   printf '%s' "$t" > "$f.part" && mv -f "$f.part" "$f" || exit 1
-  [ "$id" = "$u" ] && u=""
 done
-[ -n "$u" ] && rm -f "${remoteNoticeFile('$u')}" "${remoteNoticeFile('$u')}${NOTICE_THIS_TURN}"
 printf '%s\\n%s' "$k" "$before"`
 const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile('$id')}"; rm -f "$f" "$f${NOTICE_THIS_TURN}"; done`
 

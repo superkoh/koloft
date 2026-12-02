@@ -1745,14 +1745,16 @@ function syncSessionsOf(all: SessionInfo[]): SyncSession[] {
 
 function noticeOf(tabId: string): NoticeFile | undefined {
   const host = machineOfTab(tabId)
+  const carried = carriedAgentStart.get(tabId)
   if (host) {
-    const carried = carriedAgentStart.get(tabId)
     const started = agentStartedUnder(tabId, carried)
     return started
       ? hosts.machine(host).notice([started], carried)
       : hosts.machine(host).notice(tabIdsOf(tabId))
   }
-  return hookRegDir ? localNotice(noticeFile(hookRegDir, tabId)) : undefined
+  return hookRegDir
+    ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
+    : undefined
 }
 
 const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {

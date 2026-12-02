@@ -103,15 +103,31 @@ export function textOfNoticeLines(lines: string): string {
   }
 }
 
-export function localNotice(file: string): NoticeFile {
+function takenNotice(file: string): string {
+  const claimed = `${file}.${process.pid}`
+  try {
+    fs.renameSync(file, claimed)
+    return fs.readFileSync(claimed, 'utf8')
+  } catch {
+    return ''
+  } finally {
+    fs.rmSync(claimed, { force: true })
+    fs.rmSync(`${file}${NOTICE_THIS_TURN}`, { force: true })
+  }
+}
+
+export function localNotice(file: string, unreadUnder?: string): NoticeFile {
+  const earlier = unreadUnder === file ? undefined : unreadUnder
   return {
     leave: async (fresh, merged) => {
       const kept: NoticeKept = merged !== undefined && fs.existsSync(file) ? 'merged' : 'fresh'
-      writeWholeBeforeVisible(file, noticeLine(kept === 'merged' ? merged! : fresh))
-      return { kept, unread: '' }
+      const before = earlier ? takenNotice(earlier) : ''
+      writeWholeBeforeVisible(file, before + noticeLine(kept === 'merged' ? merged! : fresh))
+      return { kept, unread: textOfNoticeLines(before) }
     },
     drop: async () => {
-      for (const f of [file, `${file}${NOTICE_THIS_TURN}`]) fs.rmSync(f, { force: true })
+      for (const f of [file, earlier].filter((f): f is string => !!f))
+        for (const g of [f, `${f}${NOTICE_THIS_TURN}`]) fs.rmSync(g, { force: true })
     }
   }
 }
