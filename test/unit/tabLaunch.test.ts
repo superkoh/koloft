@@ -51,7 +51,7 @@ import { barePath } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { claudeProjectPrompt, projectPromptFile } from '../../src/main/agentPlugin'
+import { projectPrompt, projectPromptFile } from '../../src/main/agentPlugin'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
 import type { CreateTabOptions } from '@shared/types'
@@ -158,7 +158,8 @@ async function claudeTab(
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
-      projectPromptFile,
+      projectPromptFile: (folder: string, rules: string) =>
+        projectPromptFile('claude', folder, rules),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
       pastedPicturesDir: () => path.join(userData, 'palette-pictures')
@@ -167,14 +168,14 @@ async function claudeTab(
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: false }),
       agentTools: () => true,
-      projectPrompt: claudeProjectPrompt,
+      projectPrompt: (rules: string) => projectPrompt('claude', rules),
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
       hookSettings: () => ({})
     },
     store: () => null,
-    remoteSync: () => null,
+    machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => userData,
