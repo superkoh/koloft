@@ -68,6 +68,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   availability(): Promise<BackendAvailability>
   forgetAvailability(): void
   list(): BackendSessionInfo[]
+  runningBindings(): Map<string, string>
   historyRows(workspacePath: string): Promise<BackendSessionRow[]>
   create(spec: CreateTabOptions): Promise<CreateTabResult>
   handOverLaunch(handOver: string, task: string): HandOverLaunch
@@ -249,6 +250,10 @@ export class SessionBackends {
 
   everyAgent(): SessionBackend[] {
     return this.builtInListOrder()
+  }
+
+  runningBindings(): Map<string, string> {
+    return new Map(this.everyAgent().flatMap((backend) => [...backend.runningBindings()]))
   }
 
   ownerOfTab(tabId: string): SessionBackend | undefined {

@@ -385,6 +385,12 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.tracker.list().map(publicClaudeSession)
   }
 
+  runningBindings(): Map<string, string> {
+    return new Map(
+      this.list().flatMap((s) => (s.alive && s.sessionId ? [[s.sessionId, s.tabId] as const] : []))
+    )
+  }
+
   async historyRows(workspacePath: string): Promise<SessionRow[]> {
     return this.d.store()?.historyRows(workspacePath) ?? []
   }
