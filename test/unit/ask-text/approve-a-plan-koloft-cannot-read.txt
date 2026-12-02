@@ -7,7 +7,7 @@ the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
     {}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: ExitPlanMode: {}
