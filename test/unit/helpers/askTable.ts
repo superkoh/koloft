@@ -1146,6 +1146,7 @@ export async function pinWhenAMessageAnswers(): Promise<void> {
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
     raised = await raiseWithoutACard(kind)
     surfaces.askChannel = CHANNEL
+    surfaces.ownerAway = false
     parts.push(field('cards posted', String(surfaces.cards.length)))
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes', ['log.txt'])).text))
     await sleep(SETTLES_MS)

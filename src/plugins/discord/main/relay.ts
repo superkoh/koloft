@@ -463,6 +463,7 @@ export class DiscordRelay {
     if (open?.id !== posted) this.posted.delete(tab)
     if (!this.d.asks.takesAReplyNow(tab)) return undefined
     if (m.attachments.length) {
+      this.answersDiscord(tab, 'turn')
       this.postOpenAsk(tab)
       return Promise.resolve(filesAreNoAnswer(name))
     }

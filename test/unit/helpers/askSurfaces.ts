@@ -125,6 +125,7 @@ export class AskSurfaces {
   readonly timeline: string[] = []
   marks: AttentionEvent[] = []
   ownerTouchedTheTerminal = false
+  ownerAway = true
   askChannel: string | undefined = CHANNEL
   private ipcHandlers = new Map<string, (...args: unknown[]) => unknown>()
   private ipcListeners = new Map<string, (...args: unknown[]) => void>()
@@ -233,7 +234,7 @@ export class AskSurfaces {
         return Buffer.from('')
       },
       owner: () => OWNER,
-      ownerAway: () => true,
+      ownerAway: () => this.ownerAway,
       ownerWrote: () => {},
       butlerName: () => 'Alfred',
       destinationOf: (channelId) => (channelId === CHANNEL ? destination : undefined),
