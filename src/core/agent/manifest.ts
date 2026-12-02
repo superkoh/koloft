@@ -52,6 +52,7 @@ export interface AgentFlags {
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
+  itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
 }
 
 export interface SkillFolderNames {

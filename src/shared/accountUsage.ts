@@ -26,6 +26,13 @@ export function usableAccounts<A extends Pick<AccountMeta, 'kind' | 'enabled' | 
   return accounts.filter((a) => kinds.includes(a.kind) && a.enabled && a.status === 'ok')
 }
 
+export function hasAnAccountOf(
+  accounts: readonly Pick<AccountMeta, 'kind'>[] | null,
+  backend: BackendId
+): boolean {
+  return !!accounts?.some((a) => ACCOUNT_KINDS_OF[backend].includes(a.kind))
+}
+
 // ADR-0030
 export function hasUsableAccount(accounts: readonly AccountMeta[], backend: BackendId): boolean {
   return usableAccounts(accounts, ACCOUNT_KINDS_OF[backend]).length > 0
@@ -55,7 +62,7 @@ export function noUsableAccountLead(accounts: readonly AccountMeta[], backend: B
   const again = accountToSignInAgain(accounts, backend)
   if (again) return `"${again}" is not signed in — sign in again in `
   const label = BACKEND_LABEL[backend]
-  return accounts.some((a) => ACCOUNT_KINDS_OF[backend].includes(a.kind))
+  return hasAnAccountOf(accounts, backend)
     ? `No ${label} account can be used — check `
     : `No ${label} account yet — add one in `
 }
