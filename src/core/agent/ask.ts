@@ -23,6 +23,7 @@ export type AskWhat =
       tool?: { name: string; nameWithoutItsServer: string }
       input?: string
       reason?: string
+      refusalTakesWords: boolean
     }
 
 export interface PendingAsk {

@@ -38,7 +38,15 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     : a.command
       ? { command: a.command }
       : {}
-  return { id, what: { kind: 'approval', ...what, ...(a.reason && { reason: a.reason }) } }
+  return {
+    id,
+    what: {
+      kind: 'approval',
+      ...what,
+      ...(a.reason && { reason: a.reason }),
+      refusalTakesWords: false
+    }
+  }
 }
 
 export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }

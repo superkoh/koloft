@@ -59,18 +59,19 @@ export function whatOf(p: AskPayload, held: boolean): AskWhat {
   const plan = planOf(p)
   if (plan !== undefined) return { kind: 'plan', plan, refusalTakesWords: held }
   const command = str(p.tool_input?.command)
-  if (command) return { kind: 'approval', command }
+  const approval = { kind: 'approval', refusalTakesWords: held } as const
+  if (command) return { ...approval, command }
   const file = toolFilePath(p.tool_input)
   const tool = p.tool_name ?? ''
   const input = JSON.stringify(p.tool_input ?? {})
   const read = CLAUDE_READ_TOOLS.has(tool)
   if (!file || (!read && !WRITE_TOOLS.has(tool))) {
     const name = tool || 'a tool'
-    return { kind: 'approval', tool: { name, nameWithoutItsServer: withoutMcpServer(name) }, input }
+    return { ...approval, tool: { name, nameWithoutItsServer: withoutMcpServer(name) }, input }
   }
   const saysMoreThanThePath = Object.keys(p.tool_input ?? {}).length > 1
   return {
-    kind: 'approval',
+    ...approval,
     file: { path: file, reads: read },
     ...(saysMoreThanThePath && { input })
   }
