@@ -201,7 +201,7 @@ export class SessionAsks {
     const agent = this.agentOf(tab)
     const s = this.services(tab)
     const outcome: AnswerOutcome = agent
-      ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id ?? '', reply, s)
+      ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id, reply, s)
       : {
           refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
         }

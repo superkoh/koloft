@@ -404,6 +404,20 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(writes).toEqual([])
   })
 
+  it('an answer that names no ask, sent just as a Codex approval opens, answers it', async () => {
+    let approval: { id: number } | undefined
+    const { asks, writes } = setup({
+      backendOf: () => 'codex',
+      pendingApproval: () => approval,
+      answerInPlace: async () => {
+        approval = { id: 8 }
+        return false
+      }
+    })
+    expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
+    expect(writes.map((w) => w.data)).toEqual(['y'])
+  })
+
   // CODEX§20
   it('a Codex dialog of several questions takes one line per question, each pressed as its digit or as a note under "None of the above"; a reply of any other line count is refused and presses nothing', async () => {
     const colours = [{ label: 'Red' }, { label: 'Green' }]

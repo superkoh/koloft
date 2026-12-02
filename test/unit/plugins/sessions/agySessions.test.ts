@@ -3119,7 +3119,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.answer(id, 'yes')).toBe(false)
   })
 
-  it('an ask whose blocked status comes again keeps its id, and only a new tool call asking gets a new one', async () => {
+  it('an ask whose blocked status comes again keeps its id, and only a new tool call asking gets a new one; with no tool call seen, each gets its own', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const id = await boundTab()
@@ -3131,6 +3131,10 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         vi.setSystemTime(Date.now() + 1000)
         say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
       }
+      blocked()
+      const withNoToolCallSeen = sessions.openApproval(id)?.id
+      blocked()
+      expect(sessions.openApproval(id)?.id).not.toBe(withNoToolCallSeen)
       await runCommand()
       blocked()
       const first = sessions.openApproval(id)?.id

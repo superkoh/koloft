@@ -3028,7 +3028,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§12 AGY§13 AGY§26
   private askFromHook(run: AgyRun, status: ProgramStatus): AgyAsk {
     const tool = run.lastTool
-    const sameCall = run.waiting?.fromTool === tool ? run.waiting : undefined
+    const sameCall = tool && run.waiting?.fromTool === tool ? run.waiting : undefined
     const id = (sameCall?.approval ?? sameCall?.question)?.id ?? `hook:${Date.now()}`
     if (status.kind === 'question' && tool?.name === 'ask_question') {
       const raw = record(tool.args).questions

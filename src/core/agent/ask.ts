@@ -68,7 +68,12 @@ export interface AgentAsks {
   askNow(tabId: string): PendingAsk | undefined
   askShown(tabId: string): PendingAsk | undefined
   pendingAsk(tabId: string, s: AskReadings): Promise<PendingAsk | undefined>
-  answer(tabId: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome>
+  answer(
+    tabId: string,
+    askId: string | undefined,
+    reply: string,
+    s: AskServices
+  ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void

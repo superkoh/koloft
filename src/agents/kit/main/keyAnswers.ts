@@ -83,13 +83,13 @@ export class KeyAnswers {
   async answer(
     tab: string,
     openAsk: () => StoredAsk | undefined,
-    askId: string,
+    askId: string | undefined,
     reply: string,
     s: AskServices,
     inPlace: () => Promise<AnsweredInPlace | false>
   ): Promise<AnswerOutcome> {
     const anotherAsk = (ask: StoredAsk | undefined): boolean =>
-      ask !== undefined && String(ask.id) !== askId
+      askId !== undefined && ask !== undefined && String(ask.id) !== askId
     if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     const done = await inPlace()
