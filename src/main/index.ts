@@ -928,7 +928,7 @@ function osNotificationText(event: AttentionEvent): { title: string; body: strin
   const reason = attentionReason(event)
   const folder = projectFolderName(event)
   return {
-    title: notificationTitle(event),
+    title: notificationTitle(event, (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind)),
     body: folder ? `${reason} · ${folder}` : reason
   }
 }

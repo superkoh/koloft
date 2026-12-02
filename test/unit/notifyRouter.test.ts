@@ -6,7 +6,7 @@ import {
   type AttentionKind,
   type Settings
 } from '../../src/shared/types'
-import { sessionKey } from '../../src/shared/sessionBackend'
+import { SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 
 const ev = (kind: AttentionKind): AttentionEvent => ({ tabId: 'tab-A', kind, at: 1 })
@@ -80,15 +80,26 @@ describe('notifyRouter — sound is opt-in, approval-only, and focus-independent
 })
 
 describe('notificationTitle — what the OS notification is headed with', () => {
+  const noTab = (): undefined => undefined
+
   it('a titled session is named by its title', () => {
-    expect(notificationTitle({ ...ev('turn-done'), title: 'Fix the login page' })).toBe(
+    expect(notificationTitle({ ...ev('turn-done'), title: 'Fix the login page' }, noTab)).toBe(
       'Fix the login page'
     )
   })
 
-  it('an untitled Claude Code session is named by Claude Code’s placeholder title', () => {
-    const sessionId = sessionKey({ backendId: 'claude', sourceId: 'local', nativeSessionId: 'a1' })
-    expect(notificationTitle({ ...ev('approval'), sessionId })).toBe(PLACEHOLDER_TITLES.claude)
+  it('an untitled session is named by the placeholder title of its own agent, read from its session key', () => {
+    for (const backendId of SESSION_BACKENDS) {
+      const sessionId = sessionKey({ backendId, sourceId: 'local', nativeSessionId: 'a1' })
+      expect(notificationTitle({ ...ev('approval'), sessionId }, noTab)).toBe(
+        PLACEHOLDER_TITLES[backendId]
+      )
+    }
+  })
+
+  it('an untitled mark with no session is named by the placeholder title of the agent its tab runs', () => {
+    for (const backendId of SESSION_BACKENDS)
+      expect(notificationTitle(ev('approval'), () => backendId)).toBe(PLACEHOLDER_TITLES[backendId])
   })
 })
 
