@@ -265,6 +265,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     openShimRoot: path.join(home, 'codex-open'),
     playwrightBin: path.join(home, 'commands', 'bin'),
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
+    docsWritingOn,
     agent: { enabled: () => true, answer: () => {}, skillsFolder: () => undefined },
     gitAccounts: {
       configEnv: (env) => env,

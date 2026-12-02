@@ -31,6 +31,7 @@ import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import { NO_USABLE_ACCOUNT } from '../../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
+import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
@@ -315,6 +316,7 @@ beforeEach(() => {
     scriptsDir: path.join(home, 'scripts'),
     ownersGemini: () => gemini,
     keepSkillsIn,
+    docsWritingOn,
     pickHome: () => picked,
     apiKeyOf: async () => apiKey,
     playwrightBin: tools,

@@ -389,6 +389,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     scriptsDir: path.join(world.home, 'scripts'),
     ownersGemini: () => path.join(world.home, '.gemini'),
     keepSkillsIn,
+    docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
     playwrightBin: tools,
@@ -492,6 +493,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     openShimRoot: path.join(world.home, 'codex-open'),
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
+    docsWritingOn,
     agent: { enabled: () => c.agentTools ?? true, answer: () => {}, skillsFolder: () => undefined },
     gitAccounts: {
       configEnv: (env) => env,
