@@ -23,6 +23,7 @@ import {
 } from '../../src/main/remote/launch'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -1815,7 +1816,9 @@ describe('remote commands under a fish login shell', () => {
     expect(kill.status).toBe(0)
     expect(fs.readFileSync(tmuxLog, 'utf8')).toContain('kill-session -t k-sess1')
 
-    const heartbeat = loginShell(heartbeatCmd([machineHome]))
+    const heartbeat = loginShell(
+      heartbeatCmd(everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces(), [machineHome])
+    )
     expect(heartbeat.stderr).toBe('')
     expect(heartbeat.status).toBe(0)
     expect(heartbeat.stdout).toContain(`== ${machineHome}`)

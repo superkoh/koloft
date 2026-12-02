@@ -87,5 +87,6 @@ export const agyTools: AgentTools = {
       agent.command,
       AGY_UTIL_TERMINAL_REFUSAL,
       utilTerminalAccountPick('agy', AGY_UTIL_TERMINAL_ACCOUNT)
-    )
+    ),
+  filesBesideTheSkills: () => ({})
 }

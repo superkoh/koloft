@@ -28,6 +28,7 @@ import type { Machine } from './host/machine'
 import type { LaunchIdentity } from './launchPrompt'
 import type { StatuslinePaths } from './statuslineParts'
 import type { SavedHomeUsageOf } from './savedHomeUsage'
+import type { OpenShim } from './openShimScript'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -135,12 +136,34 @@ export interface KoloftMachines {
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string
-  tmp(host: string): { tmpRoot: string; uid: number } | undefined
+  heartbeatSaid(host: string, agent: BackendId): readonly string[]
   controlDir: string
+}
+
+export interface ToolShimFolders {
+  openShimRoot: string
+  playwrightBin: string
+  gitBin: string | undefined
+  ghWrapper: string
+}
+
+export interface ToolShimAsk {
+  backend: BackendId
+  cannotWriteTheRequest: string
+  userZdotdir: string | undefined
+  open(target: string): void
+  agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  rules: string | undefined
+}
+
+export interface ToolShim {
+  shim: OpenShim
+  release(): void
 }
 
 export interface KoloftSessions {
   stored: KoloftStoredSessions
+  startToolShim(folders: ToolShimFolders, ask: ToolShimAsk): ToolShim
   machines: KoloftMachines
   hosts: Hosts<Host & Machine>
   resumeProbes: ResumeProbes

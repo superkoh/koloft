@@ -6,7 +6,7 @@ import { agentGuide, agentSkillDescription } from '@shared/agentGuide'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { writePrivateAtomically } from '@core/privateFile'
-import { AGENT_PROMPT_FILE } from './agentPromptFile'
+import type { AgentsMain, SkillPackage } from '@core/agent/agentsMain'
 import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir, SKILLS } from './koloftSkills'
 import DOCS_SKILL_MD from './docsSkill/SKILL.md?raw'
 import CORE_MD from './docsSkill/references/core.md?raw'
@@ -96,29 +96,34 @@ function koloftSkillFiles(): Files {
   }
 }
 
-function pluginFiles(name: string, description: string, skill: Files): Files {
-  const files: Files = { '.claude-plugin/plugin.json': JSON.stringify({ name, description }) }
-  for (const [rel, text] of Object.entries(skill)) files[`${pluginSkillDir(name)}/${rel}`] = text
-  return files
+// CC§13
+function packageFiles(agents: AgentsMain, pkg: SkillPackage, skill: Files): Files {
+  const files: Files = {}
+  for (const [rel, text] of Object.entries(skill))
+    files[`${pluginSkillDir(pkg.name)}/${rel}`] = text
+  return { ...files, ...agents.filesBesideTheSkills(pkg) }
 }
 
-// CC§13
-export function agentPluginFiles(): Files {
-  return {
-    ...pluginFiles(
-      KOLOFT_SKILL,
-      'Lets this session use Koloft, the app it runs in.',
-      koloftSkillFiles()
-    ),
-    [AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\n`
-  }
+export function agentPluginFiles(agents: AgentsMain): Files {
+  return packageFiles(
+    agents,
+    {
+      name: KOLOFT_SKILL,
+      description: 'Lets this session use Koloft, the app it runs in.',
+      koloftPromptFor: koloftPrompt
+    },
+    koloftSkillFiles()
+  )
 }
 
-// CC§13
-export function docsPluginFiles(): Files {
-  return pluginFiles(
-    KOLOFT_DOCS_SKILL,
-    'How this session writes documents for its owner.',
+export function docsPluginFiles(agents: AgentsMain): Files {
+  return packageFiles(
+    agents,
+    {
+      name: KOLOFT_DOCS_SKILL,
+      description: 'How this session writes documents for its owner.',
+      koloftPromptFor: null
+    },
     DOCS_SKILL_FILES
   )
 }
@@ -146,14 +151,14 @@ export function projectPromptFile(
   }
 }
 
-export function writeAgentPlugin(userData: string): string {
+export function writeAgentPlugin(userData: string, agents: AgentsMain): string {
   const dir = path.join(userData, 'agent-plugin')
-  keepFolder(dir, agentPluginFiles())
+  keepFolder(dir, agentPluginFiles(agents))
   return dir
 }
 
-export function writeDocsPlugin(userData: string): string {
+export function writeDocsPlugin(userData: string, agents: AgentsMain): string {
   const dir = path.join(userData, 'docs-plugin')
-  keepFolder(dir, docsPluginFiles())
+  keepFolder(dir, docsPluginFiles(agents))
   return dir
 }

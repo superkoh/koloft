@@ -17,7 +17,7 @@ import { costUsdOf } from '@shared/pricing'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
-import { startToolShim } from '../../../main/toolShim'
+import type { KoloftSessions } from '../../../main/agentServices'
 import { COULD_NOT_REACH_KOLOFT } from '@core/command'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { BACKGROUND_LABEL_CHARS, scheduleLabel } from '@core/scheduleLabel'
@@ -157,6 +157,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   pickHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
+  startToolShim: KoloftSessions['startToolShim']
   browserEndpoint(tabId: string): string
   builtInStatusLine(account: string): StatuslinePaths | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
@@ -910,11 +911,17 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
-    const tools = startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+    const tools = this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'agy',
         cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
+        userZdotdir: undefined,
         open: (target) => this.deps.events(tabId, { type: 'open', target }),
         agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
         rules

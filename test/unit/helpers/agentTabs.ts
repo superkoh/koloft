@@ -22,6 +22,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/hos
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
 import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
+import { startToolShim } from '../../../src/main/toolShim'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
@@ -393,6 +394,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
     playwrightBin: tools,
+    startToolShim,
     browserEndpoint: () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,
@@ -492,6 +494,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     browserEndpoint: () => '',
     openShimRoot: path.join(world.home, 'codex-open'),
     playwrightBin: path.join(world.home, 'commands', 'bin'),
+    startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
     docsWritingOn,
     agent: { enabled: () => c.agentTools ?? true, answer: () => {}, skillsFolder: () => undefined },
