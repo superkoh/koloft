@@ -58,7 +58,8 @@ const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts 
   act: async (kind, name, action) => {
     asked.push(`${id} does ${action} on ${kind} ${name}`)
     return `${id}'s answer`
-  }
+  },
+  standInForTheVeryHardModel: () => ({ model: `${id}'s stand-in`, effort: 'xhigh' })
 })
 
 const progressOf = (
@@ -164,6 +165,17 @@ describe('the agents registered with their main-process side', () => {
     expect(agents.shimScripts()).toEqual(
       built.map((id) => ({ command: agentManifest(id).command, script: `the ${id} shim` }))
     )
+  })
+
+  it('asks the agent that was named, and no other, what its very hard model runs on instead, and answers no stand-in for an agent that was not built', () => {
+    const agents = agentsWithAccounts(AGENT_IDS.slice(0, 2))
+
+    for (const id of AGENT_IDS.slice(0, 2))
+      expect(agents.standInForTheVeryHardModel(id)).toEqual({
+        model: `${id}'s stand-in`,
+        effort: 'xhigh'
+      })
+    expect(agents.standInForTheVeryHardModel(AGENT_IDS[2])).toBeNull()
   })
 
   it('asks the agent that was named which account this start gets, and answers an agent that was not built, or none, with an empty answer', async () => {

@@ -310,7 +310,8 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
+      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name),
+      standInForTheVeryHardModel: () => null
     } satisfies AgentAccounts
   }
 }
