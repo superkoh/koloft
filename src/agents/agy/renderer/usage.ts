@@ -30,7 +30,7 @@ function paneOf(a: AccountView, nowMs: number): UsageBody {
         ? METERED_NOTE
         : a.probeError
           ? probeErrorLabel(a.probeError)
-          : 'Signed in'
+          : 'Not probed yet'
   return { instead: [instead], after: [] }
 }
 

@@ -308,7 +308,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -369,7 +369,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">
