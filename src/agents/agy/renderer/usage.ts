@@ -48,7 +48,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     metered: !!a.apiKey,
     badges: a.apiKey ? [API_KEY_BADGE] : [],
     walled: heaviest(quota) >= 1,
-    ageShownFrom: null,
+    ageShownFrom: a.quotaAt ?? null,
     pill: quota.length > 0 ? { used: heaviest(quota), second: null } : null,
     bars: quota.map((q) => ({
       column: '',
