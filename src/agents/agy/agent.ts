@@ -98,6 +98,8 @@ export const agent = {
   // AGY§13
   howToStopItsBackgroundTasks:
     'Stop them in the Antigravity session (/tasks lists them) to free the resources.',
+  // AGY§26
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     // AGY§5
     resumeCanWaitOnAQuestionBeforeAnySign: false,
