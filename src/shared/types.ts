@@ -800,7 +800,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string
@@ -841,11 +841,6 @@ export interface SessionInfo extends BackendSessionInfo, SessionSource {
 }
 
 export const PLAN_READY = 'Plan ready: implement it?'
-
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
 
 export interface ReleaseNotes {
   version: string

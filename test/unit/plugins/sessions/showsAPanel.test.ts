@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ClaudeSessionInfo } from '../../../../src/shared/types'
+import type { ClaudeSessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'

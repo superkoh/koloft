@@ -14,7 +14,8 @@ vi.mock('electron', async () => {
 })
 
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
+import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -30,6 +31,8 @@ import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import { barePath, formatRemoteKey, isRemoteKey } from '../../src/shared/remoteKey'
 import type { BackendId } from '../../src/shared/types'
+
+const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
 const MACHINE = 'lab'
 const SID = '5b0c7a52-3f1e-4d2a-9c8b-7e6f5d4c3b2a'
@@ -112,7 +115,10 @@ function sharedFolder(
   unboundIn?: string,
   anotherAgentIn: (dir: string) => string | null = () => null
 ) {
-  const store = new SessionStore(path.join(directory, `other-sessions-${Math.random()}.json`))
+  const store = new SessionStore(
+    path.join(directory, `other-sessions-${Math.random()}.json`),
+    storeKey
+  )
   const preparing = new Map<string, Promise<unknown>>()
   let theirs: SessionWorktrees
   const records = worktreeRecordsOfEveryAgent(() => [

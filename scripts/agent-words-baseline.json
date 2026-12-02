@@ -17,6 +17,11 @@
       "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved (#2624)"
     },
     {
+      "file": "src/main/layoutMigrate.ts",
+      "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
+      "reason": "'claude' is the tab kind the first layout file format itself wrote, which reading an old file must match whichever agents exist today (issue #2410)"
+    },
+    {
       "file": "src/main/leftoverProcesses.ts",
       "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
       "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
@@ -143,12 +148,6 @@
     }
   ],
   "lines": {
-    "src/agents/kit/main/sessionStore.ts": [
-      "(backend: 'codex' | 'agy', label: string) =>",
-      "export const agySessionKey = sessionKeyOn('agy', 'Antigravity')",
-      "export const codexSessionKey = sessionKeyOn('codex', 'Codex')",
-      "private keyOf: KeyOf = codexSessionKey"
-    ],
     "src/main/agentPlugin.ts": [
       "[AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\\n`",
       "const files: Files = { '.claude-plugin/plugin.json': JSON.stringify({ name, description }) }",
@@ -334,19 +333,11 @@
       "} from '@agents/claude/main/claudeSessionRegistry'",
       "} from '@agents/codex/main/codexAccounts'"
     ],
-    "src/main/layoutMigrate.ts": [
-      "function claudeKeysBecomeMembers(v4: LayoutV4): LayoutV5 {",
-      "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
-      "return claudeKeysBecomeMembers(toV4(raw, deps))"
-    ],
     "src/main/remote/install.ts": [
       "'else b=\"${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}\"; fi'",
       "'if [ \"$(uname)\" = Darwin ]; then b=\"${CLAUDE_CODE_TMPDIR:-/tmp}\"; ' +",
       "`echo \"${UID_LINE}$(id -u)\"; ${CLAUDE_TMP_BASE}; echo \"${TMP_LINE}$(cd \"$b\" && pwd -P)\"; ` +",
       "const CLAUDE_TMP_BASE ="
-    ],
-    "src/plugins/discord/main/setupSteps.ts": [
-      "- Ask the owner only inside Koloft, never on Discord, and ask one question at a time: wait for the answer before the next, and skip any question that answer has already settled. Ask every question with your question tool, which shows the owner a box with choices and waits for the answer: ${ASK.claude} in Claude Code, ${ASK.codex} in Codex (call it as a tool of its own, not inside exec; never ${ASK.codex}_async, which does not wait), ${ASK.agy} in Antigravity CLI. Never sleep or poll while you wait: the owner's reply starts your next turn."
     ],
     "src/plugins/sessions/main/appHelpers.ts": [
       "export { agyBackend } from '@agents/agy/main/backend'",
@@ -356,9 +347,6 @@
       "export { writeLineInTurn } from '@agents/claude/main/crossSessionMessage'",
       "writeClaudeHookScript,",
       "} from '@agents/claude/main/claudeHooks'"
-    ],
-    "src/plugins/sessions/main/sessionVerbs.ts": [
-      "? `Started session \"${name}\" in a new tab. Talk to it with SendMessage to \"${name}\".`"
     ],
     "src/plugins/sessions/main/start.ts": [
       "(claudeStore = new ClaudeSessionStore({",
@@ -385,24 +373,9 @@
     "src/renderer/src/components/SessionDefaultsDialog.tsx": [
       "(b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)"
     ],
-    "src/renderer/src/components/settings/AssistSection.tsx": [
-      "'A small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more thinking is slower; when no answer comes, Koloft does the job without AI.'"
-    ],
     "src/shared/accountUsage.ts": [
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
     ],
-    "src/shared/sessionBackend.ts": [
-      "agy: {",
-      "agy: { local: 'typed', ssh: 'typed' }",
-      "claude: {",
-      "claude: { local: 'peerLine', ssh: 'peerLine' },",
-      "codex: {",
-      "codex: { local: 'queue', ssh: 'queue' },",
-      "return session?.details?.codex?.observation === 'degraded'"
-    ],
-    "src/shared/types.ts": [
-      "codex?: { observation: 'live' | 'degraded' }",
-      "export interface ClaudeSessionInfo extends BackendSessionInfo {"
-    ]
+    "src/shared/sessionBackend.ts": ["agy: {", "claude: {", "codex: {"]
   }
 }

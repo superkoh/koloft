@@ -560,7 +560,10 @@ async function startSibling(
   const head = conductorTab
     ? `Started ${name ? `session "${name}"` : unnamed} in a new tab. "koloft session list" shows its id once it starts; reach it with koloft session send.`
     : bySendMessage
-      ? `Started session "${name}" in a new tab. Talk to it with SendMessage to "${name}".`
+      ? fillSlots('{{session-started-reached-by-its-own-tool}}', {
+          agent: backend,
+          values: { 'session-name': String(name) }
+        })
       : `Started ${name ? `${BACKEND_LABEL[backend]} session "${name}"` : unnamed} in a new tab: ${tabId}. Its id shows in "${listHint}" once it starts; "koloft session send ${tabId} <message>" also reaches it.`
   return answered([head, ...said].join(' '))
 }

@@ -101,7 +101,7 @@ import { seedAssistMemory } from '../../../main/assistMemory'
 import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
-import { codexSessionKey } from '@agents/kit/main/sessionStore'
+import { codexSessionKey } from './codexSessionKey'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
 import { startToolShim } from '../../../main/toolShim'
@@ -1366,7 +1366,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected runDetails(run: CodexRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { details: { codex: { observation: 'live' } }, pickedAccount: run.account }
+    return { details: { observation: 'live' }, pickedAccount: run.account }
   }
 
   // CODEX§12 CODEX§15
@@ -1377,7 +1377,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected degradedDetails(): BackendSessionInfo['details'] {
-    return { codex: { observation: 'degraded' } }
+    return { observation: 'degraded' }
   }
 
   // CODEX§2

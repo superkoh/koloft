@@ -7,7 +7,6 @@ import {
   effectiveBackend,
   identityOf,
   launchMenus,
-  messagingOf,
   SESSION_BACKENDS,
   sessionKey,
   shownAsInstalled,
@@ -78,6 +77,55 @@ describe('session backend boundary', () => {
       ['b', 'codex', 'ssh'],
       ['a', 'claude', 'ssh']
     ])
+  })
+
+  it('lists sessions, finds the folder occupant and the tab owner, forgets availability, adopts rows and reads history in the order of the list of agents, whatever order they were registered in', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const walked: string[] = []
+    for (const id of [...SESSION_BACKENDS].reverse())
+      registry.register({
+        ...stubBackend(id, async () => {
+          throw new Error(`${id} history unreadable`)
+        }, [
+          {
+            tabId: `${id}-tab`,
+            sessionId: `${id}-tab`,
+            title: id,
+            cwd: '/repo',
+            treeRoot: '/repo',
+            alive: true,
+            updatedAt: 1
+          }
+        ]),
+        occupantOf: () => `${id}-session`,
+        hasTab: () => true,
+        forgetAvailability: () => walked.push(`forget ${id}`),
+        adopt: () => walked.push(`adopt ${id}`)
+      })
+    expect(registry.list().map((s) => s.backendId)).toEqual(SESSION_BACKENDS)
+    expect(registry.occupantOf('/repo')).toBe(`${SESSION_BACKENDS[0]}-session`)
+    expect(registry.ownerOfTab('any-tab')?.id).toBe(SESSION_BACKENDS[0])
+    registry.forgetAvailability()
+    registry.adopt([])
+    expect(walked).toEqual([
+      ...SESSION_BACKENDS.map((id) => `forget ${id}`),
+      ...SESSION_BACKENDS.map((id) => `adopt ${id}`)
+    ])
+    await expect(registry.historyRows('/repo', () => {})).rejects.toThrow(
+      `${SESSION_BACKENDS[0]} history unreadable`
+    )
+
+    const lastReadable = new SessionBackends(lifecycle())
+    for (const id of [...SESSION_BACKENDS].reverse())
+      lastReadable.register(
+        stubBackend(id, async () => {
+          if (id !== SESSION_BACKENDS[0]) throw new Error('unreadable')
+          return [row(`${id}-row`, 1)]
+        })
+      )
+    const unread: BackendId[] = []
+    await lastReadable.historyRows('/repo', (id) => unread.push(id))
+    expect(unread).toEqual(SESSION_BACKENDS.slice(1))
   })
 
   it('marks the butler’s session, by its tab or its session id, and never offers the butler’s session from history', async () => {
@@ -290,20 +338,9 @@ describe('coversTerminalWhileResuming (which resuming tabs get the "Resuming" co
   })
 })
 
-describe('passedOnMessageShowsAsFromAnotherSession (the flag in each agent’s manifest that picks a half sentence of its prompt)', () => {
-  // CC§13 CODEX§17 AGY§15 AGY§16
-  it('is yes for exactly the agents Koloft reaches through their own channel for messages between sessions, on this Mac and on a machine', () => {
-    const saysYes = SESSION_BACKENDS.filter(
-      (b) => agentManifest(b).flags.passedOnMessageShowsAsFromAnotherSession
-    )
-    for (const remote of [false, true])
-      expect(SESSION_BACKENDS.filter((b) => messagingOf(b, remote) === 'peerLine')).toEqual(saysYes)
-  })
-})
-
 describe('koloft help on how sessions talk to each other', () => {
   // CC§13
-  it('gets its line on an agent’s own message tool from exactly the agents whose sessions Koloft leaves to that tool, so the line and the names beside it cannot part', () => {
+  it('gets its line on an agent’s own message tool, and koloft session send and session new their replies about it, from exactly the agents whose sessions Koloft leaves to that tool, so the line and the names beside it cannot part', () => {
     const addsTheLine = SESSION_BACKENDS.filter((b) =>
       Object.hasOwn(agentManifest(b).slotAdditions, 'koloft-help-own-message-tool')
     )
@@ -313,10 +350,23 @@ describe('koloft help on how sessions talk to each other', () => {
     const fillsTheRefusal = SESSION_BACKENDS.filter(
       (b) => agentManifest(b).slotFills['session-send-left-to-its-own-tool'] !== ''
     )
+    const fillsTheStartedReply = SESSION_BACKENDS.filter(
+      (b) => agentManifest(b).slotFills['session-started-reached-by-its-own-tool'] !== ''
+    )
     const leftToItsOwnTool = SESSION_BACKENDS.filter(talksWithItsOwnTool)
     expect(addsTheLine).toEqual(leftToItsOwnTool)
     expect(addsTheExcept).toEqual(leftToItsOwnTool)
     expect(fillsTheRefusal).toEqual(leftToItsOwnTool)
+    expect(fillsTheStartedReply).toEqual(leftToItsOwnTool)
+  })
+
+  // CC§13 CODEX§17 AGY§15 AGY§16
+  it('says a passed-on message shows as from another session for exactly the agents whose sessions talk with their own tool, the channel Koloft passes a message through too', () => {
+    expect(
+      SESSION_BACKENDS.filter(
+        (b) => agentManifest(b).flags.passedOnMessageShowsAsFromAnotherSession
+      )
+    ).toEqual(SESSION_BACKENDS.filter(talksWithItsOwnTool))
   })
 })
 

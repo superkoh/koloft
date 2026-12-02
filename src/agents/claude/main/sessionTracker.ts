@@ -2,12 +2,8 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type {
-  BackendId,
-  ClaudeSessionInfo as SessionInfo,
-  SessionStatus,
-  BackgroundItem
-} from '@shared/types'
+import type { BackendId, SessionStatus, BackgroundItem } from '@shared/types'
+import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
 import { PLACEHOLDER_SESSION_TITLE } from '@shared/types'

@@ -31,7 +31,6 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  sometimesAnswersLate: boolean
   saysItHasNoSuchModel: RegExp
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { publicClaudeSession } from '../../src/agents/claude/main/publicClaudeSession'
-import type { ClaudeSessionInfo } from '../../src/shared/types'
+import type { ClaudeSessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 
 const SCRATCH = '/home/me/.claude-tmp/-repo/sid/scratchpad'
 
