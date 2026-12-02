@@ -1458,7 +1458,9 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const page = await app.firstWindow()
       await waitBooted(page)
       await expect(
-        page.locator('.tbu-bar[title="Every subscription is walled — metered fallback active"]')
+        page.locator(
+          '.tbu-bar[title="No subscription can be used right now — metered fallback active"]'
+        )
       ).toHaveCount(1, { timeout: 30_000 })
       expect((await startAgy(page, env)).geminiDir).toBe(
         path.join(env.userData, 'agy-homes', 'key')
@@ -1467,7 +1469,9 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       fs.writeFileSync(usage, '{"groups":[]}')
       await page.evaluate(() => window.api.accounts.probe())
       await expect(
-        page.locator('.tbu-bar[title="Every subscription is walled — metered fallback active"]')
+        page.locator(
+          '.tbu-bar[title="No subscription can be used right now — metered fallback active"]'
+        )
       ).toHaveCount(0)
     } finally {
       await quitAndClose(app)
