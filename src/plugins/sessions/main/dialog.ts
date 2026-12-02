@@ -4,7 +4,7 @@ export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from '@core/agent/ask'
 
 export const REPLY_YES_OR_NO = 'Reply yes or no.'
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
-const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes, or say what to do instead.'
+const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'
 
 function questionText(q: Question): string {
   const options = q.options.map(
