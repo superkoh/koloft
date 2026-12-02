@@ -1,4 +1,5 @@
 import { composePrompt, fillsGained, type PromptState } from '@core/prompt'
+import type { BackendId } from '@shared/types'
 import type { ButlerSetting, OldConversationNews } from '../shared/types'
 import { instructionsOf } from '../shared/instructions'
 import { TEXT } from './text'
@@ -13,8 +14,8 @@ const withOwnerInstructions = (role: string, instructions: string): string =>
 
 const BUTLER_NAME = 'butler-name'
 
-export const butlerRole = (name: string, facts: readonly string[] = []): string =>
-  composePrompt('butler', { values: { [BUTLER_NAME]: name }, facts })
+export const butlerRole = (name: string, agent: BackendId, facts: readonly string[] = []): string =>
+  composePrompt('butler', { agent, values: { [BUTLER_NAME]: name }, facts })
 
 export const butlerHelperRole = (name: string, instructions = ''): string =>
   withOwnerInstructions(
@@ -32,11 +33,20 @@ const SLOTS_PLUGINS_FILL_IN_THE_BUTLERS_ROLE = [
   .map(([, name]) => name)
   .filter((name) => name !== BUTLER_NAME)
 
-export const butlerLinesGained = (name: string, was: PromptState, now: PromptState): string[] =>
-  fillsGained(SLOTS_PLUGINS_FILL_IN_THE_BUTLERS_ROLE, was, now, { [BUTLER_NAME]: name })
+export const butlerLinesGained = (
+  name: string,
+  agent: BackendId,
+  was: PromptState,
+  now: PromptState
+): string[] =>
+  fillsGained(SLOTS_PLUGINS_FILL_IN_THE_BUTLERS_ROLE, was, now, { [BUTLER_NAME]: name }, agent)
 
-export const factGivesLinesWhile = (name: string, fact: string, on: PromptState['on']): boolean =>
-  butlerLinesGained(name, { on, facts: [] }, { on, facts: [fact] }).length > 0
+export const factGivesLinesWhile = (
+  name: string,
+  agent: BackendId,
+  fact: string,
+  on: PromptState['on']
+): boolean => butlerLinesGained(name, agent, { on, facts: [] }, { on, facts: [fact] }).length > 0
 
 export const pluginsChangedNews = (
   now: readonly { name: string; on: boolean }[],

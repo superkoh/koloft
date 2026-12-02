@@ -16,7 +16,7 @@ export const SLOT_ADDITIONS = {
   'koloft-help-session-new-examples': `
     Example: koloft session new --workspace koloft --backend codex --model astra --effort high -- "Find why the latest release is missing files."`,
   // CODEX§21
-  'koloft-help-new-conversation-also': ' (or /new in Codex)',
+  'koloft-help-new-conversation-also': ' or /new in Codex',
   'koloft-help-secret-url-like': ', like codex login',
   'koloft-help-secret-url-examples': `
     Example: koloft secret url "https://auth.openai.com/oauth/authorize?..."`

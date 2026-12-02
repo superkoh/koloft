@@ -12,4 +12,7 @@ QUESTIONS
 When the owner has to choose or answer something, ask with {{question-tool}}: it shows the owner a box with choices and waits for the answer.`
 }
 
-export const SLOT_ADDITIONS = {}
+export const SLOT_ADDITIONS = {
+  // AGY§9
+  'koloft-help-new-conversation-also': ' or /new in Antigravity'
+}

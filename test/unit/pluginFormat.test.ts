@@ -226,7 +226,8 @@ interface PinnedFormats {
       slots: readonly string[],
       was: V2PromptState,
       now: V2PromptState,
-      values: Readonly<Record<string, string>> | undefined
+      values: Readonly<Record<string, string>> | undefined,
+      agent?: BackendId
     ) => string[]
     pluginStateOf: (id: string) => { on: boolean; offBecause?: V2Manifest }
     carries: {
