@@ -3213,6 +3213,25 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   So "a panel is open" is read as one of those key hints below the last row that starts
   with `›` (the whole screen when none does), never from a missing `›` row, and no hint
   is not read as "no panel".
+- **A command's answer is drawn within 0.07 s of its Enter** (2026-12-02, Codex CLI
+  0.173.0 Linux arm64 from npm, in a Docker container with no network: `codex app-server
+  --listen unix://…` and a `codex --remote unix://…` TUI, as Koloft starts a remote tab,
+  with a Node relay between them that unmasked both sides' WebSocket frames and logged
+  each message's time; a stand-in Responses API with a made-up key, no login; tmux at
+  120×40). Each run opened a new TUI, sent `hello` for one turn, then typed as Koloft
+  does — empty the box, the command, Esc, Enter, 0.3 s apart — and read the screen every
+  50 ms for 8 s after the Enter; 2–5 runs a command. `/status`, `/mcp` (no servers),
+  `/diff` (not in a repository), `/model`, `/compact` and `/new` were each fully drawn
+  0.05–0.07 s after the Enter, and the screen 0.6 s after it was the last one every
+  time. `/status` sent nothing; `/mcp` and `/model` drew only once `mcpServerStatus/list`
+  and `model/list` answered, 6–12 ms after the Enter. `/compact` sent
+  `thread/compact/start` at 4 ms and got `turn/started` at 10–14 ms, before asking the
+  model (23–25 ms); `/new` got `thread/started` at 22–32 ms. Not measured: `/status` with
+  a ChatGPT login, which asks `account/rateLimits/read` (0.159.3 above) — a made-up
+  ChatGPT login whose limits server answered 3 s late was never asked, but that run used
+  a custom provider and typed `/status` while `hello`'s turn still ran, so it does not
+  show Codex skips the call; `/mcp` with real MCP servers; a remote machine over a real
+  network.
 - **Esc at an idle prompt**: one shows "esc again to edit previous message"; a second
   one opens "Browsing transcript", where Enter rewinds.
 - **From 0.167.0 a bare `/resume` opens its picker on the TUI's own connection**

@@ -519,12 +519,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: async (tabId, keys) => {
     await typeKeys((data) => ptyMgr.write(tabId, data), keys)
-  },
-  // AGY§23
-  outputOnlyOnScreen: (tabId) =>
-    backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'
-      ? screenOf(tabId).then((s) => ('lines' in s ? s.lines.join('\n').trim() : '') || undefined)
-      : undefined
+  }
 }
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
