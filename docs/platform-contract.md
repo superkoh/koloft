@@ -3788,6 +3788,9 @@ call twice on one home, the second time over the link the first one made.
   that way differs from its own echo on the typed line.
 - Measured 2026-10-28 in the `debian:bookworm` Docker image: fish 3.6.0, zsh 5.9, the
   image's bash, `fakecli` a `/bin/sh` script printing `$A`.
+- **`env -u A` takes `A` out of what `cmd` gets.** On this Mac, `/usr/bin/env -u PATH -u
+  HOME A=1 /usr/bin/printenv A HOME PATH` printed `1` and nothing for `HOME` or `PATH`.
+  Measured 2026-12-01, macOS 27.2's `/usr/bin/env`.
 - **zsh's `exec name` runs a function or a `hash` entry called `name`; a program that
   starts `name` itself never does.** With `claude() { …; command claude --from-function
   "$@"; }` in `.zshrc`, `zsh -i -c 'exec claude --resume x'` ran the function, and `exec
@@ -3797,8 +3800,9 @@ call twice on one home, the second time over the link the first one made.
   `claude` on `PATH` in all six. Measured 2026-11-11, this Mac's `/bin/zsh` and
   `/bin/bash`, a scratch `ZDOTDIR`; fish not run.
 
-Koloft dependents: `signInToHome` in `src/main/index.ts`, which types a Codex or
-Antigravity sign-in into the user's login shell with an account's environment,
+Koloft dependents: `signInToHome` in `src/main/terminalSignIn.ts`, which types a Codex or
+Antigravity sign-in into the user's login shell with an account's environment, less the
+variables that would sign it in as another account,
 `MARK_OUTPUT_START` in `src/main/signInOutput.ts`, and `launchClaudeHere` in
 `src/agents/claude/main/claudeLaunch.ts`, whose `exec /usr/sbin/taskpolicy -a claude …` (ADR-0042)
 no longer runs a zsh function or `hash` entry named `claude`.
