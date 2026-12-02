@@ -565,7 +565,9 @@ describe('koloft session new: the starter picks the model and effort', () => {
     const swapped = await without.verb(hard, from('me'))
     expect(swapped.exit).toBe(0)
     expect(without.launched[0]).toMatchObject({ model: 'opus', effort: 'xhigh' })
-    expect(swapped.text).toContain('it runs on --model opus --effort xhigh')
+    expect(swapped.text).toMatch(
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
+    )
   })
 
   it('starts a Codex model named by its family on the newest version the account lists', async () => {

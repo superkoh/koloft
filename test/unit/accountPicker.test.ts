@@ -119,6 +119,11 @@ describe('U4 · whether any account can still run fable', () => {
     await held.picker.pick()
     expect(held.picker.fableLeft()).toBe(true)
   })
+
+  it('yes when the pool has no subscription at all, only API keys', () => {
+    const keysOnly = makeHarness([meta({ name: 'key', kind: 'apikey' })])
+    expect(keysOnly.picker.fableLeft()).toBe(true)
+  })
 })
 
 describe('U4 · fable-host routing (rev2 D17/D19)', () => {
