@@ -18,9 +18,11 @@ let posts: string[] = []
 const CALLER = toCaller((text) => void posts.push(text))
 const RULE = '─'.repeat(40)
 
-function setup(over: Partial<SlashDeps> = {}) {
+const SCREEN_BEFORE_TYPING = ['  REPLY(hi)', '', '›']
+
+function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
   let status: SessionStatus = 'waiting'
-  let key = 'session-1'
+  let key: string | undefined = 'session-1'
   const typed: string[] = []
   posts = []
   const deps: SlashDeps = {
@@ -30,7 +32,7 @@ function setup(over: Partial<SlashDeps> = {}) {
     asking: () => false,
     takesTyping: () => turnIsOver(status),
     panelOpen: async () => undefined,
-    screen: async () => undefined,
+    screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
@@ -46,7 +48,7 @@ function setup(over: Partial<SlashDeps> = {}) {
       status = s
       slash.turnOver(TAB, turnIsOver(s))
     },
-    setKey: (k: string) => {
+    setKey: (k: string | undefined) => {
       key = k
     }
   }
@@ -172,7 +174,7 @@ describe('a slash command typed into a session', () => {
       const { slash, posts, typed, screenReads } = agyWhoseEnterLandsOnThe(3)
       await slash.typeWhenIdle(child, '/usage', CALLER)
       await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
-      expect(screenReads()).toBe(3)
+      expect(screenReads()).toBe(4)
       await vi.advanceTimersByTimeAsync(1 + MORE_OUTPUT_SETTLES_MS)
       expect(typed).toEqual(['/usage', '\r', '\r', '\x1b', '\x05\x15'])
       expect(posts).toHaveLength(1)
@@ -195,10 +197,12 @@ describe('a slash command typed into a session', () => {
   ] as const)(
     'in %s, which keeps a command’s output only on its screen, posts the screen in a code block soon after the Enter and presses its keys back to an empty box',
     async (backend, closing) => {
-      const { slash, typed, posts } = setup({
-        backendOf: () => backend,
-        screen: async () => ['', 'Models & Quota', 'Gemini 3.1 Pro  42% left', '']
-      })
+      const { slash, typed, posts } = setup({ backendOf: () => backend }, [
+        '',
+        'Models & Quota',
+        'Gemini 3.1 Pro  42% left',
+        ''
+      ])
       await slash.typeWhenIdle(child, '/usage', CALLER)
       const keys = commandKeys('/usage', backend)
       expect(typed).toEqual(keys)
@@ -211,18 +215,40 @@ describe('a slash command typed into a session', () => {
   )
 
   it('in Antigravity before its first prompt, when it has no turn yet but takes typing, posts the screen a command drew and closes it', async () => {
-    const { slash, typed, posts } = setup({
-      backendOf: () => 'agy',
-      turnOver: () => false,
-      takesTyping: () => true,
-      screen: async () => ['└ Models & Quota', '  Gemini 3.1 Pro  42% left']
-    })
+    const { slash, typed, posts } = setup(
+      { backendOf: () => 'agy', turnOver: () => false, takesTyping: () => true },
+      ['└ Models & Quota', '  Gemini 3.1 Pro  42% left']
+    )
     await slash.typeWhenIdle(child, '/usage', CALLER)
     await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
     expect(typed).toEqual([...commandKeys('/usage', 'agy'), '\x1b', '\x05\x15'])
     expect(posts).toEqual([
       '⌨️ **fix-login** ran /usage:\n```\n└ Models & Quota\n  Gemini 3.1 Pro  42% left\n```'
     ])
+  })
+
+  it('in Antigravity, whose first command gives a tab its first conversation, the panel that command drew is still posted and closed', async () => {
+    const { slash, typed, posts, setKey } = setup({ backendOf: () => 'agy' }, [
+      'Select model',
+      '› Gemini 3.1 Pro'
+    ])
+    setKey(undefined)
+    await slash.typeWhenIdle(child, '/model', CALLER)
+    setKey('conversation-1')
+    slash.bound(TAB, 'conversation-1')
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', '\x05\x15'])
+    expect(posts).toEqual([
+      '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
+    ])
+  })
+
+  it('in a tab whose agent keeps output only on screen, a screen still as it was before typing is not taken as the answer, so an answer drawn late is left to the last look', async () => {
+    const { slash, typed, posts } = setup({ backendOf: () => 'codex' }, SCREEN_BEFORE_TYPING)
+    await slash.typeWhenIdle(child, '/diff', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+    expect(typed).toEqual(commandKeys('/diff', 'codex'))
+    expect(posts).toEqual([])
   })
 
   it('in a tab whose agent keeps output only on screen, nothing is read or pressed while a turn the command started runs', async () => {

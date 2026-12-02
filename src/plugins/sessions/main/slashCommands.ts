@@ -74,6 +74,7 @@ interface Pending {
   newKey?: string
   pressedEsc: boolean
   screen?: string[]
+  screenBeforeTyping?: string
   timers: ReturnType<typeof setTimeout>[]
   settle?: ReturnType<typeof setTimeout>
   mirrorPull?: Promise<void>
@@ -164,7 +165,11 @@ export class SlashCommands {
         if (!idle()) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
+        const before = this.itsTranscriptHoldsWhatItPrints(tab)
+          ? undefined
+          : await this.d.screen(tab).catch(() => undefined)
         const p = this.arm(target, text, to)
+        p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
         await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)))
         this.checkTheEnterLanded(tab, p)
         this.readScreenSoon(tab, p)
@@ -200,7 +205,8 @@ export class SlashCommands {
   }
 
   private unanswered(tab: string, p: Pending): boolean {
-    return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !p.newKey
+    const switchedConversation = !!p.newKey && p.keyBefore !== undefined
+    return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !switchedConversation
   }
 
   private manifestOf(tab: string): AgentManifest | undefined {
@@ -246,7 +252,11 @@ export class SlashCommands {
     if (!quiet()) return
     const lines = await this.d.screen(tab).catch(() => undefined)
     const shown = withoutBlankEdges(lines ?? [])
-    const output = !nothingCameBack && shown.length > 0 && !this.stillInTheBox(tab, p.text, shown)
+    const output =
+      !nothingCameBack &&
+      shown.length > 0 &&
+      shown.join('\n') !== p.screenBeforeTyping &&
+      !this.stillInTheBox(tab, p.text, shown)
     if (!nothingCameBack && !output) return
     const panel = await this.d.panelOpen(tab, lines)
     if (!quiet()) return
