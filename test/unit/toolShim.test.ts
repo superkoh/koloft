@@ -5,7 +5,8 @@ import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { startToolShim, type ToolShim } from '../../src/main/toolShim'
+import { startToolShim } from '../../src/main/toolShim'
+import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agentServices'
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
 import { SHORT_TMP_DIR, ownedByThisRun } from '../../src/main/leftovers'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
@@ -16,6 +17,22 @@ const SETUP_UNDER_LOAD_MS = 5000
 
 let base: string
 let started: ToolShim | undefined
+
+const foldersWith = (openShimRoot: string): ToolShimFolders => ({
+  openShimRoot,
+  playwrightBin: path.join(base, 'playwright'),
+  gitBin: undefined,
+  ghWrapper: path.join(base, 'gh')
+})
+
+const A_CODEX_TAB: ToolShimAsk = {
+  backend: 'codex',
+  cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
+  userZdotdir: undefined,
+  open: () => {},
+  agent: undefined,
+  rules: undefined
+}
 
 beforeEach(() => {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-toolshim-')))
@@ -59,19 +76,11 @@ describe('startToolShim', () => {
         fs.mkdirSync(requestDirOf(name))
         onTestFinished(() => fs.rmSync(requestDirOf(name), { recursive: true, force: true }))
       }
-      started = startToolShim(
-        {
-          openShimRoot,
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        {
-          backend,
-          cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
-          open: () => {},
-          agent: undefined
-        }
-      )
+      started = startToolShim(foldersWith(openShimRoot), {
+        ...A_CODEX_TAB,
+        backend,
+        cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend]
+      })
       expect(fs.readdirSync(openShimRoot).sort()).toEqual(
         [names.live, names.someoneElse, path.basename(started.shim.shimDir)].sort()
       )
@@ -86,19 +95,7 @@ describe('startToolShim', () => {
     async () => {
       folderWatchThatReportsOnlyWhatItIsTold()
       const agent = vi.fn()
-      started = startToolShim(
-        {
-          openShimRoot: path.join(base, 'open'),
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        {
-          backend: 'codex',
-          cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
-          open: () => {},
-          agent
-        }
-      )
+      started = startToolShim(foldersWith(path.join(base, 'open')), { ...A_CODEX_TAB, agent })
       const { requestDir } = started.shim
       const request = { argv: ['session', 'send', 'parent', 'all done'], cwd: base }
       fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
@@ -123,19 +120,7 @@ describe('startToolShim', () => {
     async (_watch, reportsTheLast) => {
       const report = folderWatchThatReportsOnlyWhatItIsTold()
       const open = vi.fn()
-      started = startToolShim(
-        {
-          openShimRoot: path.join(base, 'open'),
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        {
-          backend: 'codex',
-          cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
-          open,
-          agent: undefined
-        }
-      )
+      started = startToolShim(foldersWith(path.join(base, 'open')), { ...A_CODEX_TAB, open })
       const { requestDir } = started.shim
       const urls = ['https://one.test/', 'https://two.test/', 'https://three.test/']
       const names = urls.map((_url, n) => `open-${urls.length - 1 - n}.json`)

@@ -1285,7 +1285,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     rules?: string
   ): { shimDir: string; zdotDir: string; release(): void } {
     const { shim, release } = this.deps.startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,

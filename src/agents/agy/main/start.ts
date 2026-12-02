@@ -1,5 +1,5 @@
 import path from 'path'
-import { ASKS_NOTHING_IN_THE_HEARTBEAT, type OneShotTarget } from '@core/agent/agentsMain'
+import type { OneShotTarget } from '@core/agent/agentsMain'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import { agyAccountEnv, agyHomeAccounts, endAgyOneShots, oneShotAgyHome } from './agyAccounts'
@@ -49,7 +49,7 @@ export const start: StartAgent = (koloft) => {
       catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
       tools: agyTools,
       machinePackage: agyMachinePackage,
-      heartbeat: ASKS_NOTHING_IN_THE_HEARTBEAT,
+      heartbeat: null,
       accounts: accounts.accounts,
       usage: agyUsage(
         () => sessions,

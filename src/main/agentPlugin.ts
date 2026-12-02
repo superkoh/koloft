@@ -115,7 +115,7 @@ export function agentPluginFiles(agents: AgentsMain): Files {
     {
       name: KOLOFT_SKILL,
       description: 'Lets this session use Koloft, the app it runs in.',
-      koloftPromptFor: (agent) => koloftPrompt(agent)
+      koloftPromptFor: koloftPrompt
     },
     koloftSkillFiles()
   )

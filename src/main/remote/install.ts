@@ -308,10 +308,7 @@ export function heartbeatCmd(
   shellTabs: string[] = []
 ): string {
   return remoteAnswerCommand(
-    pieces
-      .filter((piece) => piece.shell)
-      .map((piece) => `${piece.shell}; `)
-      .join('') +
+    pieces.map((piece) => `${piece.shell}; `).join('') +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -398,7 +395,7 @@ export function parseHeartbeat(
   const toolShells: string[] = []
   const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
-  const saidByAgent = new Map<AgentId, string[]>()
+  const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
   const pieceOf = (line: string): HeartbeatPiece | undefined =>
     pieces.find((piece) => piece.linesStartWith.some((start) => line.startsWith(start)))
   let current: { path: string; isGit: boolean; real?: string; lines: string[] } | null = null
@@ -418,9 +415,7 @@ export function parseHeartbeat(
       flush()
       current = { path: line.slice(3), isGit: false, lines: [] }
     } else if (piece) {
-      const said = saidByAgent.get(piece.id)
-      if (said) said.push(line)
-      else saidByAgent.set(piece.id, [line])
+      saidByAgent.get(piece.id)?.push(line)
     } else if (!current && line.startsWith(STAMP_LINE)) {
       stamps.push(line.slice(STAMP_LINE.length))
     } else if (!current && line.startsWith(TRANSCRIPTS_LINE)) {

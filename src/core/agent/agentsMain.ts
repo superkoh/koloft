@@ -74,8 +74,6 @@ export interface AgentHeartbeat {
   linesStartWith: readonly string[]
 }
 
-export const ASKS_NOTHING_IN_THE_HEARTBEAT: AgentHeartbeat = { shell: '', linesStartWith: [] }
-
 export interface HeartbeatPiece extends AgentHeartbeat {
   id: AgentId
 }
@@ -113,7 +111,7 @@ export interface AgentMain {
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
-  heartbeat: AgentHeartbeat
+  heartbeat: AgentHeartbeat | null
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
@@ -203,7 +201,9 @@ export class AgentsMain {
   }
 
   heartbeatPieces(): HeartbeatPiece[] {
-    return this.inListOrder().map((agent) => ({ id: agent.id, ...agent.heartbeat }))
+    return this.inListOrder().flatMap((agent) =>
+      agent.heartbeat ? [{ id: agent.id, ...agent.heartbeat }] : []
+    )
   }
 
   ensuresOnTheMachine(): EnsureOnTheMachine[] {

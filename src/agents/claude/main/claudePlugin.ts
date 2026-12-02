@@ -1,6 +1,7 @@
 import type { SkillPackage } from '@core/agent/agentsMain'
-import { AGENT_PROMPT_FILE } from '../../../main/agentPromptFile'
 import { agent } from '../agent'
+
+export const AGENT_PROMPT_FILE = 'koloft-prompt.md'
 
 // CC§13
 export function claudePluginFiles(pkg: SkillPackage): Record<string, string> {

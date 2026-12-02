@@ -21,8 +21,9 @@ import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 
-const EVERY_AGENTS_ENSURE = everyAgentWithItsOwnToolsAndMachinePackage().ensuresOnTheMachine()
-const PIECES = everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces()
+const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
+const EVERY_AGENTS_ENSURE = EVERY_AGENT.ensuresOnTheMachine()
+const PIECES = EVERY_AGENT.heartbeatPieces()
 const claudesTmp = (parsed: ReturnType<typeof parseHeartbeat>): MachineTmp | undefined =>
   machineTmpFrom(parsed.saidByAgent.get('claude') ?? [])
 const ENSURE_SH = ensureSh(EVERY_AGENTS_ENSURE)

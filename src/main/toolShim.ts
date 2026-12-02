@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import type { ToolShimAsk, ToolShimFolders } from './agentServices'
+import type { ToolShim, ToolShimAsk, ToolShimFolders } from './agentServices'
 import { writeAgentShim } from './agentShim'
 import {
   SHORT_TMP_DIR,
@@ -12,12 +12,7 @@ import {
 } from './leftovers'
 import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './jsonDrops'
 import { openDropHandler } from '@core/openDrop'
-import { removeOpenShim, writeOpenShim, type OpenShim } from './openShimScript'
-
-export interface ToolShim {
-  shim: OpenShim
-  release(): void
-}
+import { removeOpenShim, writeOpenShim } from './openShimScript'
 
 // CODEX§12
 export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShim {

@@ -1,6 +1,5 @@
 import {
   AgentsMain,
-  ASKS_NOTHING_IN_THE_HEARTBEAT,
   type AgentHeartbeat,
   type AgentMachinePackage,
   type AgentShimScript,
@@ -31,10 +30,10 @@ export const EVERY_AGENTS_MACHINE_PACKAGE: Record<AgentId, AgentMachinePackage> 
   agy: agyMachinePackage
 }
 
-export const EVERY_AGENTS_HEARTBEAT: Record<AgentId, AgentHeartbeat> = {
+export const EVERY_AGENTS_HEARTBEAT: Record<AgentId, AgentHeartbeat | null> = {
   claude: claudeHeartbeat,
-  codex: ASKS_NOTHING_IN_THE_HEARTBEAT,
-  agy: ASKS_NOTHING_IN_THE_HEARTBEAT
+  codex: null,
+  agy: null
 }
 
 export const CANNOT_WRITE_THE_REQUEST = {
