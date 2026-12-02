@@ -57,7 +57,10 @@ export const start: StartAgent = (koloft) => {
       ),
       search: agySearch(() => sessions),
       terminalSaid: () => {},
-      terminalEnded: () => {}
+      terminalEnded: () => {},
+      hookSettingsInAnyTab: () => undefined,
+      machineChanged: () => {},
+      toolShellsOnMachineSaid: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {
@@ -102,6 +105,8 @@ export const start: StartAgent = (koloft) => {
         }
       }
     },
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
     quitting: () => endAgyOneShots(oneShotsDir)
   }
 }

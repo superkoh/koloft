@@ -13,6 +13,8 @@ function startedAgent(id: BackendId, sessionsLoad: boolean, registered: BackendI
   return {
     main: { id } as AgentMain,
     appReady: () => {},
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
     quitting: () => {},
     sessions: () => {
       if (!sessionsLoad) throw new Error(`${id} sessions.json is not JSON`)

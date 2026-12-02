@@ -1,6 +1,4 @@
-export { machineHookSettings } from '@agents/claude/main/backend'
 export { A_HELPER_HAS_IT } from '../shared/messageOpenings'
-export { writeLineInTurn } from '@agents/claude/main/crossSessionMessage'
 export { dialogView } from './dialog'
 export {
   everyWorkspaceBlock,
@@ -15,17 +13,7 @@ export {
   pruneStale,
   setupHooks
 } from './hooks'
-export {
-  localNotice,
-  noticeFile,
-  saidFile,
-  seedHandedOverOwnerWords
-} from '../../../main/hookFiles'
-export {
-  writeClaudeHookScript,
-  writeConductorMarker,
-  writeTabHookSettings
-} from '@agents/claude/main/claudeHooks'
+export { localNotice, noticeFile } from '../../../main/hookFiles'
 export { resolveWorkspace } from './placedRows'
 export {
   anotherSessionIn,

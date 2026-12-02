@@ -47,7 +47,10 @@ export const start: StartAgent = (koloft) => {
       ),
       search: codexSearch(() => sessions),
       terminalSaid: () => {},
-      terminalEnded: () => {}
+      terminalEnded: () => {},
+      hookSettingsInAnyTab: () => undefined,
+      machineChanged: () => {},
+      toolShellsOnMachineSaid: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)
@@ -105,6 +108,8 @@ export const start: StartAgent = (koloft) => {
         }
       }
     },
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
     quitting: () => {}
   }
 }

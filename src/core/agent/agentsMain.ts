@@ -100,6 +100,9 @@ export interface AgentMain {
   search: AgentSearch
   terminalSaid(tabId: string, data: string): void
   terminalEnded(tabId: string): void
+  hookSettingsInAnyTab(tabId: string): string | undefined
+  machineChanged(host: string): void
+  toolShellsOnMachineSaid(host: string, outputs: string[]): void
 }
 
 export class AgentsMain {
@@ -119,6 +122,22 @@ export class AgentsMain {
 
   terminalEnded(tabId: string): void {
     for (const agent of this.inListOrder()) agent.terminalEnded(tabId)
+  }
+
+  hookSettingsInAnyTab(tabId: string): string | undefined {
+    for (const agent of this.inListOrder()) {
+      const file = agent.hookSettingsInAnyTab(tabId)
+      if (file) return file
+    }
+    return undefined
+  }
+
+  machineChanged(host: string): void {
+    for (const agent of this.inListOrder()) agent.machineChanged(host)
+  }
+
+  toolShellsOnMachineSaid(host: string, outputs: string[]): void {
+    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, outputs)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {
