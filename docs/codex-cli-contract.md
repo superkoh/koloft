@@ -3172,6 +3172,24 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   `git … diff --no-textconv --no-ext-diff --submodule=short --ignore-submodules=dirty
   --color`, `git ls-files --others --exclude-standard`), and the `diff` reply's `stdout`
   held the diff the pager showed, colour codes included.
+- **The same on 0.169.0, and what one Esc does after it** (2026-12-01, Codex CLI 0.169.0
+  from Homebrew, the same setup: a `codex --remote unix://…` TUI in a python pty at 120×40
+  read through `pyte`, a Node relay in front of `codex app-server --stdio` that logged
+  every line both ways, a throwaway `HOME` and `CODEX_HOME` whose provider was a stand-in
+  Responses API on localhost with a made-up key, no login; one turn, then `/status`,
+  `/mcp`, `/diff` in a folder that is not a repository, each typed, Esc, Enter; two runs).
+  The screen showed `/status`'s card (Server, Model, Model provider, Directory,
+  Permissions, Agents.md, Collaboration mode, Session, Token usage, Context window,
+  Limits), `/mcp`'s "🔌 MCP Tools … No MCP servers configured." and the `/diff` pager
+  with "`/diff` — _not inside a git repository_". None of those words were in any file
+  under `CODEX_HOME` — the rollout, `history.jsonl`, every `*.sqlite` and its `-wal` and
+  `-shm` — while the turn's reply was in the rollout, `logs_2.sqlite` and
+  `thread_history_1.sqlite`. No app-server notification carried them. On the wire
+  `/status` sent nothing, `/mcp` one `mcpServerStatus/list` (data), `/diff` one
+  `command/exec` whose reply held git's own "not a git repository" error, not the drawn
+  sentence. One Esc after `/status` or `/mcp` left their text where it was and put
+  "esc again to edit previous message" under the composer, so a second Esc would open
+  "Browsing transcript" (below); one Esc on the `/diff` pager left it open (`q close`).
 - **Every menu, list and pager a slash command opens names its closing key in its bottom
   rows; nothing else there does** (2026-10-31, Codex CLI 0.166.0 and 0.161.0,
   `codex --no-daemon` in a python pty at 120×40, the screen read through `pyte`, a
