@@ -92,11 +92,15 @@ export function commandKeys(text: string, backend: BackendId | undefined): strin
 
 const SCREEN_LINES_IN_A_RESULT = 40
 
+function screenBlock(shown: string[]): string {
+  return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+}
+
 // CODEX§21
 function screenShot(lines: string[] | undefined): string | undefined {
   const shown = withoutBlankEdges(lines ?? [])
   if (!shown.length) return undefined
-  return `It printed nothing Koloft can read, so here is its screen:\n\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+  return `It printed nothing Koloft can read, so here is its screen:\n${screenBlock(shown)}`
 }
 
 function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undefined {
@@ -238,16 +242,23 @@ export class SlashCommands {
     const quiet = (): boolean => this.unanswered(tab, p) && this.d.turnOver(tab)
     if (!quiet()) return
     p.screen = await this.d.screen(tab).catch(() => undefined)
-    let panel = await this.d.panelOpen(tab, p.screen)
+    const panel = await this.d.panelOpen(tab, p.screen)
     if (!quiet()) return
-    if (panel !== false) {
-      p.pressedEsc = true
-      const backend = this.d.backendOf(tab)
-      await this.press(
-        tab,
-        backend ? [...agentManifest(backend).inputBoxKeys.backToAnEmptyBox] : [ESC]
-      )
-    }
+    if (panel !== false) p.pressedEsc = true
+    await this.closeWhatItDrew(tab, p, panel)
+  }
+
+  private backToAnEmptyBox(tab: string): string[] {
+    const backend = this.d.backendOf(tab)
+    return backend ? [...agentManifest(backend).inputBoxKeys.backToAnEmptyBox] : [ESC]
+  }
+
+  private async closeWhatItDrew(
+    tab: string,
+    p: Pending,
+    panel: boolean | undefined
+  ): Promise<void> {
+    if (panel !== false) await this.press(tab, this.backToAnEmptyBox(tab))
     for (let more = 1; panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
       panel = await this.d.panelOpen(tab)
