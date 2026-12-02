@@ -80,4 +80,4 @@ function group(accounts: readonly AccountView[]): UsageGroup {
   }
 }
 
-export const usage: AgentUsageUi = { account, group, costBadge: 'ANTIGRAVITY' }
+export const usage: AgentUsageUi = { account, group }
