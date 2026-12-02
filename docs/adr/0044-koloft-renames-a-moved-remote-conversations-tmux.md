@@ -47,8 +47,11 @@ script writes, since that tab's id is the one baked into the running agent. Eith
 the stale one, whichever rename came last, and a stale name comes back as another tab's
 session when that tab resumes the old conversation. So a reconnect trusts neither: it takes the
 first of the two names, then the name the tab was sent with, whose tmux session, under exactly
-that name, was started by this tab or by the tab that started its session. Its kill, last,
-tries the names in both files the same way.
+that name, was started by this tab or by the tab that started its session; when none is, it
+falls back to the name it read before, unless tmux says another tab started that session, and
+then it attaches to nothing. Its kill, last, tries the names in both files in the same order
+and skips only a session tmux says another tab started, so a session whose starter tmux cannot
+tell is still ended.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft

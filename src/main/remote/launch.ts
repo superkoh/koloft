@@ -143,6 +143,9 @@ const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
 const tabThatStartedTheSession = (name: string): string =>
   `tmux -L koloft list-panes -s -t "=${name}:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*${TAB_SCRIPT_DIR_RE}/\\(${A_CHARACTER_NEEDING_NO_QUOTING}*\\)\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
 
+const anotherTabsSession = (name: string, tab: string): string =>
+  `{ s=$(${tabThatStartedTheSession(name)}); [ -n "$s" ] && [ "$s" != ${tab} ] && [ "$s" != "$b" ]; }`
+
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
   const pastedUnquoted = [spec.tabId, spec.tmuxName, spec.machineName, program.ensureTool]
@@ -152,7 +155,7 @@ export function tabScript(spec: TabSpec): string {
   // PLATFORM§35
   const attachTo = `"$(cat "${T}.tmux" 2>/dev/null || echo '${spec.tmuxName}')"`
   // ADR-0044 PLATFORM§35
-  const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || n=${attachTo}`
+  const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n=${attachTo}; [ -n "$b" ] && ${anotherTabsSession('$n', spec.tabId)} && n=""; }`
   // PLATFORM§33 CC§3 AGY§25
   const loginPathToo = spec.loginPath ? `  PATH="$PATH":${shq(spec.loginPath)}\n` : ''
   // PLATFORM§35 PLATFORM§75
@@ -192,7 +195,7 @@ exited() {
   [ -f "$E.screen" ] && awk 'NF { if (seen) for (; n; n--) print ""; seen = 1; n = 0; print; next } { n++ }' "$E.screen"
   rm -f "${T}.env"; exit $c
 }
-[ "$1" = attach ] && { ${theNameOfThisTabsSession}; endsUnderTheTabThatStarted "$n"; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
+[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
 sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
@@ -418,8 +421,8 @@ export function killSessionCmd(
       `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
       `n="$(cat "$f.tmux" 2>/dev/null)"`,
       `case "$n" in k-?*) ;; *) continue ;; esac`,
-      `s=$(${tabThatStartedTheSession('$n')})`,
-      `[ -n "$s" ] && { [ "$s" = "$1" ] || [ "$s" = "$b" ]; } && tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
+      `${anotherTabsSession('$n', '"$1"')} && continue`,
+      `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
       'done'
     )
   return remoteAnswerCommand(
