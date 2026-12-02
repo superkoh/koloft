@@ -6,6 +6,7 @@ import {
   type ToolTerminalAccount
 } from '@agents/kit/main/toolTerminalShim'
 import { utilTerminalGuard } from '../../../main/utilTerminalGuard'
+import { CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT } from './codexAccounts'
 
 // CODEX§18
 const CODEX_FLAGS_FOLLOWED_BY_A_VALUE = [
@@ -75,7 +76,7 @@ export const CODEX_UTIL_TERMINAL_REFUSAL = utilTerminalRefusesInteractive(
 // CODEX§15
 const CODEX_UTIL_TERMINAL_ACCOUNT: ToolTerminalAccount = {
   reachesTheModel: 'case "$sub" in exec|e|review|apply|a|app-server|mcp-server) pick=1 ;; esac',
-  useIt: `unset CODEX_API_KEY OPENAI_API_KEY
+  useIt: `unset ${CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT.join(' ')}
     export CODEX_HOME="$phome"`
 }
 

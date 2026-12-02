@@ -331,6 +331,7 @@ export interface SignInNews {
 export interface SignInCommand {
   binary?: string
   env: Record<string, string>
+  envThatWouldSignItInAsAnotherAccount: readonly string[]
   args?: string[]
 }
 
