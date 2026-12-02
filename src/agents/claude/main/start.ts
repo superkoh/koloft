@@ -34,7 +34,11 @@ const leavesNothingToCleanUp = (): void => {}
 export const start: StartAgent = (koloft) => {
   const { userData, pty } = koloft
   let store: ClaudeSessionStore | null = null
-  let backend: ClaudeBackend
+  let backend: ClaudeBackend | undefined
+  const loaded = (): ClaudeBackend => {
+    if (!backend) throw new Error('Claude Code sessions did not load')
+    return backend
+  }
   let hookScript = ''
   let settingsDir = ''
   let shimRegDir = ''
@@ -76,9 +80,9 @@ export const start: StartAgent = (koloft) => {
       of: (id, sessionId) => koloft.homeAccounts.sessionAccounts()?.of(id, sessionId)
     },
     claudeBackend: {
-      picked: (tabId, skipFlag) => backend.picked(tabId, skipFlag),
-      forgetAvailability: () => backend.forgetAvailability(),
-      availability: () => backend.availability()
+      picked: (tabId, skipFlag) => loaded().picked(tabId, skipFlag),
+      forgetAvailability: () => loaded().forgetAvailability(),
+      availability: () => loaded().availability()
     },
     loginEnvReady: koloft.loginEnvReady,
     cronTestMs: koloft.cronTestMs,
@@ -157,7 +161,7 @@ export const start: StartAgent = (koloft) => {
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
-      backend = new ClaudeBackend({
+      const built = new ClaudeBackend({
         pty,
         tracker,
         hosts: k.hosts,
@@ -212,8 +216,9 @@ export const start: StartAgent = (koloft) => {
           noteKoloftSent: k.noteKoloftSent
         }
       })
+      backend = built
       return {
-        backend,
+        backend: built,
         registered: () => {
           tracker.on('turn-ended', ({ tabId, turn }) =>
             k.stored.events(tabId, { type: 'turn-ended', turn })
@@ -222,8 +227,8 @@ export const start: StartAgent = (koloft) => {
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
-          backend.watchShimRegistrations(shimRegDir)
-          backend.watchLocalHooks(regDir)
+          built.watchShimRegistrations(shimRegDir)
+          built.watchLocalHooks(regDir)
         }
       }
     },
