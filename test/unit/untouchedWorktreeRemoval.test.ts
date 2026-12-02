@@ -5,8 +5,8 @@ import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore } from '../../src/agents/kit/main/sessionStore'
-import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
+import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
+import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -22,6 +22,8 @@ import type { BackendId } from '../../src/shared/types'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import type { SessionInfo } from '../../src/shared/types'
+
+const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
 const MACHINE = 'lab'
 const ANOTHER_MACHINE = 'box'
@@ -133,8 +135,8 @@ describe.each(SIDES)(
       removalHeld = undefined
       removalReached = () => {}
       occupantOf = () => null
-      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'), codexSessionKey)
-      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'), codexSessionKey)
+      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'), storeKey)
+      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'), storeKey)
       const records = worktreeRecordsOfEveryAgent(() => [
         { id: A, worktreeRecords: mine.records },
         { id: B, worktreeRecords: theirs.records }
