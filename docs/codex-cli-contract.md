@@ -912,7 +912,8 @@ holding a copied login with a dummy refresh token; app-server probes over `--std
 Koloft's `-c` overrides, two real `gpt-6-luna` turns per build for §17/§33; on the TUI
 side a python pty with `pyte` running Koloft's TUI flags on an `app-server --listen` of
 the same build; one run per cell unless said): the `--help` of `codex` and its
-subcommands (138 pages) is byte-identical to 0.172.0's, so §18 gains no subcommand.
+subcommands (138 pages; a smaller sweep than 0.172.0's 263, as only four known hidden
+subcommands were added to it) is byte-identical to 0.172.0's, so §18 gains no subcommand.
 `features list` adds `daemon_updates` (`stable true`), drops `hosted_search_policy`,
 and turns `mcp_connection_sharing` from `under development false` to `stable true`
 (§26). The npm package keeps the same `.bin/codex` wrapper (`codex.js` byte-identical)
@@ -931,9 +932,10 @@ Koloft's hook shape: the same keys, `currentHash` and `timeoutSec` on both, so a
 Koloft wrote still holds; a hook entry may now carry `onFailure`, `continue` when left
 out, as before, and an entry without it hashes as before; read from openai/codex#62831,
 the hashes run). The four real-CLI e2e specs ran green with 0.173.0 on the Mac,
-including the real-Codex local cases and E-SSH-25's real Codex on the Linux lab machine
-(which version Koloft installed there was not watched; it installs the Mac's, inferred,
-not checked). Not reached on 0.173.0: a hook that fails or times out (its default did
+including the real-Codex local cases and E-SSH-25's real Codex on the Linux lab machine.
+The version there was not printed; Koloft's install step on the machine stops the tab
+unless `codex --version` there equals the Mac's (`codexMachine.ts`), and the tab ran, so
+it was 0.173.0 (read from that check, not seen). Not reached on 0.173.0: a hook that fails or times out (its default did
 not change), a message queued into an idle thread, the resume replay's backpressure
 (#62609) on a thread with a turn running, and 0.161.0 on the app-server side. Sections
 2–6, 9–12, 14, 15, 19–22, 24, 25, 28–32 and 34–38 stand on earlier measurements (16
