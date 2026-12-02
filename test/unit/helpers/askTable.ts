@@ -480,7 +480,12 @@ const SITUATIONS: Situation[] = [
       params: {
         serverName: 'probe',
         mode: 'form',
-        _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'] },
+        _meta: {
+          codex_approval_kind: 'mcp_tool_call',
+          persist: ['session', 'always'],
+          tool_name: 'ping',
+          tool_params_display: [{ name: 'host', value: 'example.com', display_name: 'host' }]
+        },
         message: 'Allow the probe MCP server to run tool "ping"?',
         requestedSchema: { type: 'object', properties: {} }
       }
@@ -534,7 +539,7 @@ const SAMPLES_NOT_MEASURED: Record<string, string> = {
   'use-another-tool-named/agy':
     'the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger',
   'use-another-tool-named/codex':
-    'the MCP tool approval Codex measured (CODEX§20): an elicitation form with no fields'
+    'the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta'
 }
 
 let world: World
