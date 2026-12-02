@@ -114,7 +114,7 @@ import { formatRemoteKey, keyedOn, parseRemoteKey, type RemoteKey } from '@share
 import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
 import { noteWrite, shellWrittenFiles, wroteEvent, type FileAcc } from '../../../main/touchedFiles'
-import { agySessionKey } from '@agents/kit/main/sessionStore'
+import { agySessionKey } from './agySessionKey'
 import { labelsOf, questionAnswers, yesOrNo, type Question } from '@core/agent/ask'
 import type {
   AnsweredInPlace,
@@ -158,7 +158,6 @@ export interface AgySessionDeps extends StoredSessionDeps {
   playwrightBin: string
   browserEndpoint(tabId: string): string
   builtInStatusLine(account: string): StatuslinePaths | undefined
-  skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   agent: {
     enabled(): boolean
