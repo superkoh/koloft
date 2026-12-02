@@ -528,6 +528,14 @@ export class WorkspaceManager {
       .filter((t): t is string => !!t)
   }
 
+  machineRunningWithNoTab(sessionKey: string): string | undefined {
+    for (const { path } of this.layout.workspaces) {
+      const key = parseRemoteKey(path)
+      if (key && this.remoteOrphansOf(path).includes(sessionKey)) return key.host
+    }
+    return undefined
+  }
+
   private remoteOrphansOf(wsPath: string): string[] {
     const running = this.deps.sessionsRunningOnTheMachine?.(wsPath) ?? []
     const bindings = this.deps.runningBindings()

@@ -40,6 +40,7 @@ export interface ChannelDeps {
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
+  endOnTheMachine(sessionKey: string): Promise<boolean>
   closingLoses(sessionId: string, tabId: string): Promise<string[]>
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
@@ -86,8 +87,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<{ ok: boolean }> => {
     if (typeof id !== 'string' || !id) return { ok: false }
     const tabId = backends.aliveTabFor(id)
-    if (!tabId) return { ok: false }
-    return { ok: await deps.killTab(tabId) }
+    return { ok: await (tabId ? deps.killTab(tabId) : deps.endOnTheMachine(id)) }
   })
   const ids = (id: unknown, tabId: unknown): [string, string] | null =>
     typeof id === 'string' && id && typeof tabId === 'string' && tabId ? [id, tabId] : null
