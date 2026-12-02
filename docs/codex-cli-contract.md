@@ -3768,11 +3768,14 @@ so its folders were not writable by default.
     other value as JSON with a space after each `:` and `,` (`{"a": 1, "b": "two"}`,
     `["x", "y"]`, `3`, `true`); an empty string as `c_empty:`. A value longer than 60
     characters shows as its first 57 and `...` (seen on a string; 0.169.0, 120 columns
-    only). `display_name` was the name even where the input schema gave a `title`.
+    only). `display_name` was the name even where the input schema gave a `title`. How
+    the screen shows several spaces or tabs in a row, and the key order of an object with
+    number-like keys, were not tried.
   Koloft dependents: `toolApprovalOf` in `src/agents/codex/main/codexAsk.ts` copies the
-  choices, their order and the parameter lines from this screen, and answers by digit;
-  recheck this screen on every new Codex, since a row added or moved while `persist`
-  stays the same sends the owner's digit to another choice.
+  choices, their order and the `name: value` layout from this screen, and answers by
+  digit. It lists every parameter, whole, since the owner may pick "Always allow" from a
+  card with no screen in sight. Recheck this screen on every new Codex, since a row added
+  or moved while `persist` stays the same sends the owner's digit to another choice.
 - **The same with the real Playwright MCP, checked 2026-11-02** on codex-cli 0.166.0 and
   `@playwright/mcp` 0.0.84 (`--headless --isolated`, installed into a scratch folder), a
   Node script driving `codex app-server` in a temporary `CODEX_HOME` holding a copied

@@ -23,10 +23,6 @@ function toolApprovalOptions(persist: unknown): Option[] | undefined {
   return remembersBoth ? [ALLOW, ALLOW_FOR_THIS_SESSION, ALWAYS_ALLOW, CANCEL] : undefined
 }
 
-const TOOL_PARAMS_ON_SCREEN = 3
-const TOOL_PARAM_VALUE_ON_SCREEN_CHARS = 60
-const CUT_SHORT = '...'
-
 function jsonAsCodexShowsIt(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(jsonAsCodexShowsIt).join(', ')}]`
   if (value && typeof value === 'object')
@@ -37,18 +33,15 @@ function jsonAsCodexShowsIt(value: unknown): string {
 }
 
 function toolParamAsCodexShowsIt(value: unknown): string {
-  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ') : jsonAsCodexShowsIt(value)
-  return text.length > TOOL_PARAM_VALUE_ON_SCREEN_CHARS
-    ? text.slice(0, TOOL_PARAM_VALUE_ON_SCREEN_CHARS - CUT_SHORT.length) + CUT_SHORT
-    : text
+  return typeof value === 'string' ? value.replace(/\r?\n/g, ' ') : jsonAsCodexShowsIt(value)
 }
 
 // CODEX§26
-function toolParamLines(raw: unknown): string[] {
-  return (Array.isArray(raw) ? raw : []).slice(0, TOOL_PARAMS_ON_SCREEN).flatMap((p) => {
+function everyToolParamLine(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : []).flatMap((p) => {
     const x = (p ?? {}) as { display_name?: unknown; value?: unknown }
     return typeof x.display_name === 'string'
-      ? [`${x.display_name}: ${toolParamAsCodexShowsIt(x.value)}`.trimEnd()]
+      ? [`${x.display_name}: ${toolParamAsCodexShowsIt(x.value)}`]
       : []
   })
 }
@@ -65,7 +58,7 @@ function toolApprovalOf(p: Record<string, unknown>): Question | undefined {
   if (Object.keys(schema.properties ?? {}).length) return
   const options = toolApprovalOptions(meta.persist)
   if (!options) return
-  const params = toolParamLines(meta.tool_params_display)
+  const params = everyToolParamLine(meta.tool_params_display)
   return {
     question: [p.message, ...(params.length ? ['', ...params] : [])].join('\n'),
     options,

@@ -401,7 +401,7 @@ describe('CodexObservation', () => {
   })
 
   // CODEX§26
-  it('reads an MCP tool approval as one question with the choices Codex draws for it, and its first three parameters as Codex shows them', () => {
+  it('reads an MCP tool approval as one question with the choices Codex draws for it, and every parameter whole, laid out as Codex shows the first three', () => {
     const f = fixture()
     f.bind()
     const approval = (persist: unknown, params: { name: string; value: unknown }[]) => ({
@@ -439,9 +439,10 @@ describe('CodexObservation', () => {
           question: [
             'Allow the probe MCP server to run tool "ping"?',
             '',
-            `a_long: start-${'a'.repeat(51)}...`,
+            `a_long: start-${'a'.repeat(200)}`,
             'b_nested: {"deep": [1, {"x": "y"}]}',
-            'c_note: line one line two'
+            'c_note: line one line two',
+            'd_host: example.com'
           ].join('\n'),
           options: [
             allow,
