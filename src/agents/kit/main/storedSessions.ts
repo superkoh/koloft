@@ -115,13 +115,13 @@ export interface StoredSessionDeps {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules?(workspace: string): Promise<string | undefined>
-  workspaceInstructions?(workspace: string): Promise<string[]>
+  projectRules(workspace: string): Promise<string | undefined>
+  workspaceInstructions(workspace: string): Promise<string[]>
   changed(): void
   pinnedWorkspaces(): string[]
   rereadRows(): void
-  replaced?(oldKey: string, newKey: string): void
-  leftWorktree?(resource: WorktreeResource): Promise<void>
+  replaced(oldKey: string, newKey: string): void
+  leftWorktree(resource: WorktreeResource): Promise<void>
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
@@ -129,11 +129,11 @@ export interface StoredSessionDeps {
   fallbackBin?: string
   gitBin?: string
   gitAccounts: { configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv }
-  remoteDirExists?(dir: string): Promise<boolean>
-  remoteTreeIo?(cwd: string): TreeIo
+  remoteDirExists(dir: string): Promise<boolean>
+  remoteTreeIo(cwd: string): TreeIo
   worktreesOfEveryAgent: WorktreesOfEveryAgent
   realFilesOn?: RealFilesOnMachine
-  skipPermissions?(): boolean
+  skipPermissions(): boolean
   hookRegDir?: string
 }
 
@@ -752,7 +752,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   protected permissionOf(opts: CreateTabOptions): LaunchPermission {
     const asked = opts.permission ?? 'default'
-    return asked === 'default' && this.deps.skipPermissions?.() ? 'bypass' : asked
+    return asked === 'default' && this.deps.skipPermissions() ? 'bypass' : asked
   }
 
   archive(key: string): boolean {
@@ -792,7 +792,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   // ADR-0025
   protected async dirThere(dir: string): Promise<boolean> {
     if (!isRemoteKey(dir)) return dirExists(dir)
-    return (await this.deps.remoteDirExists?.(dir)) ?? false
+    return this.deps.remoteDirExists(dir)
   }
 
   private trackLaunch(
@@ -891,8 +891,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         resource = await this.worktrees.adopt(workspace, this.deps.projectInfo(cwd).treeRoot)
       }
       place.folder = resource?.worktreePath ?? cwd
-      const rules = await this.deps.projectRules?.(workspace)
-      const workspaceParts = await this.deps.workspaceInstructions?.(workspace)
+      const rules = await this.deps.projectRules(workspace)
+      const workspaceParts = await this.deps.workspaceInstructions(workspace)
       this.assertStarting()
       run = await this.startRun(
         { opts, cwd, workspace, resource, freshWorktree, rules, workspaceParts },
@@ -1004,7 +1004,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         ...(run.permission !== 'default' ? { permission: run.permission } : {})
       })
       if (change === 'replace' && old && old !== key) {
-        this.deps.replaced?.(old, key)
+        this.deps.replaced(old, key)
         if (![...this.runs.values()].some((r) => r !== run && r.info?.sessionId === old))
           this.removeMember(old)
       }
@@ -1139,7 +1139,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           }
         }
         if (!this.shuttingDown && !restarting && run.resource)
-          await this.deps.leftWorktree?.(run.resource)
+          await this.deps.leftWorktree(run.resource)
         this.changed()
         if (!this.shuttingDown)
           void this.refreshHistory().catch((error) => this.deps.error(String(error)))

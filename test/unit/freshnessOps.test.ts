@@ -40,10 +40,7 @@ describe('busyInCheckout (a pull asks first only while a root-checkout session i
 
   it('counts a Codex session whose status cannot be seen — unknown means ask', () => {
     expect(
-      busyInCheckout(
-        [live({ status: 'waiting', details: { codex: { observation: 'degraded' } } })],
-        '/repo'
-      )
+      busyInCheckout([live({ status: 'waiting', details: { observation: 'degraded' } })], '/repo')
     ).toBe(1)
   })
 })

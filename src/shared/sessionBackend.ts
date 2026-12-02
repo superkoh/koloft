@@ -66,7 +66,7 @@ export function shortProductList(backends: readonly BackendId[], joiner: 'or' | 
 }
 
 export function statusUnavailable(session?: Pick<SessionInfo, 'details'>): boolean {
-  return session?.details?.codex?.observation === 'degraded'
+  return session?.details?.observation === 'degraded'
 }
 
 export function backendIdOf(value: unknown): BackendId | undefined {
@@ -94,21 +94,6 @@ export function backendAvailable(list: BackendAvailability[], id: BackendId): bo
 
 export function shownAsInstalled(list: BackendAvailability[] | null, id: BackendId): boolean {
   return list ? backendAvailable(list, id) : id === AGENT_PICKED_ON_FIRST_OPEN
-}
-
-export type Messaging = 'queue' | 'peerLine' | 'typed'
-
-const MESSAGING: Record<BackendId, Record<HostId, Messaging>> = {
-  // CC§13
-  claude: { local: 'peerLine', ssh: 'peerLine' },
-  // CODEX§17
-  codex: { local: 'queue', ssh: 'queue' },
-  // AGY§15 AGY§16
-  agy: { local: 'typed', ssh: 'typed' }
-}
-
-export function messagingOf(backend: BackendId, remote: boolean): Messaging {
-  return MESSAGING[backend][remote ? 'ssh' : 'local']
 }
 
 export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {

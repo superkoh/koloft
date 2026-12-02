@@ -1253,7 +1253,6 @@ function notifyExpired(name: string, label = 'Claude'): void {
 
 const savedUsage = new SavedUsage(path.join(app.getPath('userData'), 'usage-snapshots.json'))
 const {
-  picker,
   pickForLaunch,
   pickedAccountEnv,
   shimAccountRefusals,
@@ -1746,7 +1745,7 @@ const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 const sessionDeps: SessionVerbDeps = {
   projectRules: rulesOf,
   pickFacts: async (backend) => ({
-    fableLeft: picker.fableLeft(),
+    standInForTheVeryHardModel: agentsMain.standInForTheVeryHardModel(backend),
     ...(listsModels(backend) && { listed: await listedModels(backend) })
   }),
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),

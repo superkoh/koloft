@@ -130,7 +130,8 @@ export const agent = {
     // AGY§14
     aMouseClickCanAnswerItsDialog: false,
     // AGY§29
-    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    aOneShotRunSometimesAnswersLate: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

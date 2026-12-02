@@ -71,6 +71,7 @@ import { standInMachine } from './helpers/standInMachine'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -211,6 +212,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
   const aboveItsTools: boolean[] = []
   const tabDirs = path.join(userData, 'tabs')
   const sessions: CodexSessions = new CodexSessions(path.join(home, 'sessions.json'), {
+    ...STORED_SESSIONS_UNWIRED,
     pty: {
       nextId: () => TAB,
       create: (args: { argv: string[]; aboveItsTools?: boolean }) => {

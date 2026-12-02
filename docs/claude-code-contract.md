@@ -647,6 +647,14 @@ Unless a bullet below says more, it is inferred, not checked.
     its body as a `user` `isMeta` record, then a normal turn.
   - `/clear` writes its `<command-name>` record and an empty stdout into the new id's
     file.
+  - Rechecked 2026-12-01 on CC 2.1.334 (the macOS binary run straight from its versions
+    folder in a python pty read through `pyte`, a throwaway `HOME` and
+    `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a made-up key, a stand-in Messages API on
+    localhost; `/context` typed, Esc, Enter): its report landed in the session's jsonl
+    as a `system`/`local_command` record whose content is
+    `<local-command-stdout>` holding the colour-coded "Context usage" text, after a
+    `local_command` record holding its `<command-name>`. So a slash command's output can
+    still be read from the transcript, not only from the screen.
 - **A tool the person turns down still has its `tool_use`.** The `assistant` record with
   the `tool_use` is written before the permission dialog shows, so it is in the file
   whether or not the tool runs. When the person says No, its `tool_result` has
@@ -5094,3 +5102,33 @@ the newest one itself. Not probed: whether an account's models can be read some 
 
 Koloft dependents: Claude Code's manifest answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list.
+
+## §32 A stdio MCP server lives on through `/clear` and `/new`
+
+2026-12-01, CC 2.1.334, two builds: the macOS arm64 binary run straight from its versions
+folder in a python pty read through `pyte`, and the linux-arm64 build from `npm pack` in
+the e2e SSH lab image (Docker, `--network none`, a non-root user, tmux 120×40). Each run:
+a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with `apiKeyHelper` giving a made-up key and the
+folder trusted in `.claude.json`; `--strict-mcp-config --mcp-config <file>` naming one stdio
+server `probe` (a small Node script that logs its pid, ppid, every JSON-RPC line, stdin
+end, each signal and its exit, and on its first `tools/call` opens a TCP connection to a
+local listener that, like Koloft's browser relay, takes one client and refuses a second);
+`--allowedTools mcp__probe__ping --permission-mode default`; a stand-in Messages API on
+localhost that answers the prompt `callping` with a `tool_use` of `mcp__probe__ping`.
+The prompt was sent, then `/clear` (or `/new`) typed, Esc, Enter, then the prompt again,
+then the process list read every 5–10 s for 90 s, then `/exit`. Four runs: macOS `/clear`
+twice (one watched for 5 s only), macOS `/new` once, Linux `/clear` once.
+
+- **The same process serves the new session.** In every run one `probe` process started
+  with CC, and both tool calls — before and after `/clear` or `/new` — were answered by it
+  (same pid, its connection to the one-client listener still open, no second connection
+  tried). No second `probe` process started, and the first got no signal and no stdin end
+  while the session ran on. Each run left two transcripts, the second holding the `/clear`
+  record, so the session id did change.
+- **The server stops only with CC.** At `/exit` it got `SIGINT`, and the listener saw its
+  connection close at once.
+- `/new` behaved exactly as `/clear`. `/resume`, `/fork` and an MCP server over HTTP were
+  not probed.
+
+Koloft dependents: none yet. Today only a Codex tab drops the Workbench browser's old
+client when a new session takes over the tab (CODEX§26).
