@@ -578,6 +578,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           const picked = terminalPickOf(pickAgyHome())
           return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
         }),
+      takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeAgyAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey(

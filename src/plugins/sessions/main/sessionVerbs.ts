@@ -26,7 +26,6 @@ import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
 import type { SendResult, StartResult, StartSpec } from './sendAndStart'
 import {
   BACKEND_LABEL,
-  PEER_TRAITS,
   SESSION_BACKENDS,
   aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
@@ -348,7 +347,7 @@ export async function findClosable(
 
 export interface SessionVerbDeps extends Pick<
   SessionBackends,
-  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch'
+  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch' | 'ownerWordsQuotedBy'
 > {
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
@@ -373,7 +372,6 @@ export interface SessionVerbDeps extends Pick<
   worktrees(workspace: string): Promise<WorktreeInfo[]>
   readTurns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
-  quotedPrompt(tabId: string): string | undefined
   resume(row: SessionRow): Promise<string>
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
@@ -1000,8 +998,8 @@ export function sessionVerb(d: SessionVerbDeps): {
     s: OwnerWordsHolder,
     seen = new Set<string>()
   ): Promise<string | undefined> => {
-    if (PEER_TRAITS[s.backendId].quotesOwnerWordsInHooks)
-      return s.tabId ? d.quotedPrompt(s.tabId) : undefined
+    const quoted = d.ownerWordsQuotedBy(s.backendId, s.tabId)
+    if (quoted) return quoted.words
     seen.add(s.sessionId)
     const [parent] = d.startedSessions.startersOf(s)
     const holder = parent && !seen.has(parent) ? holderOf(parent) : undefined

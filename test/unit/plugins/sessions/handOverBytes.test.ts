@@ -315,9 +315,11 @@ async function bench(scene: Scene): Promise<Bench> {
       return (turnsOf.get(key) ?? []).slice(-n)
     },
     transcriptPlaces: () => undefined,
-    quotedPrompt: (tabId) => {
+    ownerWordsQuotedBy: (backend, tabId) => {
+      if (backend !== 'claude') return null
+      if (!tabId) return { words: undefined }
       const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-      return quotedPrompt(dir, tabId)
+      return { words: quotedPrompt(dir, tabId) }
     },
     resume: async () => {
       throw new Error('no resume in this bench')

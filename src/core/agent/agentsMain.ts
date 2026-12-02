@@ -83,6 +83,7 @@ export interface AgentAccounts {
   signIn(kind: AccountKindId, name: string, again: boolean): Promise<SignInStart>
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
+  takeWhyAStartFoundNoAccount(tabId: string): string | undefined
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -96,6 +97,8 @@ export interface AgentMain {
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
+  terminalSaid(tabId: string, data: string): void
+  terminalEnded(tabId: string, stillAlive: boolean): void
 }
 
 export class AgentsMain {
@@ -107,6 +110,21 @@ export class AgentsMain {
 
   inListOrder(): AgentMain[] {
     return AGENT_IDS.flatMap((id) => this.built.get(id) ?? [])
+  }
+
+  terminalSaid(id: AgentId, tabId: string, data: string): void {
+    this.built.get(id)?.terminalSaid(tabId, data)
+  }
+
+  terminalEnded(tabId: string, stillAlive: boolean): void {
+    for (const agent of this.inListOrder()) agent.terminalEnded(tabId, stillAlive)
+  }
+
+  takeWhyAStartFoundNoAccount(tabId: string): string | undefined {
+    let why: string | undefined
+    for (const agent of this.inListOrder())
+      why = agent.accounts.takeWhyAStartFoundNoAccount(tabId) ?? why
+    return why
   }
 
   async oneShotTarget(id: AgentId): Promise<OneShotTarget | null> {

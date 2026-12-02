@@ -55,7 +55,9 @@ export const start: StartAgent = (koloft) => {
         ownersGemini,
         () => userData
       ),
-      search: agySearch(() => sessions)
+      search: agySearch(() => sessions),
+      terminalSaid: () => {},
+      terminalEnded: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {

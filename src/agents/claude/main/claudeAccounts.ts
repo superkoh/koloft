@@ -28,6 +28,7 @@ import {
   plainTerminalTail
 } from '../../../main/signInOutput'
 import type { PtyManager } from '../../../main/ptyManager'
+import type { OpensSignInsWithoutATab } from '../../../main/signInsWithoutATab'
 import type { LaunchedSession } from '../../../main/accountPicker'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
@@ -54,6 +55,8 @@ const LOGIN_TIMED_OUT = 'Sign-in timed out'
 // CC§10
 const INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS = 30 * 60_000
 const INSTALL_STALLED = `The Claude Code install did not finish: it printed nothing for ${INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS / 60_000} minutes`
+const INSTALL_FAILED = 'Installing Claude Code failed'
+const ENDED_WITH_NO_TOKEN = 'setup-token exited without printing a token'
 const LOGIN_BUF_MAX = 8192
 const LOGIN_PTY_COLS_WIDER_THAN_TOKEN = 800
 const ACCOUNT_PROBE_TIMEOUT_MS = 10_000
@@ -99,6 +102,7 @@ export interface ClaudeAccountDeps {
   PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
   installThen(backend: 'claude', then: (binary: string) => string, testInstaller?: string): string
   toolInstallPtys: { add(id: string): unknown }
+  signInsWithoutATab: OpensSignInsWithoutATab
 }
 
 export function claudeAccountsOf(deps: ClaudeAccountDeps) {
@@ -119,11 +123,11 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     setupLine,
     PLAIN_KOLOFT_SHIM,
     installThen,
-    toolInstallPtys
+    toolInstallPtys,
+    signInsWithoutATab
   } = deps
 
   const loginWatchers = new Map<string, LoginWatch>()
-  const loginPtys = new Set<string>()
 
   function foldProbeResult(
     name: string,
@@ -314,6 +318,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function endLoginWatch(tabId: string, w: LoginWatch): void {
     w.done = true
     loginWatchers.delete(tabId)
+    signInsWithoutATab.done(tabId)
     clearTimeout(w.giveUp)
   }
 
@@ -386,7 +391,14 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
       ...(installFirst && { installing: { carry: '' } })
     })
-    loginPtys.add(handle.id)
+    signInsWithoutATab.opened(handle.id, {
+      said: (data) => feedLoginWatcher(handle.id, data),
+      endedBeforeItWasDone: () =>
+        failLogin(
+          handle.id,
+          loginWatchers.get(handle.id)?.installing ? INSTALL_FAILED : ENDED_WITH_NO_TOKEN
+        )
+    })
     if (installFirst) toolInstallPtys.add(handle.id)
     sendLoginProgress({ phase: 'starting', name }, again)
     return handle.id
@@ -475,18 +487,18 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : { ok: false, error: started }
     },
     cancelSignIn: () => cancelLogins(),
-    act: async () => NO_SUCH_ACTION
+    act: async () => NO_SUCH_ACTION,
+    takeWhyAStartFoundNoAccount: (tabId) => {
+      const why = shimAccountRefusals.get(tabId)
+      shimAccountRefusals.delete(tabId)
+      return why
+    }
   }
 
   return {
     picker,
     pickForLaunch,
     pickedAccountEnv,
-    shimAccountRefusals,
-    accounts,
-    loginWatchers,
-    loginPtys,
-    feedLoginWatcher,
-    failLogin
+    accounts
   }
 }

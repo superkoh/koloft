@@ -19,7 +19,6 @@ export {
 export {
   localNotice,
   noticeFile,
-  quotedPrompt,
   saidFile,
   seedHandedOverOwnerWords
 } from '../../../main/hookFiles'
