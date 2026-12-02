@@ -17,7 +17,7 @@ function whyButlerCannotRunOn(
   }
 ): CannotRun | undefined {
   if (!inputs.enabled[backend]) return { lead: turnedOffLead(backend), fixedIn: 'sessions' }
-  if (backend !== 'claude' && !backendAvailable(inputs.installed, backend))
+  if (!backendAvailable(inputs.installed, backend))
     return { lead: `${BACKEND_LABEL[backend]} is not installed — add it in `, fixedIn: 'accounts' }
   if (hasUsableAccount(inputs.accounts, backend)) return undefined
   return { lead: noUsableAccountLead(inputs.accounts, backend), fixedIn: 'accounts' }
