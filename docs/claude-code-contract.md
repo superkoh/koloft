@@ -756,7 +756,8 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   to another repo** → refused; poisoned → refused. **There is no auto-rebuild path**
   (CC 2.1.227 binary evidence).
 - **Re-entering never loses work** (CC 2.1.285, 2026-09-30; through 2.1.333 one case
-  does, see the next bullet). The one `reset --hard` on
+  does: a worktree whose base commit only its own branch holds, next bullet; the
+  conditions below were read before that case was found). The one `reset --hard` on
   this path (the binary's "fast-resume reset", logged as `reset resumed worktree … its
   previous work was fully upstream`) runs only when ALL hold: the checkout is still on
   `worktree-<name>`, `status` is empty, no commit is missing from upstream, and
@@ -775,8 +776,8 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   A plain `--resume` (no `-w`) reaching the reset was never seen live: in these runs it
   fired only on the `-w` entry. The older E8 run agrees: a dirty same-branch worktree
   re-enters silently and its files survive.
-- **Through 2.1.333 the fast-resume reset can drop a commit that only the worktree's branch
-  holds; 2.1.334 keeps it.** 2026-12-02, python pty, scratch `HOME` and repos, a stand-in
+- **Through 2.1.333 the fast-resume reset can drop a worktree's base commit when only the
+  worktree's branch holds it; 2.1.334 keeps it.** 2026-12-02, python pty, scratch `HOME` and repos, a stand-in
   Messages API, one run per build, with Koloft's resume line `--resume <id> -w <name>`.
   A repo with no `origin` whose local `main` held an unpushed commit L; `-w wl` started
   `worktree-wl` at L, and the session ended with nothing committed in the worktree. Then
@@ -785,11 +786,14 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   `origin/main` (reflog `reset: moving to …`) and `git fsck` listed L as dangling;
   2.1.334 kept L (its changelog: "Fixed resuming an unchanged worktree dropping an
   unpushed commit that only its branch still had"). So "Re-entering never loses work"
-  above does not hold through 2.1.333 when the worktree's only own commit is its base.
-  On both builds, 12 other runs kept a commit made inside the worktree after it was
-  created (session ended by SIGHUP or a Keep `/exit`, `origin/main` moved ahead, the
-  branch pushed or not, its remote branch deleted or not), and a worktree with no commit
-  of its own was reset to `origin/main`, as the reset path above says.
+  above does not hold through 2.1.333 when the worktree has no commit made in it and its
+  base commit is on neither `origin` nor local `main`. On both builds, 12 other runs kept
+  a commit made inside the worktree after it was created (session ended by SIGHUP or a
+  Keep `/exit`, `origin/main` moved ahead, the branch pushed or not, its remote branch
+  deleted or not), and a worktree with no commit made in it and a base already upstream
+  was reset to `origin/main`, as the reset path above says. Koloft resumes a worktree tab
+  with this line (`claudeArgs.ts`) and accepts Claude Code from its minimum, 2.1.293
+  (`claudeMinimum.ts`); issue #2798 asks whether to raise it.
 - **A same-named old-vs-new worktree cannot be told apart from disk**: the branch name
   is derived from the worktree name (`worktree-<name>`), so a reused name reuses the
   branch, and the disk carries no ownership trace.
@@ -1203,8 +1207,8 @@ file with the field kept carries on both builds.
   (no changes)`; replayed through `WorktreeRemovalWatch`, each run read as a removal
   start with no failure, and the worktree was gone afterwards.
 - **2.1.334 writes the same exit bytes as 2.1.333.** 2026-12-02, darwin-arm64, the same
-  pty setup, `/exit` on a clean worktree, one run per build: the same 145 bytes (the
-  empty title, the 119-byte resume hint, `Removing worktree…`, `Worktree removed (no
+  pty setup, `/exit` on a clean worktree, one run per build: the same bytes on both (the
+  empty title, the resume hint, `Removing worktree…`, `Worktree removed (no
   changes)`). With one commit on the worktree's own branch, `/exit` on both builds asks
   `You have 1 commit on worktree-wu. The branch will be deleted if you remove the
   worktree.`, with Keep selected first. `strings` of both builds, darwin-arm64 and
@@ -1791,8 +1795,9 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   `display` field) and exit 1 with `API Error: 400 Bad Request`. It sends
   `thinking: {"type":"adaptive","display":"omitted"}` for haiku, sonnet and opus at every
   `--effort` and with none, on both builds, and never `{"type":"disabled"}`, so the
-  2.1.334 changelog's resend for "thinking turned off" cannot reach it (that resend is
-  read from the strings only). Which helpers decide that a base URL is custom was not
+  resend for thinking turned off cannot reach it (named in the 2.1.334 changelog; its
+  code, which matches `thinking.type.disabled is not supported for this model`, read
+  with `strings`, not run). Which helpers decide that a base URL is custom was not
   read; the interactive TUI was not run.
 - **Since 2.1.323 a model name CC does not know gets a 1M context window, not 200k.**
   2026-11-13, CC 2.1.322 and 2.1.323 darwin-arm64, the interactive TUI in a python pty
