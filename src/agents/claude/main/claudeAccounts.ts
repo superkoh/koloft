@@ -492,11 +492,11 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       const why = shimAccountRefusals.get(tabId)
       shimAccountRefusals.delete(tabId)
       return why
-    }
+    },
+    standInForTheVeryHardModel: () => picker.standInForTheVeryHardModel()
   }
 
   return {
-    picker,
     pickForLaunch,
     pickedAccountEnv,
     accounts

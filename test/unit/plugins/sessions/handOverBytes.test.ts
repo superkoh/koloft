@@ -278,7 +278,7 @@ async function bench(scene: Scene): Promise<Bench> {
     turnedOff: () => null,
     projectRules: async () => undefined,
     pickFacts: async () => ({
-      fableLeft: true,
+      standInForTheVeryHardModel: null,
       listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
     }),
     launch: async (options) => {

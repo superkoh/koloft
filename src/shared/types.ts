@@ -55,9 +55,6 @@ export const BACKEND_OF_SIGN_IN_FOLDER = Object.fromEntries(
 
 export type AccountStatus = 'ok' | 'expired' | 'unverified'
 
-// CC§7
-export type FableCapability = 'yes' | 'no' | 'unknown'
-
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
 // PLATFORM§3
@@ -192,7 +189,8 @@ export interface AccountMeta {
   name: string
   kind: AccountKind
   enabled: boolean
-  fable: FableCapability
+  // CC§7
+  fable: 'yes' | 'no' | 'unknown'
   status: AccountStatus
   addedAt: number
   fableCheckedAt?: number

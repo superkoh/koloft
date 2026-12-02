@@ -619,7 +619,7 @@ async function stage(kind: Kind): Promise<Stage> {
     peerNames: () => async () => null,
     turnedOff: () => null,
     projectRules: async () => undefined,
-    pickFacts: async () => ({ fableLeft: true }),
+    pickFacts: async () => ({ standInForTheVeryHardModel: null }),
     launch: async () => null,
     handOverLaunch: () => {
       throw new Error('no session is started in this bench')

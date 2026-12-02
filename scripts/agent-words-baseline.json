@@ -12,6 +12,11 @@
       "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
     },
     {
+      "file": "src/main/index.ts",
+      "text": "fable: 'unknown',",
+      "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved (#2624)"
+    },
+    {
       "file": "src/main/layoutMigrate.ts",
       "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
       "reason": "'claude' is the tab kind the first layout file format itself wrote, which reading an old file must match whichever agents exist today (issue #2410)"
@@ -103,6 +108,16 @@
     },
     {
       "file": "src/shared/types.ts",
+      "text": "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "? { fableCheckedAt: a.fableCheckedAt }",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
       "text": "export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'",
       "reason": "the Chrome Web Store's address, not an agent's vendor"
     },
@@ -110,6 +125,21 @@
       "file": "src/shared/types.ts",
       "text": "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
       "reason": "waits for #2777: the notification fallback in the entry file uses it for every agent; the fix after D1 lets it leave common code"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fable: 'yes' | 'no' | 'unknown'",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+    },
+    {
+      "file": "src/shared/types.ts",
+      "text": "fableCheckedAt?: number",
+      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
     },
     {
       "file": "src/shared/worktreeName.ts",
@@ -169,8 +199,6 @@
       "const name = sessionAccounts?.of('codex', sessionId)",
       "const picked = pickCodexHome()",
       "const { pickCodexHome } = codexAccounts",
-      "fable: 'unknown',",
-      "fableLeft: picker.fableLeft(),",
       "for (const home of codexHomes(userData)) prepareCodexHome(home, codexSharedConfig())",
       "forgetAvailability: () => claudeBackend.forgetAvailability(),",
       "function codexSharedConfig(): string {",
@@ -276,21 +304,6 @@
     ],
     "src/shared/accountUsage.ts": [
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
-    ],
-    "src/shared/sessionPicks.ts": [
-      "const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }",
-      "fableLeft: boolean",
-      "if (backend === 'claude' && asked.model === hard.model && !facts.fableLeft)",
-      "note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`",
-      "pick: WITHOUT_FABLE,"
-    ],
-    "src/shared/types.ts": [
-      "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
-      "? { fableCheckedAt: a.fableCheckedAt }",
-      "export type FableCapability = 'yes' | 'no' | 'unknown'",
-      "fable: FableCapability",
-      "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
-      "fableCheckedAt?: number"
     ]
   }
 }

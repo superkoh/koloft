@@ -187,7 +187,7 @@ function harness(
     projectRules: async (workspace) => conducting.rules?.[workspace],
     pickFacts: async () =>
       conducting.pickFacts ?? {
-        fableLeft: true,
+        standInForTheVeryHardModel: null,
         listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
       },
     launch: async (spec) => {
@@ -564,17 +564,21 @@ describe('koloft session new: the starter picks the model and effort', () => {
     const kept = await withFable.verb(hard, from('me'))
     expect(withFable.launched[0]).toMatchObject({ model: 'fable', effort: 'high' })
     expect(kept.text).not.toContain('opus')
-    const without = harness([session('me', 'claude')], {}, [], { pickFacts: { fableLeft: false } })
+    const without = harness([session('me', 'claude')], {}, [], {
+      pickFacts: { standInForTheVeryHardModel: { model: 'opus', effort: 'xhigh' } }
+    })
     const swapped = await without.verb(hard, from('me'))
     expect(swapped.exit).toBe(0)
     expect(without.launched[0]).toMatchObject({ model: 'opus', effort: 'xhigh' })
-    expect(swapped.text).toContain('it runs on --model opus --effort xhigh')
+    expect(swapped.text).toMatch(
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
+    )
   })
 
   it('starts a Codex model named by its family on the newest version the account lists', async () => {
     const { verb, launched } = harness([session('me', 'codex')], {}, [], {
       pickFacts: {
-        fableLeft: true,
+        standInForTheVeryHardModel: null,
         listed: [
           { id: 'gpt-6-sol', efforts: ['low', 'medium', 'high'] },
           { id: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high'] },
@@ -615,7 +619,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
     const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
     const has = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
-        fableLeft: true,
+        standInForTheVeryHardModel: null,
         listed: [
           { ...argon, efforts: [...argon.efforts] },
           { ...carbon, efforts: [...carbon.efforts] }
@@ -625,7 +629,10 @@ describe('koloft session new: the starter picks the model and effort', () => {
     await has.verb(hard, from('me'))
     expect(has.launched[0]).toMatchObject({ model: 'gemini-4-carbon', effort: 'high' })
     const lacks = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { fableLeft: true, listed: [{ ...argon, efforts: [...argon.efforts] }] }
+      pickFacts: {
+        standInForTheVeryHardModel: null,
+        listed: [{ ...argon, efforts: [...argon.efforts] }]
+      }
     })
     const reply = await lacks.verb(hard, from('me'))
     expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
@@ -643,7 +650,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
 
   it('falls back to the models Koloft last knew when the account’s list cannot be read', async () => {
     const { verb, launched } = harness([session('me', 'codex')], {}, [], {
-      pickFacts: { fableLeft: true }
+      pickFacts: { standInForTheVeryHardModel: null }
     })
     expect(
       (await verb(['new', '--model', 'luna', '--effort', 'low', '--', 'go'], from('me'))).exit
@@ -653,13 +660,17 @@ describe('koloft session new: the starter picks the model and effort', () => {
 
   it('takes an Antigravity id that names its own effort, and says the list could not be read, not that the account lacks the model, when it could not', async () => {
     const listed = [{ id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as CronEffort[] }]
-    const has = harness([session('me', 'agy')], {}, [], { pickFacts: { fableLeft: true, listed } })
+    const has = harness([session('me', 'agy')], {}, [], {
+      pickFacts: { standInForTheVeryHardModel: null, listed }
+    })
     await has.verb(
       ['new', '--model', 'gemini-4-argon-high', '--effort', 'high', '--', 'go'],
       from('me')
     )
     expect(has.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
-    const unread = harness([session('me', 'agy')], {}, [], { pickFacts: { fableLeft: true } })
+    const unread = harness([session('me', 'agy')], {}, [], {
+      pickFacts: { standInForTheVeryHardModel: null }
+    })
     const reply = await unread.verb(
       ['new', '--model', 'carbon', '--effort', 'high', '--', 'go'],
       from('me')
