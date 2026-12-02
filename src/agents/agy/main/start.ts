@@ -57,7 +57,10 @@ export const start: StartAgent = (koloft) => {
       ),
       search: agySearch(() => sessions),
       terminalSaid: () => {},
-      terminalEnded: () => {}
+      terminalEnded: () => {},
+      hookSettingsInAnyTab: () => undefined,
+      machineChanged: () => {},
+      toolShellsOnMachineSaid: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {
@@ -78,7 +81,7 @@ export const start: StartAgent = (koloft) => {
         scriptsDir: path.join(userData, 'agy-scripts'),
         ownersGemini,
         keepSkillsIn: k.keepSkillsIn,
-        docsWritingOn: koloft.docsWritingOn,
+        docsWritingOn: k.docsWritingOn,
         pickHome: pickAgyHome,
         apiKeyOf: agyApiKeyOf,
         builtInStatusLine: k.builtInStatusLine,
@@ -103,6 +106,8 @@ export const start: StartAgent = (koloft) => {
         }
       }
     },
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
     quitting: () => endAgyOneShots(oneShotsDir)
   }
 }

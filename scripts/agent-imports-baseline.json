@@ -6,34 +6,6 @@
       "src/agents/claude/main/sessionTracker.ts": { "src/main/remote/install.ts": "C10" },
       "src/agents/codex/main/codexMachine.ts": { "src/main/remote/install.ts": "C10" },
       "src/agents/codex/main/codexSessions.ts": { "src/main/toolShim.ts": "D1" }
-    },
-    "common-into-agent": {
-      "src/main/index.ts": {
-        "src/agents/claude/main/claudeAccountEnv.ts": "D1",
-        "src/agents/claude/main/claudeAccounts.ts": "D1",
-        "src/agents/claude/main/claudeCatalog.ts": "D1",
-        "src/agents/claude/main/claudeDialogWatch.ts": "D1",
-        "src/agents/claude/main/claudeMachinePackage.ts": "D1",
-        "src/agents/claude/main/claudeMirror.ts": "D1",
-        "src/agents/claude/main/claudeSessionRegistry.ts": "D1",
-        "src/agents/claude/main/claudeShim.ts": "D1",
-        "src/agents/claude/main/claudeUsage.ts": "D1",
-        "src/agents/claude/main/transcriptSearchWorker.ts": "D1"
-      }
-    },
-    "plugin-into-agent": {
-      "src/plugins/sessions/main/appHelpers.ts": {
-        "src/agents/claude/main/backend.ts": "D1",
-        "src/agents/claude/main/claudeHooks.ts": "D1",
-        "src/agents/claude/main/crossSessionMessage.ts": "C2"
-      },
-      "src/plugins/sessions/main/start.ts": {
-        "src/agents/claude/main/backend.ts": "D1",
-        "src/agents/claude/main/claudeHooks.ts": "D1",
-        "src/agents/claude/main/claudeSessionStore.ts": "D1",
-        "src/agents/claude/main/crossSessionMessage.ts": "C2",
-        "src/agents/claude/main/sessionTracker.ts": "D1"
-      }
     }
   },
   "optionalMethods": {},

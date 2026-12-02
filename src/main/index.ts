@@ -20,7 +20,6 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import type { CommandOutput } from '@core/agent/commandOutput'
 import type { MachineReach } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
@@ -78,7 +77,6 @@ import {
   runMasterCommand,
   runSsh,
   runSshBytes,
-  problemOf,
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
@@ -102,7 +100,6 @@ import {
   remoteShellPidFile,
   tabPackageDir
 } from './remote/paths'
-import { mirrorProjectsRoot } from '@agents/claude/main/claudeMirror'
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
@@ -110,7 +107,7 @@ import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
-import { setupStatusline, statusLineSetting } from './statusline'
+import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
 import {
   bundledGcm,
@@ -214,7 +211,6 @@ import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionP
 import { reachesThisMacsServer } from '@core/thisMacsServers'
 import { mapAtMost } from '@core/mapAtMost'
 import { SessionSearch } from './sessionSearch'
-import createTranscriptSearchWorker from '@agents/claude/main/transcriptSearchWorker?nodeWorker'
 import createUsageScanWorker from './usageScanWorker?nodeWorker'
 import { UsageCache, usageFilesOf, statOf } from './usageCache'
 import type { ScannedFile } from '@core/agent/usage'
@@ -270,7 +266,6 @@ import type {
   AttentionSubject,
   SessionRow,
   WorkspaceRows,
-  SearchSnippet,
   SpawnedTab,
   AdoptableTab,
   TabInventoryReply,
@@ -306,16 +301,7 @@ import { within } from '@core/within'
 import { clicksTheMouse, pressesAKey, typeKeys } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
-import { claudeCatalog, ownersClaudePlaywrightMcp } from '@agents/claude/main/claudeCatalog'
-import { claudeTools } from '@agents/claude/main/claudeShim'
-import { claudeMachinePackage } from '@agents/claude/main/claudeMachinePackage'
-import { claudeSearch, claudeUsage } from '@agents/claude/main/claudeUsage'
 import type { McpServer } from '@shared/types'
-import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
-  whenMessagingSocket,
-  whenMessagingSocketOnMachine
-} from '@agents/claude/main/claudeSessionRegistry'
 import { GLOBAL_SCOPE, scopeName } from '@shared/scope'
 import { Commands } from '@core/commands'
 import { PLUGINS } from '@plugins/list'
@@ -343,9 +329,6 @@ import {
 } from '@core/moment'
 import type { MainIpc } from '@core/ipc'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
-import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'
-import { claudeAccountsOf } from '@agents/claude/main/claudeAccounts'
-import { pickMachineAccount } from '@agents/claude/main/claudeAccountEnv'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
@@ -354,7 +337,6 @@ import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
 import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
-import type { ToolCall } from '@core/moment'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -364,9 +346,9 @@ import { worktreeExitFollow } from './worktreeExitFollow'
 import { discordTokenRead, discordTokenWrite } from './accounts'
 import {
   checkSkillsAgain,
-  claudeProjectPrompt,
   keepSkillsIn,
   pluginSkills,
+  projectPrompt,
   projectPromptFile,
   writeAgentPlugin,
   writeDocsPlugin
@@ -450,7 +432,6 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
 const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends,
@@ -544,7 +525,6 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
       ? screenOf(tabId).then((s) => ('lines' in s ? s.lines.join('\n').trim() : '') || undefined)
       : undefined
 }
-trackerDeps.pidOf = (tabId) => ptyMgr.pidOf(tabId)
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
 runtimeDeps.heldTabs = () => {
@@ -562,7 +542,6 @@ runtimeDeps.heldTabs = () => {
 }
 runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
-trackerDeps.leftBehind = (sessionId) => !!leftovers[sessionId]?.length
 const LEFTOVER_SCAN_MS = 30_000
 const LEFTOVERS_OF_A_CLOSED_SESSION_STOPPED_FOR_MS = 2 * LEFTOVER_SCAN_MS
 const closedSessionsStoppedUntil = new Map<string, number>()
@@ -1064,15 +1043,12 @@ function requestWebglRepair(): void {
 }
 
 let workspaceMgr: ReturnType<typeof buildWorkspaces> | null = null
-let claudeStore: ReturnType<typeof buildClaudeStore> | null = null
 
 let freshness: GitFreshnessEngine | null = null
 let gitAccounts: GitAccountService | null = null
 let remoteSync: RemoteSync | null = null
-trackerDeps.machineTmp = (host) => remoteSync?.machineTmp(host)
 const realFilesOn = (host: string, files: string[]): Promise<Map<string, string>> =>
   hosts.machine(host).realFiles(files)
-trackerDeps.realFilesOn = realFilesOn
 let machinePkg: MachinePackage | null = null
 const remoteControlDir = defaultControlDir()
 const browserTunnels = new BrowserTunnels({
@@ -1143,16 +1119,8 @@ let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
-let writeHookSettings:
-  | ((
-      tabId: string,
-      allowKoloft: boolean,
-      conductor: boolean,
-      playwrightServers?: string[]
-    ) => string)
-  | undefined
 const PLAIN_KOLOFT_SHIM = {
-  hookSettings: (tabId: string): string | undefined => writeHookSettings?.(tabId, false, false)
+  hookSettings: (tabId: string): string | undefined => agentsMain.hookSettingsInAnyTab(tabId)
 }
 let agentToolsPlugin: string | undefined
 let docsWritingPlugin: string | undefined
@@ -1248,46 +1216,14 @@ function pushAccounts(): void {
   sendToRenderer(CH.accounts.update, accountViews())
 }
 
-function notifyExpired(name: string, label = 'Claude'): void {
+function notifyExpired(name: string, label: string): void {
   notifyPlain(
     `${label} account expired`,
     `Account ${name} expired and left the pool — sign in again from Settings to restore it`
   )
 }
 
-const savedUsage = new SavedUsage(path.join(app.getPath('userData'), 'usage-snapshots.json'))
 const signInsWithoutATab = new SignInsWithoutATab()
-const {
-  pickForLaunch,
-  pickedAccountEnv,
-  accounts: claudeAccounts
-} = claudeAccountsOf({
-  ptyMgr,
-  usageViews,
-  viewKey,
-  accountViews,
-  pushAccounts,
-  notifyExpired,
-  signInChanged: (progress) => agentsMain.signInChanged(progress),
-  savedUsage,
-  tracker: {
-    launchedSessions: () => tracker.launchedSessions(),
-    setPickedAccount: (tabId, account) => tracker.setPickedAccount(tabId, account)
-  },
-  sessionAccounts: { of: (backend, sessionId) => sessionAccounts?.of(backend, sessionId) },
-  claudeBackend: {
-    picked: (tabId, skipFlag) => claudeBackend.picked(tabId, skipFlag),
-    forgetAvailability: () => claudeBackend.forgetAvailability(),
-    availability: () => claudeBackend.availability()
-  },
-  loginEnvReady,
-  cronTestMs,
-  setupLine,
-  PLAIN_KOLOFT_SHIM,
-  installThen,
-  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
-  signInsWithoutATab
-})
 
 const savedHomeUsage = new SavedUsage<HomeUsage>(
   path.join(app.getPath('userData'), 'home-usage-snapshots.json')
@@ -1319,17 +1255,6 @@ const homeAccountsDeps = {
   sessionAccounts: () => sessionAccounts,
   signInInATab: (...signIn: Parameters<typeof signInToHome>) => signInToHome(...signIn)
 }
-const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
-  start({
-    userData: app.getPath('userData'),
-    homeAccounts: homeAccountsDeps,
-    keychainRead,
-    keychainWrite,
-    isGitCheckout: isGitCheckoutAsync,
-    oneShotsEnded,
-    docsWritingOn
-  })
-)
 
 function watchPickRequests(pickDir: string): fs.FSWatcher | null {
   return watchAndSweepJsonDrops(
@@ -1476,40 +1401,7 @@ const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
   }
 }
 
-const leavesNothingToCleanUp = (): void => {}
 const agentsMain = new AgentsMain()
-for (const agent of startedAgents) agentsMain.register(agent.main)
-agentsMain.register({
-  id: 'claude',
-  oneShotTarget: async () => {
-    const env = await pickedAccountEnv()
-    if (!env) return null
-    const binary = ptyMgr.shimDir ? path.join(ptyMgr.shimDir, 'claude') : 'claude'
-    return { binary, env, done: leavesNothingToCleanUp }
-  },
-  catalog: claudeCatalog,
-  tools: claudeTools,
-  machinePackage: claudeMachinePackage,
-  accounts: claudeAccounts,
-  usage: claudeUsage(() => claudeStore),
-  search: claudeSearch(
-    () => claudeStore,
-    (files, term, found) => {
-      // PLATFORM§4
-      const worker = createTranscriptSearchWorker({ workerData: { files, term } })
-      worker.on('message', (hit: { id: string; snippet: SearchSnippet }) =>
-        found(hit.id, hit.snippet)
-      )
-      worker.on('error', (error) => console.error('[koloft] session search failed', error))
-      return {
-        done: new Promise((resolve) => worker.once('exit', () => resolve())),
-        stop: () => void worker.terminate()
-      }
-    }
-  ),
-  terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),
-  terminalEnded: (tabId) => claudeDialogs.forget(tabId)
-})
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
@@ -1568,16 +1460,6 @@ function logWhyButlerIsNotOn(
   console.error(
     `${BUTLER_OFF_ITS_AGENT_LOG} ${said} (${BACKEND_LABEL[preferred]} ${found}; its accounts: ${accounts.join(', ') || 'none'})`
   )
-}
-
-// CC§11
-async function liveClaudeRegistryOn(host: string): Promise<string> {
-  await loginEnvReady()
-  const r = await runSsh(host, remoteAnswerCommand(LIVE_REGISTRY_ON_A_MACHINE_SH), {
-    controlDir: remoteControlDir
-  })
-  if (r.code !== 0) throw new Error(problemOf(r))
-  return r.stdout
 }
 
 const messaging = sessionMessaging({
@@ -1889,18 +1771,6 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
   butlerSide,
   watching: () => attention.watching()
 }
-
-const claudeDialogs = new ClaudeDialogWatch({
-  watchedProcess: (tabId) => ptyMgr.get(tabId),
-  reply: (tabId, text) => ptyMgr.write(tabId, text),
-  dialogShown: (tabId, onScreen) => runtime.showDialog(tabId, onScreen),
-  closed: (tabId, stateAfter) => {
-    askEnded(tabId)
-    announceNow(DIALOG_CLOSED, tabId)
-    if (stateAfter === 'working') tracker.dialogAnswered(tabId)
-  }
-})
-trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)
 
 function askEnded(tabId: string): void {
   questionSeen.delete(tabId)
@@ -2485,7 +2355,6 @@ app.whenReady().then(() => {
     tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
     agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
   })
-  claudeBackend.watchShimRegistrations(regDir)
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
   if (watchPickRequests(pickDir)) ptyMgr.pickDir = pickDir
   const pruneElementPicks = (): void => pruneStale(elementPicksDir(), ELEMENT_PICKS_KEPT_MS, true)
@@ -2501,10 +2370,6 @@ app.whenReady().then(() => {
   setRelayEnabled(loadSettings().browserControl, ptyTabIds())
 
   const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
-  const hookPaths = {
-    hookScript: writeClaudeHookScript(hookDirs.hookDir),
-    ...hookDirs
-  }
   const statusline = setupStatusline()
   const playwrightBin = setupPlaywrightCli()
   playwrightCliBin = playwrightBin
@@ -2518,7 +2383,12 @@ app.whenReady().then(() => {
   // PLATFORM§2
   linkOrUnlink(path.join(shimDir, 'git'), gitFirstBin && path.join(gitFirstBin, 'git'))
   removeStaleLoginDirs(app.getPath('userData'))
-  for (const agent of startedAgents) agent.appReady({ hookDir: hookDirs.hookDir })
+  for (const agent of startedAgents)
+    agent.appReady({
+      hookDir: hookDirs.hookDir,
+      settingsDir: hookDirs.settingsDir,
+      shimRegDir: regDir
+    })
   removeRemoteTabFilesNoLiveTabNeeds()
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
@@ -2552,16 +2422,7 @@ app.whenReady().then(() => {
   // ADR-0033
   Object.assign(process.env, gitAccounts.configEnv(process.env))
   gitAccounts.start()
-  writeHookSettings = (tabId, allowKoloft, conductor, playwrightServers) =>
-    writeTabHookSettings(
-      hookPaths,
-      tabId,
-      loadSettings().statuslineBuiltin ? statusLineSetting(statusline) : undefined,
-      allowKoloft,
-      conductor,
-      playwrightServers
-    )
-  hookRegDir = hookPaths.regDir
+  hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
     koloftPid: process.pid,
     read: readTheMachine,
@@ -2578,7 +2439,6 @@ app.whenReady().then(() => {
     giveWay: process.platform === 'darwin' ? giveWay : async () => {}
   })
   guard.start()
-  claudeBackend.watchLocalHooks(hookPaths.regDir)
 
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
@@ -2672,21 +2532,7 @@ app.whenReady().then(() => {
     workspaces: () => workspaceMgr,
     syncAnswerable
   })
-  tracker.on('update', sessionsChanged)
-  tracker.on('relocated', (e: { tabId: string; dir: string; backendId: BackendId }) => {
-    pushToSessions.relocated(e)
-  })
   runtime.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
-  tracker.on('tool-done', ({ tabId, ...call }: ToolCall & { tabId: string }) => {
-    const endsTheAsk = sessionBackends
-      .everyAgent()
-      .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
-    if (endsTheAsk) askEnded(tabId)
-    announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
-  })
-  tracker.on('command-output', ({ tabId, ...output }: CommandOutput & { tabId: string }) =>
-    slash.output(tabId, output)
-  )
   runtime.on('turn-over', ({ tabId, over }: TurnOver) => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
@@ -2727,7 +2573,7 @@ app.whenReady().then(() => {
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
     koloftPrompt,
-    hookRegDir: hookPaths.regDir
+    hookRegDir: hookDirs.regDir
   }
   const koloftSessions: KoloftSessions = {
     stored: storedDeps,
@@ -2737,8 +2583,13 @@ app.whenReady().then(() => {
       pokeNow: (host) => {
         remoteSync?.pokeNow(host)
       },
-      saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst
+      saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
+      targets: () => workspaceMgr?.remoteTargets() ?? [],
+      realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
+      tmp: (host) => remoteSync?.machineTmp(host),
+      controlDir: remoteControlDir
     },
+    hosts,
     resumeProbes,
     machineProbes,
     removeUntouchedWorktree: (id, resource) => removeUntouchedWorktree({ id }, resource),
@@ -2756,15 +2607,36 @@ app.whenReady().then(() => {
       const docs = docsPluginWhileOn()
       return docs && pluginSkills(docs)
     },
+    docsPluginFolder: docsPluginWhileOn,
+    docsWritingOn,
     agentTools: {
       enabled: agentToolsOn,
       answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
-      skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
+      skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin),
+      pluginFolder: () => agentToolsPlugin
     },
     gitAccounts: {
       configEnv: (env) => gitAccounts!.configEnv(env),
       ghWrapper
-    }
+    },
+    projectPrompt,
+    projectPromptFile,
+    pastedPicturesDir,
+    leftBehind: (sessionId) => !!leftovers[sessionId]?.length,
+    sessionOfTab,
+    sessionRebound: (prevId, nextId, source) =>
+      workspaceMgr?.onSessionRebind(prevId, nextId, source),
+    messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    ptysChanged: () => writeRelayEnv(ptyTabIds()),
+    relocated: (moved) => pushToSessions.relocated(moved),
+    toolDone: (tabId, call) => {
+      const endsTheAsk = sessionBackends
+        .everyAgent()
+        .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
+      if (endsTheAsk) askEnded(tabId)
+      announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
+    },
+    commandOutput: (tabId, output) => slash.output(tabId, output)
   }
   sessionsOfEach(
     startedAgents,
@@ -2800,7 +2672,7 @@ app.whenReady().then(() => {
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()
-      claudeBackend.watchRemoteHookMirrors()
+      for (const agent of startedAgents) agent.workspacesRescanned()
       machineRequests.watchRemoteHookMirrors()
     },
     jobCountFor: (wsPath) => cronRunner?.jobCountFor(wsPath) ?? 0,
@@ -2817,24 +2689,22 @@ app.whenReady().then(() => {
     claimedFolder: butlersFolderClaim(userData)
   })
   workspaceMgr = workspaces
-  claudeStore = buildClaudeStore({
-    projectsRoot: path.join(os.homedir(), '.claude', 'projects'),
-    headCache: { file: path.join(userData, 'transcript-heads.json'), version: app.getVersion() },
-    remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
-    pinnedPaths: () => workspaces.pinnedPathList(),
-    remoteTargets: () => workspaces.remoteTargets(),
-    kept: workspaces.keptInLayout,
-    rereadRows: () => workspaces.refresh(),
-    rereadGrownRows: () => workspaces.rescanForGrowth(),
-    runningBindings,
-    remoteRunning,
-    sessionsOnDiskOrRunning: (ids) => {
-      const stillThere = (key: string): boolean => sessionBackends.sessionStillThere(key, ids)
-      butler?.forgetGone(stillThere)
-      attention.forgetLastRunGone(stillThere)
-    },
-    memberDropped: (sessionId, why) => droppedSessionsLog(`${sessionId} ${why}`)
-  })
+  for (const agent of startedAgents)
+    agent.workspacesBuilt({
+      pinnedPaths: () => workspaces.pinnedPathList(),
+      remoteTargets: () => workspaces.remoteTargets(),
+      kept: workspaces.keptInLayout,
+      rereadRows: () => workspaces.refresh(),
+      rereadGrownRows: () => workspaces.rescanForGrowth(),
+      runningBindings,
+      remoteRunning,
+      sessionsOnDiskOrRunning: (ids) => {
+        const stillThere = (key: string): boolean => sessionBackends.sessionStillThere(key, ids)
+        butler?.forgetGone(stillThere)
+        attention.forgetLastRunGone(stillThere)
+      },
+      memberDropped: (sessionId, why) => droppedSessionsLog(`${sessionId} ${why}`)
+    })
   const bindingNow = buildDiscordBinding({
     load: () => loadSettings().discord,
     save: (discord) => {
@@ -3162,7 +3032,7 @@ app.whenReady().then(() => {
       }))
     },
     onChange: (host) => {
-      tracker.fillMachineScratchpads(host)
+      agentsMain.machineChanged(host)
       workspaceMgr?.onRemoteChanged()
     },
     onLeft: (host, ids) => sessionBackends.noticeRemoteExits(host, ids),
@@ -3170,7 +3040,7 @@ app.whenReady().then(() => {
     onShells: (host, shells) => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
-    onToolShells: (host, outputs) => tracker.toolShellsOnMachineSaid(host, outputs),
+    onToolShells: (host, outputs) => agentsMain.toolShellsOnMachineSaid(host, outputs),
     onConnected: (host) => void freshness?.machineUp(host),
     onConnectedRound: (host) => {
       void pageForwards.checkMaster(host)
@@ -3200,7 +3070,6 @@ app.whenReady().then(() => {
     },
     fetchFailed: (wsPath, stderr) => gitAccounts?.fetchFailed(wsPath, stderr)
   })
-  claudeStore.start()
   workspaceMgr.start()
   freshness.start()
   startedPlugins.github.followSwitch()
@@ -3387,12 +3256,10 @@ app.on('before-quit', (e) => {
   discordLink?.stop()
   discordBinding?.flush()
   workspaceMgr?.dispose()
-  claudeStore?.dispose()
   flushLayout()
   flushSettings()
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
-  savedUsage.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
@@ -4587,63 +4454,6 @@ const hosts = new Hosts(
     })
 )
 
-const claudeBackendDeps: PluginStartDeps['sessions']['claude'] = {
-  pty: ptyMgr,
-  hosts,
-  showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
-  launchHere: {
-    writeConductorMarker: (tabId, role) => writeConductorMarker(hookRegDir ?? '', tabId, role),
-    handOverOwnerWords: (tabId, words) =>
-      seedHandedOverOwnerWords(saidFile(hookRegDir ?? '', tabId), words),
-    agentPlugin: () => (agentToolsOn() ? agentToolsPlugin : undefined),
-    projectPromptFile,
-    docsPlugin: docsPluginWhileOn,
-    assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    pastedPicturesDir
-  },
-  launchOnMachine: {
-    realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
-    settings: loadSettings,
-    pickAccount: (launchKey, resumeSessionId) =>
-      pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
-    noAccountMessage: () => noAccountNow('claude'),
-    agentTools: agentToolsOn,
-    projectPrompt: claudeProjectPrompt,
-    docsWritingOn,
-    hookSettings: (tabId, dir, allowKoloft) =>
-      machineHookSettings(tabId, dir, loadSettings().statuslineBuiltin, allowKoloft)
-  },
-  liveRegistryOn: liveClaudeRegistryOn,
-  remoteTargets: () => workspaceMgr?.remoteTargets() ?? [],
-  sessionRebound: (prevId, nextId, source) => workspaceMgr?.onSessionRebind(prevId, nextId, source),
-  remoteSync: () => remoteSync,
-  projectRules: rulesOf,
-  workspaceInstructions: instructionsOf,
-  userData: () => app.getPath('userData'),
-  setupLine: () => setupLine(playwrightCliBin),
-  hookSettings: (tabId, allowKoloft, conductor, playwrightServers) =>
-    writeHookSettings?.(tabId, allowKoloft, conductor, playwrightServers),
-  playwrightMcp: async (cwd) =>
-    loadSettings().browserControl ? ownersClaudePlaywrightMcp(cwd) : [],
-  ptysChanged: () => writeRelayEnv(ptyTabIds()),
-  resumeProbes,
-  worktreesBeingPrepared,
-  events: (tabId, event) => sessionBackends.observe(tabId, event),
-  messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
-  error: (message) => sendToRenderer(CH.toast.show, message),
-  messages: {
-    get writeLineInTurn() {
-      return writeLineInTurn
-    },
-    remoteControlDir,
-    sessionOfTab,
-    liveClaudeRegistryOn,
-    whenMessagingSocket,
-    whenMessagingSocketOnMachine,
-    noteKoloftSent: (tabId, note) => messaging.noteKoloftSent(tabId, note)
-  }
-}
-
 // ADR-0007
 function shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs']): void {
   for (const t of tabs) {
@@ -5120,10 +4930,8 @@ const startedPlugins: PluginsStarted = startPlugins(
   {
     sessions: {
       runtime: runtimeDeps,
-      tracker: trackerDeps,
       backendLifecycle,
       backendHooks,
-      claude: claudeBackendDeps,
       startedSessionsFile,
       newsJudge: newsJudgeDeps,
       slash: slashDeps,
@@ -5403,9 +5211,7 @@ const {
 } = startedPlugins['browser-control']
 const {
   runtime,
-  tracker,
   sessionBackends,
-  claudeBackend,
   subscribeTabSubsystems,
   startedSessions,
   newsJudge,
@@ -5418,12 +5224,9 @@ const {
   buildInstructionAsks,
   buildHandOver,
   buildWorkspaces,
-  buildClaudeStore,
   sessionCommand,
   pushToSessions,
-  machineHookSettings,
   A_HELPER_HAS_IT,
-  writeLineInTurn,
   dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
@@ -5435,12 +5238,7 @@ const {
   opensAsOnlyKoloftSends,
   noticeFile,
   pruneStale,
-  saidFile,
-  seedHandedOverOwnerWords,
   setupHooks,
-  writeConductorMarker,
-  writeTabHookSettings,
-  writeClaudeHookScript,
   resolveWorkspace,
   anotherSessionIn,
   closingTree,
@@ -5500,3 +5298,31 @@ const {
   onShotPageGone,
   shootHtml
 } = startedPlugins.discord
+const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
+  start({
+    userData: app.getPath('userData'),
+    appVersion: app.getVersion(),
+    homeAccounts: homeAccountsDeps,
+    keychainRead,
+    keychainWrite,
+    isGitCheckout: isGitCheckoutAsync,
+    oneShotsEnded,
+    runtime,
+    pty: ptyMgr,
+    pushAccounts,
+    notifyExpired,
+    signInChanged: (progress) => agentsMain.signInChanged(progress),
+    loginEnvReady,
+    cronTestMs,
+    setupLine: () => setupLine(),
+    toolInstalling: (tabId) => {
+      toolInstallPtys.add(tabId)
+    },
+    signInsWithoutATab,
+    dialogClosed: (tabId) => {
+      askEnded(tabId)
+      announceNow(DIALOG_CLOSED, tabId)
+    }
+  })
+)
+for (const agent of startedAgents) agentsMain.register(agent.main)

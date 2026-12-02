@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import type { BackendId } from '@shared/types'
 import { agentGuide, agentSkillDescription } from '@shared/agentGuide'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
@@ -122,12 +123,17 @@ export function docsPluginFiles(): Files {
   )
 }
 
-export const claudeProjectPrompt = (rules: string): string => `${koloftPrompt('claude', rules)}\n`
+export const projectPrompt = (agent: BackendId, rules: string): string =>
+  `${koloftPrompt(agent, rules)}\n`
 
-export function projectPromptFile(userData: string, rules: string): string | undefined {
-  const text = claudeProjectPrompt(rules)
+export function projectPromptFile(
+  agent: BackendId,
+  folder: string,
+  rules: string
+): string | undefined {
+  const text = projectPrompt(agent, rules)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
-  const file = path.join(userData, 'agent-prompts', `${name}.md`)
+  const file = path.join(folder, 'agent-prompts', `${name}.md`)
   try {
     if (!fs.existsSync(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true })

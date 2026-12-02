@@ -205,7 +205,7 @@ describe('waiting for a Claude Code session to leave its machine before its fold
     const backends = new SessionBackends(lifecycle())
     backends.register(
       new ClaudeBackend({
-        remoteSync: () => ({ connected: () => sync.connected, alive: () => sync.alive })
+        machines: { connected: () => sync.connected, alive: () => sync.alive }
       } as unknown as ClaudeBackendDeps)
     )
     const reach = {

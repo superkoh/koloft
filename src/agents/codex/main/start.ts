@@ -47,7 +47,10 @@ export const start: StartAgent = (koloft) => {
       ),
       search: codexSearch(() => sessions),
       terminalSaid: () => {},
-      terminalEnded: () => {}
+      terminalEnded: () => {},
+      hookSettingsInAnyTab: () => undefined,
+      machineChanged: () => {},
+      toolShellsOnMachineSaid: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)
@@ -79,7 +82,7 @@ export const start: StartAgent = (koloft) => {
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         docsSkillsFolder: k.docsSkillsFolder,
-        docsWritingOn: koloft.docsWritingOn,
+        docsWritingOn: k.docsWritingOn,
         agent: k.agentTools,
         gitAccounts: k.gitAccounts
       })
@@ -106,6 +109,8 @@ export const start: StartAgent = (koloft) => {
         }
       }
     },
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
     quitting: () => {}
   }
 }
