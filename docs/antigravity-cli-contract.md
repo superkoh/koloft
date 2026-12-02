@@ -1693,10 +1693,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   goes to the model as text; `-p /logout` and `-p /rename` exit 2.
 - `/usage` on the Google route reads `retrieveUserQuotaSummary {"project":…}` and
   prints `{description, groups[{name, description, buckets[{id, name, description,
-  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`).
-  Measured against a server answer made up from the binary's field names (the real
-  message also has `remainingAmount`, `window`, `disabled`); on the API-key route
-  `{groups:[]}`.
+  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`), and
+  `remaining_amount` in place of `remaining_fraction` when the server sent no
+  `remainingFraction`. Measured against a server answer made up from the binary's field
+  names (the real message also has `remainingAmount`, `window`, `disabled`). An empty
+  answer and the API-key route: "when there is little or nothing to list" below.
 - `/usage` on a real Google account on the Google AI Ultra plan (2026-10-18, agy 1.4.2,
   macOS, a fresh sign-in): two groups, "Gemini Models" and "Claude and GPT models", each with buckets
   `{id, name, window, remaining_fraction, reset_time}`: `gemini-weekly` /
@@ -1705,11 +1706,14 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
-  1.5.10 (Linux arm64, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
-  `WSL_INTEROP` set, stdin closed), 2026-12-02:
-  - API-key route (`modelProvider: "gemini"`, a made-up `GEMINI_API_KEY`): exit 0,
-    `command.data` `{"groups":[]}`, no network call. The same folder with no key: exit
-    1 and the `modelProvider is set …` line (§6).
+  1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
+  unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
+  `WSL_INTEROP` set, stdin closed, 2026-12-02:
+  - API-key route (`modelProvider: "gemini"`, a made-up `GEMINI_API_KEY`), no network
+    call: 1.5.22 exits 2 with `"status":"ERROR"` and `/usage failed: not available
+    with a Gemini API key; see https://aistudio.google.com/usage for the key's usage`;
+    1.5.10 exited 0 with `command.data` `{"groups":[]}`. The same folder with no key:
+    exit 1 and the `modelProvider is set …` line (§6).
   - Google route (a token file, the fake Google sign-in): agy calls `loadCodeAssist`,
     then `retrieveUserQuotaSummary {"project":…}`. A server answer `{}` prints
     `{"groups":[]}`, exit 0. A bucket with `"remainingFraction":0` prints
