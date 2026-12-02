@@ -6,7 +6,7 @@ import type {
   SessionSearchHit,
   WorkspaceRows
 } from '../../src/shared/types'
-import { PLACEHOLDER_SESSION_TITLE } from '../../src/shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
 import {
   completeMention,
   matchesQuery,

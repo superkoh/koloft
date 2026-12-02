@@ -1,6 +1,7 @@
 import { test, expect, osOutlets, pendingAttention } from './helpers/app'
 import { centerTerm, runIn, startSessionIn, waitBooted, wsRows } from './helpers/p1'
-import { ATTENTION_REASON, PLACEHOLDER_SESSION_TITLE } from '../../src/shared/types'
+import { ATTENTION_REASON } from '../../src/shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
 
 test('one bar per session carries working, approval and waiting side by side, and a red dot marks exactly the rows the pending list names; no roll-up, Needs-you strip or toast says it, while the Dock badge counts the marks and each mark raises an OS notification naming its session, why, and its folder', async ({
   app,

@@ -1,6 +1,8 @@
 import { withoutPictures } from '@shared/pastedPictures'
-import { PLACEHOLDER_SESSION_TITLE } from '@shared/types'
-import type { TranscriptRecord } from './transcriptRecord'
+import { PLACEHOLDER_TITLES } from '@shared/types'
+import type { TranscriptRecord } from '../../../main/transcriptRecord'
+
+export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude
 
 const PROMPT_TITLE_CHARS = 60
 

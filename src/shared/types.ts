@@ -773,8 +773,6 @@ export interface SessionUsage {
 
 export const PLACEHOLDER_TITLES = ofEachAgent((id) => `${agentManifest(id).name} session`)
 
-export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude
-
 const PLACEHOLDER_TITLE_SET = new Set<string>(Object.values(PLACEHOLDER_TITLES))
 
 export function isPlaceholderSessionTitle(title: string | undefined): boolean {
