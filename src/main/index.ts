@@ -51,6 +51,7 @@ import {
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import {
+  aFamilyNameTakesOtherEffortsThanItsModel,
   familyEfforts,
   resolveOwnPick,
   listsModels,
@@ -1551,6 +1552,9 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
 }
 
 const THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS = 2000
+const FAMILY_EFFORTS_FROM_THE_ACCOUNTS = SESSION_BACKENDS.filter(
+  aFamilyNameTakesOtherEffortsThanItsModel
+)
 // AGY§21
 const ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 5000
 
@@ -5003,13 +5007,26 @@ const startedPlugins: PluginsStarted = startPlugins(
           rememberOpenTabs()
         },
         readDefaults: async (workspacePath) => {
-          const [defaults, listed] = await Promise.all([
+          const enabled = loadSettings().sessionMethods.enabled
+          const [defaults, lists] = await Promise.all([
             defaultsOfProjects.read(workspacePath),
-            loadSettings().sessionMethods.enabled.agy
-              ? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)
-              : undefined
+            Promise.all(
+              FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend) =>
+                enabled[backend]
+                  ? listedModelsWithin(backend, THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)
+                  : undefined
+              )
+            )
           ])
-          return { defaults, familyEfforts: familyEfforts('agy', listed) }
+          return {
+            defaults,
+            familyEfforts: Object.fromEntries(
+              FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend, i) => [
+                backend,
+                familyEfforts(backend, lists[i])
+              ])
+            )
+          }
         },
         writeDefaults: (workspacePath, raw) =>
           defaultsOfProjects.write(workspacePath, (saved) =>

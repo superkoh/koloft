@@ -403,7 +403,7 @@ export type SessionDefaultsRead =
   | {
       ok: true
       defaults: SessionDefaults
-      familyEfforts: Record<string, CronEffort[]>
+      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
     }
   | { ok: false; error: string }
 
