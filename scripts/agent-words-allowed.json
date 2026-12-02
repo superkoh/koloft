@@ -54,12 +54,6 @@
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
   },
   {
-    "file": "src/renderer/src/closeSession.ts",
-    "text": "if (backend === 'claude' && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)",
-    "namesAnAgent": true,
-    "reason": "waits for #2779: exit 78 reads as no account only for Claude Code tabs until a probe shows codex and agy never exit 78 on their own"
-  },
-  {
     "file": "src/renderer/src/components/AssistSetup.tsx",
     "text": "Koloft remembers your answer. Your own Claude settings stay as they are.",
     "namesAnAgent": true,
@@ -82,12 +76,6 @@
     "text": "injects an account, and starts new Codex sessions with{' '}",
     "namesAnAgent": true,
     "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/shared/accountUsage.ts",
-    "text": "'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'",
-    "namesAnAgent": true,
-    "reason": "waits for #2779: exit 78 reads as no account only for Claude Code tabs until a probe shows codex and agy never exit 78 on their own"
   },
   {
     "file": "src/shared/butlerStart.ts",

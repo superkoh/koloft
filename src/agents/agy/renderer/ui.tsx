@@ -54,5 +54,6 @@ export const ui: AgentUi = {
   settings: {
     whatItRunsOn: 'a Google sign-in or a Gemini API key'
   },
-  usage
+  usage,
+  shimFindsNoAccount: { inItsSessionTab: false }
 }

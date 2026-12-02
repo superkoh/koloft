@@ -1,6 +1,7 @@
 import { BsClaude } from 'react-icons/bs'
 import type { AgentAccountsUiOf, AgentUi } from '@core/agent/agentUi'
 import { agent } from '../agent'
+import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../shared/shimFoundNoAccount'
 import { usage } from './usage'
 import './ui.css'
 
@@ -54,5 +55,6 @@ export const ui: AgentUi = {
   settings: {
     whatItRunsOn: 'a Claude account'
   },
-  usage
+  usage,
+  shimFindsNoAccount: { inItsSessionTab: true, notice: SHIM_FOUND_NO_ACCOUNT_NOTICE }
 }
