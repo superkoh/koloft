@@ -1,4 +1,3 @@
-export { agyBackend } from '@agents/agy/main/backend'
 export { machineHookSettings } from '@agents/claude/main/backend'
 export { codexBackend } from '@agents/codex/main/backend'
 export { A_HELPER_HAS_IT } from '../shared/messageOpenings'

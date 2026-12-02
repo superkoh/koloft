@@ -454,6 +454,8 @@ describe('check-agent-imports: no optional method on the run-time interfaces', (
     'src/agents/kit/main/stored.ts':
       'export interface Stored {\n  follow?(host: string): void\n}\n',
     'src/main/host.ts': 'export interface Host {\n  launch?(): void\n}\n',
+    'src/main/agentServices.ts':
+      'export interface KoloftForAgents {\n  oneShotsEnded?(): boolean\n}\n',
     'src/agents/alpha/main/deps.ts': 'export interface Deps {\n  rules?(): string\n}\n'
   }
   const recorded: Baseline = {
@@ -467,11 +469,12 @@ describe('check-agent-imports: no optional method on the run-time interfaces', (
         'Accounts.probe': 'C4',
         'Remote.stopAll': 'C10'
       },
-      'src/agents/kit/main/stored.ts': { 'Stored.follow': 'B3' }
+      'src/agents/kit/main/stored.ts': { 'Stored.follow': 'B3' },
+      'src/main/agentServices.ts': { 'KoloftForAgents.oneShotsEnded': 'D1' }
     }
   }
 
-  it('fails on an optional method of an interface or object type in src/core/agent and src/agents/kit/main, written as a method, as a function-typed field, with `| undefined`, through a function type named in the same file, inside an intersection or inside a field’s object type, and lets optional data fields, class fields, the manifest type and other folders through', () => {
+  it('fails on an optional method of an interface or object type in src/core/agent, src/agents/kit/main and what Koloft hands each agent (src/main/agentServices.ts), written as a method, as a function-typed field, with `| undefined`, through a function type named in the same file, inside an intersection or inside a field’s object type, and lets optional data fields, class fields, the manifest type and other folders through', () => {
     const r = check(fixtureRepo(interfaces, {}))
     expect(r.code).toBe(1)
     expect([...r.out.matchAll(/^ {2}(src\/\S+):\d+ {2}(\w[\w.]+)$/gm)].map((m) => m[2])).toEqual([
@@ -482,14 +485,15 @@ describe('check-agent-imports: no optional method on the run-time interfaces', (
       'Sessions.viaItsName',
       'Sessions.hooks.onBind',
       'Accounts.probe',
-      'Remote.stopAll'
+      'Remote.stopAll',
+      'KoloftForAgents.oneShotsEnded'
     ])
     expect(r.out).toContain('is never optional')
   })
 
   it('passes when each one is in the baseline with its step, and fails on one more', () => {
     expect(check(fixtureRepo(interfaces, recorded)).out).toContain(
-      'optional methods on the run-time interfaces: 8 (B3 1, C1 2, C2 1, C3 1, C4 1, C9 1, C10 1)'
+      'optional methods on the run-time interfaces: 9 (B3 1, C1 2, C2 1, C3 1, C4 1, C9 1, C10 1, D1 1)'
     )
     const more = check(
       fixtureRepo(

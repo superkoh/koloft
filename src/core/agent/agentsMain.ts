@@ -168,6 +168,14 @@ export class AgentsMain {
     await Promise.all(this.inListOrder().map((agent) => agent.accounts.probeAll()))
   }
 
+  async probeSignInFolderAccounts(): Promise<void> {
+    await Promise.all(
+      this.inListOrder()
+        .filter((agent) => agentManifest(agent.id).accountKinds.some((k) => k.isASignInFolder))
+        .map((agent) => agent.accounts.probeAll())
+    )
+  }
+
   addSecret(
     kind: AccountKindId,
     name: string,

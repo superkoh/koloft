@@ -198,6 +198,20 @@ describe('the agents registered with their main-process side', () => {
     expect(asked).toEqual(built.map((id) => `${id} probes`))
   })
 
+  it('probes, for the sign-in-folder probe, only the agents with an account kind that is a sign-in folder', async () => {
+    const asked: string[] = []
+
+    await agentsWithAccounts(AGENT_IDS, asked).probeSignInFolderAccounts()
+
+    expect(asked).toEqual(
+      AGENT_IDS.filter((id) =>
+        agentManifest(id).accountKinds.some((kind) => kind.isASignInFolder)
+      ).map((id) => `${id} probes`)
+    )
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.length).toBeLessThan(AGENT_IDS.length)
+  })
+
   it('adds a pasted secret to, forgets an account of, and reads the folder of the agent whose manifest lists that kind of account, and no other', async () => {
     const asked: string[] = []
     const agents = agentsWithAccounts(AGENT_IDS, asked)

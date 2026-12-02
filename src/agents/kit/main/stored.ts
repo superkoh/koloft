@@ -58,6 +58,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     hasTab: (tabId) => sessions.hasTab(tabId),
     workspaceOfTab: (tabId) => sessions.workspaceOfTab(tabId),
     aliveTabFor: (key) => sessions.aliveTabFor(key),
+    runningBindings: () => sessions.runningBindings(),
     stop: (tabId, restarting) => sessions.stop(tabId, undefined, restarting),
     archive: (key) => sessions.archive(key),
     adopt: (keys) => sessions.adopt(keys),

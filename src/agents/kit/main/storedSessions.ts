@@ -166,15 +166,6 @@ export const ownerTextApart = (
   return { workspace: ownerPartsOver(undefined, conductor, ctx.workspaceParts) }
 }
 
-export interface SessionsWithStore {
-  readonly id: BackendId
-  rows(workspace: string): BackendSessionRow[]
-  members(): Set<string>
-  runningBindings(): Map<string, string>
-  hasTab(tabId: string): boolean
-  deliver(tabId: string, text: string): Promise<boolean>
-}
-
 type Place = ProjectInfo & { missing: boolean }
 
 interface RowScope {
