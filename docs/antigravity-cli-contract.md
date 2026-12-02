@@ -1377,6 +1377,16 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   ended). Text typed into the
   input box and not yet sent ("owner half typed") stayed there, untouched and unsent,
   through both turns.
+- **A message sent during a turn is stored as its own turn's words, unchanged.** agy
+  1.5.10 (Linux arm64, Docker, `--network none`, tmux, fake Gemini server whose answer
+  took 12 s, API-key route, 2026-12-01): a first prompt typed in, then, while it ran,
+  `SendUserCascadeMessage` with the last `userConfig` and a text of three lines (the
+  butler's opening, a line with two leading spaces, `«中文»` and `it's`, a blank line,
+  a last line) → `200 {}`. `transcript.jsonl` then held `USER_INPUT` (first prompt),
+  `PLANNER_RESPONSE`, and a second `USER_INPUT` whose `<USER_REQUEST>` body, trimmed,
+  equalled the sent text byte for byte; the second model call came after the first
+  answer. Koloft dependent: the butler's owed reply from an Antigravity tab is paid only
+  by a turn whose words hold the text it sent.
 - **Renaming over ssh works the same way.** The same lookup, then
   `UpdateConversationAnnotations` with the title, sent from the Mac through one
   `ssh host node …` call after the first turn ended, on the agy Google's installer put on

@@ -2864,7 +2864,7 @@ app.whenReady().then(() => {
     },
     realFilesOn,
     changed: sessionsChanged,
-    pinnedWorkspaces: () => workspaceMgr?.pinnedPathList() ?? [],
+    pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
     replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
