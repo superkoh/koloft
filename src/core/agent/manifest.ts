@@ -108,6 +108,7 @@ export interface AgentManifest {
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]
+  tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   modelEveryAccountTakes?: string

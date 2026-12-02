@@ -505,6 +505,34 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  test('E-SSH-A14: quitting Koloft ends there an Antigravity tab on the machine that was never given a prompt, with its agy and relay, as a local tab ends with Koloft, and keeps running the one that was', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab, quitKoloft }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const prompted = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, prompted), 'before the quit')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const agy = agyPidOn(lab, 'kuser')
+        const untouched = await agyTabAtItsPromptOn(page, 'kt-key')
+        expect(tmuxSessionsOn(lab, 'kuser').sort()).toEqual([`k-${id}`, `m-${untouched}-t`].sort())
+
+        await quitKoloft()
+        await expect
+          .poll(() => tmuxSessionsOn(lab, 'kuser'), { timeout: 30_000 })
+          .toEqual([`k-${id}`])
+        await expect.poll(() => agyAndItsRelayOn(lab, 'kuser').length, { timeout: 30_000 }).toBe(2)
+        expect(agyPidOn(lab, 'kuser')).toBe(agy)
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
   test('E-SSH-A7: Koloft closed while an Antigravity start is still installing agy on the machine, before tmux, leaves the account’s key in no file there', async ({
     env
   }) => {

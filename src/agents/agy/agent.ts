@@ -52,6 +52,7 @@ export const agent = {
   trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8
   ownLogFolderNames: [AGY_LOGS_FOLDER],
+  tabFilesItsLaterProcessesRead: [],
   // AGY§8 AGY§19
   atTopOfSessionFolder: {
     internalNames: [AGY_LOGS_FOLDER, AGY_UPLOADS_FOLDER],
