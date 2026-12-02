@@ -393,6 +393,15 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
         )
       })
 
+      it('puts back what the agent before never read when the new notice cannot be written', async () => {
+        leftBefore('pty-before', 'main moved once')
+        fs.mkdirSync(`${copy('pty-now')}.part`)
+        await expect(
+          machine().notice(['pty-now'], 'pty-before').leave('main moved again')
+        ).rejects.toThrow()
+        expect(fs.readFileSync(copy('pty-before'), 'utf8')).toBe('main moved once\\n\\n')
+      })
+
       it('moves what the agent started there before never read to the id its new agent reads', async () => {
         leftBefore('pty-before', 'main moved once')
         fs.writeFileSync(`${copy('pty-before')}.turn`, 'main moved once\\n\\n')

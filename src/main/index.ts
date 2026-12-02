@@ -1750,7 +1750,7 @@ function noticeOf(tabId: string): NoticeFile | undefined {
     const started = agentStartedUnder(tabId, carried)
     return started
       ? hosts.machine(host).notice([started], carried)
-      : hosts.machine(host).notice(tabIdsOf(tabId))
+      : hosts.machine(host).notice(tabIdsOf(tabId), startedUnderOf(tabId))
   }
   return hookRegDir
     ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
