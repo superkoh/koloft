@@ -1107,7 +1107,7 @@ export async function pinWhenARoomOpensAgain(): Promise<void> {
     surfaces.relay.roomOpened(surfaces.liveTab!)
     await sleep(SETTLES_MS)
     parts.push(
-      `## ${SECTION_TITLE[kind]}\n${field('cards posted before', String(before))}\n${field('cards posted after the room opened again', String(surfaces.cards.length))}`
+      `## ${SECTION_TITLE[kind]}\n${field('cards posted before', String(before))}\n${field('cards posted after the room opened again', String(surfaces.cards.length))}\n${field('the last card: body', surfaces.cards.at(-1)?.body)}`
     )
   }
   await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(
