@@ -50,6 +50,7 @@ export interface AgentFlags {
   questionToolTakesNoOptionDescriptions: boolean
   removesItsWorktreeAsItExits: boolean
   turnEndCanComeBeforeItsReplyIsWritten: boolean
+  writesWhatASlashCommandPrintsToItsTranscript: boolean
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean

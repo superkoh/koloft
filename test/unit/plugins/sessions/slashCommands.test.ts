@@ -35,7 +35,6 @@ function setup(over: Partial<SlashDeps> = {}) {
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: async (_t, keys) => void typed.push(...keys),
-    outputOnlyOnScreen: () => undefined,
     ...over
   }
   const slash = new SlashCommands(deps)
@@ -116,6 +115,7 @@ describe('a slash command typed into a session', () => {
       '',
       '  ⢿  Loading quota summary...'
     ]
+    const OUTPUT_IN_A_BLOCK = '```\n' + OUTPUT_SCREEN.join('\n') + '\n```'
 
     function agyWhoseEnterLandsOnThe(enterThatLands: number) {
       let shown = DRAFT_SCREEN
@@ -123,10 +123,9 @@ describe('a slash command typed into a session', () => {
       const typed: string[] = []
       const { slash, posts } = setup({
         backendOf: () => 'agy',
-        screen: async () => shown,
-        outputOnlyOnScreen: async () => {
+        screen: async () => {
           screenReads++
-          return shown.join('\n')
+          return shown
         },
         typeNow: async (_t, keys) => {
           typed.push(...keys)
@@ -153,8 +152,8 @@ describe('a slash command typed into a session', () => {
       await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS - SCREEN_SHOWS_THE_OUTPUT_MS)
       expect(typed).toEqual(['/usage', '\r', '\r'])
       await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-      expect(typed).toEqual(['/usage', '\r', '\r', '\x1b'])
-      expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_SCREEN.join('\n')}`])
+      expect(typed).toEqual(['/usage', '\r', '\r', '\x1b', '\x05\x15'])
+      expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_IN_A_BLOCK}`])
     })
 
     it('an Enter that lands only after the first look at the screen gets no second Enter, and its output is posted from the next look', async () => {
@@ -165,15 +164,16 @@ describe('a slash command typed into a session', () => {
       await vi.advanceTimersByTimeAsync(
         AN_ENTER_LANDS_WITHIN_MS + SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS
       )
-      expect(typed).toEqual(['/usage', '\r', '\x1b'])
-      expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_SCREEN.join('\n')}`])
+      expect(typed).toEqual(['/usage', '\r', '\x1b', '\x05\x15'])
+      expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_IN_A_BLOCK}`])
     })
 
     it('when the second Enter is lost too, Koloft stops looking at the screen, then closes the menu and empties the box, since Esc alone leaves the command typed', async () => {
       const { slash, posts, typed, screenReads } = agyWhoseEnterLandsOnThe(3)
       await slash.typeWhenIdle(child, '/usage', CALLER)
-      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
-      expect(screenReads()).toBe(2)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+      expect(screenReads()).toBe(3)
+      await vi.advanceTimersByTimeAsync(1 + MORE_OUTPUT_SETTLES_MS)
       expect(typed).toEqual(['/usage', '\r', '\r', '\x1b', '\x05\x15'])
       expect(posts).toHaveLength(1)
       expect(posts[0]).toContain('here is its screen')
@@ -189,17 +189,51 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/config', '\x1b', '\r'])
   })
 
-  it('in Antigravity, which keeps no command output on disk, posts what its screen shows and presses Esc to close the panel', async () => {
+  it.each([
+    ['agy', ['\x1b', '\x05\x15']],
+    ['codex', ['\x1b', 'q', '\x05\x15']]
+  ] as const)(
+    'in %s, which keeps a command’s output only on its screen, posts the screen in a code block soon after the Enter and presses its keys back to an empty box',
+    async (backend, closing) => {
+      const { slash, typed, posts } = setup({
+        backendOf: () => backend,
+        screen: async () => ['', 'Models & Quota', 'Gemini 3.1 Pro  42% left', '']
+      })
+      await slash.typeWhenIdle(child, '/usage', CALLER)
+      const keys = commandKeys('/usage', backend)
+      expect(typed).toEqual(keys)
+      await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+      expect(typed).toEqual([...keys, ...closing])
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /usage:\n```\nModels & Quota\nGemini 3.1 Pro  42% left\n```'
+      ])
+    }
+  )
+
+  it('in a tab whose agent keeps output only on screen, nothing is read or pressed while a turn the command started runs, though Koloft has not yet heard it started', async () => {
     const { slash, typed, posts } = setup({
-      backendOf: () => 'agy',
-      outputOnlyOnScreen: async () => 'Models & Quota\nGemini 3.1 Pro  42% left'
+      backendOf: () => 'codex',
+      turnOver: () => false,
+      screen: async () => ['• Compacting', '›']
     })
-    await slash.typeWhenIdle(child, '/usage', CALLER)
-    expect(typed).toEqual(['/usage', '\r'])
-    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-    expect(typed).toEqual(['/usage', '\r', '\x1b'])
+    await slash.typeWhenIdle(child, '/compact', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual(commandKeys('/compact', 'codex'))
+    expect(posts).toEqual([])
+  })
+
+  it('in a tab whose agent keeps output only on screen, a new conversation id that comes before the first look is posted, and the screen is neither read nor closed', async () => {
+    const { slash, typed, posts, setKey } = setup({
+      backendOf: () => 'codex',
+      screen: async () => ['  >_ OpenAI Codex', '›']
+    })
+    await slash.typeWhenIdle(child, '/new', CALLER)
+    setKey('session-2')
+    slash.bound(TAB, 'session-2')
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual(commandKeys('/new', 'codex'))
     expect(posts).toEqual([
-      '⌨️ **fix-login** ran /usage:\nModels & Quota\nGemini 3.1 Pro  42% left'
+      '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id session-2.'
     ])
   })
 
@@ -332,18 +366,21 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/context', '\x1b', '\r', '\x1b'])
   })
 
-  it('in Codex, also closes a pager and empties the box, since Esc alone leaves an unknown command typed there, and posts the screen as it was before those keys', async () => {
+  it('in Codex, an unknown command left in the box is not taken for its output; once nothing comes back Koloft closes a pager, empties the box and posts the screen as it was before those keys', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
       typeNow: async (_t, keys) => void typed.push(...keys),
-      screen: async () => (typed.includes('q') ? ['›'] : ['', 'Model: gpt-5', '›', ''])
+      screen: async () =>
+        typed.includes('q') ? ['›'] : ['', "Unrecognized command '/stauts'", '› /stauts', '']
     })
     await slash.typeWhenIdle(child, '/stauts', CALLER)
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
-    expect(typed.slice(4)).toEqual(['\x1b', 'q', '\x05\x15'])
+    expect(typed.slice(4)).toEqual(['\r', '\x1b', 'q', '\x05\x15'])
     await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
-    expect(posts[0]).toContain('here is its screen:\n```\nModel: gpt-5\n›\n```')
+    expect(posts[0]).toContain(
+      "here is its screen:\n```\nUnrecognized command '/stauts'\n› /stauts\n```\n\nNothing came back within 8 seconds"
+    )
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {

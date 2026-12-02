@@ -117,6 +117,8 @@ export const agent = {
     removesItsWorktreeAsItExits: true,
     // CC§2
     turnEndCanComeBeforeItsReplyIsWritten: true,
+    // CC§2
+    writesWhatASlashCommandPrintsToItsTranscript: true,
     // CC§9
     typesASkillOnlyByTheNameInItsFile: false,
     // CC§20

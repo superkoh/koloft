@@ -120,6 +120,8 @@ export const agent = {
     // CODEX§6
     removesItsWorktreeAsItExits: false,
     turnEndCanComeBeforeItsReplyIsWritten: false,
+    // CODEX§21
+    writesWhatASlashCommandPrintsToItsTranscript: false,
     // CODEX§17
     typesASkillOnlyByTheNameInItsFile: false,
     // CODEX§17

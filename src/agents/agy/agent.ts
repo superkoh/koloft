@@ -121,6 +121,8 @@ export const agent = {
     // AGY§35
     removesItsWorktreeAsItExits: false,
     turnEndCanComeBeforeItsReplyIsWritten: false,
+    // AGY§23
+    writesWhatASlashCommandPrintsToItsTranscript: false,
     // AGY§31
     typesASkillOnlyByTheNameInItsFile: true,
     // AGY§31
