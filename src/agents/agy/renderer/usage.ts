@@ -1,5 +1,5 @@
 import type { AccountView, QuotaBucket } from '@shared/types'
-import { METERED_NOTE, meterLevel, usableAccounts } from '@shared/accountUsage'
+import { METERED_NOTE, homeWalled, meterLevel, usableAccounts } from '@shared/accountUsage'
 import { probeErrorLabel, resetLabel } from '@shared/usageWords'
 import type {
   AgentUsageUi,
@@ -30,14 +30,14 @@ function paneOf(a: AccountView, nowMs: number): UsageBody {
         ? METERED_NOTE
         : a.probeError
           ? probeErrorLabel(a.probeError)
-          : 'Signed in'
+          : 'Not probed yet'
   return { instead: [instead], after: [] }
 }
 
 function topBarOf(a: AccountView, nowMs: number): UsageBody {
   if (a.status !== 'ok')
     return { instead: ['Not signed in — sign in again from Settings'], after: [] }
-  if (a.apiKey) return { instead: [METERED_NOTE], after: [] }
+  if (a.apiKey && !a.probeError) return { instead: [METERED_NOTE], after: [] }
   if (!a.quota?.length)
     return {
       instead: [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet'],
@@ -52,7 +52,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
   return {
     metered: !!a.apiKey,
     badges: a.apiKey ? [API_KEY_BADGE] : [],
-    walled: heaviest(quota) >= 1,
+    walled: homeWalled(a, Math.floor(nowMs / 1000)),
     ageShownFrom: a.quotaAt ?? null,
     pill: quota.length > 0 ? { used: heaviest(quota), second: null } : null,
     bars: quota.map((q) => ({
@@ -77,7 +77,7 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
     spoken: pillSpoken(
       measured.length,
       agent.name,
-      measured.filter((a) => a.status === 'ok' && a.quota?.length && heaviest(a.quota) >= 1).length
+      measured.filter((a) => a.status === 'ok' && homeWalled(a, Math.floor(nowMs / 1000))).length
     ),
     fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['agy-home']), Math.floor(nowMs / 1000))
   }
