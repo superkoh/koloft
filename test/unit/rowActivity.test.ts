@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { claudeAskLine, storedAskLine } from '../../src/main/rowActivity'
+import { askLine } from '../../src/main/rowActivity'
+import { whatOf } from '../../src/agents/claude/main/claudeAsks'
+import { pendingAskOf, type StoredAsk } from '../../src/agents/kit/main/keyAnswers'
+import type { AskPayload } from '../../src/shared/sessionEvent'
+
+const claudeAskLine = (p: AskPayload): string => askLine({ id: '1', what: whatOf(p, false) })
+const storedAskLine = (a: StoredAsk): string => askLine(pendingAskOf(a))
 import { claudeToolDid } from '../../src/agents/claude/main/claudeToolDid'
 import {
   codexEditTarget,
@@ -326,8 +332,18 @@ describe('what a row says while the session waits on you', () => {
       storedAskLine({
         id: 1,
         questions: [
-          { question: 'Which one?', options: [{ label: 'A' }] },
-          { question: 'And then?', options: [{ label: 'B' }] }
+          {
+            question: 'Which one?',
+            options: [{ label: 'A' }],
+            takesOwnWords: false,
+            picksSeveral: false
+          },
+          {
+            question: 'And then?',
+            options: [{ label: 'B' }],
+            takesOwnWords: false,
+            picksSeveral: false
+          }
         ]
       })
     ).toBe('Asks: Which one?')

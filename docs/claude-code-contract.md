@@ -666,6 +666,14 @@ Unless a bullet below says more, it is inferred, not checked.
     its body as a `user` `isMeta` record, then a normal turn.
   - `/clear` writes its `<command-name>` record and an empty stdout into the new id's
     file.
+  - Rechecked 2026-12-01 on CC 2.1.334 (the macOS binary run straight from its versions
+    folder in a python pty read through `pyte`, a throwaway `HOME` and
+    `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a made-up key, a stand-in Messages API on
+    localhost; `/context` typed, Esc, Enter): its report landed in the session's jsonl
+    as a `system`/`local_command` record whose content is
+    `<local-command-stdout>` holding the colour-coded "Context usage" text, after a
+    `local_command` record holding its `<command-name>`. So a slash command's output can
+    still be read from the transcript, not only from the screen.
 - **A tool the person turns down still has its `tool_use`.** The `assistant` record with
   the `tool_use` is written before the permission dialog shows, so it is in the file
   whether or not the tool runs. When the person says No, its `tool_result` has
@@ -1344,9 +1352,25 @@ the removal if Koloft quits first.
   started, 3 of 3 runs. With `rm -f` of both files run right after the window's claude
   exited, it crashed, 3 of 3: `bg settled <id> (crashed): exit 1 before init — Error:
   Settings file not found: <tabs>/T.json` in `~/.claude/daemon.log`. Not measured:
-  whether a settled or stopped background job is ever started again from that path, and
   which account kinds Anthropic's own address lets into the background (above: an OAuth
   token is let in, an API key or auth token may be refused).
+- **A stopped background job is started again from the same `--settings` path, and a
+  running one need not name that path in any process.** 2026-12-02 UTC, CC 2.1.333
+  linux-arm64, same lab image (`--network none`, user `node`), stand-in Messages API and
+  pre-approved made-up `ANTHROPIC_API_KEY` as above, `claude --settings <tabs>/T.json` in a
+  tmux pane, one prompt then `/background`; 4 runs, each in a fresh container.
+  3 of the 4 runs went on to stop and attach the job, as follows.
+  `claude stop <id>` logs `bg settled <id> (killed)`; `claude attach <id>` then logs
+  `bg claimed-spare <id> (fleet)` and runs the job again from `T.json`. With `T.json`
+  removed between the two it crashed, 2 of 2: `bg settled <id> (crashed): exit 1 before
+  init — Error: Settings file not found: <tabs>/T.json`, and `claude agents` showed
+  `"state": "failed"`; with it kept the job came back `"state": "working"`, 1 of 1. When
+  the daemon gave the job to a ready spare (`bg claimed-spare <id> (slash)`, 3 of 4), no
+  process named `T.json` — not in any command line, open file or environment; when it
+  spawned one (`bg spawned <id> (slash)`, 1 of 4) the command line held `--settings
+  <tabs>/T.json`. `~/.claude/jobs/<id>/state.json` held the path in both runs grepped.
+  `claude respawn <id>` was refused here ("Not restarted: this session runs through an
+  LLM gateway…"), so whether it reads the path is not measured.
 - **A running claude reads its `--settings` file and its `--append-system-prompt-file`
   once, at start.** Same day, binary and lab: changing both files' content, or deleting
   both, after the first turn changed nothing — every hook kept its first command
@@ -1363,14 +1387,16 @@ the removal if Koloft quits first.
   changelog's "fork subagents … on by default in `claude -p`". Koloft's `-p` calls pass
   `--tools ''`, so no Agent tool exists there to fork.
 
-Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the two
-background-move bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
+Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
+background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and its project prompt once claude
-ends, and leaves its settings file there.
+ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
+`src/agents/claude/agent.ts`, which the week-old sweep run when a tab is sent
+(`src/main/remote/launch.ts`) reads to keep that settings file.
 
 ## §6 Settings precedence & the statusLine protocol
 
@@ -1483,6 +1509,13 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   checked). A claude-fable-5 probe takes 4.0–5.1 s
   (n=8, three accounts; network floor 80–180 ms — the model itself is the cost);
   a probe consumes ~23 input tokens.
+- **A key in the environment beats an OAuth token there.** Measured 2026-11-29 on
+  2.1.332 (linux-arm64, npm, Docker, scratch `HOME`, made-up values, `claude -p ok
+  --max-turns 1` against a local stand-in for `ANTHROPIC_BASE_URL`): with
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` both set, every request carried
+  `x-api-key: <ANTHROPIC_API_KEY>` and no OAuth bearer; with `CLAUDE_CODE_OAUTH_TOKEN`
+  and `ANTHROPIC_AUTH_TOKEN`, `Authorization: Bearer <ANTHROPIC_AUTH_TOKEN>`; with
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, both headers.
 - **Auth env vocabulary**: `CLAUDE_CODE_OAUTH_TOKEN` (subscription OAuth),
   `ANTHROPIC_API_KEY` (x-api-key; API keys have no windowed quota buckets), and
   custom Anthropic-compatible endpoints via `ANTHROPIC_BASE_URL` +
@@ -2517,7 +2550,15 @@ other bullets of §9 were not re-measured on this build.
   2.1.328, which does not draw that line for the same folder; hooks given only through
   `--settings` add no line, and a trust entry written beforehand still skips the
   question. Measured 2026-11-20 on 2.1.328 and 2.1.329, a python pty drawn through
-  `pyte`, a scratch `HOME`, a stand-in Messages API, one run per case. A worktree
+  `pyte`, a scratch `HOME`, a stand-in Messages API, one run per case. **2.1.332 draws
+  the same words** under "Accessing workspace: <folder>": "Quick safety check: Is this a
+  project you created or one you trust? (Like your own code, a well-known open source
+  project, or work from your team). If not, take a moment to review what's in this
+  folder first." then "Claude Code'll be able to read, edit, and execute files here.",
+  "Security guide", the two options and "Enter to confirm · Esc to cancel" (2026-11-29,
+  Linux arm64 from `npm pack`, Docker with no network, tmux 120×40, a scratch `HOME`
+  with `hasCompletedOnboarding` and a made-up `apiKeyHelper`, a fresh one-commit repo,
+  one run, the screen read at 12 s). A worktree
   created under an already-trusted repo inherits the trust and asks nothing. Anything
   automated that launches CC in a folder for the first time therefore stalls on a
   question. The answer is recorded in `~/.claude.json` as
@@ -4131,6 +4172,12 @@ below was one run.
   managed settings, not project or local settings; it also stops offering
   `AskUserQuestion` and plan mode's tools to the model; and a run of refusals ends the
   turn. Absent from 2.1.318; Koloft does not set it.
+- **A question nobody answers stays open.** 2026-11-25, CC 2.1.332 in a python pty with
+  pyte at 100×40, a scratch `HOME` and `CLAUDE_CONFIG_DIR` (`apiKeyHelper` with a made-up
+  key, onboarding and folder trust seeded), `ANTHROPIC_BASE_URL` at a stand-in Messages
+  API that answered with an `AskUserQuestion` call (Red / Green), no hooks; 1 run. The
+  box stayed on screen for 150 s, 7501 stayed `blocked:kind=question`, and no
+  `tool_result` reached the model; `2` then sent `"Which colour do you prefer?"="Green"`.
 
 ## §15 The PreToolUse hook stops a tool even when permission checks are skipped
 
@@ -5151,3 +5198,33 @@ the newest one itself. Not probed: whether an account's models can be read some 
 
 Koloft dependents: Claude Code's manifest answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list.
+
+## §32 A stdio MCP server lives on through `/clear` and `/new`
+
+2026-12-01, CC 2.1.334, two builds: the macOS arm64 binary run straight from its versions
+folder in a python pty read through `pyte`, and the linux-arm64 build from `npm pack` in
+the e2e SSH lab image (Docker, `--network none`, a non-root user, tmux 120×40). Each run:
+a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with `apiKeyHelper` giving a made-up key and the
+folder trusted in `.claude.json`; `--strict-mcp-config --mcp-config <file>` naming one stdio
+server `probe` (a small Node script that logs its pid, ppid, every JSON-RPC line, stdin
+end, each signal and its exit, and on its first `tools/call` opens a TCP connection to a
+local listener that, like Koloft's browser relay, takes one client and refuses a second);
+`--allowedTools mcp__probe__ping --permission-mode default`; a stand-in Messages API on
+localhost that answers the prompt `callping` with a `tool_use` of `mcp__probe__ping`.
+The prompt was sent, then `/clear` (or `/new`) typed, Esc, Enter, then the prompt again,
+then the process list read every 5–10 s for 90 s, then `/exit`. Four runs: macOS `/clear`
+twice (one watched for 5 s only), macOS `/new` once, Linux `/clear` once.
+
+- **The same process serves the new session.** In every run one `probe` process started
+  with CC, and both tool calls — before and after `/clear` or `/new` — were answered by it
+  (same pid, its connection to the one-client listener still open, no second connection
+  tried). No second `probe` process started, and the first got no signal and no stdin end
+  while the session ran on. Each run left two transcripts, the second holding the `/clear`
+  record, so the session id did change.
+- **The server stops only with CC.** At `/exit` it got `SIGINT`, and the listener saw its
+  connection close at once.
+- `/new` behaved exactly as `/clear`. `/resume`, `/fork` and an MCP server over HTTP were
+  not probed.
+
+Koloft dependents: none yet. Today only a Codex tab drops the Workbench browser's old
+client when a new session takes over the tab (CODEX§26).

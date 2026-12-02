@@ -24,6 +24,7 @@ import { tabPushed } from '../../../src/main/remote/launch'
 import { claudeProjectPrompt, keepSkillsIn, projectPromptFile } from '../../../src/main/agentPlugin'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
 
 export const MACHINE = 'devbox'
 export const MACHINE_PACKAGE = 'm-0000000000000000'
@@ -318,6 +319,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     error: () => {},
     projectRules: async () => c.projectRules,
     liveRegistryOn: c.liveRegistryOn,
+    showsDialogsClosing: () => false,
     messages: c.messages
   } as unknown as ClaudeBackendDeps)
 }
@@ -362,6 +364,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
   const alive = a.machine.alive ?? (() => new Set<string>())
   let sessions: AgySessions | undefined
   const deps: AgySessionDeps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as AgySessionDeps['pty'],
     runtime: a.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -431,6 +434,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
       background ? 'BatchMode=yes' : ''
     ].filter(Boolean)
   const sessions: CodexSessions = new CodexSessions(path.join(world.home, 'sessions.json'), {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as CodexSessionDeps['pty'],
     runtime: c.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({

@@ -478,15 +478,18 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
   })
 })
 
-describe('signing in to an Antigravity account', () => {
-  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
-    const touched: string[] = []
-    const signInInATab = vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+describe('an Antigravity account', () => {
+  const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+
+  const accountsTouching = (
+    touched: string[],
+    signInInATab: ReturnType<typeof signInFails>
+  ): AgentAccounts => {
     const touch = (dep: string) => (): undefined => {
       touched.push(dep)
       return undefined
     }
-    const { accounts }: { accounts: AgentAccounts } = agyHomeAccounts({
+    return agyHomeAccounts({
       app: { getPath: () => path.join(root, 'userData') },
       accountViews: () => [],
       allLimitedNotice: touch('allLimitedNotice'),
@@ -513,7 +516,13 @@ describe('signing in to an Antigravity account', () => {
         return null
       },
       signInInATab
-    })
+    }).accounts
+  }
+
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+    const touched: string[] = []
+    const signInInATab = signInFails()
+    const accounts = accountsTouching(touched, signInInATab)
 
     expect(await accounts.signIn('agy-home', 'work', false)).toEqual({
       ok: false,
@@ -524,6 +533,12 @@ describe('signing in to an Antigravity account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('agy-home', 'work')
+    expect(touched).toEqual([])
+  })
+
+  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
+    const touched: string[] = []
+    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

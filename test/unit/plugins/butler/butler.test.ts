@@ -585,18 +585,23 @@ describe('the butler', () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
-      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, off, on))
+      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
     await expect(
       linesCameNews(
-        butlerLinesGained(name, { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
       )
     ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
     expect(
-      butlerLinesGained(name, { on: { sessions: false }, facts: [] }, { on: {}, facts: [] })
+      butlerLinesGained(
+        name,
+        'claude',
+        { on: { sessions: false }, facts: [] },
+        { on: {}, facts: [] }
+      )
     ).toEqual([
       expect.stringContaining('koloft session list, with no options, gives you every session'),
       expect.stringContaining("What you send a project's session"),
@@ -617,6 +622,7 @@ describe('the butler', () => {
         [{ name: 'Todo', on: true }],
         butlerLinesGained(
           name,
+          'claude',
           { on: { todo: false }, facts: [] },
           { on: { todo: true }, facts: [] }
         )
@@ -630,6 +636,28 @@ describe('the butler', () => {
     await vi.waitFor(() => expect(notices).toHaveLength(3))
     expect(notices[2]).not.toContain('Your instructions now also say')
   })
+
+  it.each([
+    ['claude', CLAUDE_KEY, true],
+    ['codex', CODEX_KEY, false],
+    ['agy', 'agy:local:t3', false]
+  ] as const)(
+    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs',
+    async (backend, key, asAnotherSession) => {
+      const fromAnotherSession = 'reach you as a message from another session'
+      choice = { backend }
+      const c = make()
+      const tab = await opened(c)
+      c.onBound(tab, key)
+      facts = [DISCORD_BOUND]
+      c.whatItKnowsMayHaveChanged()
+      expect(notices[0]).toContain('start with [Discord]')
+      expect(notices[0].includes(fromAnotherSession)).toBe(asAnotherSession)
+      const role = c.identityOfLaunch(conductorFolder(userData), key)?.role ?? ''
+      expect(role).toContain('start with [Discord]')
+      expect(role.includes(fromAnotherSession)).toBe(asAnotherSession)
+    }
+  )
 
   it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; unbound and bound again it is told nothing; one that missed them hears them at its next resume', async () => {
     const relay = "The owner's Discord messages reach you"
@@ -654,7 +682,7 @@ describe('the butler', () => {
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
     expect(notices[1]).toBe(
-      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
+      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
     )
 
     c.onBound(back.tabId, CLAUDE_KEY)

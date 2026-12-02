@@ -52,6 +52,7 @@ export const agent = {
   trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8
   ownLogFolderNames: [AGY_LOGS_FOLDER],
+  tabFilesItsLaterProcessesRead: [],
   // AGY§8 AGY§19
   atTopOfSessionFolder: {
     internalNames: [AGY_LOGS_FOLDER, AGY_UPLOADS_FOLDER],
@@ -109,6 +110,8 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // AGY§16
     mightNotTakeAMessageWhileItsTurnRuns: true,
+    // AGY§15 AGY§16
+    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // AGY§25
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // AGY§25
@@ -123,7 +126,12 @@ export const agent = {
     // AGY§31
     refusesATypedSkillMarkedNotUserInvocable: false,
     // AGY§21
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // AGY§14
+    aMouseClickCanAnswerItsDialog: false,
+    // AGY§29
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    aOneShotRunSometimesAnswersLate: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,
@@ -140,7 +148,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: true,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: true
     }
   ]
 } as const satisfies AgentManifest

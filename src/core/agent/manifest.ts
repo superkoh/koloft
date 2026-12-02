@@ -44,6 +44,7 @@ export interface AgentFlags {
   passedOnMessageShowsAsFromAnotherSession: boolean
   sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: boolean
   mightNotTakeAMessageWhileItsTurnRuns: boolean
+  aMessageSentDuringATurnWaitsForATurnOfItsOwn: boolean
   commandsItRunsCanHaveATerminalOfTheirOwn: boolean
   runsCommandsInASandboxWhereSudoCannotStart: boolean
   questionToolTakesNoOptionDescriptions: boolean
@@ -52,6 +53,9 @@ export interface AgentFlags {
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
+  aMouseClickCanAnswerItsDialog: boolean
+  itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
+  aOneShotRunSometimesAnswersLate: boolean
 }
 
 export interface SkillFolderNames {
@@ -87,6 +91,7 @@ export interface AccountKindFacts {
   takesAnEndpoint: boolean
   asksItsFirstRunQuestionsForEachAccount: boolean
   isATokenItsSignInPrints: boolean
+  canHaveAnAllowanceThatFillsAndResets: boolean
 }
 
 export interface AgentManifest {
@@ -107,6 +112,7 @@ export interface AgentManifest {
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]
+  tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   modelEveryAccountTakes?: string

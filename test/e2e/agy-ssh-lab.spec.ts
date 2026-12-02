@@ -1,10 +1,17 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  expectNoToastAtAnyMomentOfAWindow,
+  launchApp,
+  quitAndClose
+} from './helpers/app'
 import {
   E2E_AGY_ACCOUNT,
   E2E_AGY_ACCOUNT_KEY,
+  addAgyAccount,
   installAgy,
   seedSettings,
   seededAccount,
@@ -19,6 +26,7 @@ import {
   addWorkspace,
   centerTerm,
   chooseBackend,
+  forceCloseItsOneRowWithNoTab,
   machineAndItsOneRowShown,
   newSessionInWith,
   ONE_SESSION_WILL_BE_CLOSED,
@@ -85,15 +93,18 @@ interface Lab {
   lab: SshLab
   quitKoloft: () => Promise<void>
   openKoloftAgain: () => Promise<Page>
+  koloftNow: () => ElectronApplication
 }
 
 async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
-  beforeLaunch?: (lab: SshLab) => void
+  beforeLaunch?: (lab: SshLab) => void,
+  thisMac: { hasAgy: boolean } = { hasAgy: true }
 ): Promise<void> {
   seedSettings(env, { hintsOff: true })
-  installAgy(env)
+  if (thisMac.hasAgy) installAgy(env)
+  else addAgyAccount(env)
   const lab = await startSshLab(env)
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
@@ -115,7 +126,8 @@ async function withLab(
       ...(await open()),
       lab,
       quitKoloft,
-      openKoloftAgain: async () => (await open()).page
+      openKoloftAgain: async () => (await open()).page,
+      koloftNow: () => app!
     })
   } finally {
     await quitKoloft()
@@ -467,7 +479,56 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
-  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, and so does a ⌘P search for its title; it is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain, koloftNow }) => {
+        await addMachine(firstWindow, 'kt-key', 'kuser')
+        const firstTab = await agyTabAtItsPromptOn(firstWindow, 'kt-key')
+        await promptShowsWorkingThenDone(
+          firstWindow,
+          rowOfTab(firstWindow, firstTab),
+          'before the quit'
+        )
+        const { id } = await boundAgyOn(firstWindow, 'kt-key')
+        await quitKoloft()
+        expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${id}`])
+
+        koloftOpensAgainWithNoTabToTakeBack(env)
+        const page = await openKoloftAgain()
+        await machineAndItsOneRowShown(page, 'kt-key')
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bst-(idle|waiting|working)\b/, {
+          timeout: AGY_DRAWS_ITS_PROMPT_MS
+        })
+        expect(await termIds(page)).toEqual([])
+        const title = (await wsRows(page, 'kt-key').locator('.ws-tab-title').textContent())!
+        await sendShortcut(koloftNow(), 'shortcut:command-palette')
+        const palette = page.locator('.modal.palette')
+        const askBox = palette.getByRole('textbox', { name: 'Ask or jump' })
+        await expect(askBox).toBeFocused()
+        await askBox.fill(title)
+        await askBox.press('Alt+Enter')
+        await expect(palette.locator('.pal-count')).toHaveText('1 conversation', {
+          timeout: 30_000
+        })
+        await expect(palette.locator('.restore-row .restore-meta')).toContainText('running')
+        await askBox.press('Escape')
+        await askBox.press('Escape')
+        await expect(palette).toHaveCount(0)
+        await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
+  test('E-SSH-A15: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is ended there with every process of it by Close and Force Close on its row, which then goes cold with no failure toast, and the account’s key in no file there', async ({
     env
   }) => {
     await withLab(
@@ -487,10 +548,43 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         koloftOpensAgainWithNoTabToTakeBack(env)
         const page = await openKoloftAgain()
         await machineAndItsOneRowShown(page, 'kt-key')
-        expect(await termIds(page)).toEqual([])
-        await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bst-(idle|waiting|working)\b/, {
+          timeout: AGY_DRAWS_ITS_PROMPT_MS
+        })
+        await forceCloseItsOneRowWithNoTab(page, 'kt-key')
         await nothingOfTheTabRunsOn(lab, 'kuser')
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        await expectNoToastAtAnyMomentOfAWindow(page)
+        expect(await termIds(page)).toEqual([])
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
+  test('E-SSH-A14: quitting Koloft ends there an Antigravity tab on the machine that was never given a prompt, with its agy and relay, as a local tab ends with Koloft, and keeps running the one that was', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab, quitKoloft }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const prompted = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, prompted), 'before the quit')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const agy = agyPidOn(lab, 'kuser')
+        const untouched = await agyTabAtItsPromptOn(page, 'kt-key')
+        expect(tmuxSessionsOn(lab, 'kuser').sort()).toEqual([`k-${id}`, `m-${untouched}-t`].sort())
+
+        await quitKoloft()
+        await expect
+          .poll(() => tmuxSessionsOn(lab, 'kuser'), { timeout: 30_000 })
+          .toEqual([`k-${id}`])
+        await expect.poll(() => agyAndItsRelayOn(lab, 'kuser').length, { timeout: 30_000 }).toBe(2)
+        expect(agyPidOn(lab, 'kuser')).toBe(agy)
       },
       (lab) => {
         fakeAgyOnTheMachine(lab, ['kuser'])
@@ -654,6 +748,43 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         for (const { name, value } of [anotherAgentsLogin, nobodysLogin])
           everyLoginOnTargetGets(lab, name, value)
       }
+    )
+  })
+
+  // AGY§8
+  test('E-SSH-A14: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
+        await promptShowsWorkingThenDone(page, rowOfTab(page, tabId), 'from Koloft')
+        await sendShortcut(app, 'shortcut:close-tab')
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        runOnTarget(
+          lab,
+          'kuser',
+          `printf '%s' '{"trustedWorkspaces":["/home/kuser/proj"],"modelProvider":"gemini"}' > .gemini/antigravity-cli/settings.json && cd proj && GEMINI_API_KEY=made-up agy -p 'made on the machine'`
+        )
+        await expect
+          .poll(
+            async () =>
+              (
+                await page.evaluate(() =>
+                  window.api.workspace.historyRows('ssh://kt-key/home/kuser/proj')
+                )
+              ).map((row) => row.title),
+            { timeout: 60_000 }
+          )
+          .toEqual(['made on the machine'])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      },
+      { hasAgy: false }
     )
   })
 

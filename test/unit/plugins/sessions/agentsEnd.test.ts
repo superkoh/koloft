@@ -12,7 +12,7 @@ import { ClaudeBackend, type ClaudeBackendDeps } from '../../../../src/agents/cl
 import { storedBackend } from '../../../../src/agents/kit/main/stored'
 import { sessionKey } from '@shared/sessionBackend'
 import type { BackendId, BackendSessionRow } from '@shared/types'
-import { lifecycle } from '../../helpers/sessionBackendStub'
+import { ASKS_NOTHING, lifecycle } from '../../helpers/sessionBackendStub'
 
 interface SessionsKeptInAStore {
   id: BackendId
@@ -45,7 +45,9 @@ function sessionsOf(id: BackendId, over: Partial<SessionsKeptInAStore> = {}): Se
   }
 }
 
-const NONE_OF_ITS_PARTS_IS_ASKED_HERE = {} as ClaudeBackendDeps
+const NO_TAB_OPEN_AND_NO_OTHER_PART_ASKED = {
+  tracker: { list: () => [] }
+} as unknown as ClaudeBackendDeps
 const NO_RESUME_IS_PLANNED_HERE = {} as Parameters<typeof storedBackend>[1]
 const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   accountUsable: () => true,
@@ -57,6 +59,7 @@ const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   showsAPanel: async () => undefined,
   send: async () => 'taken',
   mightNotTakeAMessageNow: async () => false,
+  ...ASKS_NOTHING,
   handOverLaunch: () => {
     throw new Error('no session is handed over in this test')
   }
@@ -66,7 +69,7 @@ function backendsOf(
   stored: SessionsKeptInAStore[],
   firstAgentTold: (tabId: string, crashed: boolean) => void = () => {}
 ): SessionBackends {
-  const first = new ClaudeBackend(NONE_OF_ITS_PARTS_IS_ASKED_HERE)
+  const first = new ClaudeBackend(NO_TAB_OPEN_AND_NO_OTHER_PART_ASKED)
   first.tabExited = ({ tabId, crashed }) => firstAgentTold(tabId, crashed)
   const inListOrder: SessionBackend[] = [
     first,

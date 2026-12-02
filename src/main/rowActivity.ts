@@ -1,34 +1,15 @@
-import type { AskPayload } from '@shared/sessionEvent'
 import { basename } from '@shared/preview'
 import { oneLine } from '@core/whatItDid'
-import { withoutMcpServer } from '@agents/claude/main/claudeTouchedFiles'
-import {
-  claudeToolAsk,
-  planOf,
-  questionsOf,
-  type CodexApproval,
-  type CodexQuestion
-} from '@plugins/sessions/main/dialog'
+import type { PendingAsk } from '@core/agent/ask'
 
-export function claudeAskLine(p: AskPayload): string {
-  if (p.tool_name === 'AskUserQuestion') {
-    const first = questionsOf(p)[0]
+export function askLine({ what }: PendingAsk): string {
+  if (what.kind === 'questions') {
+    const first = what.questions[0]
     return first ? `Asks: ${oneLine(first.question)}` : 'Asks you a question'
   }
-  if (planOf(p) !== undefined) return 'Asks: Approve this plan?'
-  const ask = claudeToolAsk(p)
-  if ('command' in ask) return `Wants to run: ${oneLine(ask.command)}`
-  if ('file' in ask) return `Wants to ${ask.read ? 'read' : 'edit'}: ${basename(ask.file)}`
-  return `Wants to use: ${oneLine(withoutMcpServer(ask.tool) || 'a tool')}`
-}
-
-export function storedAskLine(a: CodexApproval | CodexQuestion): string {
-  if ('questions' in a) {
-    const first = a.questions[0]
-    return first ? `Asks: ${oneLine(first.question)}` : 'Asks you a question'
-  }
-  if (a.plan) return 'Asks: Approve this plan?'
-  if (a.file) return `Wants to ${a.read ? 'read' : 'edit'}: ${basename(a.file)}`
-  if (a.command) return `Wants to run: ${oneLine(a.command)}`
-  return a.reason ? `Asks: ${oneLine(a.reason)}` : 'Asks for your approval'
+  if (what.kind === 'plan') return 'Asks: Approve this plan?'
+  if (what.file) return `Wants to ${what.file.reads ? 'read' : 'edit'}: ${basename(what.file.path)}`
+  if (what.command) return `Wants to run: ${oneLine(what.command)}`
+  if (what.tool) return `Wants to use: ${oneLine(what.tool.nameWithoutItsServer || 'a tool')}`
+  return what.reason ? `Asks: ${oneLine(what.reason)}` : 'Asks for your approval'
 }

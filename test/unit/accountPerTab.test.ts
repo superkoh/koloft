@@ -22,7 +22,7 @@ vi.mock('child_process', async (importOriginal) => ({
 }))
 
 import { app } from 'electron'
-import type { AccountKind, AccountMeta, AccountView, CodexLimits } from '@shared/types'
+import type { AccountKind, AccountMeta, AccountView, WindowLimits } from '@shared/types'
 import { AccountPicker, type PickDeps } from '../../src/agents/claude/main/claudeAccountPicker'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { keychainDelete, keychainRead, keychainWrite } from '../../src/main/accounts'
@@ -97,7 +97,7 @@ function claudePicker(accounts: AccountMeta[], usageOf: Record<string, typeof ro
   return picker
 }
 
-const homeLimits = (fiveHours: number, week: number): CodexLimits => ({
+const homeLimits = (fiveHours: number, week: number): WindowLimits => ({
   windows: [
     { minutes: FIVE_HOURS, used: fiveHours, resetsAt: NOW_S + 2 * HOURS },
     { minutes: A_WEEK, used: week, resetsAt: NOW_S + 72 * HOURS }

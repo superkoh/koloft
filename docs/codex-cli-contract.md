@@ -1085,8 +1085,21 @@ no key.
   ask at all. Probed with a pty driver, a temp HOME and `CODEX_HOME` holding an
   API-key `auth.json`.
 - The same table shape (`[projects."<absolute path>"]` / `trust_level = "trusted"`) is
-  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on the
-  same day.
+  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on
+  2026-09-24.
+- **Codex CLI 0.172.0 (2026-11-29) still asks "Trust this folder?"**, the wording first
+  seen on 0.159.3 above (the versions between were not probed). Its screen: "Folder access", the folder,
+  then "Trust this folder? Codex can read, edit, and run files here, subject to your
+  permission settings. Folder settings can run code automatically, even without a
+  model request. Continue only if you trust these files. Your trust decision will be
+  saved.", the options "1. Trust and continue / 2. Back to Agent Command Center" and
+  "enter continue · esc back". The same screen with `--no-daemon` and with `--remote
+  unix://<sock> -C <repo>` against a `codex app-server --listen` in the same home.
+  Plain `codex` with no daemon running exited 1 at once with "this CLI has no complete
+  local package; install a packaged Codex CLI or use the standalone installer". Linux
+  arm64 from `npm pack @openai/codex@0.172.0-linux-arm64`, Docker with no network,
+  tmux 120×40, a fresh one-commit repo, a `CODEX_HOME` with a test provider on an unused
+  localhost port and an API-key `auth.json`, one run each, the screen read at 12 s.
 - **Keys typed before the question shows (codex-cli 0.166.0, macOS, 2026-11-15).** The
   TUI under `--remote` (an app-server already listening, a throwaway `CODEX_HOME` with a
   made-up API key, a fresh `git init` folder, a pty answering the terminal's queries,
@@ -3082,6 +3095,15 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   app-server in the machine's); without that line `view_image` was sent (0.171.0, 1 run
   each; a real SSH machine not probed). Codex 0.161.0 starts with both flags on its TUI
   and asks and takes the answer the same way (same setup, 2026-11-20, 1 run).
+- **A mouse click on an option does not answer a question.** 2026-11-25, codex-cli
+  0.169.0, `codex --no-daemon` in a python pty with pyte at 100×40, a throwaway
+  `CODEX_HOME` with an API-key `auth.json` (made-up key), `openai_base_url` at a stand-in
+  Responses server that answered with a `request_user_input` call (one `isOther` question,
+  Red / Green), `features.default_mode_request_user_input=true`; 2 runs. With the box on
+  screen the TUI had turned on `?1000h ?1002h ?1003h ?1006h`; an SGR click (`ESC[<0;9;36M`
+  then `…m`) on the row `2. Green` left `› 1. Red` highlighted and "(1 unanswered)" shown,
+  and nothing went to the model; `2` then sent `{"answers":{"colour":{"answers":["Green"]}}}`.
+  The TUI launched as Koloft's tabs do (`--remote` to Koloft's app-server) was not run.
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, and
   an elicitation `mode` other than `form`.
 
@@ -3150,6 +3172,26 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   `git … diff --no-textconv --no-ext-diff --submodule=short --ignore-submodules=dirty
   --color`, `git ls-files --others --exclude-standard`), and the `diff` reply's `stdout`
   held the diff the pager showed, colour codes included.
+- **The same on 0.169.0, and what one Esc does after it** (2026-12-01, Codex CLI 0.169.0
+  from Homebrew, the same setup: a `codex --remote unix://…` TUI in a python pty at 120×40
+  read through `pyte`, a Node relay in front of `codex app-server --stdio` that logged
+  every line both ways, a throwaway `HOME` and `CODEX_HOME` whose provider was a stand-in
+  Responses API on localhost with a made-up key, no login; one turn, then `/status`,
+  `/mcp`, `/diff` in a folder that is not a repository, each typed, Esc, Enter; two runs).
+  The screen showed `/status`'s card (Server, Model, Model provider, Directory,
+  Permissions, Agents.md, Collaboration mode, Session, Token usage, Context window,
+  Limits), `/mcp`'s "🔌 MCP Tools … No MCP servers configured." and the `/diff` pager
+  with "`/diff` — _not inside a git repository_". None of those phrases were in any file
+  Codex writes under `CODEX_HOME` — the rollout, `history.jsonl`, every `*.sqlite` and
+  its `-wal` and `-shm` (left out of the search: `tmp/arg0-*`, which holds a copy of the
+  program itself and so all its strings, and `.tmp/plugins`, downloaded plugin docs) —
+  while the turn's reply was in the rollout, `logs_2.sqlite` and
+  `thread_history_1.sqlite`. No app-server notification carried them. On the wire
+  `/status` sent nothing, `/mcp` one `mcpServerStatus/list` (data), `/diff` one
+  `command/exec` whose reply held git's own "not a git repository" error, not the drawn
+  sentence. One Esc after `/status` or `/mcp` left their text where it was and put
+  "esc again to edit previous message" under the composer, so a second Esc would open
+  "Browsing transcript" (below); one Esc on the `/diff` pager left it open (`q close`).
 - **Every menu, list and pager a slash command opens names its closing key in its bottom
   rows; nothing else there does** (2026-10-31, Codex CLI 0.166.0 and 0.161.0,
   `codex --no-daemon` in a python pty at 120×40, the screen read through `pyte`, a
@@ -3701,10 +3743,62 @@ so its folders were not writable by default.
     probe MCP server to run tool "stamp_note"?`, `1. Allow / 2. Allow for this session /
     3. Always allow / 4. Cancel`, `enter to submit | esc to cancel`; it takes a digit or
     Enter, not `y`), and so is `message`. 0.167.0's `_meta` adds `tool_name` and
-    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`); Koloft reads
-    no `_meta`. Koloft never presses `y` for it: `openApproval` in
-    `codexObservation.ts` counts only `*/requestApproval`, and `codexQuestionOf` drops a
-    form with no fields.
+    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+- **What each key on that question sends, and which choices it has.** 2026-12-01,
+  codex-cli 0.161.0, 0.169.0 and 0.173.0 (npm `darwin-arm64` builds for 0.161.0 and
+  0.173.0), a throwaway `HOME` and `CODEX_HOME` with no login, `model_provider` a fake
+  Responses server (`wire_api = "responses"`, a made-up `env_key`) that answered the
+  first turn with a call to the MCP tool; a tiny stdio MCP server (`[mcp_servers.probe]`,
+  one tool `ping` with no annotations, so `auto` mode asks); `approval_policy =
+  "on-request"`, `sandbox_mode = "workspace-write"`. The real TUI ran in a python pty
+  (120×40, `pyte`) with `--remote ws://…` to a relay in front of `codex app-server --stdio`
+  that logged every frame. Each key its own write, 0.4 s apart; one run per cell, every
+  key below on all three builds.
+  - The request: `{id, method: "mcpServer/elicitation/request", params: {threadId,
+    turnId, serverName: "probe", mode: "form", _meta: {codex_approval_kind:
+    "mcp_tool_call", persist: ["session","always"], tool_name: "ping",
+    tool_description, tool_params, tool_params_display: [{name, value,
+    display_name}]}, message: "Allow the probe MCP server to run tool \"ping\"?",
+    requestedSchema: {type: "object", properties: {}}}}`. `tool_name` is missing on
+    0.161.0; `tool_params_display` is on all three. `thread/status/changed` with
+    `activeFlags: ["waitingOnApproval"]` comes a few ms before it.
+  - The screen: "Field 1/1", the `message`, a blank line, the parameters, a blank
+    line, `1. Allow  Run the tool and continue`, `2. Allow for this session  Run the
+    tool and remember this choice for this session`, `3. Always allow  Run the tool and
+    remember this choice for future tool calls`, `4. Cancel  Cancel this tool call`,
+    "enter to submit | esc to cancel".
+  - A digit answers at once, with no Enter. `1` and Enter (the highlight starts on row 1)
+    sent `{action: "accept", content: null, _meta: null}`; the tool ran, and its next call
+    in the thread asked again. `2` sent `{action: "accept", _meta: {persist: "session"}}`
+    and `3` `{action: "accept", _meta: {persist: "always"}}`; the next call in the thread
+    ran with no question, and after `3` the `CODEX_HOME`'s `config.toml` held
+    `[mcp_servers.probe.tools.ping] approval_mode = "approve"`. `4`, Esc and Ctrl+C sent
+    `{action: "cancel", content: null, _meta: {codex_approval_cancellation_reason:
+    "user"}}` (`_meta: null` on 0.161.0): the tool did not run, the screen read "Failed
+    probe.ping / Error: user cancelled MCP tool call", the model got that line as the
+    tool's output and the turn went on to complete; no "Conversation interrupted". `y`
+    sent nothing in 6 s. No key sent `decline`.
+  - With `default_tools_approval_mode = "prompt"` on the entry the request's `_meta` has
+    no `persist` key at all (not `null`), and the screen has only `1. Allow` and
+    `2. Cancel`: `2` sent the cancel above, `1` the accept (0.169.0) and the next call
+    asked again. `"writes"` gives the same request and the same two rows (0.161.0,
+    0.169.0). A tool marked `destructiveHint: true, openWorldHint: true` under no mode
+    gets `persist: ["session","always"]` and the four rows (0.169.0, 0.173.0). A request
+    whose `persist` holds only one of the two was not seen.
+  - The parameters: the first three of `tool_params_display` in its order (it lists
+    them sorted by name), each `display_name: value`; nothing says more were left out.
+    A string shows bare, its newlines as spaces (`c_note: line one line two`); any
+    other value as JSON with a space after each `:` and `,` (`{"a": 1, "b": "two"}`,
+    `["x", "y"]`, `3`, `true`); an empty string as `c_empty:`. A value longer than 60
+    characters shows as its first 57 and `...` (seen on a string; 0.169.0, 120 columns
+    only). `display_name` was the name even where the input schema gave a `title`. How
+    the screen shows several spaces or tabs in a row, and the key order of an object with
+    number-like keys, were not tried.
+  Koloft dependents: `toolApprovalOf` in `src/agents/codex/main/codexAsk.ts` copies the
+  choices, their order and the `name: value` layout from this screen, and answers by
+  digit. It lists every parameter, whole, since the owner may pick "Always allow" from a
+  card with no screen in sight. Recheck this screen on every new Codex, since a row added
+  or moved while `persist` stays the same sends the owner's digit to another choice.
 - **The same with the real Playwright MCP, checked 2026-11-02** on codex-cli 0.166.0 and
   `@playwright/mcp` 0.0.84 (`--headless --isolated`, installed into a scratch folder), a
   Node script driving `codex app-server` in a temporary `CODEX_HOME` holding a copied

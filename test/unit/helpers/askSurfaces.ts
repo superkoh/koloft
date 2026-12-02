@@ -18,19 +18,20 @@ import { PLUGINS } from '../../../src/plugins/list'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { SessionBackends, type SessionLifecycle } from '../../../src/core/agent/sessionBackends'
 import { SessionAsks } from '../../../src/plugins/sessions/main/sessionAsks'
-import {
-  claudeDialog,
-  codexDialog,
-  isAskedCall,
-  questionsOf
-} from '../../../src/plugins/sessions/main/appHelpers'
+import { dialogView } from '../../../src/plugins/sessions/main/dialog'
+import { BACKEND_LABEL } from '@shared/sessionBackend'
+import type { SessionBackend } from '../../../src/core/agent/sessionBackends'
 import { followEachState, followEachTurn } from '../../../src/plugins/sessions/main/sessionHooks'
-import { markAnswerable } from '../../../src/plugins/sessions/main/hooks'
+import { markAnswerable } from '../../../src/agents/claude/main/claudeAsks'
 import { HOOK_SCRIPT } from '../../../src/agents/claude/main/claudeHooks'
 import { DiscordRelay, type Destination } from '../../../src/plugins/discord/main/relay'
 import { AskButtons } from '../../../src/plugins/discord/main/buttons'
 import type { Card } from '../../../src/plugins/discord/main/cards'
-import type { DiscordInteraction, DiscordMessage } from '../../../src/plugins/discord/main/link'
+import type {
+  DiscordAttachment,
+  DiscordInteraction,
+  DiscordMessage
+} from '../../../src/plugins/discord/main/link'
 import { discordFollowsEachTurn } from '../../../src/plugins/discord/main/sessionHooks'
 import { start as startInbox } from '../../../src/plugins/inbox/main/start'
 import { CHANNELS as INBOX_CHANNELS } from '../../../src/plugins/inbox/shared/ipc'
@@ -42,16 +43,6 @@ export const OWNER = 'owner-1'
 export const CHANNEL = 'channel-1'
 export const SESSION_TITLE = 'Fix the docs'
 const ASKED_AT = 1_700_000_000_000
-
-export interface Stored {
-  readonly id: BackendId
-  hasTab(tabId: string): boolean
-  openApproval(tabId: string): ReturnType<SessionAsksDeps['pendingApproval']>
-  openQuestion(tabId: string): ReturnType<SessionAsksDeps['pendingQuestion']>
-  answer?(tabId: string, reply: string): ReturnType<SessionAsksDeps['answerInPlace']>
-}
-
-type SessionAsksDeps = ConstructorParameters<typeof SessionAsks>[0]
 
 export class FakeTerminals extends EventEmitter {
   readonly reached: string[] = []
@@ -121,7 +112,6 @@ export class AskSurfaces {
   readonly runtime = new SessionRuntime()
   readonly moments = new Moments(PLUGINS)
   readonly terminals: FakeTerminals
-  readonly stored: Stored[] = []
   readonly asks: SessionAsks
   readonly wiring: ReturnType<typeof askWiring>
   readonly backends: SessionBackends
@@ -131,10 +121,14 @@ export class AskSurfaces {
   readonly edits: Card[] = []
   readonly said: string[] = []
   readonly handedOver: string[] = []
+  readonly downloaded: string[] = []
   readonly timeline: string[] = []
   marks: AttentionEvent[] = []
   ownerTouchedTheTerminal = false
+  ownerAway = true
   askChannel: string | undefined = CHANNEL
+  respondsStarted = 0
+  private responsesHeld: Promise<void> | undefined
   private ipcHandlers = new Map<string, (...args: unknown[]) => unknown>()
   private ipcListeners = new Map<string, (...args: unknown[]) => void>()
   private messages = 0
@@ -144,27 +138,23 @@ export class AskSurfaces {
     private readonly o: SurfacesOptions
   ) {
     this.terminals = new FakeTerminals('pty')
-    const storedOwnerOf = (tabId: string): Stored | undefined =>
-      this.stored.find((s) => s.hasTab(tabId))
     const lifecycle: SessionLifecycle = {
-      prompted: (tabId) => this.wiring.forgetClaudeAsk(tabId),
-      bound: (tabId) => this.wiring.forgetClaudeAsk(tabId),
+      prompted: () => {},
+      bound: () => {},
       exited: () => {},
       clearAttention: () => {},
       open: () => {},
       turnEnded: () => {},
-      asked: (tabId, ask, id) => {
+      asked: (tabId, id) => {
         this.timeline.push(`Claude Code's hook reported an ask (id ${id})`)
-        this.wiring.claudeAsked(tabId, ask, id)
+        void this.moments.announce(QUESTION_ASKED, { tabId, id })
       }
     }
     this.backends = new SessionBackends(lifecycle)
     this.wiring = askWiring({
       runtime: () => this.runtime,
-      storedOwnerOf,
-      sessionAsks: () => this.asks,
-      readers: () => ({ claudeDialog, codexDialog, questionsOf, isAskedCall }),
-      questionAsked: (asked) => void this.moments.announce(QUESTION_ASKED, asked)
+      agents: () => this.backends,
+      view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
     })
     this.asks = new SessionAsks({
       showsPromptBeforeBind: () => false,
@@ -177,15 +167,9 @@ export class AskSurfaces {
       type: (tabId, keys) => this.terminals.type(tabId, keys),
       touchedSinceAsked: () => this.ownerTouchedTheTerminal,
       ownerTouchedSince: () => this.ownerTouchedTheTerminal,
-      pendingApproval: (tabId) => storedOwnerOf(tabId)?.openApproval(tabId),
-      pendingQuestion: (tabId) => storedOwnerOf(tabId)?.openQuestion(tabId),
-      answerable: async () => {},
-      answerInPlace: async (tabId, reply) => storedOwnerOf(tabId)?.answer?.(tabId, reply) ?? false,
-      showsDialogsClosing: () => false,
-      regDir: world.regDir
+      agents: this.backends
     })
     this.runtime.on('status', (t: StateChanged) => {
-      if (t.prev === 'approval') this.wiring.forgetClaudeAsk(t.tabId)
       this.timeline.push(`its state went ${t.prev ?? 'nowhere'} → ${t.next ?? 'nowhere'}`)
       void this.moments.announce(STATE_CHANGED, t)
     })
@@ -194,8 +178,7 @@ export class AskSurfaces {
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
       asks: () => this.asks,
-      askBeforeAsksAreMade: () => {},
-      askAsItsAgentGaveIt: this.wiring.claudeAskOf
+      askBeforeAsksAreMade: () => {}
     })
     followEachState(this.moments, {
       asks: () => this.asks,
@@ -204,9 +187,11 @@ export class AskSurfaces {
     })
     this.buttons = new AskButtons({
       owner: () => OWNER,
-      dialogText: async (tabId) => (await this.wiring.dialogOf(tabId))?.text,
-      answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+      openAskId: (tabId) => this.asks.askNow(tabId)?.id,
+      answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
       respond: async (_i, body) => {
+        this.respondsStarted++
+        await this.responsesHeld
         const text = (body as { data?: { content?: string } }).data?.content
         if (text) this.said.push(`privately, under the button: ${text}`)
       },
@@ -231,8 +216,6 @@ export class AskSurfaces {
       backendOf: o.backendOf,
       status: (tabId) => this.runtime.statusOf(tabId),
       awaitsInput: (tabId) => this.runtime.awaitsInput(tabId),
-      pendingApproval: (tabId) => storedOwnerOf(tabId)?.openApproval(tabId),
-      pendingQuestion: (tabId) => storedOwnerOf(tabId)?.openQuestion(tabId),
       asks: this.asks,
       link: {
         post: async (_channelId: string, text: string) => {
@@ -250,9 +233,12 @@ export class AskSurfaces {
           return [`card-${this.cards.length}`]
         }
       } as never,
-      download: async () => Buffer.from(''),
+      download: async (url) => {
+        this.downloaded.push(url)
+        return Buffer.from('')
+      },
       owner: () => OWNER,
-      ownerAway: () => true,
+      ownerAway: () => this.ownerAway,
       ownerWrote: () => {},
       butlerName: () => 'Alfred',
       destinationOf: (channelId) => (channelId === CHANNEL ? destination : undefined),
@@ -262,7 +248,7 @@ export class AskSurfaces {
       lobbyLink: () => undefined,
       helperTitle: () => SESSION_TITLE,
       inRoom: () => true,
-      withButtons: (tabId, view, card) => this.buttons.attach(tabId, view, card),
+      withButtons: (tabId, askId, view, card) => this.buttons.attach(tabId, askId, view, card),
       askPlaced: (card, at) => this.buttons.placed(card, at),
       handOver: {
         hand: (_dest, handing) => {
@@ -315,9 +301,8 @@ export class AskSurfaces {
               ? { tabId, backend: o.backendOf(tabId)! }
               : undefined
           },
-          claudeAskOf: this.wiring.openAsk,
-          pendingAskOf: this.wiring.pendingAskOf,
-          answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+          pendingAskOf: this.wiring.shownAskOf,
+          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
           butlerSide: () => false,
           watching: () => null
         },
@@ -326,14 +311,20 @@ export class AskSurfaces {
       }
     )
     this.asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
-    this.watcher = this.asks.watchAsks()
+    this.stopWatching = this.asks.watchAsks()
   }
 
-  private watcher: fs.FSWatcher | null
+  private stopWatching: () => void
   liveTab: string | undefined
 
+  adopt(agent: SessionBackend): void {
+    this.backends.register(agent)
+    this.stopWatching()
+    this.stopWatching = this.asks.watchAsks()
+  }
+
   close(): void {
-    this.watcher?.close()
+    this.stopWatching()
   }
 
   markAsking(tabId: string): void {
@@ -370,18 +361,27 @@ export class AskSurfaces {
     await this.buttons.press(i)
   }
 
+  holdDiscordResponses(): () => void {
+    let release!: () => void
+    this.responsesHeld = new Promise<void>((r) => (release = r))
+    return () => {
+      this.responsesHeld = undefined
+      release()
+    }
+  }
+
   pressInbox(card: InboxCard, action: string, answers: InboxAnswers = {}): void {
     this.ipcListeners.get(INBOX_CHANNELS.press)?.(card.id, action, answers)
   }
 
-  message(content: string): DiscordMessage {
+  message(content: string, attachments: DiscordAttachment[] = []): DiscordMessage {
     const m: DiscordMessage = {
       id: `owner-message-${++this.messages}`,
       channelId: CHANNEL,
       authorId: OWNER,
       bot: false,
       content,
-      attachments: []
+      attachments
     }
     this.relay.onMessage(m)
     return m

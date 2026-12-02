@@ -141,12 +141,12 @@ export class Butler {
   isButler(ref: string): boolean {
     return (
       butlerNames(this.d.butler()).some((name) => peerNamesOf(name).includes(ref)) ||
-      this.recorded(ref)
+      this.recordedKey(ref) !== undefined
     )
   }
 
-  private recorded(ref: string): boolean {
-    return this.session.sessionIds.some(
+  private recordedKey(ref: string): string | undefined {
+    return this.session.sessionIds.find(
       (key) => key === ref || identityOf(key)?.nativeSessionId === ref
     )
   }
@@ -174,16 +174,17 @@ export class Butler {
     const launched = this.d.realpath(path.resolve(cwd))
     if (this.d.realpath(conductorFolder(this.d.userData)) !== launched || !resumeKey)
       return undefined
-    if (!this.recorded(resumeKey)) return undefined
-    return this.prompt()
+    const key = this.recordedKey(resumeKey)
+    const agent = key === undefined ? undefined : identityOf(key)?.backendId
+    return agent && this.prompt(agent)
   }
 
-  private prompt(): ButlerPrompt {
+  private prompt(agent: BackendId): ButlerPrompt {
     const butler = this.d.butler()
     const instructions = instructionsOf(butler)
     // CC§13 CC§23
     return {
-      role: butlerRole(butler.name, this.d.roleFacts()),
+      role: butlerRole(butler.name, agent, this.d.roleFacts()),
       ...(instructions && { ownerText: ownerInstructionsPart(instructions) })
     }
   }
@@ -223,7 +224,7 @@ export class Butler {
   private launchFor(backend: BackendId): ButlerLaunch {
     const cwd = conductorFolder(this.d.userData)
     fs.mkdirSync(cwd, { recursive: true })
-    return { backend, cwd, ...this.prompt(), title: this.d.butler().name }
+    return { backend, cwd, ...this.prompt(backend), title: this.d.butler().name }
   }
 
   private async openNow(firstPrompt?: string): Promise<ConductorOpenResult> {
@@ -323,15 +324,16 @@ export class Butler {
       Object.entries(now.on).filter(([id, isOn]) => (was.on[id] ?? isOn) !== isOn)
     )
     const { name } = this.d.butler()
+    const agent = identityOf(key)!.backendId
     const factsGained = now.facts.filter((fact) => !was.facts.includes(fact))
     const factsDropped = was.facts.filter(
-      (fact) => !now.facts.includes(fact) && !factGivesLinesWhile(name, fact, now.on)
+      (fact) => !now.facts.includes(fact) && !factGivesLinesWhile(name, agent, fact, now.on)
     )
     const untoldNews = this.d.news.filter(
       ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
     )
     const newsTexts = untoldNews.map(({ text }) => text())
-    const lines = butlerLinesGained(name, was, now).filter(
+    const lines = butlerLinesGained(name, agent, was, now).filter(
       (line) => !newsTexts.some((text) => text.includes(line.trim()))
     )
     const parts = [

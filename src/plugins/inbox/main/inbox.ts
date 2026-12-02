@@ -43,7 +43,8 @@ export interface InboxHost {
   sendToSession(session: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   answerSession(
     session: string,
-    answer: { answers?: InboxAnswers[string]; pick?: string }
+    answer: { answers?: InboxAnswers[string]; pick?: string },
+    cardKey: string
   ): Promise<AnswerResult>
   startSession(spec: StartSpec, card: InboxCard, onReply: ReplyListener): Promise<StartResult>
   footer(card: InboxCard, action: InboxAction): string
@@ -427,7 +428,8 @@ export class Inbox {
         const isBlock = card.blocks.some((b) => 'id' in b && b.id === run.answer)
         const r = await this.host.answerSession(
           to,
-          isBlock ? { answers: answers[run.answer] } : { pick: run.answer }
+          isBlock ? { answers: answers[run.answer] } : { pick: run.answer },
+          card.key
         )
         if (r.elsewhere)
           return { outcome: 'elsewhere', text: r.why ?? 'It was already answered somewhere else' }

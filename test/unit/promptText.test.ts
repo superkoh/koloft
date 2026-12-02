@@ -40,8 +40,8 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
     pin(workspaceInstructionsPart(OWNER_INSTRUCTIONS), 'session/workspace-owner-instructions'))
 
   it('the butler, with Discord bound and without, and the helper it starts in its own folder', async () => {
-    await pin(butlerRole(BUTLER, [DISCORD_BOUND]), 'butler/butler-discord-bound')
-    await pin(butlerRole(BUTLER), 'butler/butler-discord-not-bound')
+    await pin(butlerRole(BUTLER, 'claude', [DISCORD_BOUND]), 'butler/butler-discord-bound')
+    await pin(butlerRole(BUTLER, 'claude'), 'butler/butler-discord-not-bound')
     await pin(butlerHelperRole(BUTLER), 'butler/helper')
     await pin(projectRulesForTheButler('koloft', RULES), 'butler/project-rules')
     await pin(ownerSays('«Merge it.»'), 'butler/message-for-the-owner')
@@ -49,9 +49,15 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
     await pin(GUIDE_MOVED_NEWS.text(), 'butler/guide-moved-notice')
   })
 
+  it.each(SESSION_BACKENDS.filter((backend) => backend !== 'claude'))(
+    'a %s butler with Discord bound',
+    (backend) =>
+      pin(butlerRole(BUTLER, backend, [DISCORD_BOUND]), `butler/${backend}-discord-bound`)
+  )
+
   it('the butler and its helper when the owner wrote instructions, and the part a Claude Code butler gets beside its role', async () => {
     await pin(
-      `${butlerRole(BUTLER)}\n\n${ownerInstructionsPart(OWNER_INSTRUCTIONS)}`,
+      `${butlerRole(BUTLER, 'claude')}\n\n${ownerInstructionsPart(OWNER_INSTRUCTIONS)}`,
       'butler/butler-owner-instructions'
     )
     await pin(butlerHelperRole(BUTLER, OWNER_INSTRUCTIONS), 'butler/helper-owner-instructions')

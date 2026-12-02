@@ -48,10 +48,12 @@ export const agent = {
   // CC§30
   instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],
   // CC§9
-  trustQuestion: 'do you trust this project?',
+  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
+  // CC§5
+  tabFilesItsLaterProcessesRead: ['.json'],
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
@@ -103,6 +105,8 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: true,
     // CC§13
     mightNotTakeAMessageWhileItsTurnRuns: false,
+    // CC§13
+    aMessageSentDuringATurnWaitsForATurnOfItsOwn: false,
     // PLATFORM§58
     commandsItRunsCanHaveATerminalOfTheirOwn: false,
     // PLATFORM§58
@@ -118,7 +122,11 @@ export const agent = {
     // CC§20
     refusesATypedSkillMarkedNotUserInvocable: true,
     // CC§31
-    listsTheModelsAnAccountCanRun: false
+    listsTheModelsAnAccountCanRun: false,
+    // CC§14
+    aMouseClickCanAnswerItsDialog: true,
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    aOneShotRunSometimesAnswersLate: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
@@ -135,7 +143,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: true
+      isATokenItsSignInPrints: true,
+      canHaveAnAllowanceThatFillsAndResets: true
     },
     {
       id: 'apikey',
@@ -145,7 +154,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     },
     {
       id: 'custom',
@@ -155,7 +165,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: true,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     }
   ]
 } as const satisfies AgentManifest

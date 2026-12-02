@@ -38,7 +38,12 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
   }
 })
 
-import { A_REFUSALS_TAKE_UP_TO_MS, pinRefusals, useAskTable } from './helpers/askTable'
+import {
+  A_REFUSALS_TAKE_UP_TO_MS,
+  pinAnOldCardAfterTheSameAskAgain,
+  pinRefusals,
+  useAskTable
+} from './helpers/askTable'
 
 useAskTable()
 
@@ -46,6 +51,11 @@ describe('every sentence Koloft refuses an answer with that the situations do no
   it(
     'an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys',
     pinRefusals,
+    A_REFUSALS_TAKE_UP_TO_MS
+  )
+  it(
+    'a Discord or Inbox card of an ask that is gone cannot answer the same ask asked again',
+    pinAnOldCardAfterTheSameAskAgain,
     A_REFUSALS_TAKE_UP_TO_MS
   )
 })

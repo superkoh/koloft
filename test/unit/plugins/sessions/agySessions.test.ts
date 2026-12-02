@@ -12,7 +12,7 @@ import {
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
-import { agySessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
   agyTranscript,
   annotationFile,
@@ -33,6 +33,7 @@ import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
 vi.mock('../../../../src/main/cliRuntime', () => ({ resolveCliRuntime: mocks.runtime }))
 vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
@@ -297,6 +298,7 @@ beforeEach(() => {
   })
   runtime = new SessionRuntime()
   const deps: AgySessionDeps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as unknown as AgySessionDeps['pty'],
     runtime,
     projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
@@ -475,8 +477,8 @@ describe('AgySessions launch', () => {
     expect(JSON.parse(fs.readFileSync(settings, 'utf8')).modelProvider).toBe('gemini')
   })
 
-  // AGY§9 AGY§25
-  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables from the environment before launching a new tab", async () => {
+  // AGY§6 AGY§9 AGY§25
+  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables, and agy's switch to Application Default Credentials that would replace the account, from the environment before launching a new tab", async () => {
     const ancestor = {
       KOLOFT_AGY_LOG: '/ancestor/agy.jsonl',
       KOLOFT_AGY_START: '/ancestor/agy-session-start.json',
@@ -485,7 +487,8 @@ describe('AgySessions launch', () => {
       KOLOFT_NOTICE: '/ancestor/tab.notice',
       ANTIGRAVITY_AGENT: '1',
       ANTIGRAVITY_CONVERSATION_ID: B,
-      GEMINI_API_KEY: 'ancestor-key'
+      GEMINI_API_KEY: 'ancestor-key',
+      AGY_ADC_AUTH: '1'
     }
     mocks.runtime.mockResolvedValueOnce({
       binary: '/fixture/agy',
@@ -505,6 +508,7 @@ describe('AgySessions launch', () => {
     expect(env.ANTIGRAVITY_AGENT).toBeUndefined()
     expect(env.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined()
     expect(env.GEMINI_API_KEY).toBeUndefined()
+    expect(env.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('does not start without a usable account', async () => {
@@ -3087,7 +3091,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       say(id, state('blocked', `:kind=permission:msg=${b64(message)}`))
       hook(id, 'PreToolUse', { toolCall: { name: 'edit_file', args: { Path: '/later/tool.md' } } })
       await hooksTaken(id)
-      expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
     expect(pty.write.mock.calls).toEqual(asks.map(([, , , noKey]) => [id, noKey]))
   })
@@ -3101,20 +3105,49 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     }
     await ask('run_command', { CommandLine: 'rm -rf build' }, 'Approve RunCommand: rm -rf build')
     expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf build' })
-    expect(await sessions.answer(id, 'maybe')).toEqual({ error: 'Reply yes or no.' })
-    expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'maybe')).toEqual({ refused: 'needs-yes-or-no' })
+    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     await ask('run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls')
-    expect(await sessions.answer(id, 'yes')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
     const file = path.join(repo, 'a.md')
     await ask('write_to_file', { TargetFile: file }, `Approve WriteToFile: Write: ${file}`)
     expect(sessions.openApproval(id)).toMatchObject({ command: file })
-    expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     expect(pty.write.mock.calls).toEqual([
       [id, '4'],
       [id, '1'],
       [id, ESC]
     ])
     expect(await sessions.answer(id, 'yes')).toBe(false)
+  })
+
+  it('an ask whose blocked status comes again keeps its id, and only a new tool call asking gets a new one; with no tool call seen, each gets its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const id = await boundTab()
+      const runCommand = async (): Promise<void> => {
+        hook(id, 'PreToolUse', { toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } })
+        await hooksTaken(id)
+      }
+      const blocked = (): void => {
+        vi.setSystemTime(Date.now() + 1000)
+        say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
+      }
+      blocked()
+      const withNoToolCallSeen = sessions.openApproval(id)?.id
+      blocked()
+      expect(sessions.openApproval(id)?.id).not.toBe(withNoToolCallSeen)
+      await runCommand()
+      blocked()
+      const first = sessions.openApproval(id)?.id
+      blocked()
+      expect(sessions.openApproval(id)?.id).toBe(first)
+      await runCommand()
+      blocked()
+      expect(sessions.openApproval(id)?.id).not.toBe(first)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // AGY§13
@@ -3127,7 +3160,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       say(id, state('blocked', `:kind=permission:msg=${b64('Approve a file change')}`))
       expect(sessions.openApproval(id)).toMatchObject({ command: file, file })
       expect(sessions.openApproval(id)?.read).toBeUndefined()
-      expect(await sessions.answer(id, 'no')).toEqual({ watch: true })
+      expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
   })
 
@@ -3152,7 +3185,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     trajectory = waitingStep({ permission: { resource: { action: 'read_file', target: file } } })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
-    await vi.waitFor(() => expect(sessions.openApproval(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     const approval = sessions.openApproval(id)
     expect(approval).toMatchObject({ command: file, file, read: true })
     expect(approval?.reason).toBeUndefined()
@@ -3173,7 +3206,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm test')}`))
-    await vi.waitFor(() => expect(sessions.openApproval(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openApproval(id)).toMatchObject({ command: 'npm test' })
     await sessions.answer(id, 'yes')
     expect(sent('HandleCascadeUserInteraction')).toEqual([
@@ -3203,18 +3236,24 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     })
     const id = await boundTab()
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() => expect(sessions.openQuestion(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openQuestion(id)?.questions).toEqual([
       {
         question: 'Which fruit?',
         options: [{ label: 'Apple' }, { label: 'Banana' }],
-        ownWords: true
+        takesOwnWords: true,
+        picksSeveral: false
       },
-      { question: 'Which size?', options: [{ label: 'Small' }], ownWords: true }
+      {
+        question: 'Which size?',
+        options: [{ label: 'Small' }],
+        takesOwnWords: true,
+        picksSeveral: false
+      }
     ])
     expect(await sessions.answer(id, 'banana')).toBe(false)
     expect(sent('HandleCascadeUserInteraction')).toEqual([])
-    expect(await sessions.answer(id, 'banana\nMedium, please')).toEqual({})
+    expect(await sessions.answer(id, 'banana\nMedium, please')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -3250,7 +3289,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         {
           question: 'Which fruit?',
           options: [{ label: 'Apple' }, { label: 'Banana' }],
-          ownWords: true
+          takesOwnWords: true,
+          picksSeveral: false
         }
       ]
     }
@@ -3278,8 +3318,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     const fruits = {
       question: 'Which fruits?',
       options: [{ label: 'Apple' }, { label: 'Banana' }],
-      ownWords: true,
-      multiSelect: true
+      takesOwnWords: true,
+      picksSeveral: true
     }
     expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
     expect(await sessions.answer(id, '1, 2')).toBe(false)
@@ -3301,9 +3341,9 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       }
     })
     say(id, state('blocked', `:kind=question:msg=${b64('Which fruits?')}`))
-    await vi.waitFor(() => expect(sessions.openQuestion(id)?.id).toBe('t9:2'))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
     expect(sessions.openQuestion(id)?.questions).toEqual([fruits])
-    expect(await sessions.answer(id, 'banana, 1')).toEqual({})
+    expect(await sessions.answer(id, 'banana, 1')).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
@@ -3338,7 +3378,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       reason: '# Plan\n\n1. Do the thing.',
       plan: true
     })
-    expect(await sessions.answer(id, 'yes')).toEqual({})
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'now' })
     expect(sent('SendUserCascadeMessage')).toEqual([
       {
         cascadeId: A,
@@ -3522,7 +3562,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     ])
     expect(sessions.list()[0].nativeSessionId).toBe(A)
     await vi.waitFor(() => expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' }))
-    expect(await sessions.answer(id, 'yes')).toEqual({ watch: true })
+    expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
     expect(pty.write).toHaveBeenCalledWith(id, '1')
     mirrored(id, [
       { conversation_id: A, agent_state: 'working' },
@@ -3636,7 +3676,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     })
   })
 
-  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves it running to attach to again", async () => {
+  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves a tab with a conversation running to attach to again, and ends one with none under its launch name alone", async () => {
     const first = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stop(first.id)
@@ -3647,9 +3687,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const third = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     await sessions.stop(third.id)
     expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`])
-    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const talking = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(talking.id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    const untouched = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    machine.tmuxThere = `k-${B}`
     await sessions.stopAll()
-    expect(machine.ended).toHaveLength(3)
+    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`, `m-${untouched.id}-t`])
   })
 
   it('a tab whose tmux session left the machine closes once the machine still lacks it a moment later', async () => {
@@ -3893,6 +3936,55 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
+    mocks.runtime.mockRejectedValue(new Error('no agy on this Mac'))
+    writeSummaries(gemini, [
+      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
+    ])
+    appendConversation(gemini, A, [{ type: 'USER_INPUT', content: ownerTyped('on this Mac') }])
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    expect((await sessions.availability()).available).toBe(false)
+    expect((await sessions.historyRows(REMOTE_WS)).map((row) => row.id)).toEqual([
+      agySessionKey(B, 'devbox')
+    ])
+    expect(sessions.rows(repo)).toEqual([])
+  })
+
+  // AGY§29
+  it('a conversation the machine lists whose tmux session still runs there is not offered to restore, and ⌘P finds it running, as its row already shows it', async () => {
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    await sessions.refreshHistory()
+    expect((await sessions.historyRows(REMOTE_WS)).map((r) => r.id)).toEqual([
+      agySessionKey(B, 'devbox')
+    ])
+    const runningInPalette = (): (boolean | undefined)[] =>
+      sessions.searchable([REMOTE_WS]).map((c) => c.row.running)
+    expect(runningInPalette()).toEqual([false])
+    machine.alive.add(B)
+    expect(await sessions.historyRows(REMOTE_WS)).toEqual([])
+    expect(runningInPalette()).toEqual([true])
   })
 
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {

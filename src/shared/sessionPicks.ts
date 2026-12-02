@@ -10,8 +10,6 @@ export const TIER_PICKS: Record<BackendId, Record<TaskTier, Pick>> = ofEachAgent
   (id) => agentManifest(id).picksByTaskTier
 )
 
-const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }
-
 export const pickFlags = (pick: Pick): string => `--model ${pick.model} --effort ${pick.effort}`
 
 export const familyNamesOf = (backend: BackendId): string[] => [
@@ -38,7 +36,7 @@ export interface ListedModel {
 }
 
 export interface PickFacts {
-  fableLeft: boolean
+  standInForTheVeryHardModel: Pick | null
   listed?: ListedModel[]
 }
 
@@ -189,11 +187,12 @@ const familiesOf = (listed: ListedModel[]): string =>
 
 export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): ResolvedPick {
   const hard = TIER_PICKS[backend]['very hard']
-  if (backend === 'claude' && asked.model === hard.model && !facts.fableLeft)
+  const standIn = facts.standInForTheVeryHardModel
+  if (standIn && asked.model === hard.model)
     return {
       ok: true,
-      pick: WITHOUT_FABLE,
-      note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`
+      pick: standIn,
+      note: `No ${BACKEND_LABEL[backend]} account has ${hard.model} allowance left, so it runs on ${pickFlags(standIn)}.`
     }
   if (!listsModels(backend)) return { ok: true, pick: asked }
   const read = !!facts.listed?.length

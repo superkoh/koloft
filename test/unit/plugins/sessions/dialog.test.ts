@@ -1,15 +1,38 @@
 import { describe, it, expect } from 'vitest'
 import {
-  askHow,
-  claudeDialog,
-  claudeKeysFor,
-  codexDialog,
-  codexKeyFor,
-  dialogText,
-  hookAnswer,
+  askHow as askHowOf,
+  dialogView,
+  howToAnswer,
   PLAN_IS_IN_ITS_SESSION,
-  isAskedCall
+  REPLY_YES_OR_NO
 } from '../../../../src/plugins/sessions/main/dialog'
+import {
+  claudeKeysFor as claudeKeys,
+  hookAnswer,
+  isAskedCall,
+  whatOf
+} from '../../../../src/agents/claude/main/claudeAsks'
+import { CODEX_ANSWER_KEYS } from '../../../../src/agents/codex/main/codexAsk'
+import { pendingAskOf, type StoredAsk } from '../../../../src/agents/kit/main/keyAnswers'
+import { yesOrNo } from '../../../../src/core/agent/ask'
+import type { AskPayload } from '../../../../src/shared/sessionEvent'
+
+const claudeDialog = (p: AskPayload) => dialogView({ id: '1', what: whatOf(p, false) }, 'Claude')
+const dialogText = (p: AskPayload): string => claudeDialog(p).text
+const codexDialog = (a: StoredAsk, label: string) => dialogView(pendingAskOf(a), label)
+const askHow = (p: AskPayload, held: boolean): string =>
+  askHowOf({ id: '1', what: whatOf(p, held) })
+const codexKeyFor = (reply: string): string | undefined => {
+  const said = yesOrNo(reply)
+  return said && CODEX_ANSWER_KEYS[said]
+}
+const claudeKeysFor = (p: AskPayload, reply: string, pressedSinceAsked?: boolean) => {
+  const keys = claudeKeys(p, reply, pressedSinceAsked)
+  if ('keys' in keys) return { ok: true as const, value: keys.keys }
+  const error =
+    keys.refused === 'does-not-fit-the-questions' ? howToAnswer(keys.questions) : REPLY_YES_OR_NO
+  return { ok: false as const, error }
+}
 
 const colour = {
   tool_name: 'AskUserQuestion',

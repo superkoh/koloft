@@ -195,8 +195,10 @@ const NEW_HELP = [
   '- If it truly must stay where it is, say why in the PR body, then run',
   '  `npm run check:agent-words -- --accept-new` (it also drops what --prune drops) and',
   '  commit the baseline.',
-  '- A false hit (a word that means something else there) goes under "allowed" in the',
-  '  baseline as { file, text, reason }, text being the whole line; say so in the PR body.'
+  '- Two kinds of line go under "allowed" in the baseline as { file, text, reason }, text',
+  '  being the whole line: a false hit (a word that means something else there), and a line',
+  '  that names an agent for a reason that outlives this check, its reason naming the issue',
+  '  it waits for or the ADR that keeps it. Say so in the PR body.'
 ]
 const GONE_HELP = [
   'These baseline entries are gone. Run `npm run check:agent-words -- --prune` and commit',

@@ -14,7 +14,8 @@ import type {
   SessionResumeResult,
   SessionRow
 } from '@shared/types'
-import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
+import type { SessionEvent } from '@shared/sessionEvent'
+import type { AgentAsks } from './ask'
 import type { Turn } from '@shared/turns'
 import {
   worktreeRecordsOfEveryAgent,
@@ -61,12 +62,13 @@ export interface WorktreeExitWatch {
   koloftQuits(): void
 }
 
-export interface SessionBackend extends SessionRowsSource, SessionMessages {
+export interface SessionBackend extends SessionRowsSource, SessionMessages, AgentAsks {
   id: BackendId
   recoversWorktrees?: true
   availability(): Promise<BackendAvailability>
   forgetAvailability(): void
   list(): BackendSessionInfo[]
+  runningBindings(): Map<string, string>
   historyRows(workspacePath: string): Promise<BackendSessionRow[]>
   create(spec: CreateTabOptions): Promise<CreateTabResult>
   handOverLaunch(handOver: string, task: string): HandOverLaunch
@@ -127,7 +129,7 @@ export interface SessionLifecycle {
   clearAttention(tabId: string): void
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn): void
-  asked(tabId: string, ask: AskPayload, id: string): void
+  asked(tabId: string, id: string): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
@@ -172,7 +174,7 @@ export class SessionBackends {
       case 'turn-ended':
         return this.lifecycle.turnEnded(tabId, event.turn)
       case 'asked':
-        return this.lifecycle.asked(tabId, event.ask, String(++this.questionsAsked))
+        return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
     }
@@ -239,15 +241,23 @@ export class SessionBackends {
   }
 
   occupantOf(dir: string): string | null {
-    for (const backend of this.adapters.values()) {
+    for (const backend of this.builtInListOrder()) {
       const occupant = backend.occupantOf(dir)
       if (occupant) return occupant
     }
     return null
   }
 
+  everyAgent(): SessionBackend[] {
+    return this.builtInListOrder()
+  }
+
+  runningBindings(): Map<string, string> {
+    return new Map(this.everyAgent().flatMap((backend) => [...backend.runningBindings()]))
+  }
+
   ownerOfTab(tabId: string): SessionBackend | undefined {
-    return [...this.adapters.values()].find((backend) => backend.hasTab(tabId))
+    return this.builtInListOrder().find((backend) => backend.hasTab(tabId))
   }
 
   workspaceOfTab(tabId: string): string | undefined {
@@ -273,11 +283,11 @@ export class SessionBackends {
   }
 
   forgetAvailability(): void {
-    for (const backend of this.adapters.values()) backend.forgetAvailability()
+    for (const backend of this.builtInListOrder()) backend.forgetAvailability()
   }
 
   list(): SessionInfo[] {
-    return [...this.adapters.values()].flatMap((backend) =>
+    return this.builtInListOrder().flatMap((backend) =>
       backend.list().map((s): SessionInfo => ({
         ...s,
         backendId: backend.id,
@@ -459,7 +469,7 @@ export class SessionBackends {
     workspacePath: string,
     partlyUnread: (backend: BackendId, error: unknown) => void
   ): Promise<SessionRow[]> {
-    const backends = [...this.adapters.values()]
+    const backends = this.builtInListOrder()
     const answers = await Promise.allSettled(backends.map((b) => b.historyRows(workspacePath)))
     const rows: SessionRow[] = []
     const failures: { id: BackendId; error: unknown }[] = []
@@ -476,7 +486,7 @@ export class SessionBackends {
   }
 
   adopt(rows: readonly Pick<SessionRow, 'id' | 'backendId'>[]): void {
-    for (const backend of this.adapters.values())
+    for (const backend of this.builtInListOrder())
       backend.adopt(rows.filter((r) => r.backendId === backend.id).map((r) => r.id))
   }
 

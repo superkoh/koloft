@@ -1,16 +1,10 @@
 import type { PluginStart, StopOnQuit } from '@core/pluginStart'
+import type { PendingAsk } from '@core/agent/ask'
 import { pushChanged, registerChannels } from './channels'
 import { INBOX_SENDER, Inbox, type InboxHost } from './inbox'
 import { flushInbox, loadInbox, saveInbox } from './inboxFile'
 import { registerInboxCommand } from './inboxVerb'
-import {
-  askFromClaude,
-  askFromCodex,
-  inboxFooter,
-  where,
-  KoloftInbox,
-  type KoloftInboxDeps
-} from './koloftInbox'
+import { askFrom, inboxFooter, where, KoloftInbox, type KoloftInboxDeps } from './koloftInbox'
 import { cardEachTurnAndQuestion } from './sessionHooks'
 
 type SendToSession = InboxHost['sendToSession']
@@ -21,8 +15,7 @@ export interface InboxStartDeps {
     quitting(): boolean
   }
   koloft: Omit<KoloftInboxDeps, 'inbox' | 'askOf'> & {
-    claudeAskOf(tabId: string): Parameters<typeof askFromClaude>[0] | undefined
-    pendingAskOf(tabId: string): Promise<Parameters<typeof askFromCodex>[0] | undefined>
+    pendingAskOf(tabId: string): Promise<PendingAsk | undefined>
   }
   tookTheTurn: Parameters<typeof cardEachTurnAndQuestion>[1]['tookTheTurn']
   toast(text: string): void
@@ -39,7 +32,7 @@ export const start: PluginStart<
       now: d.cards.now,
       sendToSession: (ref, text, toItsOwnSession) =>
         d.cards.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
-      answerSession: (ref, given) => koloftInbox.answer(ref, given),
+      answerSession: (ref, given, cardKey) => koloftInbox.answer(ref, given, cardKey),
       startSession: d.cards.startSession,
       footer: (card, action) => inboxFooter(card, action.lets),
       changed: () => {
@@ -55,15 +48,13 @@ export const start: PluginStart<
     },
     loadInbox()
   )
-  const { claudeAskOf, pendingAskOf, ...koloft } = d.koloft
+  const { pendingAskOf, ...koloft } = d.koloft
   const koloftInbox = new KoloftInbox({
     ...koloft,
     inbox,
     askOf: async (tabId) => {
-      const claude = claudeAskOf(tabId)
-      if (claude) return askFromClaude(claude)
-      const other = await pendingAskOf(tabId)
-      return other && askFromCodex(other)
+      const ask = await pendingAskOf(tabId)
+      return ask && { ...askFrom(ask), id: ask.id }
     }
   })
 

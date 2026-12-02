@@ -47,9 +47,10 @@ export const agent = {
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
-  // CODEX§14
-  trustQuestion: 'do you trust the contents of this directory?',
+  // CODEX§11
+  trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
+  tabFilesItsLaterProcessesRead: [],
   atTopOfSessionFolder: { internalNames: [], internalNameEndings: [], foldersMadeEmptyAhead: [] },
   // CODEX§10 CODEX§38
   envOfItsSessionThatMisleadsWhatStartsInside: {
@@ -108,6 +109,8 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // CODEX§17
     mightNotTakeAMessageWhileItsTurnRuns: false,
+    // CODEX§17
+    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // CODEX§12
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // CODEX§12
@@ -122,7 +125,13 @@ export const agent = {
     // CODEX§17
     refusesATypedSkillMarkedNotUserInvocable: false,
     // CODEX§14
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // CODEX§20
+    aMouseClickCanAnswerItsDialog: false,
+    // ADR-0039 CODEX§16
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
+    // CODEX§15
+    aOneShotRunSometimesAnswersLate: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
@@ -139,7 +148,8 @@ export const agent = {
       storesAPastedKeyItself: true,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: true
     }
   ]
 } as const satisfies AgentManifest

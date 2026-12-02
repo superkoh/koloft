@@ -1,6 +1,5 @@
 import type { MadeLater } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
-import { AgySessions, type AgySessionDeps } from '@agents/agy/main/agySessions'
 import * as appHelpers from './appHelpers'
 import { AttentionTracker, type SavedMark } from './attention'
 import { ClaudeBackend, type ClaudeBackendDeps } from '@agents/claude/main/backend'
@@ -100,7 +99,6 @@ export const start: PluginStart<
       buildWorkspaces: BuildLater<WorkspaceManagerDeps, WorkspaceManager>
       buildClaudeStore: BuildLater<Omit<ClaudeSessionStoreDeps, 'liveSessions'>, ClaudeSessionStore>
       buildCodexSessions: BuildLater<CodexSessionDeps & { file: string }, CodexSessions>
-      buildAgySessions: BuildLater<AgySessionDeps & { file: string }, AgySessions>
     }
 > = ({ commands, moments, ipc }, d) => {
   const runtime = Object.assign(new SessionRuntime(), d.runtime)
@@ -181,7 +179,6 @@ export const start: PluginStart<
         ...deps,
         liveSessions: () => liveSessionsOf(tracker)
       })),
-    buildCodexSessions: ({ file, ...deps }) => new CodexSessions(file, deps),
-    buildAgySessions: ({ file, ...deps }) => new AgySessions(file, deps)
+    buildCodexSessions: ({ file, ...deps }) => new CodexSessions(file, deps)
   }
 }

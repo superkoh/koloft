@@ -137,7 +137,8 @@ Working principles:
   An import counts both at the file it names and where the name is really declared, so
   a re-export, another name, `import type` or `import()` changes nothing. The same
   script fails on a new optional method on the run-time interfaces (`src/core/agent`
-  but not `manifest.ts`, and `src/agents/kit/main`; a caller never picks an agent's way
+  but not `manifest.ts`, `src/agents/kit/main`, and `src/main/agentServices.ts`, what
+  Koloft hands each agent; a caller never picks an agent's way
   by whether a method is there) and on a new use of `messagingOf` outside the three
   agents' own folders. It fails too, with no baseline, on a flag in a manifest that is
   not yes-or-no (a field of `flags`: `boolean`, or one `boolean` each for `local` and

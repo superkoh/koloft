@@ -55,9 +55,6 @@ export const BACKEND_OF_SIGN_IN_FOLDER = Object.fromEntries(
 
 export type AccountStatus = 'ok' | 'expired' | 'unverified'
 
-// CC§7
-export type FableCapability = 'yes' | 'no' | 'unknown'
-
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
 // PLATFORM§3
@@ -192,7 +189,8 @@ export interface AccountMeta {
   name: string
   kind: AccountKind
   enabled: boolean
-  fable: FableCapability
+  // CC§7
+  fable: 'yes' | 'no' | 'unknown'
   status: AccountStatus
   addedAt: number
   fableCheckedAt?: number
@@ -270,14 +268,14 @@ export interface UsageSnapshot {
 }
 
 // CODEX§15
-export interface CodexLimitWindow {
+export interface LimitWindow {
   minutes: number
   used: number
   resetsAt: number
 }
 
-export interface CodexLimits {
-  windows: CodexLimitWindow[]
+export interface WindowLimits {
+  windows: LimitWindow[]
   at: number
   reached?: boolean
   credits?: { unlimited: boolean; balance?: number }
@@ -293,7 +291,7 @@ export interface QuotaBucket {
 
 export interface AccountView extends AccountMeta {
   usage?: UsageSnapshot
-  limits?: CodexLimits
+  limits?: WindowLimits
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
@@ -331,6 +329,7 @@ export interface SignInNews {
 export interface SignInCommand {
   binary?: string
   env: Record<string, string>
+  envThatWouldSignItInAsAnotherAccount: readonly string[]
   args?: string[]
 }
 
@@ -801,7 +800,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string
@@ -842,11 +841,6 @@ export interface SessionInfo extends BackendSessionInfo, SessionSource {
 }
 
 export const PLAN_READY = 'Plan ready: implement it?'
-
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
 
 export interface ReleaseNotes {
   version: string

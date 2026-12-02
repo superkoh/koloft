@@ -85,20 +85,56 @@ export function noticeLine(text: string): string {
 
 export type NoticeKept = 'fresh' | 'merged'
 
+export interface NoticeLeft {
+  kept: NoticeKept
+  unread: string
+}
+
 export interface NoticeFile {
-  leave(fresh: string, merged?: string): Promise<NoticeKept>
+  leave(fresh: string, merged?: string): Promise<NoticeLeft>
   drop(): Promise<void>
 }
 
-export function localNotice(file: string): NoticeFile {
+export function textOfNoticeLines(lines: string): string {
+  try {
+    return JSON.parse(`"${lines}"`) as string
+  } catch {
+    return ''
+  }
+}
+
+function claimed(file: string): { text: string; put: string } | undefined {
+  const put = `${file}.${process.pid}`
+  try {
+    fs.renameSync(file, put)
+    return { text: fs.readFileSync(put, 'utf8'), put }
+  } catch {
+    return undefined
+  }
+}
+
+export function localNotice(file: string, unreadUnder?: string): NoticeFile {
+  const earlier = unreadUnder === file ? undefined : unreadUnder
   return {
     leave: async (fresh, merged) => {
       const kept: NoticeKept = merged !== undefined && fs.existsSync(file) ? 'merged' : 'fresh'
-      writeWholeBeforeVisible(file, noticeLine(kept === 'merged' ? merged! : fresh))
-      return kept
+      const taken = earlier ? claimed(earlier) : undefined
+      const before = taken?.text ?? ''
+      try {
+        writeWholeBeforeVisible(file, before + noticeLine(kept === 'merged' ? merged! : fresh))
+      } catch (error) {
+        if (taken && earlier) fs.renameSync(taken.put, earlier)
+        throw error
+      }
+      if (taken && earlier) {
+        fs.rmSync(taken.put, { force: true })
+        fs.rmSync(`${earlier}${NOTICE_THIS_TURN}`, { force: true })
+      }
+      return { kept, unread: textOfNoticeLines(before) }
     },
     drop: async () => {
-      for (const f of [file, `${file}${NOTICE_THIS_TURN}`]) fs.rmSync(f, { force: true })
+      for (const f of [file, earlier].filter((f): f is string => !!f))
+        for (const g of [f, `${f}${NOTICE_THIS_TURN}`]) fs.rmSync(g, { force: true })
     }
   }
 }

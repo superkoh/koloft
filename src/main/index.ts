@@ -24,13 +24,8 @@ import type { CommandOutput } from '@core/agent/commandOutput'
 import type { MachineReach } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
-import {
-  agyAccountEnv,
-  agyHomeAccounts,
-  endAgyOneShots,
-  oneShotAgyHome
-} from '@agents/agy/main/agyAccounts'
-import { ownersGeminiDir } from '@agents/agy/main/agyStore'
+import { AGENT_STARTS } from '@agents/starts'
+import { sessionsOfEach, type KoloftSessions, type StartedAgent } from './agentServices'
 import { watchHistoryOf } from './historyWatch'
 import { terminalSignInsOf } from './terminalSignIn'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -87,7 +82,7 @@ import {
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
-import { carriedTabIds, tabIdList } from './tabIds'
+import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
@@ -108,7 +103,6 @@ import {
   remoteShellPidFile,
   tabPackageDir
 } from './remote/paths'
-import { mirrorAgyGemini } from '@agents/agy/main/agyMirror'
 import { mirrorProjectsRoot } from '@agents/claude/main/claudeMirror'
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
@@ -322,17 +316,11 @@ import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from '@agents/claude/main/claudeCatalog'
 import { codexCatalog } from '@agents/codex/main/codexCatalog'
-import { agyCatalog } from '@agents/agy/main/agyCatalog'
 import { claudeTools } from '@agents/claude/main/claudeShim'
 import { codexTools } from '@agents/codex/main/codexShim'
-import { agyTools } from '@agents/agy/main/agyShim'
 import { claudeMachinePackage } from '@agents/claude/main/claudeMachinePackage'
-import { agyMachinePackage } from '@agents/agy/main/agyMachinePackage'
 import { claudeSearch, claudeUsage } from '@agents/claude/main/claudeUsage'
 import { codexSearch, codexUsage } from '@agents/codex/main/codexUsage'
-import { agySearch, agyUsage } from '@agents/agy/main/agyUsage'
-import type { AgentUsage } from '@core/agent/usage'
-import type { AgentSearch } from '@core/agent/search'
 import type { McpServer } from '@shared/types'
 import {
   LIVE_REGISTRY_ON_A_MACHINE_SH,
@@ -370,22 +358,14 @@ import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'
 import { claudeAccountsOf } from '@agents/claude/main/claudeAccounts'
 import { pickMachineAccount } from '@agents/claude/main/claudeAccountEnv'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { koloftPrompt, type SessionsWithStore } from '@plugins/sessions/api'
+import { koloftPrompt } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
-import {
-  AgentsMain,
-  NO_SUCH_ACTION,
-  type AgentAccounts,
-  type AgentCatalog,
-  type AgentMachinePackage,
-  type AgentMain,
-  type AgentTools,
-  type OneShotTarget
-} from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA } from '@core/agent/registry'
+import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import type { ToolCall } from '@core/moment'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -416,7 +396,6 @@ type Recipient = Parameters<ReturnType<SessionsStarted['buildHandOver']>['tell']
 type MergedHeads = NonNullable<Parameters<SessionsStarted['whatIsLeft']>[2]>
 type NoticeFile = ReturnType<SessionsStarted['localNotice']>
 type SyncSession = Parameters<SessionsStarted['sessionSync']['observe']>[0][number]
-type ToolCall = Parameters<SessionsStarted['isAskedCall']>[1]
 
 const pluginIpc: MainIpc = {
   handle: (channel, handler) =>
@@ -483,33 +462,13 @@ const terminalOutput = new TerminalOutput({
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
-const {
-  claudeAsked,
-  forgetClaudeAsk,
-  claudeAskOf,
-  openAsk,
-  endsTheAsk: claudeToolEndsTheAsk,
-  askingOf,
-  pendingAskOf,
-  ownerAsleepAsked,
-  dialogOf
-} = askWiring({
+const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
   runtime: () => runtime,
-  storedOwnerOf,
-  sessionAsks: () => sessionAsks,
-  readers: () => ({ claudeDialog, codexDialog, questionsOf, isAskedCall }),
-  questionAsked: (asked) => announceNow(QUESTION_ASKED, asked)
+  agents: () => sessionBackends,
+  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
 })
 let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
-let agySessions: ReturnType<typeof buildAgySessions> | null = null
 const startupErrors: Partial<Record<BackendId, string>> = {}
-
-function storedSessions(): SessionsWithStore[] {
-  return [codexSessions, agySessions].filter((s): s is NonNullable<typeof s> => !!s)
-}
-function storedOwnerOf(tabId: string): SessionsWithStore | undefined {
-  return storedSessions().find((s) => s.hasTab(tabId))
-}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
 const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
@@ -524,12 +483,10 @@ const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn) => announceNow(TURN_ENDED, { tabId, turn }),
   prompted: (tabId) => {
-    forgetClaudeAsk(tabId)
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
   bound: (tabId, key, idleCompaction) => {
-    forgetClaudeAsk(tabId)
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
@@ -542,7 +499,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
-  asked: claudeAsked,
+  asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
   clearAttention: (tabId) => attention.clear(tabId),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -718,12 +675,23 @@ let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
 const earlierTabIds = new Map<string, string[]>()
+const carriedAgentStart = new Map<string, string>()
+
+const startedUnderOf = (tabId: string): string =>
+  sleepers.get(tabId)?.startedUnder ??
+  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1)) ??
+  tabId
 
 const tabIdsOf = (tabId: string): string[] =>
-  tabIdList(tabId, earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [])
+  tabIdList(
+    tabId,
+    earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [],
+    startedUnderOf(tabId)
+  )
 
-function carryTabIds(newId: string, ids: string[]): void {
-  earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids))
+function carryTabIds(newId: string, ids: string[], started: string | undefined): void {
+  earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids, started))
+  if (started) carriedAgentStart.set(newId, started)
 }
 
 function openTabOf(s: SessionInfo): OpenTab {
@@ -732,7 +700,8 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
-    tabIds: tabIdsOf(s.tabId)
+    tabIds: tabIdsOf(s.tabId),
+    startedUnder: startedUnderOf(s.tabId)
   }
 }
 
@@ -747,7 +716,8 @@ function rememberOpenTabs(all = allSessions()): void {
       kind,
       title: '',
       cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id)
+      tabIds: tabIdsOf(h.id),
+      startedUnder: startedUnderOf(h.id)
     })
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
@@ -810,7 +780,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (tab.tabIds) carryTabIds(newId, tab.tabIds)
+    if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
   }
   if (woken.length) tabLifecycle.emit('woken')
 }
@@ -861,7 +831,7 @@ const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
   },
   tabs: agentTabIds,
   asked: ownerAsleepAsked,
-  answer: (tabId, reply) => answerSession(tabId, reply, true),
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, true, askId),
   titleOf: (tabId) => sessionOfTab(tabId)?.title ?? 'A session',
   changedSince: (since) => awayDigest?.changedSince(since) ?? [],
   report: (text) => void handOver?.tell(butlerRecipient(), text),
@@ -1180,7 +1150,6 @@ type OwnerAsk = Parameters<SecretAsks['ask']>[0]
 type SecretAnswer = Awaited<ReturnType<SecretAsks['ask']>>
 let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
-const answerable = new Set<string>()
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
 let writeHookSettings:
@@ -1194,9 +1163,10 @@ let writeHookSettings:
 const PLAIN_KOLOFT_SHIM = {
   hookSettings: (tabId: string): string | undefined => writeHookSettings?.(tabId, false, false)
 }
-let claudeAgentPlugin: string | undefined
-let claudeDocsPlugin: string | undefined
-const docsPluginWhileOn = (): string | undefined => (docsWritingOn() ? claudeDocsPlugin : undefined)
+let agentToolsPlugin: string | undefined
+let docsWritingPlugin: string | undefined
+const docsPluginWhileOn = (): string | undefined =>
+  docsWritingOn() ? docsWritingPlugin : undefined
 
 const ATTACHMENTS_KEPT_MS = 7 * 24 * 60 * 60 * 1000
 const SWITCH_FLIPS_GATHER_MS = 2000
@@ -1261,13 +1231,10 @@ function syncAnswerable(): void {
   const binding = discordBinding
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
-    if (!s.alive || capabilitiesFor(s.backendId, s.host).askHookWaitsForDiscord !== true) continue
+    if (!s.alive) continue
     const on =
       ownerAsleep.answersFor(s.tabId) || (discordConnected() && !!binding.channelOfTab(s.tabId))
-    if (on === answerable.has(s.tabId)) continue
-    if (on) answerable.add(s.tabId)
-    else answerable.delete(s.tabId)
-    markAnswerable(hookRegDir, s.tabId, on)
+    sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
 
@@ -1299,7 +1266,6 @@ function notifyExpired(name: string, label = 'Claude'): void {
 
 const savedUsage = new SavedUsage(path.join(app.getPath('userData'), 'usage-snapshots.json'))
 const {
-  picker,
   pickForLaunch,
   pickedAccountEnv,
   shimAccountRefusals,
@@ -1370,15 +1336,17 @@ const codexAccounts = codexHomeAccounts({
   codexSharedConfig,
   codexSessions: () => codexSessions
 })
-const { pickCodexHome, probeCodexAccounts } = codexAccounts
-const agyAccounts = agyHomeAccounts({
-  ...homeAccountsDeps,
-  keychainRead,
-  keychainWrite,
-  ownersGemini,
-  agySessions: () => agySessions
-})
-const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary, probeAgyAccounts } = agyAccounts
+const { pickCodexHome } = codexAccounts
+const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
+  start({
+    userData: app.getPath('userData'),
+    homeAccounts: homeAccountsDeps,
+    keychainRead,
+    keychainWrite,
+    isGitCheckout: isGitCheckoutAsync,
+    oneShotsEnded
+  })
+)
 
 function watchPickRequests(pickDir: string): fs.FSWatcher | null {
   return watchAndSweepJsonDrops(
@@ -1466,6 +1434,7 @@ function machineProbes(cwd: string): ResumeProbes {
   return {
     dirExists: (p) => host.dirExists(host.keyed(p)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
+    recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
   }
 }
@@ -1525,58 +1494,22 @@ const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
 }
 
 const leavesNothingToCleanUp = (): void => {}
-const oneShotTargets: Record<BackendId, AgentMain['oneShotTarget']> = {
-  claude: async () => {
+const agentsMain = new AgentsMain()
+for (const agent of startedAgents) agentsMain.register(agent.main)
+agentsMain.register({
+  id: 'claude',
+  oneShotTarget: async () => {
     const env = await pickedAccountEnv()
     if (!env) return null
     const binary = ptyMgr.shimDir ? path.join(ptyMgr.shimDir, 'claude') : 'claude'
     return { binary, env, done: leavesNothingToCleanUp }
   },
-  codex: async () => {
-    const picked = pickCodexHome()
-    if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null
-    const binary = codexSessions.cliBinary
-    if (!binary) return null
-    const env = { ...codexSessions.defaultEnv, CODEX_HOME: picked.home }
-    return { binary, env, done: leavesNothingToCleanUp }
-  },
-  agy: () => agyOneShotTarget()
-}
-const catalogs: Record<BackendId, AgentCatalog> = {
-  claude: claudeCatalog,
-  codex: codexCatalog(codexSharedConfig, codexAccounts.listedModels),
-  agy: agyCatalog(ownersGemini, isGitCheckoutAsync, oneShotTargets.agy)
-}
-const tools: Record<BackendId, AgentTools> = {
-  claude: claudeTools,
-  codex: codexTools,
-  agy: agyTools
-}
-const machinePackages: Record<BackendId, AgentMachinePackage> = {
-  claude: claudeMachinePackage,
-  codex: codexMachinePackage,
-  agy: agyMachinePackage
-}
-const accountsOf: Record<BackendId, AgentAccounts> = {
-  claude: claudeAccounts,
-  codex: codexAccounts.accounts,
-  agy: agyAccounts.accounts
-}
-const usages: Record<BackendId, AgentUsage> = {
-  claude: claudeUsage(() => claudeStore),
-  codex: codexUsage(
-    () => codexSessions,
-    () => path.dirname(codexSharedConfig()),
-    () => app.getPath('userData')
-  ),
-  agy: agyUsage(
-    () => agySessions,
-    ownersGemini,
-    () => app.getPath('userData')
-  )
-}
-const searches: Record<BackendId, AgentSearch> = {
-  claude: claudeSearch(
+  catalog: claudeCatalog,
+  tools: claudeTools,
+  machinePackage: claudeMachinePackage,
+  accounts: claudeAccounts,
+  usage: claudeUsage(() => claudeStore),
+  search: claudeSearch(
     () => claudeStore,
     (files, term, found) => {
       // PLATFORM§4
@@ -1590,22 +1523,29 @@ const searches: Record<BackendId, AgentSearch> = {
         stop: () => void worker.terminate()
       }
     }
+  )
+})
+agentsMain.register({
+  id: 'codex',
+  oneShotTarget: async () => {
+    const picked = pickCodexHome()
+    if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null
+    const binary = codexSessions.cliBinary
+    if (!binary) return null
+    const env = { ...codexSessions.defaultEnv, CODEX_HOME: picked.home }
+    return { binary, env, done: leavesNothingToCleanUp }
+  },
+  catalog: codexCatalog(codexSharedConfig, codexAccounts.listedModels),
+  tools: codexTools,
+  machinePackage: codexMachinePackage,
+  accounts: codexAccounts.accounts,
+  usage: codexUsage(
+    () => codexSessions,
+    () => path.dirname(codexSharedConfig()),
+    () => app.getPath('userData')
   ),
-  codex: codexSearch(() => codexSessions),
-  agy: agySearch(() => agySessions)
-}
-const agentsMain = new AgentsMain()
-for (const id of SESSION_BACKENDS)
-  agentsMain.register({
-    id,
-    oneShotTarget: oneShotTargets[id],
-    catalog: catalogs[id],
-    tools: tools[id],
-    machinePackage: machinePackages[id],
-    accounts: accountsOf[id],
-    usage: usages[id],
-    search: searches[id]
-  })
+  search: codexSearch(() => codexSessions)
+})
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
@@ -1732,8 +1672,16 @@ function syncSessionsOf(all: SessionInfo[]): SyncSession[] {
 
 function noticeOf(tabId: string): NoticeFile | undefined {
   const host = machineOfTab(tabId)
-  if (host) return hosts.machine(host).notice(tabIdsOf(tabId))
-  return hookRegDir ? localNotice(noticeFile(hookRegDir, tabId)) : undefined
+  const carried = carriedAgentStart.get(tabId)
+  if (host) {
+    const started = agentStartedUnder(tabId, carried)
+    return started
+      ? hosts.machine(host).notice([started], carried)
+      : hosts.machine(host).notice(tabIdsOf(tabId), startedUnderOf(tabId))
+  }
+  return hookRegDir
+    ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
+    : undefined
 }
 
 const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
@@ -1837,7 +1785,7 @@ const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 const sessionDeps: SessionVerbDeps = {
   projectRules: rulesOf,
   pickFacts: async (backend) => ({
-    fableLeft: picker.fableLeft(),
+    standInForTheVeryHardModel: agentsMain.standInForTheVeryHardModel(backend),
     ...(listsModels(backend) && { listed: await listedModels(backend) })
   }),
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
@@ -1976,9 +1924,8 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  claudeAskOf: openAsk,
-  pendingAskOf,
-  answer: answerSession,
+  pendingAskOf: shownAskOf,
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
   butlerSide,
   watching: () => attention.watching()
 }
@@ -1991,24 +1938,26 @@ const claudeDialogs = new ClaudeDialogWatch({
   reply: (tabId, text) => ptyMgr.write(tabId, text),
   dialogShown: (tabId, onScreen) => runtime.showDialog(tabId, onScreen),
   closed: (tabId, stateAfter) => {
-    claudeAskEnded(tabId)
+    askEnded(tabId)
     announceNow(DIALOG_CLOSED, tabId)
     if (stateAfter === 'working') tracker.dialogAnswered(tabId)
   }
 })
 trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)
 
-function claudeAskEnded(tabId: string): void {
-  forgetClaudeAsk(tabId)
+function askEnded(tabId: string): void {
   questionSeen.delete(tabId)
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false
+  byTheOverseer = false,
+  askId?: string
 ): Promise<string | undefined> {
-  return sessionAsks ? sessionAsks.answerSession(tabId, reply, { byTheOverseer }) : STILL_STARTING
+  return sessionAsks
+    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId })
+    : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -2173,10 +2122,6 @@ async function handlePickRequest(pickDir: string, reqName: string, raw: unknown)
 let probeAllInFlight: Promise<AccountView[]> | null = null
 let probeOnceTheRendererIsUp: LaunchUsageProbe = null
 
-function probeSignInFolderAccounts(): Promise<void> {
-  return Promise.all([probeCodexAccounts(), probeAgyAccounts()]).then(() => undefined)
-}
-
 function probeAllForPanel(): Promise<AccountView[]> {
   if (probeAllInFlight) return probeAllInFlight
   const round = (async (): Promise<AccountView[]> => {
@@ -2194,7 +2139,7 @@ function probeAllForPanel(): Promise<AccountView[]> {
 
 const LAUNCH_PROBES: Record<NonNullable<LaunchUsageProbe>, () => Promise<unknown>> = {
   everyAccount: probeAllForPanel,
-  signInFoldersOnly: probeSignInFolderAccounts
+  signInFoldersOnly: () => agentsMain.probeSignInFolderAccounts()
 }
 
 async function addAccount(
@@ -2264,34 +2209,10 @@ agentsMain.watchSignIns((news) => {
   sendToRenderer(CH.accounts.signInProgress, news)
 })
 
-function ownersGemini(): string {
-  return ownersGeminiDir(agySessions?.defaultEnv ?? process.env)
-}
-
 function markKeyAccountsSavedOnDisk(): void {
   for (const a of listAccounts())
     if (agentsMain.folderSaysItRunsOnAKey(a.kind, a.name))
       usageViews.set(viewKey(a.name, a.kind), { apiKey: true })
-}
-
-// AGY§6 AGY§20
-async function agyOneShotTarget(): Promise<OneShotTarget | null> {
-  const picked = agyPicker.pick(accountViews())
-  const binary = await agyBinary()
-  if (!picked || !binary) return null
-  const apiKey = await agyApiKeyOf(picked.name)
-  if (oneShotsEnded()) return null
-  const shot = oneShotAgyHome(
-    agyHomeFor(picked.name),
-    path.join(app.getPath('userData'), 'agy-one-shots'),
-    !!apiKey
-  )
-  return {
-    binary,
-    env: { ...agySessions?.defaultEnv, ...agyAccountEnv(apiKey) },
-    args: [`--gemini_dir=${shot.dir}`],
-    done: shot.done
-  }
 }
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
@@ -2572,13 +2493,13 @@ app.whenReady().then(() => {
   ptyMgr.shimDir = shimDir
   ptyMgr.regDir = regDir
   try {
-    claudeDocsPlugin = writeDocsPlugin(app.getPath('userData'))
+    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'))
   } catch (err) {
     console.error('[koloft] the koloft-docs plugin could not be written:', err)
   }
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
-    claudeAgentPlugin = writeAgentPlugin(app.getPath('userData'))
+    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
@@ -2596,7 +2517,7 @@ app.whenReady().then(() => {
     startedPlugins.github.followSwitch()
     try {
       writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-      if (claudeAgentPlugin) claudeAgentPlugin = writeAgentPlugin(app.getPath('userData'))
+      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
     }
@@ -2645,7 +2566,7 @@ app.whenReady().then(() => {
   // PLATFORM§2
   linkOrUnlink(path.join(shimDir, 'git'), gitFirstBin && path.join(gitFirstBin, 'git'))
   removeStaleLoginDirs(app.getPath('userData'))
-  endAgyOneShots(path.join(app.getPath('userData'), 'agy-one-shots'))
+  for (const agent of startedAgents) agent.appReady()
   removeRemoteTabFilesNoLiveTabNeeds()
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
@@ -2755,10 +2676,13 @@ app.whenReady().then(() => {
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     tabLifecycle.emit('exit', exit)
     touchedAt.delete(e.id)
-    if (!restarting) earlierTabIds.delete(e.id)
+    if (!restarting) {
+      earlierTabIds.delete(e.id)
+      carriedAgentStart.delete(e.id)
+      markAttached(e.id, false)
+    }
     ownerTouchedAt.delete(e.id)
     questionSeen.delete(e.id)
-    if (answerable.delete(e.id) && hookRegDir) markAnswerable(hookRegDir, e.id, false)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
@@ -2786,7 +2710,6 @@ app.whenReady().then(() => {
     worktreeExits.tabExited(e)
     // PLATFORM§21
     terminalOutput.end(e.id, !sleepers.has(e.id) && !signInNobodyOpened)
-    forgetClaudeAsk(e.id)
     tabLifecycle.emit('teardown', exit)
     const sent: TerminalExit = { id: e.id, exitCode: e.exitCode, signal: e.signal }
     const accountIssue = shimAccountRefusals.get(e.id)
@@ -2808,8 +2731,10 @@ app.whenReady().then(() => {
   })
   runtime.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
   tracker.on('tool-done', ({ tabId, ...call }: ToolCall & { tabId: string }) => {
-    const endsTheAsk = claudeToolEndsTheAsk(tabId, call)
-    if (endsTheAsk) claudeAskEnded(tabId)
+    const endsTheAsk = sessionBackends
+      .everyAgent()
+      .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
+    if (endsTheAsk) askEnded(tabId)
     announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
   })
   tracker.on('command-output', ({ tabId, ...output }: CommandOutput & { tabId: string }) =>
@@ -2823,7 +2748,7 @@ app.whenReady().then(() => {
     if (workspace) freshness?.fetchSoon(workspace)
   })
   runtime.on('status', (t: StateChanged) => {
-    if (t.prev === 'approval') claudeAskEnded(t.tabId)
+    if (t.prev === 'approval') askEnded(t.tabId)
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
   })
@@ -2848,7 +2773,7 @@ app.whenReady().then(() => {
     },
     realFilesOn,
     changed: sessionsChanged,
-    pinnedWorkspaces: () => workspaceMgr?.pinnedPathList() ?? [],
+    pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
     replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -2890,7 +2815,7 @@ app.whenReady().then(() => {
       agent: {
         enabled: agentToolsOn,
         answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
-        skillsFolder: () => claudeAgentPlugin && pluginSkills(claudeAgentPlugin)
+        skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
       },
       gitAccounts: {
         configEnv: (env) => gitAccounts!.configEnv(env),
@@ -2899,57 +2824,6 @@ app.whenReady().then(() => {
     })
   } catch (error) {
     startupErrors.codex = `Codex session data could not be loaded; the original file is preserved. ${String(error)}`
-  }
-  try {
-    agySessions = buildAgySessions({
-      file: path.join(userData, 'agy-sessions.json'),
-      ...storedDeps,
-      projectInfo: projectInfoOnHost,
-      remoteTreeIo: machineTreeIo,
-      remote: {
-        ...machineRemoteDeps,
-        machine: (host) => hosts.machine(host),
-        saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
-        mirrorGemini: (host) => mirrorAgyGemini(userData, host),
-        nextPull: (host) => {
-          if (!remoteSync) return Promise.resolve()
-          const pulled = remoteSync.nextPullDone(host)
-          remoteSync.pokeNow(host)
-          return pulled
-        }
-      },
-      leftWorktree: (resource) => removeUntouchedWorktree(agySessions, resource),
-      openShimRoot: path.join(userData, 'agy-open'),
-      scriptsDir: path.join(userData, 'agy-scripts'),
-      ownersGemini,
-      keepSkillsIn,
-      pickHome: pickAgyHome,
-      apiKeyOf: agyApiKeyOf,
-      builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
-      skipPermissions: () => loadSettings().skipPermissions,
-      assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-      browserEndpoint: relayEndpoint,
-      playwrightBin,
-      fallbackBin,
-      gitBin: gitFirstBin,
-      agent: {
-        enabled: agentToolsOn,
-        answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
-      },
-      gitAccounts: {
-        configEnv: (env) => gitAccounts!.configEnv(env),
-        ghWrapper
-      }
-    })
-  } catch (error) {
-    startupErrors.agy = `Antigravity session data could not be loaded; the original file is preserved. ${String(error)}`
-  }
-  if (agySessions) {
-    sessionBackends.register(agyBackend(agySessions, resumeProbes, machineProbes))
-    void agySessions
-      .availability()
-      .then((agy) => (agy.available ? agySessions!.refreshHistory() : undefined))
-      .catch((error) => sendToRenderer(CH.toast.show, String(error)))
   }
   if (codexSessions) {
     sessionBackends.register(
@@ -2970,14 +2844,49 @@ app.whenReady().then(() => {
         return codexSessions!.refreshHistory()
       })
       .catch((error) => sendToRenderer(CH.toast.show, String(error)))
+    void watchHistoryOf(codexSessions).catch(() => undefined)
   }
-  for (const stored of [codexSessions, agySessions])
-    if (stored) void watchHistoryOf(stored).catch(() => undefined)
+  const koloftSessions: KoloftSessions = {
+    stored: storedDeps,
+    machines: {
+      ...machineRemoteDeps,
+      nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
+      pokeNow: (host) => {
+        remoteSync?.pokeNow(host)
+      },
+      saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst
+    },
+    resumeProbes,
+    machineProbes,
+    removeUntouchedWorktree: (id, resource) => removeUntouchedWorktree({ id }, resource),
+    keepSkillsIn,
+    builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
+    skipPermissions: () => loadSettings().skipPermissions,
+    assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
+    browserEndpoint: relayEndpoint,
+    playwrightBin,
+    fallbackBin,
+    gitBin: gitFirstBin,
+    agentTools: {
+      enabled: agentToolsOn,
+      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
+    },
+    gitAccounts: {
+      configEnv: (env) => gitAccounts!.configEnv(env),
+      ghWrapper
+    }
+  }
+  sessionsOfEach(
+    startedAgents,
+    koloftSessions,
+    (backend) => sessionBackends.register(backend),
+    (id, error) => {
+      startupErrors[id] =
+        `${agentManifest(id).name} session data could not be loaded; the original file is preserved. ${String(error)}`
+    }
+  )
   const runningBindings = (): Map<string, string> => {
-    const m = new Map<string, string>()
-    for (const s of allSessions()) if (s.alive && s.sessionId) m.set(s.sessionId, s.tabId)
-    for (const stored of storedSessions())
-      for (const [key, tabId] of stored.runningBindings()) m.set(key, tabId)
+    const m = sessionBackends.runningBindings()
     for (const [tabId, t] of sleepers) if (!m.has(t.sessionId)) m.set(t.sessionId, tabId)
     return m
   }
@@ -3128,9 +3037,7 @@ app.whenReady().then(() => {
     status: (tabId: string) => runtime.statusOf(tabId),
     awaitsInput: (tabId: string) => runtime.awaitsInput(tabId),
     type: (tabId: string, keys: string[], stillWanted?: () => boolean) =>
-      ptyMgr.type(tabId, keys, stillWanted),
-    pendingApproval: (tabId: string) => storedOwnerOf(tabId)?.openApproval(tabId),
-    pendingQuestion: (tabId: string) => storedOwnerOf(tabId)?.openQuestion(tabId)
+      ptyMgr.type(tabId, keys, stillWanted)
   }
   const asks = buildSessionAsks({
     ...tabState,
@@ -3142,14 +3049,7 @@ app.whenReady().then(() => {
       return asked !== undefined && ownerTouchedSince(tabId, asked)
     },
     ownerTouchedSince,
-    answerable: async (tabId) => {
-      await storedOwnerOf(tabId)?.answerable?.(tabId)
-    },
-    answerInPlace: async (tabId, reply) => {
-      return storedOwnerOf(tabId)?.answer(tabId, reply) ?? false
-    },
-    showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
-    regDir: hookPaths.regDir
+    agents: sessionBackends
   })
   sessionAsks = asks
   asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
@@ -3212,8 +3112,8 @@ app.whenReady().then(() => {
   })
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
-    dialogText: async (tabId) => (await dialogOf(tabId))?.text,
-    answer: answerSession,
+    openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3291,7 +3191,7 @@ app.whenReady().then(() => {
     inRoom: (tabId) => !!roomOfTab(tabId),
     helperTitle: (tabId) =>
       butlerNow.isButlerTab(tabId) ? undefined : (sessionOfTab(tabId)?.title ?? 'helper'),
-    withButtons: (tabId, view, card) => buttons.attach(tabId, view, card),
+    withButtons: (tabId, askId, view, card) => buttons.attach(tabId, askId, view, card),
     askPlaced: (card, at) => buttons.placed(card, at),
     attachmentsDir
   })
@@ -3586,7 +3486,7 @@ app.on('before-quit', (e) => {
   }
   worktreeExits.koloftQuits()
   endOneShots()
-  endAgyOneShots(path.join(app.getPath('userData'), 'agy-one-shots'))
+  for (const agent of startedAgents) agent.quitting()
   removeRemoteTabFilesNoLiveTabNeeds()
   stopScheduledTasks()
   discordLink?.stop()
@@ -4063,7 +3963,7 @@ async function whatClosingWouldLose(
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   // CODEX§20
   const asked =
-    target.tabId && codexSessions?.questionWentUnanswered(target.tabId)
+    target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
   let left = await leftOnceRemovalsEnd(target, info, waitUntil)
@@ -4362,8 +4262,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       return
     }
-    const ranUnder = savedOpenTabs.tabs.find((t) => t.sessionId === id)?.tabIds
-    if (ranUnder && reopenedTab) carryTabIds(reopenedTab, ranUnder)
+    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
+    if (saved?.tabIds && reopenedTab) carryTabIds(reopenedTab, saved.tabIds, saved.startedUnder)
     if (id === active) pushToSessions.activateTab(resumed.tabId)
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
   }
@@ -4515,35 +4415,34 @@ function ownerIsWhere(): string {
   return OWNER_IS[presence.where()]
 }
 
-const AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS = 2000
-
 function askUnreadablySoon(tabId: string): void {
   if (!roomOfTab(tabId)) return
-  if (storedOwnerOf(tabId)) return discordRelay?.asksUnreadably(tabId)
-  setTimeout(() => {
-    if (runtime.statusOf(tabId) === 'approval') discordRelay?.asksUnreadably(tabId)
-  }, AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS)
+  if (runtime.statusOf(tabId) === 'approval' || runtime.awaitsInput(tabId))
+    discordRelay?.asksUnreadably(tabId)
 }
 
 const touchedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
-const questionSeen = new Map<string, { asks: string; at: number }>()
+const questionSeen = new Map<string, { askId: string; at: number }>()
 
 function questionSeenAt(tabId: string): number | undefined {
-  const open = storedOwnerOf(tabId)?.openQuestion(tabId)
-  if (!open) return undefined
-  const asks = JSON.stringify(open.questions)
+  if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
+  const open = sessionAsks?.askNow(tabId)
+  if (open?.what.kind !== 'questions') return undefined
   const seen = questionSeen.get(tabId)
-  if (seen?.asks === asks) return seen.at
+  if (seen?.askId === open.id) return seen.at
   const at = Date.now()
-  questionSeen.set(tabId, { asks, at })
+  questionSeen.set(tabId, { askId: open.id, at })
   return at
 }
 
 // CC§14
 function touchesADialog(tabId: string, data: string): boolean {
   if (pressesAKey(data)) return true
-  return clicksTheMouse(data) && backendIdOf(ptyMgr.get(tabId)?.kind) === 'claude'
+  const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
+  return (
+    clicksTheMouse(data) && !!backend && agentManifest(backend).flags.aMouseClickCanAnswerItsDialog
+  )
 }
 
 function ownerTouchedTheScreen(tabId: string): void {
@@ -4796,11 +4695,12 @@ const hosts = new Hosts(
 const claudeBackendDeps: PluginStartDeps['sessions']['claude'] = {
   pty: ptyMgr,
   hosts,
+  showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
   launchHere: {
     writeConductorMarker: (tabId, role) => writeConductorMarker(hookRegDir ?? '', tabId, role),
     handOverOwnerWords: (tabId, words) =>
       seedHandedOverOwnerWords(saidFile(hookRegDir ?? '', tabId), words),
-    agentPlugin: () => (agentToolsOn() ? claudeAgentPlugin : undefined),
+    agentPlugin: () => (agentToolsOn() ? agentToolsPlugin : undefined),
     projectPromptFile,
     docsPlugin: docsPluginWhileOn,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
@@ -4948,8 +4848,10 @@ function registerIpc(): void {
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
-      carryTabIds(newTabId, tabIdsOf(oldTabId))
+      carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
+      carriedAgentStart.delete(oldTabId)
+      markAttached(oldTabId, false)
     }
   })
 
@@ -5333,8 +5235,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       attention: attentionDeps,
       session: sessionDeps,
       eachTurn: {
-        askBeforeAsksAreMade: showAskOnItsRow,
-        askAsItsAgentGaveIt: claudeAskOf
+        askBeforeAsksAreMade: showAskOnItsRow
       },
       commands: sessionsCommands,
       eachState: {
@@ -5351,6 +5252,12 @@ const startedPlugins: PluginsStarted = startPlugins(
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),
+        endOnTheMachine: async (id) => {
+          const host = workspaceMgr?.machineRunningWithNoTab(id)
+          if (!host || !machineReach.connected(host)) return false
+          sessionBackends.endOnTheMachine(host, id)
+          return (await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)) === 'gone'
+        },
         closingLoses: async (id, tabId) => {
           const found = closableInTab(id, tabId)
           if (typeof found === 'string') return [found]
@@ -5415,7 +5322,11 @@ const startedPlugins: PluginsStarted = startPlugins(
           saveEveryWorkspaceVersions(saved.versions)
           return { ok: true }
         },
-        worktrees: async (p) => (await workspaceMgr?.worktrees(p)) ?? [],
+        worktrees: async (p) => {
+          const host = parseRemoteKey(p)?.host
+          if (host) await remoteSync?.gitNow(host)
+          return (await workspaceMgr?.worktrees(p)) ?? []
+        },
         dirExists: (dir) => hosts.of(dir).dirExists(dir)
       }
     },
@@ -5612,24 +5523,18 @@ const {
   buildWorkspaces,
   buildClaudeStore,
   buildCodexSessions,
-  buildAgySessions,
   sessionCommand,
   pushToSessions,
-  agyBackend,
   machineHookSettings,
   codexBackend,
   A_HELPER_HAS_IT,
   writeLineInTurn,
-  claudeDialog,
-  codexDialog,
-  isAskedCall,
-  questionsOf,
+  dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
   everyWorkspaceSavedByTheOwner,
   forgetAssistMarkers,
   localNotice,
-  markAnswerable,
   markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,

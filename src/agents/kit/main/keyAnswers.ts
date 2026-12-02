@@ -1,0 +1,202 @@
+import { sleep } from '@core/sleep'
+import {
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
+  answerKeys,
+  questionAnswers,
+  yesOrNo,
+  type AgentAsks,
+  type AnswerKeys,
+  type AnswerOutcome,
+  type AskReadings,
+  type AskServices,
+  type PendingAsk,
+  type Question
+} from '@core/agent/ask'
+
+export interface StoredApproval {
+  id: string | number
+  command?: string
+  reason?: string
+  file?: string
+  read?: true
+  plan?: true
+}
+
+export interface StoredQuestion {
+  id: string | number
+  questions: Question[]
+}
+
+export type StoredAsk = StoredApproval | StoredQuestion
+
+export function pendingAskOf(a: StoredAsk): PendingAsk {
+  const id = String(a.id)
+  if ('questions' in a) return { id, what: { kind: 'questions', questions: a.questions } }
+  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason, refusalTakesWords: false } }
+  const what = a.file
+    ? { file: { path: a.file, reads: !!a.read } }
+    : a.command
+      ? { command: a.command }
+      : {}
+  return {
+    id,
+    what: {
+      kind: 'approval',
+      ...what,
+      ...(a.reason && { reason: a.reason }),
+      refusalTakesWords: false
+    }
+  }
+}
+
+export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }
+
+interface KeysTyped {
+  at?: number
+}
+
+export class KeyAnswers {
+  private typed = new Map<string, KeysTyped>()
+  private ticksPressed = new Map<string, string>()
+
+  constructor(private keys: AnswerKeys) {}
+
+  private onItsWay(tab: string): boolean {
+    const typed = this.typed.get(tab)
+    if (!typed) return false
+    return typed.at === undefined || Date.now() - typed.at < A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+  }
+
+  private async pressOnce(tab: string, press: () => Promise<boolean>): Promise<boolean> {
+    const typed: KeysTyped = {}
+    this.typed.set(tab, typed)
+    const ours = (): boolean => this.typed.get(tab) === typed
+    try {
+      const pressed = await press()
+      if (pressed) typed.at = Date.now()
+      else if (ours()) this.typed.delete(tab)
+      return pressed
+    } catch (error) {
+      if (ours()) this.typed.delete(tab)
+      throw error
+    }
+  }
+
+  private press(s: AskServices, keys: string[], stillWanted?: () => boolean): Promise<boolean> {
+    s.goingIn()
+    return s.type(keys, stillWanted)
+  }
+
+  // CC§14 CODEX§3 CODEX§20 AGY§14
+  async answer(
+    tab: string,
+    openAsk: () => StoredAsk | undefined,
+    askId: string | undefined,
+    reply: string,
+    s: AskServices,
+    inPlace: () => Promise<AnsweredInPlace | false>
+  ): Promise<AnswerOutcome> {
+    const anotherAsk = (ask: StoredAsk | undefined): boolean =>
+      askId !== undefined && ask !== undefined && String(ask.id) !== askId
+    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
+    if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    const done = await inPlace()
+    if (done !== false) {
+      s.goingIn()
+      if ('taken' in done) s.answered(reply)
+      return done
+    }
+    const ask = openAsk()
+    if (anotherAsk(ask)) return { refused: 'not-this-ask' }
+    if (ask && !('questions' in ask)) {
+      const said = yesOrNo(reply)
+      if (!said) return { refused: 'needs-yes-or-no' }
+      if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+      s.answered(reply)
+      const key = said === 'yes' ? this.keys.yes : this.keys.no
+      await this.pressOnce(tab, () => this.press(s, [key]))
+      return { taken: 'watch' }
+    }
+    if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
+    const answers = questionAnswers(ask.questions, reply)
+    if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
+    // CODEX§20 AGY§14
+    if (s.ownerTouchedSinceAsked()) return { refused: 'started-in-the-terminal' }
+    if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    // AGY§14
+    const ticks = ask.questions.some((q) => q.picksSeveral)
+      ? JSON.stringify(ask.questions)
+      : undefined
+    if (ticks !== undefined && this.ticksPressed.get(tab) === ticks)
+      return { refused: 'picks-may-still-be-ticked' }
+    if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
+    s.answered(reply)
+    const keys = answerKeys(this.keys, ask.questions, answers)
+    const stillWanted = (): boolean => !s.ownerTouchedSinceAsked()
+    if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
+    s.answered('')
+    return { refused: 'started-in-the-terminal' }
+  }
+
+  gone(tab: string): void {
+    this.typed.delete(tab)
+    this.ticksPressed.delete(tab)
+  }
+}
+
+const A_REQUEST_TRAILS_ITS_STATUS_POLLS = 8
+const A_REQUEST_POLL_MS = 250
+
+// CODEX§3 CODEX§20
+async function waitForStoredAsk(
+  read: () => StoredAsk | undefined,
+  s: AskReadings
+): Promise<StoredAsk | undefined> {
+  for (let polls = A_REQUEST_TRAILS_ITS_STATUS_POLLS; ; polls--) {
+    const ask = read()
+    if (ask) return ask
+    if (!polls) return undefined
+    if (s.status() !== 'approval' && !s.awaitsInput()) return undefined
+    await sleep(A_REQUEST_POLL_MS)
+  }
+}
+
+export interface StoredAskDeps {
+  openAsk(tabId: string): StoredAsk | undefined
+  keys: AnswerKeys
+  answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
+  askWentUnanswered(tabId: string): boolean
+}
+
+export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
+  const keys = new KeyAnswers(d.keys)
+  const now = (tabId: string): PendingAsk | undefined => {
+    const ask = d.openAsk(tabId)
+    return ask && pendingAskOf(ask)
+  }
+  return {
+    askNow: now,
+    askShown: now,
+    pendingAsk: async (tabId, s: AskReadings) => {
+      const ask = await waitForStoredAsk(() => d.openAsk(tabId), s)
+      return ask && pendingAskOf(ask)
+    },
+    answer: (tabId, askId, reply, s) =>
+      keys.answer(
+        tabId,
+        () => d.openAsk(tabId),
+        askId,
+        reply,
+        s,
+        () => d.answerInPlace(tabId, reply)
+      ),
+    takesAReplyNow: (tabId) => !!d.openAsk(tabId),
+    waitsOnAnAnswerItsHookHolds: () => false,
+    askGone: (tabId) => keys.gone(tabId),
+    toolRan: () => false,
+    forgetAsks: (tabId) => keys.gone(tabId),
+    answersMayComeFromElsewhere: () => {},
+    askWentUnanswered: (tabId) => d.askWentUnanswered(tabId),
+    listenToAsks: () => () => {}
+  }
+}

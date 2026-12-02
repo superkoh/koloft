@@ -1,5 +1,5 @@
 import type { AccountView, QuotaBucket } from '@shared/types'
-import { METERED_NOTE, meterLevel } from '@shared/accountUsage'
+import { METERED_NOTE, homeWalled, meterLevel, usableAccounts } from '@shared/accountUsage'
 import { probeErrorLabel, resetLabel } from '@shared/usageWords'
 import type {
   AgentUsageUi,
@@ -8,7 +8,7 @@ import type {
   UsageGroup,
   UsageText
 } from '@core/agent/usageShape'
-import { API_KEY_BADGE, NO_LINE, pillSpoken } from '@agents/kit/shared/usage'
+import { API_KEY_BADGE, NO_LINE, keyTakesOver, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 
 function heaviest(quota: readonly QuotaBucket[]): number {
@@ -30,15 +30,20 @@ function paneOf(a: AccountView, nowMs: number): UsageBody {
         ? METERED_NOTE
         : a.probeError
           ? probeErrorLabel(a.probeError)
-          : 'Signed in'
+          : 'Not probed yet'
   return { instead: [instead], after: [] }
 }
 
 function topBarOf(a: AccountView, nowMs: number): UsageBody {
   if (a.status !== 'ok')
     return { instead: ['Not signed in — sign in again from Settings'], after: [] }
-  if (a.apiKey) return { instead: [METERED_NOTE], after: [] }
-  return { instead: null, after: firstResets(a.quota ?? [], nowMs) }
+  if (a.apiKey && !a.probeError) return { instead: [METERED_NOTE], after: [] }
+  if (!a.quota?.length)
+    return {
+      instead: [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet'],
+      after: []
+    }
+  return { instead: null, after: firstResets(a.quota, nowMs) }
 }
 
 // AGY§23
@@ -47,8 +52,8 @@ function account(a: AccountView, nowMs: number): UsageAccount {
   return {
     metered: !!a.apiKey,
     badges: a.apiKey ? [API_KEY_BADGE] : [],
-    walled: heaviest(quota) >= 1,
-    ageShownFrom: null,
+    walled: homeWalled(a, Math.floor(nowMs / 1000)),
+    ageShownFrom: a.quotaAt ?? null,
     pill: quota.length > 0 ? { used: heaviest(quota), second: null } : null,
     bars: quota.map((q) => ({
       column: '',
@@ -59,26 +64,23 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     })),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: null,
+    failureBesideBars: quota.length > 0 && a.probeError ? probeErrorLabel(a.probeError) : null,
     action: null
   }
 }
 
-function group(accounts: readonly AccountView[]): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled && (a.quota || a.apiKey))
-  const measured = rows.filter((a) => !a.apiKey)
+function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
+  const measured = accounts.filter((a) => a.enabled && !a.apiKey)
   return {
     columns: [],
-    rows,
     total: null,
     spoken: pillSpoken(
       measured.length,
       agent.name,
-      measured.filter((a) => a.status === 'ok' && a.quota?.length && heaviest(a.quota) >= 1).length
+      measured.filter((a) => a.status === 'ok' && homeWalled(a, Math.floor(nowMs / 1000))).length
     ),
-    fallbackBarLit: false,
-    pillBarsGrouped: true
+    fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['agy-home']), Math.floor(nowMs / 1000))
   }
 }
 
-export const usage: AgentUsageUi = { account, group, costBadge: 'ANTIGRAVITY' }
+export const usage: AgentUsageUi = { account, group }

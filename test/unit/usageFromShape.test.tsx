@@ -187,8 +187,7 @@ describe('usage drawn from each agent’s shape is the page pinned from the draw
     ])
       expect(pop).toContain(seen)
     cleanup()
-    expect((await topBar(ACCOUNT_SETS.claudeFallback)).join('')).toContain(
-      'metered fallback active'
-    )
+    for (const fallback of ['claudeFallback', 'codexFallback', 'agyFallback'])
+      expect((await topBar(ACCOUNT_SETS[fallback])).join('')).toContain('metered fallback active')
   })
 })

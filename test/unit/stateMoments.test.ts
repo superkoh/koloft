@@ -28,8 +28,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   const moments = new Moments(PLUGINS)
   followEachState(moments, {
     asks: () => ({
-      dialogGone: say('asks.dialogGone'),
-      toolDone: (tabId) => say('asks.toolDone')(tabId)
+      dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
     attention: {
@@ -62,7 +61,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     relay: () => ({
       turnEnded: () => {},
       stoppedAsking: say('relay.stoppedAsking'),
-      codexAsked: say('relay.codexAsked')
+      askedAtItsState: say('relay.askedAtItsState')
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => null,
@@ -90,7 +89,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
 
   it('a question on a tab the owner answers on Discord wakes the asleep watch and sends the agent’s question as a card, or a note when it cannot be read', async () => {
     for (const [pendingAsk, sent] of [
-      ['allow rm?', 'relay.codexAsked t1 allow rm?'],
+      ['allow rm?', 'relay.askedAtItsState t1 allow rm?'],
       [undefined, 'askUnreadablySoon t1']
     ] as const) {
       const { moments, calls, settle } = wired({ onDiscord: true, pendingAsk })
@@ -107,7 +106,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     }
   })
 
-  it('a finished tool ends the session’s ask first when it was the asked call, then the ask buttons look again', () => {
+  it('a finished tool ends the session’s ask when it was the asked call, then the ask buttons look again', () => {
     for (const endsTheAsk of [true, false]) {
       const { moments, calls } = wired()
       void moments.announce(TOOL_DONE, {
@@ -117,7 +116,6 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       })
       expect(calls).toEqual([
         ...(endsTheAsk ? ['asks.dialogGone t1 false'] : []),
-        'asks.toolDone t1',
         'buttons.check t1'
       ])
     }

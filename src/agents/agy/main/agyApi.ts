@@ -2,7 +2,7 @@ import http from 'http'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { nonEmptyString, record } from '@core/unknownValue'
-import type { QuestionAnswer } from '@plugins/sessions/main/dialog'
+import type { QuestionAnswer } from '@core/agent/ask'
 
 const exec = promisify(execFile)
 

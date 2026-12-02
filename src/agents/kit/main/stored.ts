@@ -1,6 +1,8 @@
 import type { ResumePlan } from '@shared/types'
-import { isRemoteKey } from '@shared/remoteKey'
+import { hostOf, isRemoteKey } from '@shared/remoteKey'
+import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
+import type { AgentAsks } from '@core/agent/ask'
 import type { HistoryEntry, StoredRun, StoredSessions } from './storedSessions'
 import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
 import { errorText } from '@core/errorText'
@@ -21,7 +23,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'mightNotTakeAMessageNow'
     | 'handOverLaunch'
     | 'showsAPanel'
-  >,
+  > &
+    AgentAsks,
   machineProbes?: (cwd: string) => ResumeProbes
 ): SessionBackend {
   return {
@@ -31,7 +34,10 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     forgetAvailability: () => sessions.forgetAvailability(),
     list: () => sessions.list(),
     historyRows: async (workspacePath) =>
-      !(await sessions.availability()).available ? [] : sessions.historyRows(workspacePath),
+      !(await sessions.availability()).available &&
+      runsItsProgramOnThisMac(sessions.id, hostOf(workspacePath))
+        ? []
+        : sessions.historyRows(workspacePath),
     create: async (spec) => ({ ok: true, ...(await sessions.launch(spec)) }),
     resume: async (req) => {
       try {
@@ -52,6 +58,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     hasTab: (tabId) => sessions.hasTab(tabId),
     workspaceOfTab: (tabId) => sessions.workspaceOfTab(tabId),
     aliveTabFor: (key) => sessions.aliveTabFor(key),
+    runningBindings: () => sessions.runningBindings(),
     stop: (tabId, restarting) => sessions.stop(tabId, undefined, restarting),
     archive: (key) => sessions.archive(key),
     adopt: (keys) => sessions.adopt(keys),

@@ -16,6 +16,7 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
+import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 
@@ -30,7 +31,6 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  sometimesAnswersLate: boolean
   saysItHasNoSuchModel: RegExp
 }
 
@@ -83,6 +83,7 @@ export interface AgentAccounts {
   signIn(kind: AccountKindId, name: string, again: boolean): Promise<SignInStart>
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
+  standInForTheVeryHardModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -159,8 +160,20 @@ export class AgentsMain {
     return agent ? agent.accounts.pickForThisStart(ask) : {}
   }
 
+  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
+    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
+  }
+
   async probeAllAccounts(): Promise<void> {
     await Promise.all(this.inListOrder().map((agent) => agent.accounts.probeAll()))
+  }
+
+  async probeSignInFolderAccounts(): Promise<void> {
+    await Promise.all(
+      this.inListOrder()
+        .filter((agent) => agentManifest(agent.id).accountKinds.some((k) => k.isASignInFolder))
+        .map((agent) => agent.accounts.probeAll())
+    )
   }
 
   addSecret(

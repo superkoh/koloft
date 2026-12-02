@@ -1442,9 +1442,9 @@ test.describe('Codex sessions through the real method chooser, process transport
         .poll(answers, { timeout: 30_000 })
         .toContain('Codex fixture answered: after the drop')
       const [codex] = (await page.evaluate(() => window.api.sessions.list())).filter(
-        (s) => s.alive && s.details?.codex
+        (s) => s.alive && s.details?.observation
       )
-      expect(codex.details?.codex?.observation).toBe('live')
+      expect(codex.details?.observation).toBe('live')
       expect(codexCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
@@ -1817,10 +1817,12 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('a Codex account signed in from Settings shows its weekly use back in Settings ▸ Accounts once the sign-in tab closes, and a new Codex session runs in its own sign-in folder', async ({
+  test('a Codex account signed in from Settings, whose codex login never sees the API keys the user’s own environment holds, shows its weekly use back in Settings ▸ Accounts once the sign-in tab closes, and a new Codex session runs in its own sign-in folder', async ({
     env
   }) => {
     installCodex(env)
+    env.launchEnv.CODEX_API_KEY = 'from-the-users-shell'
+    env.launchEnv.OPENAI_API_KEY = 'from-the-users-shell'
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
     try {
@@ -1836,6 +1838,9 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect
         .poll(() => fs.existsSync(path.join(home, 'auth.json')), { timeout: 30_000 })
         .toBe(true)
+      expect(
+        JSON.parse(fs.readFileSync(path.join(home, 'fake-codex-login-keys-seen.json'), 'utf8'))
+      ).toEqual([])
       await expect(page.getByRole('tab', { name: 'Accounts', exact: true })).toHaveAttribute(
         'aria-selected',
         'true',
