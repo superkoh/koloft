@@ -387,7 +387,9 @@ export class ClaudeBackend implements SessionBackend {
 
   runningBindings(): Map<string, string> {
     return new Map(
-      this.list().flatMap((s) => (s.alive && s.sessionId ? [[s.sessionId, s.tabId] as const] : []))
+      this.d.tracker
+        .list()
+        .flatMap((s) => (s.alive && s.sessionId ? [[s.sessionId, s.tabId] as const] : []))
     )
   }
 

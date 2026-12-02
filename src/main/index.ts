@@ -2887,9 +2887,7 @@ app.whenReady().then(() => {
     }
   )
   const runningBindings = (): Map<string, string> => {
-    const m = new Map<string, string>()
-    for (const s of allSessions()) if (s.alive && s.sessionId) m.set(s.sessionId, s.tabId)
-    for (const [key, tabId] of sessionBackends.runningBindings()) m.set(key, tabId)
+    const m = sessionBackends.runningBindings()
     for (const [tabId, t] of sleepers) if (!m.has(t.sessionId)) m.set(t.sessionId, tabId)
     return m
   }

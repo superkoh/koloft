@@ -1022,17 +1022,16 @@ export const start: PluginStart<
   with the five functions its deps hand in set on it right after; the app sets a sixth,
   `turnTakenElsewhere`, once Electron is ready, from Discord's `turnTakenOnDiscord`), which
   the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`,
-  `buildWorkspaces`, `buildClaudeStore`, `buildCodexSessions` and `buildAgySessions`,
+  `buildWorkspaces`, `buildClaudeStore` and `buildCodexSessions`,
   which build its `SessionAsks`, `InstructionAsks`, `HandOver`, `WorkspaceManager`, Claude
-  Code's `ClaudeSessionStore`, `CodexSessions` and
-  `AgySessions` once Electron is ready (the last two take the file their sessions are saved
-  in as `file`, beside their deps). It builds the `koloft session` command's part from the
+  Code's `ClaudeSessionStore` and `CodexSessions` once Electron is ready (the last takes
+  the file its sessions are saved in as `file`, beside its deps). It builds the `koloft session` command's part from the
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
   and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
   (`claudeDialog`, `codexDialog`, …), the steps of closing a session (`closingTree`,
-  `whatIsLeft`, …), the Antigravity and Codex backends (`agyBackend`, `codexBackend`) and
+  `whatIsLeft`, …), the Codex backend (`codexBackend`) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
   `SitePermissions`, `PageDialogs`, `PageDownloads`, `PageRouting`, `PageTools`),
   `pagesInUse`, the `ReaderDocs` it builds, the two ways it pushes to the window (an
@@ -1081,11 +1080,11 @@ export const start: PluginStart<
   built those read it through one getter that answers `null` (a `MadeLater`, from
   `src/core/moment.ts`) and answer as the app did before the part existed. Scheduled tasks' `buildRunner` builds its
   `CronRunner` this way, Sessions core's `buildAsks` and `buildInstructionAsks` its
-  `SessionAsks` and `InstructionAsks` (its `buildHandOver`, `buildWorkspaces`,
-  `buildCodexSessions` and `buildAgySessions` build a `HandOver`, a `WorkspaceManager`, a
-  `CodexSessions` and an `AgySessions` and only hand them back, as nothing in the start
-  reads them; the app starts the `WorkspaceManager` itself, later in its ready code, and
-  registers the Antigravity and Codex backends itself once both are built; its
+  `SessionAsks` and `InstructionAsks` (its `buildHandOver`, `buildWorkspaces` and
+  `buildCodexSessions` build a `HandOver`, a `WorkspaceManager` and a `CodexSessions` and
+  only hand them back, as nothing in the start reads them; the app starts the
+  `WorkspaceManager` itself, later in its ready code, and registers the Codex backend
+  itself once it is built; its
   `buildClaudeStore` builds Claude Code's `ClaudeSessionStore`, which the start's
   Claude Code backend reads through such a getter, and the app starts it just before the
   `WorkspaceManager`), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the
@@ -1129,13 +1128,11 @@ no deps), the Inbox's `Inbox` and
 `KoloftInbox`, the Butler's
 `OwnerAsleep` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
-`InstructionAsks`, `HandOver`, `WorkspaceManager`, `ClaudeSessionStore`, `CodexSessions` and `AgySessions`, Passwords and sign-in's `SecretAsks`, the
+`InstructionAsks`, `HandOver`, `WorkspaceManager`, `ClaudeSessionStore` and `CodexSessions`, Passwords and sign-in's `SecretAsks`, the
 Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
 do. `src/main/index.ts` imports no plugin's `main/` file: the parts and helpers its own
 code still calls, it reads from what each start gives back ([Starting](#starting)), and
-their types it works out from `PluginStartDeps` and `PluginsStarted`, all but Sessions core's
-`SessionsWithStore`, which it takes from that plugin's `api.ts`
-([The import rule](#the-import-rule)). A part never imports another plugin
+their types it works out from `PluginStartDeps` and `PluginsStarted`. A part never imports another plugin
 past its `api.ts`. When it needs something from a plugin that needs it in turn (Browser
 control needs Workbench), `src/main/index.ts` passes a function in. For example, Workbench's
 `PageRouting` gets `driverOf` and `openAsDrivingAgentsTab` as deps, which Browser control's
@@ -1241,7 +1238,7 @@ window, settings code and main process read the other four lists and hand them t
 Two kinds of import have no approved path yet. `src/main/index.ts` still imports four
 plugins' `api.ts`: Passwords and sign-in's `passwordsOn`, Docs writing's `docsWritingOn`,
 the Butler's prompts, folder, words and other helpers (`THIS_MAC`, `asPeerName`, …), and
-Sessions core's `SessionsWithStore` type. And
+Sessions core's `koloftPrompt`. And
 other app code, mostly the rest of `src/main/`, imports plugins' `main/` and `shared/`
 files directly. The check lists both as breaking the rule
 ([Not built or not decided](#not-built-or-not-decided)).
