@@ -28,7 +28,8 @@ import {
   wsRows
 } from './helpers/p1'
 import { untilTheActiveTabsTranscriptIsWritten } from './helpers/restartNoAccount'
-import { noAccountLine, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/shared/accountUsage'
+import { noAccountLine } from '../../src/shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/agents/claude/shared/shimFoundNoAccount'
 
 const TOKENS: Record<string, string> = {
   alpha: 'sk-ant-oat01-fixture-alpha',
