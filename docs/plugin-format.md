@@ -507,6 +507,8 @@ These are the slots, values, facts and agent flags in use today:
 | slot for each agent | `session-helper-rules` | listed by Sessions core, filled by each agent; the numbered rules of the session prompt for handing work to a helper, which name the agent's own tools for it |
 | slot for each agent | `session-questions` | listed by Sessions core, filled by each agent; the session prompt's part on asking the owner with the agent's question tool, empty for an agent that needs none |
 | slot for each agent | `session-send-left-to-its-own-tool` | listed by Sessions core, filled by each agent; the first sentence of what `koloft session send` answers a caller whose own tool reaches the target, empty for an agent whose sessions do not talk to each other with a tool of their own |
+| slot for each agent | `session-started-reached-by-its-own-tool` | listed by Sessions core, filled by each agent; what `koloft session new` answers a caller whose own tool reaches the session it started, with the value `session-name`; empty for an agent whose sessions do not talk to each other with a tool of their own |
+| slot for each agent | `discord-setup-question-tool-note` | listed by Discord, filled by each agent; what `koloft discord setup` adds after "<question tool> in <product>" for that agent, with the value `question-tool`; empty for an agent that needs nothing more |
 | slot | `helper-rule-own-worktree` | Sessions core; the rule, in `session-helper-rules`, for work that needs a worktree of its own, up to where an agent may add to the sentence |
 | slot | `helper-rule-shared-checkout` | Sessions core; the sentences that end that rule: no branch change in a shared checkout, one session for each pull request |
 | slot | `helper-rule-watched-session` | Sessions core; the rule for work the owner should be able to watch |
@@ -550,7 +552,8 @@ These are the slots, values, facts and agent flags in use today:
 | value | `the-question` | Sessions core; "it" or "this one" in `session-answered-by-keys` |
 | value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help`, the project's own rules first when it has some |
 | value | `project-rules` | the caller; the rules the owner wrote for the model and effort of sessions in a project |
-| value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest |
+| value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest. Discord's `koloft discord setup` gives it too, once for each agent |
+| value | `session-name` | Sessions core's `koloft session new`; the name of the session it started |
 | value | `session-model-tiers` | Sessions core's `koloftPrompt`; the model and effort that agent uses for each kind of task |
 | agent flag | `passedOnMessageShowsAsFromAnotherSession` | each agent's manifest; a message another program passes into the session shows there as a message from another session |
 | agent flag | `commandsItRunsCanHaveATerminalOfTheirOwn` | each agent's manifest; a command the model runs can have a terminal of its own, which is not the owner's. Passwords and sign-in names these agents in its sentence on when sudo asks |

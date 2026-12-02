@@ -802,7 +802,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string

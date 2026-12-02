@@ -31,7 +31,6 @@ export const agyOneShot: AgentOneShot = {
   argv: (job, launch) => AGY_ONE_SHOT(withSystemFirst(job), launch),
   stdin: () => '',
   answerFrom: agyResponse,
-  sometimesAnswersLate: false,
   // AGY§21
   saysItHasNoSuchModel: /invalid model selection/
 }

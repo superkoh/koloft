@@ -92,7 +92,6 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  sometimesAnswersLate: false,
   // CC§9
   saysItHasNoSuchModel: /issue with the selected model/
 }
