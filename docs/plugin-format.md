@@ -431,8 +431,9 @@ to a yes-or-no flag, in the order of the list: `agentsThatSay(flag)` in
 `src/shared/sessionBackend.ts` turn them into "Codex or Antigravity", and into nothing at
 all when no agent answers so. A flag states the agent's own fact, with a measured basis in
 its contract ledger. A sentence about something Koloft itself does differently for some
-agents reads the table that Koloft's code reads for it, until that table moves into the
-agents' folders.
+agents reads the table that Koloft's code reads for it, `capabilitiesFor` in
+`src/shared/sessionBackend.ts`. That table says what Koloft has built for each kind of tab,
+not an agent's fact, and goes once Koloft does the same for every agent (#1060, #1061).
 
 These are two of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
 longer one about `koloft todo` itself, and exports the notice an old butler conversation gets,

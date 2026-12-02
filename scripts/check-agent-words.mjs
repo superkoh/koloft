@@ -125,7 +125,7 @@ let result = compare(allowed, files, agents)
 if (PRUNE && result.gone.length > 0) {
   allowed = allowed.filter((a) => !result.gone.includes(a))
   await writeAllowed(allowed)
-  result = compare(allowed, files, agents)
+  result = { ...result, gone: [] }
 }
 
 const out = []

@@ -218,9 +218,8 @@ function typecheck(dir, config) {
       if (code !== 0 && errors.length === 0)
         return reject(new CannotRun(`tsc -p ${config} failed with no error line:\n${output}`))
       resolve({
-        errors: errors.length,
+        errors,
         files: [...new Set(errors.map((e) => e.file))].sort(byCodeUnit),
-        each: errors,
         output
       })
     })
@@ -282,7 +281,7 @@ function countBy(items) {
   return [...counts].sort(([a], [b]) => byCodeUnit(a, b))
 }
 
-const said = (c) => `${c.files.length} files, ${c.errors} errors`
+const said = (c) => `${c.files.length} files, ${c.errors.length} errors`
 
 function allowedLineOf(allowed, dir, error) {
   const entries = namingEntriesOf(allowed, error.file)
@@ -292,7 +291,7 @@ function allowedLineOf(allowed, dir, error) {
 }
 
 function sortedOut(allowed, dir, checks) {
-  const byText = new Map(checks.flatMap((c) => c.each).map((e) => [e.text, e]))
+  const byText = new Map(checks.flatMap((c) => c.errors).map((e) => [e.text, e]))
   const letThrough = []
   const left = []
   for (const error of byText.values()) {
@@ -358,13 +357,15 @@ function report(runs) {
         for (const f of r.either.filter((f) => areaOf(f) === area)) out.push(`      ${f}`)
       }
     }
-  const letThrough = runs.flatMap((r) => r.letThrough ?? [])
-  out.push(
-    `  errors let through, each on a line allowed by name in ${ALLOWED}: ${letThrough.length}`
+  const letThrough = runs.flatMap((r) =>
+    r.letThrough.map(
+      ({ error, entry }) => `    ${r.label}: ${error.file}:${error.line}  ${entry.text}`
+    )
   )
-  for (const r of runs)
-    for (const { error, entry } of r.letThrough ?? [])
-      out.push(`    ${r.label}: ${error.file}:${error.line}  ${entry.text}`)
+  out.push(
+    `  errors let through, each on a line allowed by name in ${ALLOWED}: ${letThrough.length}`,
+    ...letThrough
+  )
   return out.join('\n')
 }
 
@@ -402,7 +403,7 @@ async function main() {
         checks,
         either: [...new Set(checks.flatMap((c) => c.files))].sort(byCodeUnit),
         markers: plan.folder ? markersLeft(plan.dir, owned) : null,
-        ...(plan.folder && sortedOut(read.allowed, plan.dir, checks))
+        ...sortedOut(read.allowed, plan.dir, checks)
       }
     })
     console.log(report(runs))
@@ -415,7 +416,7 @@ async function main() {
       process.exitCode = 1
       return
     }
-    const failed = runs.filter((r) => r.left?.length > 0)
+    const failed = runs.filter((r) => r.left.length > 0)
     if (failed.length > 0) {
       console.error(
         [
