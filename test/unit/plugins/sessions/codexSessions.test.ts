@@ -16,7 +16,7 @@ import { worktreeRecordsOfEveryAgent } from '../../../../src/core/agent/worktree
 import { TreeRemovals } from '../../../../src/main/treeRemovals'
 import { anotherSessionIn, removeTree } from '../../../../src/plugins/sessions/main/sessionClose'
 import { removingTheWorktree } from '../../../../src/main/worktreesBeingPrepared'
-import { codexSessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { codexSessionKey } from '../../../../src/agents/codex/main/codexSessionKey'
 import type { WorktreeResource } from '../../../../src/core/agent/worktreeRecords'
 import type {
   CodexProcessOptions,

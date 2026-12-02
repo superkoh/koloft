@@ -844,11 +844,6 @@ export interface SessionInfo extends BackendSessionInfo, SessionSource {
 
 export const PLAN_READY = 'Plan ready: implement it?'
 
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
-
 export interface ReleaseNotes {
   version: string
   notes: string
