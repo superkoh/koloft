@@ -284,19 +284,19 @@ function countBy(items) {
 
 const said = (c) => `${c.files.length} files, ${c.errors} errors`
 
-function allowedLineOf(allowed, error) {
+function allowedLineOf(allowed, dir, error) {
   const entries = namingEntriesOf(allowed, error.file)
   if (error.line === undefined || entries.length === 0) return undefined
-  const text = fs.readFileSync(path.join(ROOT, error.file), 'utf8').split('\n')[error.line - 1]
+  const text = fs.readFileSync(path.join(dir, error.file), 'utf8').split('\n')[error.line - 1]
   return text === undefined ? undefined : entries.find((a) => a.text === lineKey(text))
 }
 
-function sortedOut(allowed, checks) {
+function sortedOut(allowed, dir, checks) {
   const byText = new Map(checks.flatMap((c) => c.each).map((e) => [e.text, e]))
   const letThrough = []
   const left = []
   for (const error of byText.values()) {
-    const entry = allowedLineOf(allowed, error)
+    const entry = allowedLineOf(allowed, dir, error)
     if (entry) letThrough.push({ error, entry })
     else left.push(error)
   }
@@ -308,8 +308,9 @@ const LEFT_HELP = [
   'typechecking (ADR-0054). How to fix:',
   '- Move the code that needs this agent into its folder, src/agents/<id>/, or ask the agent list',
   '  (src/core/agent/registry.ts) or the agents’ manifests instead.',
-  `- A line that must stay as it is goes in ${ALLOWED} with namesAnAgent: true and a reason that`,
-  '  cites the open issue it waits for or the ADR that keeps it (see `npm run check:agent-words`).',
+  `- A line that must stay as it is goes in ${ALLOWED} with namesAnAgent:`,
+  '  true and a reason that cites the open issue it waits for or the ADR that keeps it (see',
+  '  `npm run check:agent-words`).',
   '  An error on that line is then let through. A line allowed as a false hit (namesAnAgent:',
   '  false) lets no error through.'
 ]
@@ -401,7 +402,7 @@ async function main() {
         checks,
         either: [...new Set(checks.flatMap((c) => c.files))].sort(byCodeUnit),
         markers: plan.folder ? markersLeft(plan.dir, owned) : null,
-        ...(plan.folder && sortedOut(read.allowed, checks))
+        ...(plan.folder && sortedOut(read.allowed, plan.dir, checks))
       }
     })
     console.log(report(runs))
