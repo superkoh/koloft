@@ -582,15 +582,18 @@ describe('acting on a Codex account', () => {
   })
 })
 
-describe('signing in to a Codex account', () => {
-  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it; its very hard model is never swapped for a stand-in', async () => {
-    const touched: string[] = []
-    const signInInATab = vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+describe('a Codex account', () => {
+  const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+
+  const accountsTouching = (
+    touched: string[],
+    signInInATab: ReturnType<typeof signInFails>
+  ): AgentAccounts => {
     const touch = (dep: string) => (): undefined => {
       touched.push(dep)
       return undefined
     }
-    const { accounts }: { accounts: AgentAccounts } = codexHomeAccounts({
+    return codexHomeAccounts({
       app: { getPath: () => '/nowhere' },
       accountViews: () => [],
       allLimitedNotice: touch('allLimitedNotice'),
@@ -609,7 +612,13 @@ describe('signing in to a Codex account', () => {
         return null
       },
       signInInATab
-    })
+    }).accounts
+  }
+
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+    const touched: string[] = []
+    const signInInATab = signInFails()
+    const accounts = accountsTouching(touched, signInInATab)
 
     expect(await accounts.signIn('codex-home', 'work', true)).toEqual({
       ok: false,
@@ -620,7 +629,12 @@ describe('signing in to a Codex account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('codex-home', 'work')
-    expect(accounts.standInForTheVeryHardModel()).toBeNull()
+    expect(touched).toEqual([])
+  })
+
+  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Codex', () => {
+    const touched: string[] = []
+    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

@@ -9,7 +9,7 @@
     {
       "file": "src/main/index.ts",
       "text": "fable: 'unknown',",
-      "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
+      "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved (#2624)"
     },
     {
       "file": "src/plugins/workbench/main/pageRules.ts",
