@@ -7,7 +7,11 @@ export const SLOT_FILLS = {
   'session-questions': '',
   // CC§13
   'session-send-left-to-its-own-tool':
-    'a Claude session talks to another Claude session on the same machine with its SendMessage tool; ListAgents shows their names.'
+    'a Claude session talks to another Claude session on the same machine with its SendMessage tool; ListAgents shows their names.',
+  // CC§13
+  'session-started-reached-by-its-own-tool':
+    'Started session "{{session-name}}" in a new tab. Talk to it with SendMessage to "{{session-name}}".',
+  'discord-setup-question-tool-note': ''
 }
 
 export const SLOT_ADDITIONS = {

@@ -129,7 +129,9 @@ export const agent = {
     // CODEX§20
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
-    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
+    // CODEX§15
+    aOneShotRunSometimesAnswersLate: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

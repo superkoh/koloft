@@ -55,6 +55,7 @@ export interface AgentFlags {
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
+  aOneShotRunSometimesAnswersLate: boolean
 }
 
 export interface SkillFolderNames {
