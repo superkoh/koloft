@@ -5,6 +5,7 @@ import { assistBackendsFor, assistLaunchOn } from '@shared/assistPicks'
 import { EVERY_ACCOUNT_TAKES, type Assist, type ModelAndEffort } from '@core/assistModels'
 import { takenEffort } from '@shared/cronModels'
 import { envMs } from '@core/agent/sessionRuntime'
+import { agentManifest } from '@core/agent/registry'
 import type { AgentOneShot, OneShotTarget } from '@core/agent/agentsMain'
 import { oneShotsEnded, untilKoloftQuits } from './oneShotsAtQuit'
 
@@ -104,7 +105,8 @@ export function koloftAssist(deps: AssistDeps): Assist {
       }
       if (!target) continue
       const launch = assistLaunchOn(job.row, backend, picks)
-      const limitMs = shot.sometimesAnswersLate ? ASSIST_ANSWERS_WITHIN_MS : ASSIST_TIMEOUT_MS
+      const late = agentManifest(backend).flags.aOneShotRunSometimesAnswersLate
+      const limitMs = late ? ASSIST_ANSWERS_WITHIN_MS : ASSIST_TIMEOUT_MS
       const started = Date.now()
       const spentMs = (): number => Date.now() - started
       const safe = EVERY_ACCOUNT_TAKES[backend]
@@ -123,7 +125,7 @@ export function koloftAssist(deps: AssistDeps): Assist {
       const answered = async (): Promise<string | null> => {
         const theAccountHas = await deps.onThisAccount(backend, launch)
         if (job.signal?.aborted) return null
-        const first = await (shot.sometimesAnswersLate
+        const first = await (late
           ? withASecondTryWhenLate(runWith(theAccountHas), job.signal)
           : runWith(theAccountHas)(job.signal, Math.max(1, ASSIST_TIMEOUT_MS - spentMs())))
         const leftMs = limitMs - spentMs()
