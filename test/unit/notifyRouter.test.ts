@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { route, dockBadgeText } from '../../src/main/notifyRouter'
-import type { AttentionEvent, AttentionKind, Settings } from '../../src/shared/types'
+import { route, dockBadgeText, notificationTitle } from '../../src/main/notifyRouter'
+import {
+  PLACEHOLDER_TITLES,
+  type AttentionEvent,
+  type AttentionKind,
+  type Settings
+} from '../../src/shared/types'
+import { sessionKey } from '../../src/shared/sessionBackend'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 
 const ev = (kind: AttentionKind): AttentionEvent => ({ tabId: 'tab-A', kind, at: 1 })
@@ -70,6 +76,19 @@ describe('notifyRouter — sound is opt-in, approval-only, and focus-independent
     const s = settings({ notifyApprovalSound: true })
     expect(route(ev('turn-done'), UNFOCUSED, s).sound).toBe(false)
     expect(route(ev('exited'), UNFOCUSED, s).sound).toBe(false)
+  })
+})
+
+describe('notificationTitle — what the OS notification is headed with', () => {
+  it('a titled session is named by its title', () => {
+    expect(notificationTitle({ ...ev('turn-done'), title: 'Fix the login page' })).toBe(
+      'Fix the login page'
+    )
+  })
+
+  it('an untitled Claude Code session is named by Claude Code’s placeholder title', () => {
+    const sessionId = sessionKey({ backendId: 'claude', sourceId: 'local', nativeSessionId: 'a1' })
+    expect(notificationTitle({ ...ev('approval'), sessionId })).toBe(PLACEHOLDER_TITLES.claude)
   })
 })
 

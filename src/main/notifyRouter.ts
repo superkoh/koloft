@@ -1,4 +1,9 @@
-import type { AttentionEvent, AttentionKind, Settings } from '@shared/types'
+import {
+  PLACEHOLDER_SESSION_TITLE,
+  type AttentionEvent,
+  type AttentionKind,
+  type Settings
+} from '@shared/types'
 
 export interface RouteDecision {
   os: boolean
@@ -21,6 +26,10 @@ function categoryEnabled(kind: AttentionKind, s: Settings): boolean {
 export function dockBadgeText(pendingCount: number, dockBadgeEnabled: boolean): string {
   if (!dockBadgeEnabled || pendingCount <= 0) return ''
   return String(pendingCount)
+}
+
+export function notificationTitle(event: AttentionEvent): string {
+  return event.title || PLACEHOLDER_SESSION_TITLE
 }
 
 export function route(
