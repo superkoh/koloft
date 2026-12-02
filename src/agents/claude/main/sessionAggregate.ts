@@ -1,10 +1,10 @@
 import path from 'path'
 import {
   PENDING_SESSION_TITLE,
-  PLACEHOLDER_SESSION_TITLE,
   type BackendSessionRow,
   type WorktreeStateMeta
 } from '@shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from './titleSources'
 import { encodeCwd } from '@shared/cwdKey'
 import { classifyUserPrompt, compactionSummary, INTERRUPT_TEXTS, whoTyped } from './sessionTracker'
 import { parseRecord, type TextBlock, type TranscriptRecord } from '../../../main/transcriptRecord'

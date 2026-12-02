@@ -15,7 +15,8 @@ import {
 import { filterOwned, hasHistory } from '../../src/core/agent/sessionRows'
 import { handoverInOwnersLanguage } from '../../src/plugins/sessions/main/handoverPreamble'
 import { withHandover } from '../../src/core/handOver'
-import { PENDING_SESSION_TITLE, PLACEHOLDER_SESSION_TITLE, type SessionRow } from '@shared/types'
+import { PENDING_SESSION_TITLE, type SessionRow } from '@shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
 
 const WS = '/Users/dev/proj'
 const WT = '/Users/dev/proj/.claude/worktrees/bugfix'
