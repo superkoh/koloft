@@ -7,8 +7,8 @@ export function markAttached(tabId: string, attached: boolean): void {
   else tabsThatAttached.delete(tabId)
 }
 
-export function agentStartedUnder(tabId: string, carried: string | undefined): string {
-  return tabsThatAttached.has(tabId) ? (carried ?? tabId) : tabId
+export function agentStartedUnder(tabId: string, carried: string | undefined): string | undefined {
+  return tabsThatAttached.has(tabId) ? carried : tabId
 }
 
 const keepingTheFirstStartedAnd = (started: string, ids: string[], most: number): string[] => {

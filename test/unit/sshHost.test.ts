@@ -337,19 +337,59 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       const copy = (id: string): string => path.join(hookDir, `${id}.notice`)
       const notice = machine().notice(['pty-now', 'pty-started'])
 
-      expect(await notice.leave('first', 'first and second')).toBe('fresh')
-      expect(await notice.leave('second', 'first and second')).toBe('merged')
+      expect((await notice.leave('first', 'first and second')).kept).toBe('fresh')
+      expect((await notice.leave('second', 'first and second')).kept).toBe('merged')
       expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('first and second\\n\\n')
       expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe('first and second\\n\\n')
 
       fs.rmSync(copy('pty-started'))
-      expect(await notice.leave('third', 'first, second and third')).toBe('fresh')
+      expect((await notice.leave('third', 'first, second and third')).kept).toBe('fresh')
       expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('third\\n\\n')
       expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe('third\\n\\n')
 
       fs.writeFileSync(`${copy('pty-started')}.turn`, 'third\\n\\n')
       await notice.drop()
       expect(fs.readdirSync(hookDir)).toEqual([])
+    })
+
+    describe("Koloft's first notice for a tab after a Koloft restart", () => {
+      const hookDir = (): string => path.join(home, '.koloft', 'hook-sessions')
+      const copy = (id: string): string => path.join(hookDir(), `${id}.notice`)
+      const leftBefore = (id: string, text: string): void => {
+        fs.mkdirSync(hookDir(), { recursive: true })
+        fs.writeFileSync(copy(id), `${text}\\n\\n`)
+      }
+
+      it('keeps what the agent kept running there has not read yet in front of it, and says what it kept', async () => {
+        leftBefore('pty-started', 'main moved once')
+        const left = await machine()
+          .notice(['pty-started'], 'pty-started')
+          .leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: 'main moved once\n\n' })
+        expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again\\n\\n'
+        )
+      })
+
+      it('never tells again a copy left under an id the agent does not read, after it read its own', async () => {
+        leftBefore('pty-not-read-there', 'main moved once')
+        const left = await machine()
+          .notice(['pty-started'], 'pty-started')
+          .leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: '' })
+        expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('main moved again\\n\\n')
+      })
+
+      it('moves what the agent started there before never read to the id its new agent reads', async () => {
+        leftBefore('pty-before', 'main moved once')
+        fs.writeFileSync(`${copy('pty-before')}.turn`, 'main moved once\\n\\n')
+        const left = await machine().notice(['pty-now'], 'pty-before').leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: 'main moved once\n\n' })
+        expect(fs.readdirSync(hookDir())).toEqual(['pty-now.notice'])
+        expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again\\n\\n'
+        )
+      })
     })
 
     it("saves a picked element's picture on the machine and answers with its absolute path there, deleting anything older than a day left in its folder", async () => {

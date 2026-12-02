@@ -85,9 +85,22 @@ export function noticeLine(text: string): string {
 
 export type NoticeKept = 'fresh' | 'merged'
 
+export interface NoticeLeft {
+  kept: NoticeKept
+  unread: string
+}
+
 export interface NoticeFile {
-  leave(fresh: string, merged?: string): Promise<NoticeKept>
+  leave(fresh: string, merged?: string): Promise<NoticeLeft>
   drop(): Promise<void>
+}
+
+export function textOfNoticeLines(lines: string): string {
+  try {
+    return JSON.parse(`"${lines}"`) as string
+  } catch {
+    return ''
+  }
 }
 
 export function localNotice(file: string): NoticeFile {
@@ -95,7 +108,7 @@ export function localNotice(file: string): NoticeFile {
     leave: async (fresh, merged) => {
       const kept: NoticeKept = merged !== undefined && fs.existsSync(file) ? 'merged' : 'fresh'
       writeWholeBeforeVisible(file, noticeLine(kept === 'merged' ? merged! : fresh))
-      return kept
+      return { kept, unread: '' }
     },
     drop: async () => {
       for (const f of [file, `${file}${NOTICE_THIS_TURN}`]) fs.rmSync(f, { force: true })
