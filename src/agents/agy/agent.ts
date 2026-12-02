@@ -124,7 +124,9 @@ export const agent = {
     // AGY§31
     refusesATypedSkillMarkedNotUserInvocable: false,
     // AGY§21
-    listsTheModelsAnAccountCanRun: true
+    listsTheModelsAnAccountCanRun: true,
+    // AGY§29
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,
