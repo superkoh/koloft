@@ -3181,9 +3181,11 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   The screen showed `/status`'s card (Server, Model, Model provider, Directory,
   Permissions, Agents.md, Collaboration mode, Session, Token usage, Context window,
   Limits), `/mcp`'s "🔌 MCP Tools … No MCP servers configured." and the `/diff` pager
-  with "`/diff` — _not inside a git repository_". None of those words were in any file
-  under `CODEX_HOME` — the rollout, `history.jsonl`, every `*.sqlite` and its `-wal` and
-  `-shm` — while the turn's reply was in the rollout, `logs_2.sqlite` and
+  with "`/diff` — _not inside a git repository_". None of those phrases were in any file
+  Codex writes under `CODEX_HOME` — the rollout, `history.jsonl`, every `*.sqlite` and
+  its `-wal` and `-shm` (left out of the search: `tmp/arg0-*`, which holds a copy of the
+  program itself and so all its strings, and `.tmp/plugins`, downloaded plugin docs) —
+  while the turn's reply was in the rollout, `logs_2.sqlite` and
   `thread_history_1.sqlite`. No app-server notification carried them. On the wire
   `/status` sent nothing, `/mcp` one `mcpServerStatus/list` (data), `/diff` one
   `command/exec` whose reply held git's own "not a git repository" error, not the drawn
