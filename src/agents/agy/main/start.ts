@@ -82,6 +82,7 @@ export const start: StartAgent = (koloft) => {
         scriptsDir: path.join(userData, 'agy-scripts'),
         ownersGemini,
         keepSkillsIn: k.keepSkillsIn,
+        docsWritingOn: k.docsWritingOn,
         pickHome: pickAgyHome,
         apiKeyOf: agyApiKeyOf,
         builtInStatusLine: k.builtInStatusLine,

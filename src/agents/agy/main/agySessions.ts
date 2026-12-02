@@ -153,6 +153,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   scriptsDir: string
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
+  docsWritingOn(): boolean
   pickHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
@@ -1085,7 +1086,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         hooks: agyJsonText(hooks),
         onboarding: readText(agyOnboardingFile(pick.home)),
         start: instructions ? sessionStartOutput(instructions) : undefined,
-        koloftSkill: agentTools
+        koloftSkill: agentTools,
+        docsSkill: this.deps.docsWritingOn()
       }),
       portOffset: resource ? portOffset(resource.worktreeName) : undefined
     })

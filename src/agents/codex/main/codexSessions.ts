@@ -323,6 +323,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
+  docsWritingOn(): boolean
   agent: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
@@ -1143,6 +1144,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
+                docsSkill: this.deps.docsWritingOn(),
                 loginPath
               })
             ]

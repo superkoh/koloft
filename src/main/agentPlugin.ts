@@ -7,6 +7,7 @@ import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { writePrivateAtomically } from '@core/privateFile'
 import type { AgentsMain, SkillPackage } from '@core/agent/agentsMain'
+import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir, SKILLS } from './koloftSkills'
 import DOCS_SKILL_MD from './docsSkill/SKILL.md?raw'
 import CORE_MD from './docsSkill/references/core.md?raw'
 import DIAGRAMS_MD from './docsSkill/references/diagrams.md?raw'
@@ -16,9 +17,6 @@ import SYSTEM_DESIGN_MD from './docsSkill/references/system-design.md?raw'
 import TECHNICAL_MD from './docsSkill/references/technical.md?raw'
 import UI_DESIGN_MD from './docsSkill/references/ui-design.md?raw'
 
-const SKILLS = 'skills'
-export const KOLOFT_SKILL = 'koloft'
-export const KOLOFT_DOCS_SKILL = 'koloft-docs'
 export const KOLOFT_SKILLS = [KOLOFT_DOCS_SKILL, KOLOFT_SKILL]
 
 type Files = Record<string, string>
@@ -36,10 +34,6 @@ const DOCS_SKILL_FILES: Files = {
 
 export function pluginSkills(pluginDir: string): string {
   return path.join(pluginDir, SKILLS)
-}
-
-export function pluginSkillDir(skill: string): string {
-  return `${SKILLS}/${skill}`
 }
 
 function holdsExactly(dir: string, files: Files): boolean {
