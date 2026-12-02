@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { CronEffort, SessionDefaults } from '../../src/shared/types'
 import { cronPickFor, ownPickModels, takesOwnDefaults } from '../../src/shared/sessionDefaults'
 import {
+  aFamilyNameTakesOtherEffortsThanItsModel,
   familyEfforts,
   needsTheAccountsModels,
   resolveOwnPick,
   resolvePick
 } from '../../src/shared/sessionPicks'
+import { ofEachAgent } from '../../src/core/agent/registry'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
   projectDefaults,
@@ -110,7 +112,11 @@ describe('the model and thinking a session the owner starts runs on', () => {
         note: `This account has no ${model} model, so it runs on gemini-4-hydrogen.`
       })
     expect(
-      resolvePick('agy', { model: 'flash', effort: 'low' }, { fableLeft: true, listed: signedIn })
+      resolvePick(
+        'agy',
+        { model: 'flash', effort: 'low' },
+        { standInForTheVeryHardModel: null, listed: signedIn }
+      )
     ).toEqual({
       ok: true,
       pick: { model: 'gemini-4-hydrogen', effort: 'low' },
@@ -215,6 +221,14 @@ describe('the model and thinking a session the owner starts runs on', () => {
       hydrogen: [...LMH, 'xhigh'],
       neon: [...LMH, 'xhigh'],
       carbon: LMH
+    })
+  })
+
+  it('reads an agent’s family thinking levels from its accounts only when a family name takes other levels than the model it runs on — today Antigravity alone', () => {
+    expect(ofEachAgent(aFamilyNameTakesOtherEffortsThanItsModel)).toEqual({
+      claude: false,
+      codex: false,
+      agy: true
     })
   })
 })

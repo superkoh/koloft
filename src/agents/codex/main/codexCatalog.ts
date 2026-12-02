@@ -27,7 +27,6 @@ export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
   answerFrom: (stdout) => stdout,
-  sometimesAnswersLate: true,
   saysItHasNoSuchModel: /model is not supported/
 }
 

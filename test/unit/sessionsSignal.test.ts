@@ -67,7 +67,8 @@ import {
 import { SessionTracker } from '../../src/agents/claude/main/sessionTracker'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { rowsKeptInMemory } from '../../src/agents/kit/main/rowsKeptInMemory'
-import { agySessionKey, codexSessionKey } from '../../src/agents/kit/main/sessionStore'
+import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
+import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import { EMIT_THROTTLE_MS } from '../../src/agents/kit/main/storedSessions'
 import { rowsOfEveryAgent } from '../../src/core/agent/sessionRows'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
@@ -211,7 +212,7 @@ async function theSessionsOfTheApp() {
   const wiredAsTheEntryFileWiresThem = {
     runtime,
     changed: sessionsChanged,
-    pinnedWorkspaces: () => manager?.pinnedPathList() ?? [],
+    pinnedWorkspaces: () => manager?.listedPathList() ?? [],
     rereadRows: () => manager?.refresh()
   }
 
@@ -536,7 +537,7 @@ describe('a title that changes', () => {
   )
 
   it.each(STORED)(
-    "%s: in the butler's folder, which is listed but not pinned, it rescans nothing; the row shows the new title with the next rescan",
+    "%s: in the butler's folder, which is listed but not pinned, it rescans once and the row shows the new title",
     async (_name, agent) => {
       const app = await theSessionsOfTheApp()
       const tab = await app.aBoundTab(agent, SECOND_SESSION, app.butlers)
@@ -546,9 +547,7 @@ describe('a title that changes', () => {
       const seen = await app.during(() =>
         app.sessionsOf[agent].observe(tab, { type: 'title', title: 'Renamed' })
       )
-      expect(seen.rescan).toBeUndefined()
-      expect(app.rowOf(app.butlers, key)?.title).not.toBe('Renamed')
-      await app.aRescanAskedForByAnythingElse()
+      expect(seen.rescan).toBe(1)
       expect(app.rowOf(app.butlers, key)?.title).toBe('Renamed')
     }
   )

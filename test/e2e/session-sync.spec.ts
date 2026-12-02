@@ -753,6 +753,72 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     })
   }
 
+  for (const agent of TAKEN_BACK_AFTER_A_RESTART) {
+    test(`a notice a remote ${agent.backendId} tab had not read when Koloft quit is still told, in front of the next one, once a Koloft restart takes the tab back`, async ({
+      env
+    }) => {
+      test.setTimeout(360_000)
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const author = checkoutWithOrigin(remoteDir(env), machineHome(env))
+      const notices = path.join(machineHome(env), '.koloft', 'hook-sessions')
+      const noticeLeft = (): boolean =>
+        fs.existsSync(notices) && fs.readdirSync(notices).some((f) => f.endsWith('.notice'))
+      try {
+        const { app, page } = await launchWithRemote(env)
+        try {
+          await addRemoteWorkspace(page, env)
+          await agent.start(page)
+          const startedTab = await tabOf(page, agent.backendId)
+          await fetchNow(page, remoteKey(env))
+          pushUpstream(author, 'fix: login keeps the session')
+          await fetchNow(page, remoteKey(env))
+          await expect.poll(noticeLeft, { timeout: REMOTE_NOTICE_ARRIVES_WITHIN_MS }).toBe(true)
+          await expect
+            .poll(() => fs.readFileSync(path.join(env.userData, 'open-tabs.json'), 'utf8'))
+            .toContain(startedTab)
+        } finally {
+          await quitAndClose(app)
+        }
+        expect(agent.heard(machineHome(env))).not.toMatch(told)
+
+        const app2 = await launchApp(env)
+        try {
+          const page2 = await app2.firstWindow()
+          await waitBooted(page2)
+          await bound(page2, agent.backendId, REMOTE_SESSION_BINDS_WITHIN_MS)
+          await expect(wsRows(page2, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+            timeout: REMOTE_SESSION_BINDS_WITHIN_MS
+          })
+          const tab = await tabOf(page2, agent.backendId)
+          await fetchNow(page2, remoteKey(env))
+          pushUpstream(author, 'feat: a second move')
+          await fetchNow(page2, remoteKey(env))
+          await expect
+            .poll(
+              () =>
+                fs
+                  .readdirSync(notices)
+                  .filter((f) => f.endsWith('.notice'))
+                  .some((f) => fs.readFileSync(path.join(notices, f), 'utf8').includes('second')),
+              { timeout: REMOTE_NOTICE_ARRIVES_WITHIN_MS }
+            )
+            .toBe(true)
+
+          await page2.evaluate((id) => window.api.terminal.write(id, 'look again\r'), tab)
+          await expect
+            .poll(() => agent.heard(machineHome(env)), { timeout: REMOTE_NOTICE_ARRIVES_WITHIN_MS })
+            .toMatch(/"feat: a second move"/)
+          expect(agent.heard(machineHome(env))).toMatch(told)
+        } finally {
+          await quitAndClose(app2)
+        }
+      } finally {
+        killFakeRemote(env)
+      }
+    })
+  }
+
   test('on another machine over ssh, when a Codex session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its red dot as it was', async ({
     env
   }) => {

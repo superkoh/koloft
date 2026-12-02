@@ -42,8 +42,16 @@ export function agyHomeOf(userData: string, name: string): string {
 // AGY§7
 export const AGY_FILE_CREDENTIALS: Record<string, string> = { WSL_INTEROP: 'koloft' }
 
+export const AGY_KEY_ENV = 'GEMINI_API_KEY'
+
+// AGY§6
+export const AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
+  AGY_KEY_ENV,
+  'AGY_ADC_AUTH'
+]
+
 export function agyAccountEnv(apiKey?: string): Record<string, string> {
-  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}) }
+  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
 
 // AGY§4
@@ -542,7 +550,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const home = agyHomeFor(name)
     const apiKey = await agyApiKeyOf(name)
     setAgyApiKeyRoute(home, !!apiKey)
-    return { binary, env: agyAccountEnv(apiKey), args: [`--gemini_dir=${home}`] }
+    return {
+      binary,
+      env: agyAccountEnv(apiKey),
+      envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+      args: [`--gemini_dir=${home}`]
+    }
   }
 
   return {
@@ -565,6 +578,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           const picked = terminalPickOf(pickAgyHome())
           return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
         }),
+      takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeAgyAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey(
@@ -575,7 +589,8 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           deps
         ),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name)
+      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
+      standInForTheVeryHardModel: () => null
     } satisfies AgentAccounts
   }
 }

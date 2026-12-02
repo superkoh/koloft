@@ -1,5 +1,6 @@
 import { keyedOn } from '@shared/remoteKey'
-import type { BackendSessionInfo, ClaudeSessionInfo } from '@shared/types'
+import type { BackendSessionInfo } from '@shared/types'
+import type { ClaudeSessionInfo } from './claudeSessionInfo'
 
 // ADR-0025
 export function publicClaudeSession({

@@ -1032,6 +1032,27 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  test('with no claude on this Mac and no Claude account, a remote workspace’s menu offers no Claude Code session, only Codex, which this Mac has with an account', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installCodex(env)
+    seedNoClaudeAccountButStillSetUp(env)
+    env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
+      const remoteItems = await menuItemTexts(page)
+      expect(remoteItems.filter((t) => t.startsWith('New ') && t.includes('session'))).toEqual([
+        'New session⌘N'
+      ])
+      expect(remoteItems.some((t) => t.includes('Claude'))).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('E-RW-03: remote menus drop the local-only items, keep Scheduled jobs, and Copy path gives machine:/path', async ({
     env
   }) => {

@@ -42,11 +42,9 @@ export function usageOf(a: AccountView, nowMs: number): UsageAccount {
 
 export function shownGroups(accounts: readonly AccountView[], nowMs: number): ShownGroup[] {
   return AGENT_UIS.map((ui) => {
-    const group = ui.usage.group(
-      accounts.filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind)),
-      nowMs
-    )
-    const rows = group.rows.map((a) => ({ a, u: ui.usage.account(a, nowMs) }))
+    const mine = accounts.filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind))
+    const group = ui.usage.group(mine, nowMs)
+    const rows = mine.filter((a) => a.enabled).map((a) => ({ a, u: ui.usage.account(a, nowMs) }))
     return {
       id: ui.id,
       title: agentManifest(ui.id).name,
@@ -121,7 +119,7 @@ function PillBar({ look: g, total }: { look: PillLook; total?: boolean }): JSX.E
       {g.kind === 'walled' && <i className="tbu-fill bad" style={{ height: '100%' }} />}
       {second && (
         <i
-          className="tbu-fable"
+          className="tbu-second"
           style={{ height: second.spent ? '100%' : `${Math.round(second.frac * 100)}%` }}
         />
       )}
@@ -141,8 +139,8 @@ export function ShapePill({ groups, now }: { groups: ShownGroup[]; now: number }
     <>
       {groups.map((g) => {
         const total = g.group.total && totalLook(g.group.total, now)
-        const bars = (
-          <>
+        return (
+          <span key={g.id} className="tbu-group">
             {total && <PillBar look={total} total />}
             {g.pill.map((r) => (
               <PillBar key={`${r.a.kind}:${r.a.name}`} look={rowLook(r, now)} />
@@ -155,14 +153,7 @@ export function ShapePill({ groups, now }: { groups: ShownGroup[]; now: number }
                 <i className="tbu-fill acc" style={{ height: '100%' }} />
               </span>
             )}
-          </>
-        )
-        return g.group.pillBarsGrouped ? (
-          <span key={g.id} className="tbu-group">
-            {bars}
           </span>
-        ) : (
-          <Fragment key={g.id}>{bars}</Fragment>
         )
       })}
     </>
@@ -401,7 +392,10 @@ function TopBarRow({
           )}
         </div>
       ) : (
-        <Bars bars={u.bars} after={u.topBar.after} />
+        <Bars
+          bars={u.bars}
+          after={u.failureBesideBars ? [...u.topBar.after, [u.failureBesideBars]] : u.topBar.after}
+        />
       )}
       {lined && u.topBar.after.map((n, i) => <RowNote key={i} text={n} />)}
       {confirm && (
@@ -490,9 +484,9 @@ export function ShapeSections({
 
 const PANE_BADGE: Record<UsageBadge['means'], string> = {
   apiKey: 'api',
-  endpoint: 'custom',
+  endpoint: 'endpoint',
   planIncludes: 'good',
-  planLacks: 'nofable'
+  planLacks: 'plan-lacks'
 }
 
 export function PaneBadges({ u }: { u: UsageAccount }): JSX.Element {

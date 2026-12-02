@@ -303,6 +303,9 @@
 </span>
 <span class="tbu-cell-sub" aria-hidden="true">⟨3-8 10:30⟩</span>
 </div>
+<div class="tbu-cell span">
+<span class="tbu-cell-sub">⟨Probe failed: network⟩</span>
+</div>
 </div>
 </div>
 <div class="tbu-row">

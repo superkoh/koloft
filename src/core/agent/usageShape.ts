@@ -78,15 +78,12 @@ export interface UsageTotal extends PillLayers {
 
 export interface UsageGroup {
   columns: UsageColumn[]
-  rows: readonly AccountView[]
   total: UsageTotal | null
   spoken: string
   fallbackBarLit: boolean
-  pillBarsGrouped: boolean
 }
 
 export interface AgentUsageUi {
   account(a: AccountView, nowMs: number): UsageAccount
   group(accounts: readonly AccountView[], nowMs: number): UsageGroup
-  costBadge: string | null
 }

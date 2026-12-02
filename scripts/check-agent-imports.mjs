@@ -37,6 +37,7 @@ const LIST_ENTRIES = Object.entries(ENTRY_EACH_LIST_OF_AGENTS_IMPORTS)
   .map(([list, entry]) => `${path.basename(list)} its ${entry}`)
   .join(', ')
 const MESSAGING = { file: 'src/shared/sessionBackend.ts', name: 'messagingOf' }
+const WHAT_KOLOFT_HANDS_EACH_AGENT = 'src/main/agentServices.ts'
 const CANNOT_RUN = 2
 const RULES = {
   'plugin-into-agent':
@@ -366,7 +367,8 @@ function crossings(modules) {
 
 const holdsRuntimeInterfaces = (file) =>
   (file.startsWith('src/core/agent/') && file !== MANIFEST_TYPES) ||
-  file.startsWith(`${AGENTS_DIR}${KIT}/main/`)
+  file.startsWith(`${AGENTS_DIR}${KIT}/main/`) ||
+  file === WHAT_KOLOFT_HANDS_EACH_AGENT
 
 function objectTypesIn(type) {
   if (type.type === 'TSTypeLiteral') return [type]
@@ -608,8 +610,8 @@ const IMPORT_HELP = [
   ...IF_IT_MUST_STAY
 ]
 const METHOD_HELP = [
-  'A method of the run-time interfaces (src/core/agent but not manifest.ts, and',
-  'src/agents/kit/main) is never optional: a caller must not pick one agent’s way by whether a',
+  'A method of the run-time interfaces (src/core/agent but not manifest.ts, src/agents/kit/main',
+  `and ${WHAT_KOLOFT_HANDS_EACH_AGENT}) is never optional: a caller must not pick one agent’s way by whether a`,
   'method is there (issue #2410, Section 3).',
   'How to fix:',
   '- Make it required and let every agent answer it; an agent that cannot do it answers with a',

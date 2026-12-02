@@ -4,6 +4,7 @@ import type { BackendId, UsageRead } from '@shared/types'
 import { BACKEND_PRODUCT, SESSION_BACKENDS, shortProductList } from '@shared/sessionBackend'
 import { isRemoteKey } from '@shared/remoteKey'
 import { AGENT_UIS } from '@agents/uis'
+import { agentManifest } from '@core/agent/registry'
 import { basename } from '@shared/preview'
 import { formatCost, formatTokens, localDayKey } from '@shared/usageFormat'
 import {
@@ -53,11 +54,11 @@ function Badges({ backends, ssh }: { backends: BackendId[]; ssh: boolean }): JSX
   return (
     <>
       {backends.map((b) => {
-        const badge = AGENT_UIS.find((ui) => ui.id === b)?.usage.costBadge
+        const ui = AGENT_UIS.find((u) => u.id === b)
         return (
-          badge && (
+          ui && (
             <span key={b} className={`acct-badge ${b}`}>
-              {badge}
+              {agentManifest(ui.id).name.toUpperCase()}
             </span>
           )
         )

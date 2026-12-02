@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TitleSources } from '../../src/main/titleSources'
+import { TitleSources } from '../../src/agents/claude/main/titleSources'
 import { pastedPicturesIn, pictureFolderIn } from '../../src/shared/pastedPictures'
 
 const DIR = '/Users/me/Library/Application Support/koloft (dev)/palette-pictures'

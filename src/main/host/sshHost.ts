@@ -47,6 +47,7 @@ import {
   type MachinePackage
 } from '../remote/launch'
 import { markStartedBeforeTabPasses } from '../tabPass'
+import { markAttached } from '../tabIds'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
 import {
@@ -64,6 +65,7 @@ import {
   OWNER_ASLEEP_FILE,
   ownerAsleepMarker,
   remoteNoticeFile,
+  textOfNoticeLines,
   remoteSentIdsFile,
   remoteSentWordsFile,
   sentWordsLine,
@@ -504,16 +506,32 @@ const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
 const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
 IFS= read -r fresh; IFS= read -r merged
-t="$fresh"; k=fresh
-if [ -n "$merged" ]; then
-  t="$merged"; k=merged
-  for id in "$@"; do [ -f "${remoteNoticeFile('$id')}" ] || { t="$fresh"; k=fresh; }; done
+u="$1"; shift
+t="$merged"; k=merged; own=""
+[ -n "$merged" ] || k=fresh
+for id in "$@"; do
+  [ -f "${remoteNoticeFile('$id')}" ] || k=fresh
+  [ "$id" = "$u" ] && own=1
+done
+[ "$k" = fresh ] && t="$fresh"
+before=""; g=""
+if [ -n "$u" ] && { [ -z "$own" ] || [ "$k" = fresh ]; }; then
+  g="${remoteNoticeFile('$u')}"
+  mv -f "$g" "$g.$$" 2>/dev/null && before=$(cat "$g.$$")
 fi
+t="$before$t"
 for id in "$@"; do
   f="${remoteNoticeFile('$id')}"
-  printf '%s' "$t" > "$f.part" && mv -f "$f.part" "$f" || exit 1
+  printf '%s' "$t" > "$f.part" && mv -f "$f.part" "$f" || {
+    [ -f "$g.$$" ] && mv -f "$g.$$" "$g"
+    exit 1
+  }
 done
-printf '%s' "$k"`
+if [ -n "$g" ]; then
+  rm -f "$g.$$"
+  [ -n "$own" ] || rm -f "$g${NOTICE_THIS_TURN}"
+fi
+printf '%s\\n%s' "$k" "$before"`
 const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile('$id')}"; rm -f "$f" "$f${NOTICE_THIS_TURN}"; done`
 
 const MARK_OWNER_ASLEEP = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
@@ -986,18 +1004,24 @@ exit ${CALLER_GONE_EXIT}`,
     return r.code === 0
   }
 
-  notice(tabIds: string[]): NoticeFile {
+  notice(tabIds: string[], unreadUnder?: string): NoticeFile {
     return {
       leave: async (fresh, merged) => {
         const both = `${noticeLine(fresh)}\n${merged === undefined ? '' : noticeLine(merged)}\n`
-        const r = await this.sh(LEAVE_NOTICE_UNDER_EVERY_TAB_ID, tabIds, {
+        const r = await this.sh(LEAVE_NOTICE_UNDER_EVERY_TAB_ID, [unreadUnder ?? '', ...tabIds], {
           input: Buffer.from(both)
         })
         if (r.code !== 0) throw new Error(problemOf(r))
-        return r.stdout.toString('utf8') === 'merged' ? 'merged' : 'fresh'
+        const said = r.stdout.toString('utf8')
+        const newline = said.indexOf('\n')
+        const kept = said.slice(0, newline) === 'merged' ? 'merged' : 'fresh'
+        return { kept, unread: textOfNoticeLines(said.slice(newline + 1)) }
       },
       drop: async () => {
-        await this.sh(DROP_NOTICE_UNDER_EVERY_TAB_ID, tabIds)
+        await this.sh(
+          DROP_NOTICE_UNDER_EVERY_TAB_ID,
+          unreadUnder ? [...tabIds, unreadUnder] : tabIds
+        )
       }
     }
   }
@@ -1113,6 +1137,7 @@ exit ${CALLER_GONE_EXIT}`,
           this.killedSessions.delete(named.session)
         const dir = tabPackageDir(tabs.userData, tabId)
         markStartedBeforeTabPasses(tabId, keyless)
+        markAttached(tabId, mode === 'attach')
         try {
           writeTabPackage(dir, { ...content, tabId, tmuxName, machineName: pkg.name })
         } catch (error) {

@@ -21,5 +21,10 @@ export const NOTHING_FOR_THE_MACHINE: AgentMachinePackage = {
 export const PARTS_THE_TEST_DOES_NOT_USE = {
   usage: NO_USAGE,
   search: NO_SEARCH,
-  machinePackage: NOTHING_FOR_THE_MACHINE
+  machinePackage: NOTHING_FOR_THE_MACHINE,
+  terminalSaid: () => {},
+  terminalEnded: () => {},
+  hookSettingsInAnyTab: () => undefined,
+  machineChanged: () => {},
+  toolShellsOnMachineSaid: () => {}
 }

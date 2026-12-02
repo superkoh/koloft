@@ -5,7 +5,8 @@ import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
+import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -21,6 +22,8 @@ import type { BackendId } from '../../src/shared/types'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import type { SessionInfo } from '../../src/shared/types'
+
+const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
 const MACHINE = 'lab'
 const ANOTHER_MACHINE = 'box'
@@ -66,6 +69,7 @@ const SIDES = [
     io: undefined,
     at: (p: string) => p,
     tabIn: (tree: string) => tabAt(tree),
+    tabStartedIn: (tree: string, sub: string) => tabAt(`${tree}/${sub}`),
     samePathElsewhere: (tree: string) => [tabAt(tree, MACHINE)]
   },
   {
@@ -73,6 +77,7 @@ const SIDES = [
     io: () => machineIo,
     at: (p: string) => formatRemoteKey(MACHINE, p),
     tabIn: (tree: string) => tabAt(barePath(tree), MACHINE),
+    tabStartedIn: (tree: string, sub: string) => tabAt(`${barePath(tree)}/${sub}`, MACHINE),
     samePathElsewhere: (tree: string) => [
       tabAt(barePath(tree)),
       tabAt(barePath(tree), ANOTHER_MACHINE)
@@ -130,8 +135,8 @@ describe.each(SIDES)(
       removalHeld = undefined
       removalReached = () => {}
       occupantOf = () => null
-      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'))
-      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'))
+      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'), storeKey)
+      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'), storeKey)
       const records = worktreeRecordsOfEveryAgent(() => [
         { id: A, worktreeRecords: mine.records },
         { id: B, worktreeRecords: theirs.records }
@@ -192,6 +197,14 @@ describe.each(SIDES)(
       const made = await mine.create(side.at(repo), 'foo')
       const tab = side.tabIn(made.worktreePath)
       occupantOf = (dir) => claudeCodeWithTabs([{ ...tab, cwd: `${tab.cwd}/src` }]).occupantOf(dir)
+      await close(A, made)
+      expect(stillThere(made.worktreePath)).toBe(true)
+    })
+
+    it('keeps the folder and its branch while a Claude Code tab started in a subfolder of it works there', async () => {
+      const made = await mine.create(side.at(repo), 'foo')
+      occupantOf = (dir) =>
+        claudeCodeWithTabs([side.tabStartedIn(made.worktreePath, 'src')]).occupantOf(dir)
       await close(A, made)
       expect(stillThere(made.worktreePath)).toBe(true)
     })

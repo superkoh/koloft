@@ -144,7 +144,7 @@ Inbox card: questions: “Which colour do you prefer?”: options Red | Green; s
 Inbox card: text: (nothing)
 Inbox card: buttons: Answer
 the butler's owner-asleep report, the part that says what was asked: asked the owner "Which colour do you prefer? 1. Red 2. Green"
-this ask's id: the ids it had, in turn: hook:<when it was read> → t9:2
+this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
 Discord said: (nothing)

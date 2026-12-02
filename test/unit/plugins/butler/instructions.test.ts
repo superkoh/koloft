@@ -11,14 +11,20 @@ import { ownerInstructionsPart } from '../../../../src/plugins/butler/prompts/ro
 import { renamedButler } from '../../../../src/plugins/butler/shared/names'
 import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
 import type { ButlerSetting } from '../../../../src/plugins/butler/shared/types'
+import type { BackendId } from '../../../../src/shared/types'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 
 const BUTLER: ButlerSetting = { name: 'Alfred', formerNames: [] }
 
-const butlerPrompt = (name: string, facts: readonly string[], text: string): string =>
-  promptParts(butlerRole(name, facts), text && ownerInstructionsPart(text)).join('\n\n')
+const butlerPrompt = (
+  name: string,
+  agent: BackendId,
+  facts: readonly string[],
+  text: string
+): string =>
+  promptParts(butlerRole(name, agent, facts), text && ownerInstructionsPart(text)).join('\n\n')
 const LONGEST_NAME = '𝔄'.repeat(40)
 const EVERY_FACT = [DISCORD_BOUND]
 
@@ -34,16 +40,16 @@ const AGY_START_MESSAGE_SEEN_WHOLE_BYTES = 300_000
 
 describe('how long the owner’s instructions for the butler may be', () => {
   it('a Claude Code butler’s role, which goes through its start hook while the owner’s text goes beside it, stays under what that hook hands on whole', () => {
-    expect(butlerRole(LONGEST_NAME, EVERY_FACT).length).toBeLessThanOrEqual(
+    expect(butlerRole(LONGEST_NAME, 'claude', EVERY_FACT).length).toBeLessThanOrEqual(
       CLAUDE_START_HOOK_MAX_UNITS
     )
   })
 
   it('a Codex butler’s developer instructions at the limit stay within the length seen reaching the model whole', () => {
     const text = textOfBytes('中', INSTRUCTIONS_MAX_BYTES)
-    expect(Buffer.byteLength(butlerPrompt(LONGEST_NAME, EVERY_FACT, text))).toBeLessThanOrEqual(
-      CODEX_APP_SERVER_INSTRUCTIONS_SEEN_WHOLE_BYTES
-    )
+    expect(
+      Buffer.byteLength(butlerPrompt(LONGEST_NAME, 'codex', EVERY_FACT, text))
+    ).toBeLessThanOrEqual(CODEX_APP_SERVER_INSTRUCTIONS_SEEN_WHOLE_BYTES)
   })
 
   it('a Codex helper’s developer instructions — Koloft’s prompt, its role with the owner’s text at the limit, the handover — stay within the length seen reaching the model whole', () => {
@@ -66,9 +72,9 @@ describe('how long the owner’s instructions for the butler may be', () => {
 
   it('an Antigravity butler’s start message at the limit stays within the length seen reaching the model whole', () => {
     const text = textOfBytes('中', INSTRUCTIONS_MAX_BYTES)
-    expect(Buffer.byteLength(butlerPrompt(LONGEST_NAME, EVERY_FACT, text))).toBeLessThanOrEqual(
-      AGY_START_MESSAGE_SEEN_WHOLE_BYTES
-    )
+    expect(
+      Buffer.byteLength(butlerPrompt(LONGEST_NAME, 'agy', EVERY_FACT, text))
+    ).toBeLessThanOrEqual(AGY_START_MESSAGE_SEEN_WHOLE_BYTES)
   })
 
   it('is counted in JSON-escaped UTF-8 bytes', () => {

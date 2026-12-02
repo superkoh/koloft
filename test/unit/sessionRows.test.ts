@@ -544,7 +544,7 @@ describe('session background activity', () => {
   it('reports unavailable observation without presenting stale background work as current', () => {
     const badge = sessionActivityBadge({
       backendId: 'codex',
-      details: { codex: { observation: 'degraded' } },
+      details: { observation: 'degraded' },
       background: [{ id: 'a1', kind: 'agent', label: 'Review', state: 'working' }]
     })!
     expect(badge.heading).toBe('Status unavailable')

@@ -66,7 +66,7 @@ export function shortProductList(backends: readonly BackendId[], joiner: 'or' | 
 }
 
 export function statusUnavailable(session?: Pick<SessionInfo, 'details'>): boolean {
-  return session?.details?.codex?.observation === 'degraded'
+  return session?.details?.observation === 'degraded'
 }
 
 export function backendIdOf(value: unknown): BackendId | undefined {
@@ -96,40 +96,12 @@ export function shownAsInstalled(list: BackendAvailability[] | null, id: Backend
   return list ? backendAvailable(list, id) : id === AGENT_PICKED_ON_FIRST_OPEN
 }
 
-export type Messaging = 'queue' | 'peerLine' | 'typed'
-
-const MESSAGING: Record<BackendId, Record<HostId, Messaging>> = {
-  // CC§13
-  claude: { local: 'peerLine', ssh: 'peerLine' },
-  // CODEX§17
-  codex: { local: 'queue', ssh: 'queue' },
-  // AGY§15 AGY§16
-  agy: { local: 'typed', ssh: 'typed' }
-}
-
-export function messagingOf(backend: BackendId, remote: boolean): Messaging {
-  return MESSAGING[backend][remote ? 'ssh' : 'local']
+export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {
+  return agentManifest(backend).flags.aMessageSentDuringATurnWaitsForATurnOfItsOwn
 }
 
 export function talksWithItsOwnTool(backend: BackendId): boolean {
   return agentManifest(backend).flags.sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool
-}
-
-export interface PeerTraits {
-  quotesOwnerWordsInHooks: boolean
-}
-
-export const PEER_TRAITS: Record<BackendId, PeerTraits> = {
-  // CC§13
-  claude: {
-    quotesOwnerWordsInHooks: true
-  },
-  codex: {
-    quotesOwnerWordsInHooks: false
-  },
-  agy: {
-    quotesOwnerWordsInHooks: false
-  }
 }
 
 export function conversationAtFirstPrompt(backend: BackendId): boolean {
@@ -148,40 +120,32 @@ export type Capability = true | { pending: true }
 
 export interface Capabilities {
   browserControl: Capability
-  askHookWaitsForDiscord: Capability
 }
 
 const PENDING = { pending: true } as const
 
 const EVERYTHING: Capabilities = {
-  browserControl: true,
-  askHookWaitsForDiscord: true
-}
-
-const OUTSIDE_LOCAL_CLAUDE: Capabilities = {
-  ...EVERYTHING,
-  askHookWaitsForDiscord: PENDING
+  browserControl: true
 }
 
 const ON_A_MACHINE: Capabilities = {
-  ...OUTSIDE_LOCAL_CLAUDE,
   browserControl: PENDING
 }
 
 const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
-  // CC§11 CC§14
+  // CC§11
   claude: {
     local: EVERYTHING,
     // PLATFORM§33
-    ssh: { ...ON_A_MACHINE, browserControl: true }
+    ssh: EVERYTHING
   },
   codex: {
-    local: OUTSIDE_LOCAL_CLAUDE,
+    local: EVERYTHING,
     // CODEX§16
     ssh: ON_A_MACHINE
   },
   agy: {
-    local: OUTSIDE_LOCAL_CLAUDE,
+    local: EVERYTHING,
     ssh: ON_A_MACHINE
   }
 }
@@ -230,19 +194,24 @@ export function ownedByTheOwnerOfUnnamedOldData(key: string): boolean {
   return owner !== undefined && owner === AGENT_OF_UNNAMED_OLD_DATA
 }
 
-// CC§10 CODEX§16
-export function checkedOnThisMac(backend: BackendId, host: HostId): boolean {
-  return host === 'local' || backend !== 'claude'
+export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boolean {
+  return (
+    host === 'local' ||
+    agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+  )
 }
 
 export function listedBackends(
   methods: SessionMethods,
   installed: ((backend: BackendId) => boolean) | null,
-  host: HostId
+  host: HostId,
+  hasAnAccount: (backend: BackendId) => boolean
 ): BackendId[] {
   const listed = installed
     ? SESSION_BACKENDS.filter(
-        (b) => methods.enabled[b] && (installed(b) || !checkedOnThisMac(b, host))
+        (b) =>
+          methods.enabled[b] &&
+          (installed(b) || (!runsItsProgramOnThisMac(b, host) && hasAnAccount(b)))
       )
     : []
   return listed.length ? listed : [methods.defaultBackend]
@@ -256,10 +225,11 @@ export interface LaunchMenu {
 
 export function launchMenus(
   methods: SessionMethods,
-  installed: ((backend: BackendId) => boolean) | null
+  installed: ((backend: BackendId) => boolean) | null,
+  hasAnAccount: (backend: BackendId) => boolean
 ): Record<HostId, LaunchMenu> {
   const on = (host: HostId): LaunchMenu => {
-    const listed = listedBackends(methods, installed, host)
+    const listed = listedBackends(methods, installed, host, hasAnAccount)
     const { defaultBackend } = methods
     return {
       listed,

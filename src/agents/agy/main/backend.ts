@@ -6,6 +6,27 @@ import type { ResumeProbes } from '../../../main/resumePlan'
 import { storedBackend } from '@agents/kit/main/stored'
 import { agyMessages } from './agyMessages'
 import { withHandover } from '@core/handOver'
+import { storedAgentAsks } from '@agents/kit/main/keyAnswers'
+import { ESC, type AnswerKeys, type Question } from '@core/agent/ask'
+import { typedPieces } from '@core/typeKeys'
+
+// AGY§14
+const ownWordsAfterTheLastOption = (q: Question, text: string): string[] => [
+  String(q.options.length + 1),
+  ...typedPieces(text),
+  '\r'
+]
+
+// AGY§14
+const ticksThenEnter = (_q: Question, picks: number[]): string[] => [...picks.map(String), '\r']
+
+// AGY§14
+export const AGY_ANSWER_KEYS: AnswerKeys = {
+  yes: 'y',
+  no: ESC,
+  ticks: ticksThenEnter,
+  words: ownWordsAfterTheLastOption
+}
 
 export function agyBackend(
   sessions: AgySessions,
@@ -25,6 +46,13 @@ export function agyBackend(
       // AGY§35
       worktreeExitWatch: () => undefined,
       showsAPanel: async () => undefined,
+      queueDrained: () => true,
+      ...storedAgentAsks({
+        openAsk: (tabId) => sessions.openAsk(tabId),
+        keys: AGY_ANSWER_KEYS,
+        answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+        askWentUnanswered: () => false
+      }),
       ...agyMessages((tabId, text) => sessions.deliver(tabId, text))
     },
     machineProbes

@@ -64,8 +64,8 @@ import { PtyManager } from '../../../../src/main/ptyManager'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { sessionVerb, type Target } from '../../../../src/plugins/sessions/main/sessionVerbs'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
-import { opensAsOnlyKoloftSends, quotedPrompt } from '../../../../src/plugins/sessions/main/hooks'
-import { saidFile } from '../../../../src/main/hookFiles'
+import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
+import { quotedPrompt, saidFile } from '../../../../src/main/hookFiles'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
 import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
@@ -278,7 +278,7 @@ async function bench(scene: Scene): Promise<Bench> {
     turnedOff: () => null,
     projectRules: async () => undefined,
     pickFacts: async () => ({
-      fableLeft: true,
+      standInForTheVeryHardModel: null,
       listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
     }),
     launch: async (options) => {
@@ -314,9 +314,11 @@ async function bench(scene: Scene): Promise<Bench> {
       return (turnsOf.get(key) ?? []).slice(-n)
     },
     transcriptPlaces: () => undefined,
-    quotedPrompt: (tabId) => {
+    ownerWordsItQuotes: (backend, tabId) => {
+      if (backend !== 'claude') return null
+      if (!tabId) return { words: undefined }
       const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-      return quotedPrompt(dir, tabId)
+      return { words: quotedPrompt(dir, tabId) }
     },
     resume: async () => {
       throw new Error('no resume in this bench')

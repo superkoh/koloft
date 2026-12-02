@@ -10,6 +10,8 @@ import type {
   SessionResumeRequest
 } from '@shared/types'
 
+export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
+
 export class ResumeRefused extends Error {
   constructor(
     readonly code: ResumeFailure,

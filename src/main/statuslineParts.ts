@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import path from 'path'
+import { shq } from '@shared/shellQuote'
 
 // CC§6
 export interface StatusLineSetting {
@@ -11,6 +12,11 @@ export interface StatusLineSetting {
 export interface StatuslinePaths {
   wrapper: string
   config: string
+}
+
+// CC§6
+export function statusLineSetting(paths: StatuslinePaths): StatusLineSetting {
+  return { type: 'command', command: shq(paths.wrapper), padding: 0 }
 }
 
 // PLATFORM§4

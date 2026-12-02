@@ -101,7 +101,7 @@ import { seedAssistMemory } from '../../../main/assistMemory'
 import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
-import { codexSessionKey } from '@agents/kit/main/sessionStore'
+import { codexSessionKey } from './codexSessionKey'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
 import { startToolShim } from '../../../main/toolShim'
@@ -117,7 +117,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
-import type { CodexApproval, CodexQuestion } from '@plugins/sessions/main/dialog'
+import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import {
   StoredSessions,
   hostOfKey,
@@ -316,12 +316,13 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  replyLanguageScript: string
+  replyLanguageScript(): string
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
   playwrightBin: string
   docsSkillsFolder(): string | undefined
+  docsWritingOn(): boolean
   agent: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
@@ -619,10 +620,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return true
   }
 
-  async answer(): Promise<false> {
-    return false
-  }
-
   async deliver(): Promise<false> {
     return false
   }
@@ -850,12 +847,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return found.includes(true)
   }
 
-  openApproval(tabId: string): CodexApproval | undefined {
+  openApproval(tabId: string): StoredApproval | undefined {
     return this.runs.get(tabId)?.observer.openApproval()
   }
 
-  openQuestion(tabId: string): CodexQuestion | undefined {
+  openQuestion(tabId: string): StoredQuestion | undefined {
     return this.runs.get(tabId)?.observer.openQuestion()
+  }
+
+  openAsk(tabId: string): StoredAsk | undefined {
+    return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
   questionWentUnanswered(tabId: string): boolean {
@@ -1034,7 +1035,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(!machine && { [TAB_PASS_ENV]: passOf(tabId) }),
         ...(!machine && browserControlEnv(tabId, endpoint)),
         ...(said && {
-          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript,
+          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript(),
           [CODEX_SAID_ENV]: said,
           ...(this.deps.hookRegDir && {
             [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId),
@@ -1142,6 +1143,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
+                docsSkill: this.deps.docsWritingOn(),
                 loginPath
               })
             ]
@@ -1366,7 +1368,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected runDetails(run: CodexRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { details: { codex: { observation: 'live' } }, pickedAccount: run.account }
+    return { details: { observation: 'live' }, pickedAccount: run.account }
   }
 
   // CODEX§12 CODEX§15
@@ -1377,7 +1379,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected degradedDetails(): BackendSessionInfo['details'] {
-    return { codex: { observation: 'degraded' } }
+    return { observation: 'degraded' }
   }
 
   // CODEX§2

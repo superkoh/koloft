@@ -61,6 +61,7 @@ type AsTheEntryFileWiresThem = Omit<
     additionalRows?(workspacePath: string): (BackendSessionRow & { backendId: BackendId })[]
     additionalMembers?(): Set<string>
     additionalFolders?(): Promise<DiscoveredFolder[]>
+    additionalRunningOnTheMachine?(workspacePath: string): string[]
   }
 
 function managerAndStore({
@@ -73,6 +74,7 @@ function managerAndStore({
   additionalRows,
   additionalMembers,
   additionalFolders,
+  additionalRunningOnTheMachine,
   ...managers
 }: AsTheEntryFileWiresThem): WorkspaceManager {
   const OTHER_AGENTS: BackendId[] = ['codex', 'agy']
@@ -88,7 +90,10 @@ function managerAndStore({
   const manager: WorkspaceManager = new WorkspaceManager({
     ...managers,
     agents: rowsOfEveryAgent(() => [{ id: 'claude', rows: store }, ...others]),
-    sessionsRunningOnTheMachine: (ws) => store.sessionsRunningOnTheMachine(ws)
+    sessionsRunningOnTheMachine: (ws) => [
+      ...store.sessionsRunningOnTheMachine(ws),
+      ...(additionalRunningOnTheMachine?.(ws) ?? [])
+    ]
   })
   const store: ClaudeSessionStore = new ClaudeSessionStore({
     projectsRoot,
@@ -1979,6 +1984,34 @@ describe('remote workspace: reading the mirror', () => {
     expect(latest(RKEY).rows[0].running).toBe(true)
     expect(latest(RKEY).workspace.remote?.connected).toBe(true)
     expect(claude.historyRows(RKEY)).toEqual([])
+  })
+
+  it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {
+    const key = 'agy:devbox:conv-1'
+    layout.workspaces = [{ path: RKEY }]
+    mgr = remoteMgr({
+      remoteRunning: () => new Set(['conv-1']),
+      remoteConnected: () => true,
+      additionalMembers: () => new Set([key]),
+      additionalRows: (ws: string) =>
+        ws === RKEY
+          ? [
+              {
+                id: key,
+                nativeSessionId: 'conv-1',
+                title: 'a remote session',
+                cwd: RPATH,
+                worktree: 'main',
+                running: false,
+                backendId: 'agy' as const
+              }
+            ]
+          : [],
+      additionalRunningOnTheMachine: (ws: string) => (ws === RKEY ? [key] : [])
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual([key]))
+    expect(latest(RKEY).rows[0].running).toBe(true)
   })
 
   // CC§2

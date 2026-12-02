@@ -3,7 +3,7 @@ import type { OwnerPresence } from '@core/presence'
 import { FROM_KOLOFT } from '@plugins/sessions/api'
 import { digestLine, quoteOf, type DigestItem } from './awayDigest'
 import { writeWholeBeforeVisible } from '../../../main/jsonDrops'
-import { ANSWER_NOT_TAKEN } from '@plugins/sessions/api'
+import { ANSWER_NOT_TAKEN, NO_LONGER_OPEN } from '@plugins/sessions/api'
 
 export { OWNER_ASLEEP_PUSH } from '../shared/hookRules'
 
@@ -36,8 +36,8 @@ export interface OwnerAsleepDeps {
   mark(machine: string, awakeTabs: string[] | null): Promise<boolean>
   awakeTabs(): string[]
   tabs(): string[]
-  asked(tabId: string): Promise<AskedOwner | undefined>
-  answer(tabId: string, reply: string): Promise<string | undefined>
+  asked(tabId: string): Promise<(AskedOwner & { id: string }) | undefined>
+  answer(tabId: string, reply: string, askId: string): Promise<string | undefined>
   titleOf(tabId: string): string
   changedSince(since: number): DigestItem[]
   report(text: string): void
@@ -188,11 +188,11 @@ export class OwnerAsleep {
     if (answering) return void (answering.askedAgain = true)
     const run = { askedAgain: false }
     this.answering.set(tabId, run)
-    let answeredText: string | undefined
+    let answeredId: string | undefined
     try {
       do {
         run.askedAgain = false
-        answeredText = await this.answerShowing(tabId, answeredText)
+        answeredId = await this.answerShowing(tabId, answeredId)
       } while (run.askedAgain && this.answersFor(tabId))
     } finally {
       this.answering.delete(tabId)
@@ -201,18 +201,20 @@ export class OwnerAsleep {
 
   private async answerShowing(
     tabId: string,
-    answeredText: string | undefined
+    answeredId: string | undefined
   ): Promise<string | undefined> {
-    const asked = await this.d.asked(tabId)
-    if (!asked || asked.text === answeredText) return answeredText
+    const showing = await this.d.asked(tabId)
+    if (!showing || showing.id === answeredId) return answeredId
+    const { id, ...asked } = showing
     const entry: AnsweredForOwner = { title: this.d.titleOf(tabId), asked }
     for (const reply of repliesTo(asked)) {
       try {
-        entry.failed = await this.d.answer(tabId, reply)
+        entry.failed = await this.d.answer(tabId, reply, id)
       } catch {
         entry.failed = SENDING_THE_ANSWER_FAILED
         break
       }
+      if (entry.failed === NO_LONGER_OPEN) return answeredId
       if (entry.failed === ANSWER_NOT_TAKEN) break
       if (entry.failed === undefined) {
         entry.gave = reply
@@ -220,6 +222,6 @@ export class OwnerAsleep {
       }
     }
     this.keepAnswered([...this.answered, entry])
-    return asked.text
+    return id
   }
 }

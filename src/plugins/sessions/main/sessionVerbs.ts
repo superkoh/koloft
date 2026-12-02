@@ -26,12 +26,11 @@ import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
 import type { SendResult, StartResult, StartSpec } from './sendAndStart'
 import {
   BACKEND_LABEL,
-  PEER_TRAITS,
   SESSION_BACKENDS,
+  aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
   identityOf,
   kindsOf,
-  messagingOf,
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
@@ -348,7 +347,7 @@ export async function findClosable(
 
 export interface SessionVerbDeps extends Pick<
   SessionBackends,
-  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch'
+  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch' | 'ownerWordsItQuotes'
 > {
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
@@ -373,7 +372,6 @@ export interface SessionVerbDeps extends Pick<
   worktrees(workspace: string): Promise<WorktreeInfo[]>
   readTurns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
-  quotedPrompt(tabId: string): string | undefined
   resume(row: SessionRow): Promise<string>
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
@@ -560,7 +558,10 @@ async function startSibling(
   const head = conductorTab
     ? `Started ${name ? `session "${name}"` : unnamed} in a new tab. "koloft session list" shows its id once it starts; reach it with koloft session send.`
     : bySendMessage
-      ? `Started session "${name}" in a new tab. Talk to it with SendMessage to "${name}".`
+      ? fillSlots('{{session-started-reached-by-its-own-tool}}', {
+          agent: backend,
+          values: { 'session-name': String(name) }
+        })
       : `Started ${name ? `${BACKEND_LABEL[backend]} session "${name}"` : unnamed} in a new tab: ${tabId}. Its id shows in "${listHint}" once it starts; "koloft session send ${tabId} <message>" also reaches it.`
   return answered([head, ...said].join(' '))
 }
@@ -1000,8 +1001,8 @@ export function sessionVerb(d: SessionVerbDeps): {
     s: OwnerWordsHolder,
     seen = new Set<string>()
   ): Promise<string | undefined> => {
-    if (PEER_TRAITS[s.backendId].quotesOwnerWordsInHooks)
-      return s.tabId ? d.quotedPrompt(s.tabId) : undefined
+    const quoted = d.ownerWordsItQuotes(s.backendId, s.tabId)
+    if (quoted) return quoted.words
     seen.add(s.sessionId)
     const [parent] = d.startedSessions.startersOf(s)
     const holder = parent && !seen.has(parent) ? holderOf(parent) : undefined
@@ -1043,7 +1044,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const owed = assist
       ? {
           owner: assist,
-          asked: messagingOf(t.backend, !!t.remote) === 'queue' ? text : undefined
+          asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
         }
       : undefined
     const sent = await repliesOwed.owing(tab, owed, () =>
