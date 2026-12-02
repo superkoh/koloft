@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { AUTO_PROBE_MS, launchLine } from '@shared/accountUsage'
-import type { AccountView, CodexLimits, CodexLimitWindow, SignInCommand } from '@shared/types'
+import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
@@ -106,7 +106,7 @@ export function prepareCodexHome(home: string, sharedConfig: string): void {
   fs.symlinkSync(sharedConfig, config)
 }
 
-function limitWindow(value: unknown): CodexLimitWindow | undefined {
+function limitWindow(value: unknown): LimitWindow | undefined {
   if (!value || typeof value !== 'object') return undefined
   const w = value as Record<string, unknown>
   if (typeof w.usedPercent !== 'number' || typeof w.windowDurationMins !== 'number')
@@ -119,7 +119,7 @@ function limitWindow(value: unknown): CodexLimitWindow | undefined {
 }
 
 // CODEX§15
-export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined {
+export function limitsFrom(reply: unknown, at: number): WindowLimits | undefined {
   const r = reply as {
     rateLimits?: Record<string, unknown>
     rateLimitResetCredits?: unknown
@@ -127,7 +127,7 @@ export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined 
   const limits = r?.rateLimits
   if (!limits) return undefined
   const windows = [limitWindow(limits.primary), limitWindow(limits.secondary)].filter(
-    (w): w is CodexLimitWindow => !!w
+    (w): w is LimitWindow => !!w
   )
   const credits = creditsFrom(limits.credits)
   const resets = resetsFrom(r.rateLimitResetCredits)
@@ -140,7 +140,7 @@ export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined 
   }
 }
 
-function creditsFrom(value: unknown): CodexLimits['credits'] {
+function creditsFrom(value: unknown): WindowLimits['credits'] {
   if (!value || typeof value !== 'object') return undefined
   const c = value as Record<string, unknown>
   const balance = typeof c.balance === 'string' ? Number(c.balance) : NaN
@@ -148,7 +148,7 @@ function creditsFrom(value: unknown): CodexLimits['credits'] {
   return Number.isFinite(balance) ? { unlimited: false, balance } : undefined
 }
 
-function resetsFrom(value: unknown): CodexLimits['resets'] {
+function resetsFrom(value: unknown): WindowLimits['resets'] {
   if (!value || typeof value !== 'object') return undefined
   const s = value as { availableCount?: unknown; credits?: unknown }
   if (typeof s.availableCount !== 'number') return undefined

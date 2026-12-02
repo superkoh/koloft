@@ -268,14 +268,14 @@ export interface UsageSnapshot {
 }
 
 // CODEX§15
-export interface CodexLimitWindow {
+export interface LimitWindow {
   minutes: number
   used: number
   resetsAt: number
 }
 
-export interface CodexLimits {
-  windows: CodexLimitWindow[]
+export interface WindowLimits {
+  windows: LimitWindow[]
   at: number
   reached?: boolean
   credits?: { unlimited: boolean; balance?: number }
@@ -291,7 +291,7 @@ export interface QuotaBucket {
 
 export interface AccountView extends AccountMeta {
   usage?: UsageSnapshot
-  limits?: CodexLimits
+  limits?: WindowLimits
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind

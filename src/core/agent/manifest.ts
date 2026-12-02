@@ -90,6 +90,7 @@ export interface AccountKindFacts {
   takesAnEndpoint: boolean
   asksItsFirstRunQuestionsForEachAccount: boolean
   isATokenItsSignInPrints: boolean
+  canHaveAnAllowanceThatFillsAndResets: boolean
 }
 
 export interface AgentManifest {
