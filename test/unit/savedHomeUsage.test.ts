@@ -2,7 +2,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AccountView, WindowLimits, QuotaBucket, SignInFolderKind } from '@shared/types'
+import type {
+  AccountMeta,
+  AccountView,
+  WindowLimits,
+  QuotaBucket,
+  SignInFolderKind
+} from '@shared/types'
 import { launchLine, limitsFull } from '@shared/accountUsage'
 import { codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { BackgroundFile } from '../../src/main/backgroundFile'
@@ -153,6 +159,22 @@ describe('usage of Codex and Antigravity accounts kept across a restart', () => 
     expect(shown.limits && limitsFull(shown.limits)).toBe(true)
     expect(codexResetOffered(shown)).toBe(false)
   })
+
+  it.each<[string, Omit<AccountView, keyof AccountMeta>]>([
+    ['Codex', { limits: undefined }],
+    ['Antigravity', { quota: [], quotaAt: Date.now() }]
+  ])(
+    'a %s read that works but finds no usage drops the usage saved before, so a reopen with every read failing does not bring it back',
+    (_agent, foundNothing) => {
+      const file = snapshotFile()
+      const nowMs = Date.now()
+      const store = new SavedUsage<HomeUsage>(file, nowMs)
+      saveHomeUsage(store, 'a', { quota: weekQuota(1, nowMs), quotaAt: nowMs })
+      saveHomeUsage(store, 'a', foundNothing)
+
+      expect(reopened(file, store, nowMs).get('a')).toBeUndefined()
+    }
+  )
 
   it('an account that turns out to run on an API key drops its saved usage', () => {
     const file = snapshotFile()
