@@ -30,7 +30,8 @@ import {
 } from './helpers/p1'
 import { answerFileDialog } from './helpers/workbench'
 import { setupGitFixture } from './helpers/gitFixture'
-import { BACKEND_LABEL, messagingOf } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
   installFakeRemote,
@@ -692,7 +693,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           .poll(() => sent(first), { timeout: 60_000 })
           .toContain('Theownertypedthisin⌘P:turnondarkmode')
         const butlerTab = (await butlerRow(page).getAttribute('data-tab-id')) ?? ''
-        if (messagingOf(backend, false) === 'typed')
+        if (agentManifest(backend).flags.mightNotTakeAMessageWhileItsTurnRuns)
           await expect
             .poll(async () => (await terminalText(page, butlerTab)).replace(/\s+/g, ''), {
               timeout: 60_000

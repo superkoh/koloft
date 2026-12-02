@@ -244,9 +244,6 @@
       "`echo \"${UID_LINE}$(id -u)\"; ${CLAUDE_TMP_BASE}; echo \"${TMP_LINE}$(cd \"$b\" && pwd -P)\"; ` +",
       "const CLAUDE_TMP_BASE ="
     ],
-    "src/plugins/discord/main/setupSteps.ts": [
-      "- Ask the owner only inside Koloft, never on Discord, and ask one question at a time: wait for the answer before the next, and skip any question that answer has already settled. Ask every question with your question tool, which shows the owner a box with choices and waits for the answer: ${ASK.claude} in Claude Code, ${ASK.codex} in Codex (call it as a tool of its own, not inside exec; never ${ASK.codex}_async, which does not wait), ${ASK.agy} in Antigravity CLI. Never sleep or poll while you wait: the owner's reply starts your next turn."
-    ],
     "src/plugins/sessions/main/appHelpers.ts": [
       "export { codexBackend } from '@agents/codex/main/backend'",
       "export { machineHookSettings } from '@agents/claude/main/backend'",
@@ -254,9 +251,6 @@
       "export { writeLineInTurn } from '@agents/claude/main/crossSessionMessage'",
       "writeClaudeHookScript,",
       "} from '@agents/claude/main/claudeHooks'"
-    ],
-    "src/plugins/sessions/main/sessionVerbs.ts": [
-      "? `Started session \"${name}\" in a new tab. Talk to it with SendMessage to \"${name}\".`"
     ],
     "src/plugins/sessions/main/start.ts": [
       "(claudeStore = new ClaudeSessionStore({",
@@ -280,17 +274,8 @@
     "src/renderer/src/components/SessionDefaultsDialog.tsx": [
       "(b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)"
     ],
-    "src/renderer/src/components/settings/AssistSection.tsx": [
-      "'A small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more thinking is slower; when no answer comes, Koloft does the job without AI.'"
-    ],
     "src/shared/accountUsage.ts": [
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
-    ],
-    "src/shared/sessionBackend.ts": [
-      "agy: { local: 'typed', ssh: 'typed' }",
-      "claude: { local: 'peerLine', ssh: 'peerLine' },",
-      "codex: { local: 'queue', ssh: 'queue' },",
-      "return session?.details?.codex?.observation === 'degraded'"
     ],
     "src/shared/sessionPicks.ts": [
       "const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }",
@@ -302,7 +287,6 @@
     "src/shared/types.ts": [
       "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
       "? { fableCheckedAt: a.fableCheckedAt }",
-      "codex?: { observation: 'live' | 'degraded' }",
       "export type FableCapability = 'yes' | 'no' | 'unknown'",
       "fable: FableCapability",
       "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",

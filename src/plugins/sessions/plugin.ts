@@ -39,7 +39,8 @@ export const plugin: PluginManifest = {
   slotsEachAgentFills: [
     'session-helper-rules',
     'session-questions',
-    'session-send-left-to-its-own-tool'
+    'session-send-left-to-its-own-tool',
+    'session-started-reached-by-its-own-tool'
   ],
   slotsAnyAgentAddsTo: [
     'koloft-help-session-new-examples',
