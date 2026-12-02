@@ -26,7 +26,6 @@ import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import { AGENT_STARTS } from '@agents/starts'
 import { sessionsOfEach, type KoloftSessions, type StartedAgent } from './agentServices'
-import { watchHistoryOf } from './historyWatch'
 import { terminalSignInsOf } from './terminalSignIn'
 import { SignInsWithoutATab } from './signInsWithoutATab'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -87,7 +86,6 @@ import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tab
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
-import { codexMachineInstance, codexMachinePackage } from '@agents/codex/main/codexMachine'
 import {
   buildMachinePackage,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
@@ -168,13 +166,6 @@ import {
   type ResumeProbes
 } from './resumePlan'
 import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
-import { codexConfigFile } from '@agents/codex/main/codexTrust'
-import {
-  codexHomeAccounts,
-  codexHomeOf,
-  codexHomes,
-  prepareCodexHome
-} from '@agents/codex/main/codexAccounts'
 import { shq } from '@shared/shellQuote'
 import { ResourceGuard, ownerTyped } from './resourceGuard'
 import { readTheMachine, signalLog } from './machineRoom'
@@ -316,12 +307,9 @@ import { clicksTheMouse, pressesAKey, typeKeys } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from '@agents/claude/main/claudeCatalog'
-import { codexCatalog } from '@agents/codex/main/codexCatalog'
 import { claudeTools } from '@agents/claude/main/claudeShim'
-import { codexTools } from '@agents/codex/main/codexShim'
 import { claudeMachinePackage } from '@agents/claude/main/claudeMachinePackage'
 import { claudeSearch, claudeUsage } from '@agents/claude/main/claudeUsage'
-import { codexSearch, codexUsage } from '@agents/codex/main/codexUsage'
 import type { McpServer } from '@shared/types'
 import {
   LIVE_REGISTRY_ON_A_MACHINE_SH,
@@ -468,7 +456,6 @@ const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
   agents: () => sessionBackends,
   view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
 })
-let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -1332,12 +1319,6 @@ const homeAccountsDeps = {
   sessionAccounts: () => sessionAccounts,
   signInInATab: (...signIn: Parameters<typeof signInToHome>) => signInToHome(...signIn)
 }
-const codexAccounts = codexHomeAccounts({
-  ...homeAccountsDeps,
-  codexSharedConfig,
-  codexSessions: () => codexSessions
-})
-const { pickCodexHome } = codexAccounts
 const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
   start({
     userData: app.getPath('userData'),
@@ -1527,29 +1508,6 @@ agentsMain.register({
   ),
   terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),
   terminalEnded: (tabId) => claudeDialogs.forget(tabId)
-})
-agentsMain.register({
-  id: 'codex',
-  oneShotTarget: async () => {
-    const picked = pickCodexHome()
-    if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null
-    const binary = codexSessions.cliBinary
-    if (!binary) return null
-    const env = { ...codexSessions.defaultEnv, CODEX_HOME: picked.home }
-    return { binary, env, done: leavesNothingToCleanUp }
-  },
-  catalog: codexCatalog(codexSharedConfig, codexAccounts.listedModels),
-  tools: codexTools,
-  machinePackage: codexMachinePackage,
-  accounts: codexAccounts.accounts,
-  usage: codexUsage(
-    () => codexSessions,
-    () => path.dirname(codexSharedConfig()),
-    () => app.getPath('userData')
-  ),
-  search: codexSearch(() => codexSessions),
-  terminalSaid: () => {},
-  terminalEnded: () => {}
 })
 const assist = koloftAssist({
   picks: loadSettings,
@@ -2166,10 +2124,6 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
   if (status === 'expired') notifyExpired(name, BACKEND_LABEL[BACKEND_OF_SIGN_IN_FOLDER[kind]])
 }
 
-function codexSharedConfig(): string {
-  return codexConfigFile(codexSessions?.defaultEnv)
-}
-
 function forgetAccount(name: string, kind: AccountKind): void {
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
@@ -2547,9 +2501,8 @@ app.whenReady().then(() => {
 
   const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
   const hookPaths = {
-    ...hookDirs,
     hookScript: writeClaudeHookScript(hookDirs.hookDir),
-    codexReplyLanguage: writeCodexReplyLanguageScript(hookDirs.hookDir)
+    ...hookDirs
   }
   const statusline = setupStatusline()
   const playwrightBin = setupPlaywrightCli()
@@ -2564,7 +2517,7 @@ app.whenReady().then(() => {
   // PLATFORM§2
   linkOrUnlink(path.join(shimDir, 'git'), gitFirstBin && path.join(gitFirstBin, 'git'))
   removeStaleLoginDirs(app.getPath('userData'))
-  for (const agent of startedAgents) agent.appReady()
+  for (const agent of startedAgents) agent.appReady({ hookDir: hookDirs.hookDir })
   removeRemoteTabFilesNoLiveTabNeeds()
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
@@ -2775,70 +2728,6 @@ app.whenReady().then(() => {
     koloftPrompt,
     hookRegDir: hookPaths.regDir
   }
-  try {
-    codexSessions = buildCodexSessions({
-      file: path.join(userData, 'sessions.json'),
-      ...storedDeps,
-      machine: {
-        instance: codexMachineInstance(userData),
-        machine: (host) => hosts.machine(host),
-        keyed: pinnedKeyOn,
-        mirrorDir: (host) => mirrorHookDir(userData, host),
-        nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve()
-      },
-      leftWorktree: (resource) => removeUntouchedWorktree(codexSessions, resource),
-      pickHome: pickCodexHome,
-      homeOf: (sessionId) => {
-        const name = sessionAccounts?.of('codex', sessionId)
-        return name && codexHomeOf(userData, name)
-      },
-      assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-      skipPermissions: () => loadSettings().skipPermissions,
-      replyLanguageScript: hookPaths.codexReplyLanguage,
-      builtInStatusLine: () => loadSettings().statuslineBuiltin,
-      browserEndpoint: relayEndpoint,
-      openShimRoot: path.join(userData, 'codex-open'),
-      playwrightBin,
-      fallbackBin,
-      gitBin: gitFirstBin,
-      docsSkillsFolder: () => {
-        const docs = docsPluginWhileOn()
-        return docs && pluginSkills(docs)
-      },
-      agent: {
-        enabled: agentToolsOn,
-        answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
-        skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
-      },
-      gitAccounts: {
-        configEnv: (env) => gitAccounts!.configEnv(env),
-        ghWrapper
-      }
-    })
-  } catch (error) {
-    startupErrors.codex = `Codex session data could not be loaded; the original file is preserved. ${String(error)}`
-  }
-  if (codexSessions) {
-    sessionBackends.register(
-      codexBackend(
-        codexSessions,
-        resumeProbes,
-        machineProbes,
-        messaging.noteKoloftSent,
-        screenLines
-      )
-    )
-    void codexSessions
-      .availability()
-      .then((codex) => {
-        if (!codex.available) return
-        // CODEX§15
-        for (const home of codexHomes(userData)) prepareCodexHome(home, codexSharedConfig())
-        return codexSessions!.refreshHistory()
-      })
-      .catch((error) => sendToRenderer(CH.toast.show, String(error)))
-    void watchHistoryOf(codexSessions).catch(() => undefined)
-  }
   const koloftSessions: KoloftSessions = {
     stored: storedDeps,
     machines: {
@@ -2857,12 +2746,19 @@ app.whenReady().then(() => {
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
     browserEndpoint: relayEndpoint,
+    noteKoloftSent: messaging.noteKoloftSent,
+    screenLines,
     playwrightBin,
     fallbackBin,
     gitBin: gitFirstBin,
+    docsSkillsFolder: () => {
+      const docs = docsPluginWhileOn()
+      return docs && pluginSkills(docs)
+    },
     agentTools: {
       enabled: agentToolsOn,
-      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
+      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
+      skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
     },
     gitAccounts: {
       configEnv: (env) => gitAccounts!.configEnv(env),
@@ -3036,7 +2932,6 @@ app.whenReady().then(() => {
     ...tabState,
     turnOver: (tabId) => runtime.turnOver(tabId),
     showsPromptBeforeBind,
-    queueDrained: (tabId) => codexSessions?.queueDrained(tabId) ?? true,
     touchedSinceAsked: (tabId) => {
       const asked = questionSeenAt(tabId)
       return asked !== undefined && ownerTouchedSince(tabId, asked)
@@ -5523,11 +5418,9 @@ const {
   buildHandOver,
   buildWorkspaces,
   buildClaudeStore,
-  buildCodexSessions,
   sessionCommand,
   pushToSessions,
   machineHookSettings,
-  codexBackend,
   A_HELPER_HAS_IT,
   writeLineInTurn,
   dialogView,
@@ -5547,7 +5440,6 @@ const {
   writeConductorMarker,
   writeTabHookSettings,
   writeClaudeHookScript,
-  writeCodexReplyLanguageScript,
   resolveWorkspace,
   anotherSessionIn,
   closingTree,

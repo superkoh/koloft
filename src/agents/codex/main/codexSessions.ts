@@ -316,7 +316,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  replyLanguageScript: string
+  replyLanguageScript(): string
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
@@ -1034,7 +1034,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(!machine && { [TAB_PASS_ENV]: passOf(tabId) }),
         ...(!machine && browserControlEnv(tabId, endpoint)),
         ...(said && {
-          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript,
+          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript(),
           [CODEX_SAID_ENV]: said,
           ...(this.deps.hookRegDir && {
             [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId),

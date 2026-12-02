@@ -159,7 +159,6 @@ export class AskSurfaces {
     this.asks = new SessionAsks({
       showsPromptBeforeBind: () => false,
       boundKey: (tabId) => o.sessionIdOf(tabId),
-      queueDrained: () => true,
       backendOf: o.backendOf,
       status: (tabId) => this.runtime.statusOf(tabId),
       awaitsInput: (tabId) => this.runtime.awaitsInput(tabId),

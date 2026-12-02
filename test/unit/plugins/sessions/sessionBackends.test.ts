@@ -242,6 +242,20 @@ describe('session backend boundary', () => {
     expect(await registry.showsAPanel('tab-starting')).toBeUndefined()
     expect(asked).toEqual(['codex tab-x a screen', 'claude tab-c no screen'])
   })
+
+  it('holds a tab back from the next command only while the agent running it has a message from Koloft that has not started, and never a tab no agent runs', () => {
+    const registry = new SessionBackends(lifecycle())
+    const running = (id: BackendId, tabId: string, drained: boolean): SessionBackend => ({
+      ...stubBackend(id),
+      hasTab: (tab) => tab === tabId,
+      queueDrained: (tab) => tab !== tabId || drained
+    })
+    registry.register(running('claude', 'tab-c', true))
+    registry.register(running('codex', 'tab-x', false))
+    expect(registry.queueDrained('tab-x')).toBe(false)
+    expect(registry.queueDrained('tab-c')).toBe(true)
+    expect(registry.queueDrained('a-shell-tab')).toBe(true)
+  })
 })
 
 describe('session lifecycle tap (one place turns a bind or an exit into attention)', () => {

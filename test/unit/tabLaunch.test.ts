@@ -258,7 +258,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     pickHome: () => ({ account: 'work', home: path.join(home, 'codex-home') }),
     homeOf: () => undefined,
     assistOf: () => undefined,
-    replyLanguageScript: '/koloft/codex-reply-language.sh',
+    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: () => true,
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),

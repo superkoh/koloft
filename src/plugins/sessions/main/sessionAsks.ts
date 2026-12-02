@@ -32,12 +32,12 @@ export type AgentWithAsks = AgentAsks & { readonly id: BackendId }
 export interface AgentsWithAsks {
   ownerOfTab(tabId: string): AgentWithAsks | undefined
   everyAgent(): AgentWithAsks[]
+  queueDrained(tabId: string): boolean
 }
 
 export interface SessionAskDeps {
   showsPromptBeforeBind(tabId: string): boolean
   boundKey(tabId: string): string | undefined
-  queueDrained(tabId: string): boolean
   backendOf(tabId: string): BackendId | undefined
   status(tabId: string): SessionStatus | undefined
   awaitsInput(tabId: string): boolean
@@ -128,7 +128,7 @@ export class SessionAsks {
       (this.typable(tab) &&
         this.d.turnOver(tab) &&
         !this.dialogOpen(tab) &&
-        this.d.queueDrained(tab))
+        this.d.agents.queueDrained(tab))
     )
   }
 

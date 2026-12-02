@@ -170,7 +170,6 @@ function setup(
     },
     touchedSinceAsked: () => false,
     ownerTouchedSince: () => false,
-    queueDrained: () => true,
     send: everyAgentsMessages({
       sendLine: async (tab, line) =>
         void sent.push({ tab, content: JSON.parse(line).message.content }),

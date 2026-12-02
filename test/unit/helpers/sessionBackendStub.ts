@@ -61,6 +61,7 @@ export function stubBackend(
     flushSync: () => {},
     beforeWorkspaceRemoved: async () => {},
     showsPromptBeforeBind: () => false,
+    queueDrained: () => true,
     sessionGone: () => false,
     noticeRemoteExits: () => {},
     mirrorPulled: () => {},

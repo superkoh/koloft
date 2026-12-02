@@ -35,32 +35,21 @@
         "src/agents/claude/main/claudeSessionRegistry.ts": "D1",
         "src/agents/claude/main/claudeShim.ts": "D1",
         "src/agents/claude/main/claudeUsage.ts": "D1",
-        "src/agents/claude/main/transcriptSearchWorker.ts": "D1",
-        "src/agents/codex/main/codexAccounts.ts": "D1",
-        "src/agents/codex/main/codexCatalog.ts": "D1",
-        "src/agents/codex/main/codexMachine.ts": "D1",
-        "src/agents/codex/main/codexShim.ts": "D1",
-        "src/agents/codex/main/codexTrust.ts": "D1",
-        "src/agents/codex/main/codexUsage.ts": "D1"
+        "src/agents/claude/main/transcriptSearchWorker.ts": "D1"
       }
     },
     "plugin-into-agent": {
       "src/plugins/sessions/main/appHelpers.ts": {
         "src/agents/claude/main/backend.ts": "D1",
         "src/agents/claude/main/claudeHooks.ts": "D1",
-        "src/agents/claude/main/crossSessionMessage.ts": "C2",
-        "src/agents/codex/main/backend.ts": "D1",
-        "src/agents/codex/main/codexHooks.ts": "D1"
+        "src/agents/claude/main/crossSessionMessage.ts": "C2"
       },
       "src/plugins/sessions/main/start.ts": {
         "src/agents/claude/main/backend.ts": "D1",
         "src/agents/claude/main/claudeHooks.ts": "D1",
         "src/agents/claude/main/claudeSessionStore.ts": "D1",
         "src/agents/claude/main/crossSessionMessage.ts": "C2",
-        "src/agents/claude/main/sessionTracker.ts": "D1",
-        "src/agents/codex/main/backend.ts": "D1",
-        "src/agents/codex/main/codexHooks.ts": "D1",
-        "src/agents/codex/main/codexSessions.ts": "D1"
+        "src/agents/claude/main/sessionTracker.ts": "D1"
       }
     }
   },

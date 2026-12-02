@@ -485,7 +485,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     pickHome: () => ({ account: 'work', home: path.join(world.home, 'codex-home') }),
     homeOf: () => undefined,
     assistOf: () => undefined,
-    replyLanguageScript: '/koloft/codex-reply-language.sh',
+    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => '',
     openShimRoot: path.join(world.home, 'codex-open'),
