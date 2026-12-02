@@ -71,7 +71,9 @@ export function SessionDefaultsDialog({
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
   const backends = SESSION_BACKENDS.filter((b) => enabled[b])
-  const [familyEfforts, setFamilyEfforts] = useState<Record<string, CronEffort[]> | null>(null)
+  const [familyEfforts, setFamilyEfforts] = useState<Partial<
+    Record<BackendId, Record<string, CronEffort[]>>
+  > | null>(null)
   const [error, setError] = useState('')
   const [picks, setPicks] = useState<Record<BackendId, PickFields>>(() =>
     ofEachAgent(() => NOT_SET)
@@ -120,7 +122,7 @@ export function SessionDefaultsDialog({
   })
 
   const effortsOf = (b: BackendId, m: string | undefined): readonly CronEffort[] =>
-    (b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)
+    (m && familyEfforts?.[b]?.[m]) || effortsFor(b, m)
   const pickOf = (b: BackendId): OwnPick | undefined => {
     const m = modelOf(picks[b])
     const e = picks[b].effort
