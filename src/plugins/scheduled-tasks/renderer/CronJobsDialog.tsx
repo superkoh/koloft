@@ -9,13 +9,13 @@ import type {
   SkillSuggestion
 } from '@shared/types'
 import { basename } from '@shared/preview'
+import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { cronBackend, slugOf } from '@shared/cronNames'
-import { hostOf } from '@shared/remoteKey'
+import { agentManifest } from '@core/agent/registry'
 import {
   BACKEND_LABEL,
   BACKEND_PRODUCT,
   SKILL_PREFIX,
-  capabilitiesFor,
   effectiveBackend,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
@@ -96,15 +96,9 @@ const effortHint = (label: string): string =>
 const NEVER_ASK_HINT =
   '"Never ask" can change files anywhere on this Mac, not only in the run\'s folder.'
 const NO_GIT_NOTE = 'This folder is not a git repo, so the run works in the folder itself.'
-// CC§9 CODEX§14 AGY§5
-const TRUST_QUESTION: Record<BackendId, string> = {
-  claude: 'do you trust this project?',
-  codex: 'do you trust the contents of this directory?',
-  agy: 'Do you trust the contents of this project?'
-}
 const trustHint = (backend: BackendId): string =>
   `Koloft cannot see that ${BACKEND_LABEL[backend]} trusts this folder. Start one session here ` +
-  `first — a scheduled run would stall on ${BACKEND_LABEL[backend]}'s "${TRUST_QUESTION[backend]}" ` +
+  `first — a scheduled run would stall on ${BACKEND_LABEL[backend]}'s "${agentManifest(backend).trustQuestion}" ` +
   'question and be stopped at the deadline.'
 
 const MANY_RUN_FOLDERS = 10
@@ -136,13 +130,14 @@ export function CronJobsDialog({
     .slice()
     .sort((a, b) => a.createdAt - b.createdAt)
 
-  const backends = SESSION_BACKENDS.filter(
-    (b) =>
-      settings.sessionMethods.enabled[b] &&
-      capabilitiesFor(b, hostOf(wsPath)).scheduledTasks === true
-  )
+  const backends = SESSION_BACKENDS.filter((b) => settings.sessionMethods.enabled[b])
   const defaultBackend = effectiveBackend(settings.sessionMethods, new Set(backends))
-  const mixed = mixesBackends(jobs.map((j) => ({ backendId: cronBackend(j) })))
+  const mixed = mixesBackends(
+    jobs.flatMap((j) => {
+      const backendId = cronBackend(j)
+      return backendId ? [{ backendId }] : []
+    })
+  )
 
   const [selectedId, setSelectedId] = useState<string | null>(initialJobId ?? null)
   const selected = jobs.find((j) => j.id === selectedId)
@@ -220,14 +215,15 @@ export function CronJobsDialog({
   }
 
   const edit = (job: CronJob): void => {
-    const f = emptyFields(cronBackend(job))
+    const own: Partial<CronJob> = cronBackend(job) ? job : {}
+    const f = emptyFields(cronBackend(job) ?? defaultBackend)
     setFields({
       ...f,
       ...scheduleToFields(job.schedule),
       name: job.name,
       task: job.task,
-      ...toModelFields(f.backend, job.model),
-      effort: job.effort ?? '',
+      ...toModelFields(f.backend, own.model),
+      effort: own.effort ?? '',
       permission: job.permission,
       autoClose: job.autoClose === true
     })
@@ -310,6 +306,11 @@ export function CronJobsDialog({
     )
   }
 
+  const agentLabel = (job: CronJob): string => {
+    const backend = cronBackend(job)
+    return backend ? BACKEND_LABEL[backend] : ''
+  }
+
   const renderCard = (job: CronJob): JSX.Element => (
     <div
       className={'job-row' + (job.enabled ? '' : ' off') + (job.id === selected?.id ? ' on' : '')}
@@ -317,7 +318,7 @@ export function CronJobsDialog({
     >
       <Switch
         checked={job.enabled}
-        disabled={oncePassed(job, new Date())}
+        disabled={oncePassed(job, new Date()) || !cronBackend(job)}
         small
         ariaLabel={`${job.name} on`}
         onChange={(on) => void window.api.cron.setEnabled(job.id, on)}
@@ -329,7 +330,7 @@ export function CronJobsDialog({
         <div className="job-name">{job.name}</div>
         <div className="job-task">
           {[
-            mixed ? BACKEND_LABEL[cronBackend(job)] : '',
+            mixed ? agentLabel(job) : '',
             job.task,
             job.model,
             job.effort,
@@ -360,7 +361,11 @@ export function CronJobsDialog({
         </div>
       ) : (
         <div className="job-acts">
-          <button className="mini" onClick={() => void window.api.cron.runNow(job.id)}>
+          <button
+            className="mini"
+            disabled={!cronBackend(job)}
+            onClick={() => void window.api.cron.runNow(job.id)}
+          >
             <IconPlay size={11} />
             Run now
           </button>
@@ -404,7 +409,7 @@ export function CronJobsDialog({
     isGit ? (
       <p className="fnote">
         A new copy of the repo every time —{' '}
-        <span className="m">{`.claude/worktrees/${slug}-<date>-<time>`}</span>, branch{' '}
+        <span className="m">{`${SESSION_WORKTREES_FOLDER}/${slug}-<date>-<time>`}</span>, branch{' '}
         <span className="m">{`worktree-${slug}-…`}</span>. Your own files are never touched. When a
         run&apos;s tab closes, Koloft removes its folder and branch, unless they hold work not
         committed; its row in the sidebar still resumes it.
@@ -415,7 +420,7 @@ export function CronJobsDialog({
 
   const renderForm = (): JSX.Element => (
     <div className="fgrid">
-      {backends.length > 1 && (
+      {(backends.length > 1 || (editing && !cronBackend(editing))) && (
         <>
           <span className="flabel">Runs in</span>
           <div className="fcol">
@@ -437,6 +442,9 @@ export function CronJobsDialog({
                 </button>
               ))}
             </div>
+            {editing && !cronBackend(editing) && cron.notes[editing.id] && (
+              <p className="field-hint bad">{cron.notes[editing.id]}</p>
+            )}
           </div>
         </>
       )}

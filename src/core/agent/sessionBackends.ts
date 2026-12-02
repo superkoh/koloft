@@ -7,29 +7,75 @@ import type {
   CreateTabOptions,
   CreateTabResult,
   DocVerdict,
+  HostId,
   ResumePlan,
   SessionInfo,
   SessionResumeRequest,
   SessionResumeResult,
   SessionRow
 } from '@shared/types'
-import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
+import type { SessionEvent } from '@shared/sessionEvent'
+import type { AgentAsks } from './ask'
 import type { Turn } from '@shared/turns'
+import {
+  worktreeRecordsOfEveryAgent,
+  type WorktreeRecords,
+  type WorktreeRecordsOfEveryAgent
+} from './worktreeRecords'
 import { identityOf, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
+import { rowsOfEveryAgent, type RowsOfEveryAgent, type SessionRowsSource } from './sessionRows'
+import type { MirrorFolder } from './mirrorFolders'
+import { sleep } from '../sleep'
+import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from './leavesTheMachine'
 
 export type ModeClass = 'bypass' | 'prompting'
 
-export interface SessionBackend {
+export type SentNote = { id: string } | { words: string }
+
+export type MessageToSend = {
+  text: string
+  senderPermission: ModeClass
+  koloftWroteTheOpening: boolean
+} & ({ handedOverAs: string } | { sentBy: string; until: number })
+
+export type SendOutcome = 'taken' | 'only-its-terminal-takes-it'
+
+export interface SessionMessages {
+  send(tabId: string, m: MessageToSend): Promise<SendOutcome>
+  mightNotTakeAMessageNow(
+    tabId: string,
+    turnHasEnded: (tabId: string) => Promise<boolean>
+  ): Promise<boolean>
+}
+
+export type HandOverLaunch = { role: string; firstPrompt: string } | { firstPrompt: string }
+
+export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
+
+export interface QuotedOwnerWords {
+  words: string | undefined
+}
+
+export interface WorktreeExitWatch {
+  startedRemoving(printed: string): boolean
+  terminalEnded(): string | undefined
+  koloftQuits(): void
+}
+
+export interface SessionBackend extends SessionRowsSource, SessionMessages, AgentAsks {
   id: BackendId
   recoversWorktrees?: true
   availability(): Promise<BackendAvailability>
   forgetAvailability(): void
   list(): BackendSessionInfo[]
+  runningBindings(): Map<string, string>
   historyRows(workspacePath: string): Promise<BackendSessionRow[]>
   create(spec: CreateTabOptions): Promise<CreateTabResult>
+  handOverLaunch(handOver: string, task: string): HandOverLaunch
   resume(request: SessionResumeRequest): Promise<SessionResumeResult>
   resumePlan(key: string): Promise<ResumePlan>
   hasTab(tabId: string): boolean
@@ -46,9 +92,41 @@ export interface SessionBackend {
   turns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
+  ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
+  accountItPicked(tabId: string): string | undefined
   peerNames(): (key: string) => Promise<string | null>
   runningElsewhere(key: string): boolean | Promise<boolean>
+  workStillRunning(tabId: string): Promise<boolean>
+  worktreeRecords: WorktreeRecords
+  worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch | undefined
+  tabExited(exit: TabExit): void | Promise<void>
+  quitWaitsForIt(): boolean
+  endBeforeQuit(): Promise<void>
+  flushSync(): void
+  beforeWorkspaceRemoved(workspace: string): Promise<void>
+  showsPromptBeforeBind(tabId: string): boolean
+  sessionGone(key: string): boolean
+  noticeRemoteExits(host: string, sessionIds: string[]): void
+  mirrorPulled(host: string): void
+  foldersToMirrorFrom(host: string, landing: string): MirrorFolder[]
+  tmuxOfTab(tabId: string): string | undefined
+  tabOfTmuxSession(host: string, name: string): string | undefined
+  machineOfTab(tabId: string): string | undefined
+  machinesWithTabs(): string[]
+  sessionsRunningOnTheMachine(workspace: string): string[]
+  endOnTheMachine(host: string, key: string): void
+  goneFromTheMachine(host: string, key: string): boolean
+  showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
 }
+
+export interface MachineReach {
+  poke(host: string): void
+  connected(host: string): boolean
+}
+
+export type LeftTheMachine = 'gone' | 'alive' | 'unreachable'
+
+const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
   prompted(tabId: string): void
@@ -57,7 +135,7 @@ export interface SessionLifecycle {
   clearAttention(tabId: string): void
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn): void
-  asked(tabId: string, ask: AskPayload): void
+  asked(tabId: string, id: string): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
@@ -65,14 +143,29 @@ const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
-  isOverseerSession: (tabOrSessionId: string) => boolean = () => false
+  private questionsAsked = 0
+  private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
+  isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
-  docVerdictsOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
+  verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
+  readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
+    this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
+  )
+  readonly worktreeRecords: WorktreeRecordsOfEveryAgent = worktreeRecordsOfEveryAgent(() =>
+    this.builtInListOrder()
+  )
 
   constructor(private lifecycle: SessionLifecycle) {}
+
+  private builtInListOrder(): SessionBackend[] {
+    return SESSION_BACKENDS.flatMap((id) => {
+      const backend = this.adapters.get(id)
+      return backend ? [backend] : []
+    })
+  }
 
   observe(tabId: string, event: SessionEvent): void {
     switch (event.type) {
@@ -87,7 +180,7 @@ export class SessionBackends {
       case 'turn-ended':
         return this.lifecycle.turnEnded(tabId, event.turn)
       case 'asked':
-        return this.lifecycle.asked(tabId, event.ask)
+        return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
     }
@@ -117,24 +210,71 @@ export class SessionBackends {
     return backend
   }
 
-  forSession(key: string): SessionBackend {
-    return this.get(identityOf(key).backendId)
+  private ownerOfSession(key: string): SessionBackend | undefined {
+    const identity = identityOf(key)
+    return identity && this.get(identity.backendId)
+  }
+
+  aliveTabFor(key: string): string | undefined {
+    return this.ownerOfSession(key)?.aliveTabFor(key)
+  }
+
+  transcriptExists(key: string): boolean | Promise<boolean> {
+    return this.ownerOfSession(key)?.transcriptExists(key) ?? false
+  }
+
+  noAccountToResume(key: string): string | null {
+    const owner = this.ownerOfSession(key)
+    return owner ? this.noUsableAccount(owner.id) : null
+  }
+
+  resumePlan(key: string): Promise<ResumePlan> {
+    return (
+      this.ownerOfSession(key)?.resumePlan(key) ??
+      Promise.resolve({ action: 'unavailable', reason: 'not-found' })
+    )
+  }
+
+  resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
+    return (
+      this.ownerOfSession(request.sessionId)?.resume(request) ??
+      Promise.resolve({ ok: false, code: 'invalid-args' })
+    )
+  }
+
+  archive(key: string): boolean {
+    return this.ownerOfSession(key)?.archive(key) ?? false
   }
 
   occupantOf(dir: string): string | null {
-    for (const backend of this.adapters.values()) {
+    for (const backend of this.builtInListOrder()) {
       const occupant = backend.occupantOf(dir)
       if (occupant) return occupant
     }
     return null
   }
 
+  everyAgent(): SessionBackend[] {
+    return this.builtInListOrder()
+  }
+
+  runningBindings(): Map<string, string> {
+    return new Map(this.everyAgent().flatMap((backend) => [...backend.runningBindings()]))
+  }
+
   ownerOfTab(tabId: string): SessionBackend | undefined {
-    return [...this.adapters.values()].find((backend) => backend.hasTab(tabId))
+    return this.builtInListOrder().find((backend) => backend.hasTab(tabId))
   }
 
   workspaceOfTab(tabId: string): string | undefined {
     return this.ownerOfTab(tabId)?.workspaceOfTab(tabId)
+  }
+
+  showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined> {
+    const session = this.list().find((s) => s.tabId === tabId)
+    return session
+      ? this.get(session.backendId).showsAPanel(tabId, screen)
+      : Promise.resolve(undefined)
   }
 
   availability(
@@ -149,34 +289,54 @@ export class SessionBackends {
   }
 
   forgetAvailability(): void {
-    for (const backend of this.adapters.values()) backend.forgetAvailability()
+    for (const backend of this.builtInListOrder()) backend.forgetAvailability()
   }
 
   list(): SessionInfo[] {
-    return [...this.adapters.values()].flatMap((backend) =>
+    return this.builtInListOrder().flatMap((backend) =>
       backend.list().map((s): SessionInfo => ({
         ...s,
         backendId: backend.id,
         host: s.remote ? 'ssh' : hostOf(s.cwd),
         nativeSessionId: s.nativeSessionId ?? s.sessionId,
-        overseer: this.isOverseerSession(s.tabId) || this.isOverseerSession(s.sessionId),
+        overseer: this.isKoloftsOwnSession(s.tabId) || this.isKoloftsOwnSession(s.sessionId),
         turnOver: this.turnOver(s.tabId),
         asking: this.askingOf(s.tabId),
-        docVerdicts: s.sessionId ? this.docVerdictsOf(s.sessionId) : undefined
+        docVerdicts: s.sessionId ? this.verdictsOnFilesOf(s.sessionId) : undefined
       }))
     )
   }
 
   turns(key: string, n: number): Promise<Turn[]> {
-    return this.forSession(key).turns(key, n)
+    return this.ownerOfSession(key)?.turns(key, n) ?? Promise.resolve([])
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
-    return this.forSession(key).transcriptPlaces(key)
+    return this.ownerOfSession(key)?.transcriptPlaces(key)
   }
 
   permissionClass(tabId: string): ModeClass {
     return this.ownerOfTab(tabId)?.permissionClass(tabId) ?? 'prompting'
+  }
+
+  ownerWordsItQuotes(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
+    return this.adapters.get(backend)?.ownerWordsItQuotes(tabId) ?? null
+  }
+
+  send(backend: BackendId, tabId: string, m: MessageToSend): Promise<SendOutcome> {
+    return this.get(backend).send(tabId, m)
+  }
+
+  mightNotTakeAMessageNow(
+    backend: BackendId,
+    tabId: string,
+    turnHasEnded: (tabId: string) => Promise<boolean>
+  ): Promise<boolean> {
+    return this.get(backend).mightNotTakeAMessageNow(tabId, turnHasEnded)
+  }
+
+  handOverLaunch(backend: BackendId, handOver: string, task: string): HandOverLaunch {
+    return this.get(backend).handOverLaunch(handOver, task)
   }
 
   peerNames(): (s: { backendId: BackendId; sessionId: string }) => Promise<string | null> {
@@ -194,11 +354,132 @@ export class SessionBackends {
     return (await this.adapters.get(backendId)?.runningElsewhere(key)) ?? false
   }
 
+  async workStillRunning(tabId: string): Promise<boolean> {
+    return (await this.ownerOfTab(tabId)?.workStillRunning(tabId)) ?? false
+  }
+
+  tabExited(exit: TabExit, endFailed: (error: unknown) => void): void {
+    for (const backend of this.builtInListOrder())
+      void Promise.resolve(backend.tabExited(exit)).catch(endFailed)
+  }
+
+  holdsQuitUntilAgentsEnded(
+    quit: () => void,
+    endFailed: (backend: BackendId, error: unknown) => void
+  ): boolean {
+    const backends = this.builtInListOrder()
+    if (this.agentsAtQuit === 'ended' || !backends.some((b) => b.quitWaitsForIt())) return false
+    if (this.agentsAtQuit === 'not asked to end') {
+      this.agentsAtQuit = 'ending'
+      void Promise.all(
+        backends.map((b) => b.endBeforeQuit().catch((error) => endFailed(b.id, error)))
+      ).finally(() => {
+        this.agentsAtQuit = 'ended'
+        quit()
+      })
+    }
+    return true
+  }
+
+  flushSync(): void {
+    for (const backend of this.builtInListOrder()) backend.flushSync()
+  }
+
+  async beforeWorkspaceRemoved(workspace: string): Promise<void> {
+    await Promise.all(this.builtInListOrder().map((b) => b.beforeWorkspaceRemoved(workspace)))
+  }
+
+  showsPromptBeforeBind(tabId: string): boolean {
+    return this.builtInListOrder().some((backend) => backend.showsPromptBeforeBind(tabId))
+  }
+
+  sessionStillThere(key: string, foundOrRunning: ReadonlySet<string>): boolean {
+    if (foundOrRunning.has(key)) return true
+    const identity = identityOf(key)
+    if (!identity) return false
+    const backend = this.adapters.get(identity.backendId)
+    return !backend || !backend.sessionGone(key)
+  }
+
+  noticeRemoteExits(host: string, sessionIds: string[]): void {
+    for (const backend of this.builtInListOrder()) backend.noticeRemoteExits(host, sessionIds)
+  }
+
+  mirrorPulled(host: string): void {
+    for (const backend of this.builtInListOrder()) backend.mirrorPulled(host)
+  }
+
+  foldersToMirrorFrom(host: string, landing: string): MirrorFolder[] {
+    const folders = this.builtInListOrder().flatMap((b) => b.foldersToMirrorFrom(host, landing))
+    return [
+      ...folders.filter((f) => f.holds === 'records'),
+      ...folders.filter((f) => f.holds === 'usage')
+    ]
+  }
+
+  tmuxOfTab(tabId: string): string | undefined {
+    for (const backend of this.builtInListOrder()) {
+      const name = backend.tmuxOfTab(tabId)
+      if (name !== undefined) return name
+    }
+    return undefined
+  }
+
+  tabOfTmuxSession(host: string, name: string): string | undefined {
+    for (const backend of this.builtInListOrder()) {
+      const tabId = backend.tabOfTmuxSession(host, name)
+      if (tabId !== undefined) return tabId
+    }
+    return undefined
+  }
+
+  machineOfTab(tabId: string): string | undefined {
+    for (const backend of this.builtInListOrder()) {
+      const machine = backend.machineOfTab(tabId)
+      if (machine !== undefined) return machine
+    }
+    return undefined
+  }
+
+  machinesWithTabs(): string[] {
+    return [...new Set(this.builtInListOrder().flatMap((b) => b.machinesWithTabs()))]
+  }
+
+  sessionsRunningOnTheMachine(workspace: string): string[] {
+    return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
+  }
+
+  private builtOwnerOf(key: string): SessionBackend | undefined {
+    const identity = identityOf(key)
+    return identity && this.adapters.get(identity.backendId)
+  }
+
+  endOnTheMachine(host: string, key: string): void {
+    this.builtOwnerOf(key)?.endOnTheMachine(host, key)
+  }
+
+  async waitGoneFromTheMachine(
+    host: string,
+    key: string,
+    machine: MachineReach
+  ): Promise<LeftTheMachine> {
+    const owner = this.builtOwnerOf(key)
+    const gone = (): boolean =>
+      machine.connected(host) && (!owner || owner.goneFromTheMachine(host, key))
+    machine.poke(host)
+    const deadline = Date.now() + A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS
+    while (!gone()) {
+      if (Date.now() >= deadline) return machine.connected(host) ? 'alive' : 'unreachable'
+      await sleep(MACHINE_LOOKED_AT_AGAIN_EVERY_MS)
+    }
+    return 'gone'
+  }
+
   async historyRows(
     workspacePath: string,
     partlyUnread: (backend: BackendId, error: unknown) => void
   ): Promise<SessionRow[]> {
-    const backends = [...this.adapters.values()]
+    const backends = this.builtInListOrder()
     const answers = await Promise.allSettled(backends.map((b) => b.historyRows(workspacePath)))
     const rows: SessionRow[] = []
     const failures: { id: BackendId; error: unknown }[] = []
@@ -211,11 +492,11 @@ export class SessionBackends {
     })
     if (failures.length && !rows.length) throw failures[0].error
     for (const f of failures) partlyUnread(f.id, f.error)
-    return rows.filter((r) => !this.isOverseerSession(r.id)).sort((a, b) => b.mtime - a.mtime)
+    return rows.filter((r) => !this.isKoloftsOwnSession(r.id)).sort((a, b) => b.mtime - a.mtime)
   }
 
   adopt(rows: readonly Pick<SessionRow, 'id' | 'backendId'>[]): void {
-    for (const backend of this.adapters.values())
+    for (const backend of this.builtInListOrder())
       backend.adopt(rows.filter((r) => r.backendId === backend.id).map((r) => r.id))
   }
 

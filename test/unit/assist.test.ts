@@ -3,8 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { koloftAssist } from '../../src/main/assist'
+import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccounts'
 import type { AssistSetting, BackendId } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
+import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 
 function recordingBinary(name: string, reply: string): { bin: string; log: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-'))
@@ -21,6 +23,10 @@ function recordingBinary(name: string, reply: string): { bin: string; log: strin
   )
   return { bin, log }
 }
+
+const nothingToCleanUp = (): void => {}
+
+const REAL_ONE_SHOTS = { oneShot: (backend: BackendId) => EVERY_AGENTS_ONE_SHOT[backend] }
 
 const read = (file: string): string | null =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
@@ -45,10 +51,12 @@ function assistWith(
   return koloftAssist({
     picks: picksOf(assist),
     enabled: (backend) => !off.includes(backend),
+    ...REAL_ONE_SHOTS,
     target: async (backend) => {
       const binary = bins[backend]
       if (!binary) return null
-      return { binary, env: backend === 'codex' ? { CODEX_HOME: '/homes/work' } : {} }
+      const env = backend === 'codex' ? { CODEX_HOME: '/homes/work' } : {}
+      return { binary, env, done: nothingToCleanUp }
     },
     onThisAccount: async (_backend, asked) => asked
   })
@@ -68,6 +76,42 @@ describe('Koloft Assist', () => {
     const claude = recordingBinary('claude', 'From Claude')
     const reply = await assistWith({ backend: 'codex' }, { claude: claude.bin })(JOB)
     expect(reply?.trim()).toBe('From Claude')
+  })
+
+  it('runs on the next tool when making the chosen one’s target throws', async () => {
+    const claude = recordingBinary('claude', 'From Claude')
+    const reply = await koloftAssist({
+      picks: picksOf({ backend: 'agy' }),
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      target: async (backend) => {
+        if (backend === 'agy') throw new Error('ENOSPC: no space left on device, mkdtemp')
+        if (backend === 'claude') return { binary: claude.bin, env: {}, done: nothingToCleanUp }
+        return null
+      },
+      onThisAccount: async (_backend, asked) => asked
+    })(JOB)
+    expect(reply?.trim()).toBe('From Claude')
+  })
+
+  it('never runs the next tool of a job cancelled while the target that throws was being made', async () => {
+    const claude = recordingBinary('claude', 'From Claude')
+    const cancel = new AbortController()
+    const reply = await koloftAssist({
+      picks: picksOf({ backend: 'agy' }),
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      target: async (backend) => {
+        if (backend === 'agy') {
+          cancel.abort()
+          throw new Error('ENOSPC: no space left on device, mkdtemp')
+        }
+        return backend === 'claude' ? { binary: claude.bin, env: {}, done: nothingToCleanUp } : null
+      },
+      onThisAccount: async (_backend, asked) => asked
+    })({ ...JOB, signal: cancel.signal })
+    expect(reply).toBeNull()
+    expect(read(claude.log + '.argv')).toBeNull()
   })
 
   it('never runs a tool turned off in Settings ▸ Sessions, even when it is the chosen one', async () => {
@@ -132,7 +176,8 @@ describe('Koloft Assist', () => {
         rows: { turn: { backend: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } }
       }),
       enabled: () => true,
-      target: async () => ({ binary: agy.bin, env: {} }),
+      ...REAL_ONE_SHOTS,
+      target: async () => ({ binary: agy.bin, env: {}, done: nothingToCleanUp }),
       onThisAccount: async () => ({ model: 'gemini-4-argon' })
     })({ ...JOB, row: 'turn' })
     expect(reply).toBe('NEWS')
@@ -140,6 +185,31 @@ describe('Koloft Assist', () => {
       .trim()
       .split('\n')
     expect(argv.slice(argv.indexOf('json') + 1)).toEqual(['--model', 'gemini-4-argon'])
+  })
+
+  it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-cancelled-'))
+    const home = path.join(root, 'agy-homes', 'work')
+    fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
+    fs.writeFileSync(agyTokenFile(home), 'made-up token', { mode: 0o600 })
+    const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
+    const cancel = new AbortController()
+    let shotDir = ''
+    const reply = await koloftAssist({
+      picks: picksOf({ backend: 'agy' }),
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      target: async () => {
+        const shot = oneShotAgyHome(home, path.join(root, 'agy-one-shots'), false)
+        shotDir = shot.dir
+        cancel.abort()
+        return { binary: agy.bin, env: {}, args: [`--gemini_dir=${shot.dir}`], done: shot.done }
+      },
+      onThisAccount: async (_backend, asked) => asked
+    })({ ...JOB, signal: cancel.signal })
+    expect(reply).toBeNull()
+    expect(read(agy.log + '.argv')).toBeNull()
+    await vi.waitFor(() => expect(fs.existsSync(shotDir)).toBe(false))
   })
 
   it('counts the wait for the account’s models toward the job’s time limit', async () => {
@@ -161,7 +231,8 @@ describe('Koloft Assist', () => {
         fresh({
           picks: picksOf({ backend: 'claude' }),
           enabled: () => true,
-          target: async () => ({ binary: bin, env: {} }),
+          ...REAL_ONE_SHOTS,
+          target: async () => ({ binary: bin, env: {}, done: nothingToCleanUp }),
           onThisAccount: (_backend, asked) =>
             new Promise((done) => setTimeout(() => done(asked), waitMs))
         })(JOB)
@@ -205,6 +276,22 @@ describe('Koloft Assist', () => {
       })
       expect(reply?.trim()).toBe('ACT')
       expect(codex.models()).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+    })
+
+    // AGY§21
+    it('on Antigravity, which names no model that every account takes, runs once more with no model named', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-refused-'))
+      const bin = path.join(dir, 'agy')
+      const runs = path.join(dir, 'runs')
+      fs.writeFileSync(
+        bin,
+        `#!/bin/sh\ncase "$*" in *--model*) echo "named a model" >> ${JSON.stringify(runs)}; echo "invalid model selection" >&2; exit 1 ;; esac\n` +
+          `echo "named none" >> ${JSON.stringify(runs)}\necho '{"status":"SUCCESS","response":"ACT"}'\n`,
+        { mode: 0o755 }
+      )
+      const reply = await assistWith({ backend: 'agy' }, { agy: bin })(JOB)
+      expect(reply).toBe('ACT')
+      expect(read(runs)?.trim().split('\n')).toEqual(['named a model', 'named none'])
     })
 
     it('does not run again after a failure that is not about the model', async () => {
@@ -261,7 +348,8 @@ describe('Koloft Assist', () => {
             rows: { title: { backend: 'codex', model: 'gpt-6-luna' } }
           }),
           enabled: () => true,
-          target: async () => ({ binary: codex, env: {} }),
+          ...REAL_ONE_SHOTS,
+          target: async () => ({ binary: codex, env: {}, done: nothingToCleanUp }),
           onThisAccount: async (_backend, asked) => asked
         })
       } finally {

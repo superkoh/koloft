@@ -20,11 +20,14 @@ import {
   centerTerm,
   clickAppMenuItem,
   openMenu,
+  sendShortcut,
   startSessionIn,
   termIds,
   terminalText,
-  waitBooted
+  waitBooted,
+  wsRows
 } from './helpers/p1'
+import { untilTheActiveTabsTranscriptIsWritten } from './helpers/restartNoAccount'
 import { noAccountLine, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/shared/accountUsage'
 
 const TOKENS: Record<string, string> = {
@@ -752,6 +755,51 @@ test.describe('pool surfaces: the aggregate is the mean of exactly the measured 
   })
 })
 
+test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable runs on opus at xhigh, and the reply says so', async ({
+  env
+}) => {
+  test.setTimeout(150_000)
+  const mock = await startProbeMock()
+  for (const t of [TOKENS.alpha, TOKENS.bravo, TOKENS.charlie])
+    mock.script.set(t, { u5: 0.1, u7: 0.2, uoi: 0.99 })
+  env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
+  seedPool(env)
+  const { app, page } = await launchConfigured(env)
+  try {
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await waitForCalls(env, 1)
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+    const tab = (await row.getAttribute('data-tab-id'))!
+    const reply = await shInTab(
+      page,
+      env,
+      tab,
+      'koloft session new --model fable --effort high -- go'
+    )
+    expect(reply.trimEnd()).toMatch(
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
+    )
+    const kid = (await waitForCalls(env, 2, 60_000))[1]
+    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('opus')
+    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('xhigh')
+  } finally {
+    await app.close().catch(() => {})
+    await mock.close()
+  }
+})
+
+async function shInTab(page: Page, env: E2EEnv, tabId: string, cmd: string): Promise<string> {
+  const out = path.join(env.home, `sh-${Date.now()}.txt`)
+  await page.evaluate(([tab, line]) => window.api.terminal.write(tab, line + '\r'), [
+    tabId,
+    `/sh ${cmd} > ${out} 2>&1; touch ${out}.done`
+  ] as const)
+  await expect.poll(() => fs.existsSync(`${out}.done`), { timeout: 30_000 }).toBe(true)
+  return fs.readFileSync(out, 'utf8')
+}
+
 test('E6: probe outage degrades to round-robin fast — never a blocked launch', async ({ env }) => {
   test.setTimeout(120_000)
   env.launchEnv.KOLOFT_PROBE_BASE_URL = 'http://127.0.0.1:1'
@@ -908,6 +956,69 @@ for (const resume of RESUMES) {
   })
 }
 
+test('E9c: a session resumed the moment it has bound — by Restart Session, or by quitting Koloft and reopening it — stays on the account it ran on, though with no usage known a fresh pick takes the other one', async ({
+  env
+}) => {
+  test.setTimeout(180_000)
+  env.launchEnv.KOLOFT_PROBE_BASE_URL = 'http://127.0.0.1:1'
+  seedKeychain(env)
+  seedSettings(env, { accounts: [acct('alpha'), acct('bravo')], hintsOff: true })
+  const tokenOf = (c: CallRecord): string | null => c.oauthToken
+  const activeTab = (page: Page): Promise<string | null> =>
+    page
+      .locator('.ws .ws-tab.active')
+      .first()
+      .getAttribute('data-tab-id', { timeout: 1_000 })
+      .catch(() => null)
+  const startOne = async (page: Page): Promise<{ sessionId: string; token: string | null }> => {
+    const before = readCalls(env).length
+    const wasActive = await activeTab(page)
+    await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+    await page.locator('.menu .mi', { hasText: 'New session' }).click()
+    await expect.poll(() => activeTab(page)).not.toBe(wasActive)
+    const sessionId = await untilTheActiveTabsTranscriptIsWritten(page)
+    const fresh = readCalls(env)
+      .slice(before)
+      .filter((c) => c.sessionId === sessionId && !c.argv.includes('--resume'))
+    expect(fresh).toHaveLength(1)
+    return { sessionId, token: tokenOf(fresh[0]) }
+  }
+  const resumedOf = (sessionId: string, after: number): CallRecord[] =>
+    readCalls(env)
+      .slice(after)
+      .filter((c) => c.argv.includes('--resume') && c.argv.includes(sessionId))
+  let { app, page } = await launchConfigured(env)
+  try {
+    await waitBooted(page)
+    let onTheSecond = await startOne(page)
+    for (let tries = 1; onTheSecond.token !== TOKENS.bravo && tries < 3; tries++)
+      onTheSecond = await startOne(page)
+    expect(onTheSecond.token, 'a fresh pick takes the other account').toBe(TOKENS.bravo)
+    await quitAndClose(app)
+    let before = readCalls(env).length
+    ;({ app, page } = await launchConfigured(env))
+    await waitBooted(page)
+    await expect
+      .poll(() => resumedOf(onTheSecond.sessionId, before).length, { timeout: 30_000 })
+      .toBeGreaterThan(0)
+    expect(
+      new Set(resumedOf(onTheSecond.sessionId, before).map(tokenOf)),
+      'quit and reopened'
+    ).toEqual(new Set([TOKENS.bravo]))
+    for (let i = 0; i < 3; i++) {
+      const started = await startOne(page)
+      before = readCalls(env).length
+      await sendShortcut(app, 'shortcut:restart-session')
+      await expect.poll(() => resumedOf(started.sessionId, before).length).toBeGreaterThan(0)
+      expect(resumedOf(started.sessionId, before).map(tokenOf), `restart ${i + 1}`).toEqual([
+        started.token
+      ])
+    }
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
 test('E11: an expired account recovers in place via “Sign in again”, keeping its position and the user’s disable', async ({
   env
 }) => {
@@ -1046,7 +1157,9 @@ test('E10: guided login captures the printed token (even wrapped at 80 columns) 
         win.webContents.send = (channel: string, ...args: unknown[]) => {
           if (channel === 'terminal:data' || channel === 'terminal:exit')
             sent.push(JSON.stringify([channel, ...args]))
-          if (channel === 'accounts:login-progress') progress.push(args[0])
+          const news = args[0] as { progress: unknown } | undefined
+          if (channel === 'accounts:sign-in-progress' && news?.progress)
+            progress.push(news.progress)
           return send(channel, ...args)
         }
       }
@@ -1129,6 +1242,70 @@ test('guided login: a sign-in that times out after setup-token printed its link 
     const shown = (await tail.textContent()) ?? ''
     expect(shown.split('\n').at(-1)).toBe(`Browser didn't open? Visit: ${AUTH_URL}`)
     expect(shown).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f]|\]8;;/)
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a window reloaded while the hidden sign-in runs does not take its terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  env.launchEnv.KOLOFT_FAKE_SETUP_URL = 'https://example.invalid/oauth/authorize?state=reload'
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'none'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.getByRole('button', { name: 'Open authorization page' })).toBeVisible({
+      timeout: 30_000
+    })
+    expect(await termIds(page)).toEqual([])
+
+    await page.reload()
+    await waitBooted(page)
+    const seen: string[] = []
+    const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
+    while (Date.now() < until) {
+      seen.push(...(await termIds(page)))
+      await page.waitForTimeout(250)
+    }
+    expect(seen).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: with Claude Code missing, an install that fails before the sign-in starts reports the install failed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+  env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = path.join(
+    __dirname,
+    'fixtures',
+    'fake-tool-installer.js'
+  )
+  fs.writeFileSync(path.join(env.home, 'fake-tool-installer-fails'), '')
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toContainText('Installing Claude Code failed', { timeout: 45_000 })
+    await expect(tail).toContainText('Could not resolve host')
   } finally {
     await app.close().catch(() => {})
   }

@@ -1,40 +1,14 @@
+import { TASK_TIERS, type ModelPick as Pick, type TaskTier } from '@core/agent/manifest'
+import { agentManifest, ofEachAgent } from '@core/agent/registry'
 import { CRON_EFFORTS, isCronEffort, type BackendId, type CronEffort, type OwnPick } from './types'
 import { BACKEND_LABEL } from './sessionBackend'
 import { NAMED_MODELS, effortsFor, namedModel, takenEffort } from './cronModels'
 import { isValidModelName } from './cronNames'
 import { isRecord } from './workbenchState'
 
-export interface Pick {
-  model: string
-  effort: CronEffort
-}
-
-export const TASK_TIERS = ['very simple', 'normal', 'very hard'] as const
-export type TaskTier = (typeof TASK_TIERS)[number]
-
-// CODEX§14 AGY§21
-export const TIER_PICKS: Record<BackendId, Record<TaskTier, Pick>> = {
-  claude: {
-    'very simple': { model: 'sonnet', effort: 'low' },
-    normal: { model: 'opus', effort: 'medium' },
-    'very hard': { model: 'fable', effort: 'high' }
-  },
-  codex: {
-    'very simple': { model: 'luna', effort: 'low' },
-    normal: { model: 'sol', effort: 'medium' },
-    'very hard': { model: 'astra', effort: 'high' }
-  },
-  agy: {
-    'very simple': { model: 'flash', effort: 'low' },
-    normal: { model: 'neon', effort: 'medium' },
-    'very hard': { model: 'carbon', effort: 'high' }
-  }
-}
-
-// AGY§21
-const NORMAL_ON_EVERY_ACCOUNT: Partial<Record<BackendId, string>> = { agy: 'argon' }
-
-const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }
+export const TIER_PICKS: Record<BackendId, Record<TaskTier, Pick>> = ofEachAgent(
+  (id) => agentManifest(id).picksByTaskTier
+)
 
 export const pickFlags = (pick: Pick): string => `--model ${pick.model} --effort ${pick.effort}`
 
@@ -42,7 +16,7 @@ export const familyNamesOf = (backend: BackendId): string[] => [
   ...new Set(
     TASK_TIERS.flatMap((tier) => [
       TIER_PICKS[backend][tier].model,
-      tier === 'normal' ? NORMAL_ON_EVERY_ACCOUNT[backend] : undefined
+      tier === 'normal' ? agentManifest(backend).normalTaskFamilyEveryAccountHas : undefined
     ]).filter((family): family is string => !!family)
   )
 ]
@@ -62,46 +36,12 @@ export interface ListedModel {
 }
 
 export interface PickFacts {
-  fableLeft: boolean
+  standInForTheVeryHardModel: Pick | null
   listed?: ListedModel[]
 }
 
-const knownEfforts = (values: unknown[]): CronEffort[] =>
+export const knownEfforts = (values: unknown[]): CronEffort[] =>
   CRON_EFFORTS.filter((e) => values.includes(e))
-
-// CODEX§14
-export function codexListedModels(reply: unknown): ListedModel[] {
-  const data = (reply as { data?: unknown } | null)?.data
-  if (!Array.isArray(data)) return []
-  return data.flatMap((m: { id?: unknown; supportedReasoningEfforts?: unknown }) =>
-    typeof m?.id !== 'string'
-      ? []
-      : [
-          {
-            id: m.id,
-            efforts: knownEfforts(
-              (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : []).map(
-                (e: unknown) => (e as { reasoningEffort?: unknown })?.reasoningEffort ?? e
-              )
-            )
-          }
-        ]
-  )
-}
-
-// AGY§21
-export function agyListedModels(stdout: string): ListedModel[] {
-  const efforts = new Map<string, CronEffort[]>()
-  for (const line of stdout.split('\n')) {
-    const id = line.split('\t')[0].trim()
-    const cut = id.lastIndexOf('-')
-    const effort = id.slice(cut + 1)
-    if (cut < 1 || !isCronEffort(effort)) continue
-    const base = id.slice(0, cut)
-    efforts.set(base, [...(efforts.get(base) ?? []), effort])
-  }
-  return [...efforts].map(([id, taken]) => ({ id, efforts: knownEfforts(taken) }))
-}
 
 const lastKnown = (backend: BackendId): ListedModel[] =>
   NAMED_MODELS[backend]
@@ -138,7 +78,11 @@ function runsOn(
   const stand = TIER_PICKS[backend].normal.model
   const hard = TIER_PICKS[backend]['very hard'].model
   const instead =
-    wanted === hard ? stand : wanted === stand ? NORMAL_ON_EVERY_ACCOUNT[backend] : undefined
+    wanted === hard
+      ? stand
+      : wanted === stand
+        ? agentManifest(backend).normalTaskFamilyEveryAccountHas
+        : undefined
   return { model: instead ? runsOn(backend, instead, listed).model : undefined, fellBack: true }
 }
 
@@ -197,7 +141,8 @@ export interface OwnPickResolved {
   note?: string
 }
 
-export const listsModels = (backend: BackendId): boolean => backend === 'codex' || backend === 'agy'
+export const listsModels = (backend: BackendId): boolean =>
+  agentManifest(backend).flags.listsTheModelsAnAccountCanRun
 
 const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string | undefined =>
   namedModel(backend, id)?.notOnEveryAccount
@@ -242,14 +187,14 @@ const familiesOf = (listed: ListedModel[]): string =>
 
 export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): ResolvedPick {
   const hard = TIER_PICKS[backend]['very hard']
-  if (backend === 'claude')
-    return asked.model === hard.model && !facts.fableLeft
-      ? {
-          ok: true,
-          pick: WITHOUT_FABLE,
-          note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`
-        }
-      : { ok: true, pick: asked }
+  const standIn = facts.standInForTheVeryHardModel
+  if (standIn && asked.model === hard.model)
+    return {
+      ok: true,
+      pick: standIn,
+      note: `No ${BACKEND_LABEL[backend]} account has ${hard.model} allowance left, so it runs on ${pickFlags(standIn)}.`
+    }
+  if (!listsModels(backend)) return { ok: true, pick: asked }
   const read = !!facts.listed?.length
   const listed = facts.listed?.length ? facts.listed : lastKnown(backend)
   // AGY§21

@@ -113,6 +113,10 @@ if (argv[0] === 'login' && argv[1] === '--with-api-key') {
 
 if (argv[0] === 'login') {
   const usedPercent = Number(read('fake-codex-login-used')) || 30
+  fs.writeFileSync(
+    path.join(codexHome, 'fake-codex-login-keys-seen.json'),
+    JSON.stringify(['CODEX_API_KEY', 'OPENAI_API_KEY'].filter((k) => k in process.env))
+  )
   fs.writeFileSync(path.join(codexHome, 'auth.json'), JSON.stringify({ usedPercent }))
   console.log('Successfully logged in')
   process.exit(0)
@@ -748,25 +752,35 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           })
           return
         }
-        const now = Math.floor(Date.now() / 1000)
+        const now = Number(read('fake-codex-now')) || Math.floor(Date.now() / 1000)
+        const windowOf = (w) =>
+          w
+            ? {
+                usedPercent: w.usedPercent,
+                windowDurationMins: w.mins,
+                resetsAt: now + w.resetsInMins * 60
+              }
+            : null
+        const windows =
+          auth?.windows ??
+          (auth?.usedPercent !== undefined
+            ? [{ mins: 10080, usedPercent: auth.usedPercent, resetsInMins: 3 * 1440 }]
+            : null)
         result(id, {
-          rateLimits:
-            auth && auth.usedPercent !== undefined
-              ? {
-                  limitId: 'codex',
-                  primary: {
-                    usedPercent: auth.usedPercent,
-                    windowDurationMins: 10080,
-                    resetsAt: now + 3 * 86400
-                  },
-                  secondary: null,
-                  credits:
-                    auth.balance !== undefined
-                      ? { hasCredits: true, unlimited: false, balance: auth.balance }
-                      : null,
-                  rateLimitReachedType: auth.usedPercent >= 100 ? 'rate_limit_reached' : null
-                }
-              : null,
+          rateLimits: windows
+            ? {
+                limitId: 'codex',
+                primary: windowOf(windows[0]),
+                secondary: windowOf(windows[1]),
+                credits:
+                  auth.balance !== undefined
+                    ? { hasCredits: true, unlimited: false, balance: auth.balance }
+                    : null,
+                rateLimitReachedType: windows.some((w) => w.usedPercent >= 100)
+                  ? 'rate_limit_reached'
+                  : null
+              }
+            : null,
           rateLimitResetCredits:
             auth && auth.resets !== undefined
               ? {

@@ -13,35 +13,46 @@ vi.mock('electron', async () => {
 })
 
 import {
-  setupHooks,
+  markOwnerAsleep,
+  opensAsOnlyKoloftSends
+} from '../../../../src/plugins/sessions/main/hooks'
+import { quotedPrompt } from '../../../../src/main/hookFiles'
+import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
+import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
+import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
+import {
   writeTabHookSettings,
   hookSettings,
   writeConductorMarker,
-  removeConductorMarker,
-  markAnswerable,
-  markOwnerAsleep,
+  removeConductorMarker
+} from '../../../../src/agents/claude/main/claudeHooks'
+import { CODEX_SENT_WORDS_ENV } from '../../../../src/agents/codex/main/codexHooks'
+import {
   noticeFile,
   noticeLine,
-  noteOfWhatKoloftSends,
-  NOT_FROM_THE_RELAY,
-  NOT_SENT_BY_KOLOFT,
-  CODEX_SENT_WORDS_ENV,
-  quotedPrompt,
   saidFile,
   sentWordsLine,
   seedHandedOverOwnerWords,
   seedOwnerWords
-} from '../../../../src/plugins/sessions/main/hooks'
+} from '../../../../src/main/hookFiles'
+import { setupHookScripts } from '../../helpers/hookScripts'
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import { OWNER_ASLEEP_PUSH } from '../../../../src/plugins/butler/api'
 import {
   OWNER_WORDS_QUOTED_CHARS,
   handoverInOwnersLanguage,
-  handoverPreamble,
-  withHandover
+  handoverPreamble
 } from '../../../../src/plugins/sessions/main/handoverPreamble'
-import { A_HELPER_HAS_IT, FROM_KOLOFT } from '../../../../src/plugins/sessions/main/messageOpenings'
+import { RESULT_PLACEHOLDER, withHandover } from '../../../../src/core/handOver'
+import { appendTranscript, ownerTyped } from '../../helpers/agyStore'
+import {
+  A_HELPER_HAS_IT,
+  FROM_KOLOFT
+} from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
+import type { SentNote } from '../../../../src/core/agent/sessionBackends'
+import type { BackendId } from '../../../../src/shared/types'
+import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
 import { machineHookSettings } from '../../../../src/agents/claude/main/backend'
 import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
@@ -53,7 +64,7 @@ let base: string
 const noPeerInstance = (): boolean => false
 
 beforeAll(() => {
-  ;({ hookScript, codexReplyLanguage, regDir } = setupHooks(noPeerInstance))
+  ;({ hookScript, codexReplyLanguage, regDir } = setupHookScripts(noPeerInstance))
   base = path.dirname(path.dirname(hookScript))
   stubBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-hook-stub-'))
   const answeringClaudeStub = path.join(stubBin, 'claude')
@@ -917,7 +928,7 @@ esac
     })
 
     // ADR-0028 CODEX§33
-    it('a Codex prompt that opens the way Koloft, its butler or another session through Koloft opens one passes when Koloft noted its words, however the agent escapes them, and is flagged as not sent by Koloft when it did not', () => {
+    it('a Codex prompt that opens the way Koloft, its butler or another session through Koloft opens one passes when Koloft noted its words, however the agent escapes them, and is flagged as not sent by Koloft when it did not; either way it is not the owner’s words, so a butler’s message Koloft sent leaves the quote alone', () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sent-words-'))
       const sentWords = path.join(dir, 'tabC.discord-said')
       const run = (input: string): string =>
@@ -942,7 +953,9 @@ esac
       }
       const passedOn = ownerSays('«先看看侧栏»')
       fs.appendFileSync(sentWords, sentWordsLine(passedOn))
-      expect(reminder(run(input(passedOn)), 'UserPromptSubmit')).toMatch(writesIn('Chinese'))
+      expect(reminder(run(input(passedOn)), 'UserPromptSubmit')).toMatch(
+        /^The user's latest message begins: «look but do not change»/
+      )
       expect(flagged(run(input(A_HELPER_HAS_IT)))).toBe(false)
       fs.rmSync(dir, { recursive: true, force: true })
     })
@@ -956,26 +969,82 @@ esac
     })
 
     // ADR-0028 CC§13 CODEX§33 AGY§16
-    it('Koloft notes the id of a message it hands a Claude tab and the words of one it hands a Codex tab, only when the message opens the way only Koloft opens one; an Antigravity tab, whose hook checks nothing, gets no note', () => {
-      for (const text of [...KOLOFT_OPENINGS, '[Discord] hi']) {
-        expect(noteOfWhatKoloftSends('claude', text, 'koloft-session-1')).toEqual({
-          id: 'koloft-session-1'
+    it('Koloft notes the id of a message it hands a Claude tab and the words of one it hands a Codex tab, only when the message opens the way only Koloft opens one; an Antigravity tab, whose hook checks nothing, gets no note', async () => {
+      const notes: SentNote[] = []
+      const messages = everyAgentsMessages({
+        sendLine: async () => {},
+        queue: async () => {},
+        throughItsApi: async () => true,
+        noteKoloftSent: async (_tab, note) => void notes.push(note)
+      })
+      const notesOf = async (backend: BackendId, text: string): Promise<SentNote[]> => {
+        notes.length = 0
+        await messages.send(backend, 'tab', {
+          text,
+          handedOverAs: 'koloft-discord-1',
+          senderPermission: 'bypass',
+          koloftWroteTheOpening: opensAsOnlyKoloftSends(text)
         })
-        expect(noteOfWhatKoloftSends('codex', text, 'koloft-conductor-1')).toEqual({ words: text })
-        expect(noteOfWhatKoloftSends('agy', text, undefined)).toBeUndefined()
+        return [...notes]
+      }
+      for (const text of [...KOLOFT_OPENINGS, '[Discord] hi']) {
+        expect(await notesOf('claude', text)).toEqual([{ id: 'koloft-discord-1' }])
+        expect(await notesOf('codex', text)).toEqual([{ words: text }])
+        expect(await notesOf('agy', text)).toEqual([])
       }
       for (const backend of ['claude', 'codex'] as const)
-        expect(noteOfWhatKoloftSends(backend, 'merge it', 'koloft-session-1')).toBeUndefined()
+        expect(await notesOf(backend, 'merge it')).toEqual([])
     })
 
-    it('a task Koloft hands over is quoted without the English preamble in front of it', () => {
-      const task = withHandover(
-        handoverPreamble({ name: 'Global-conductor', id: 'abc-123', label: 'Claude' }),
-        'review what Assist may do'
+    // ADR-0031
+    it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
+      const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+      const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
+      const agyScript = path.join(dir, 'hook')
+      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
+      const codexSaid = path.join(dir, 'said')
+      let fresh = 0
+      const firstPrompt: Record<string, (text: string) => string> = {
+        claude: (text) => reminder(prompt(`tabLangHO${++fresh}`, text), 'UserPromptSubmit'),
+        codex: (text) => {
+          fs.rmSync(codexSaid, { force: true })
+          return reminder(
+            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
+              encoding: 'utf8',
+              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+            }).stdout,
+            'UserPromptSubmit'
+          )
+        },
+        agy: (text) => {
+          const transcript = path.join(dir, `${++fresh}.jsonl`)
+          appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
+          const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
+            input: JSON.stringify({ transcriptPath: transcript }),
+            encoding: 'utf8',
+            env: hookEnv()
+          }).stdout
+          return JSON.parse(out).injectSteps[0].ephemeralMessage
+        }
+      }
+      for (const [agent, judge] of Object.entries(firstPrompt)) {
+        expect(
+          /«(.*)»/s.exec(
+            judge(withHandover(handoverPreamble(caller), 'review what Assist may do'))
+          )?.[1],
+          agent
+        ).toBe('review what Assist may do')
+        expect(judge(withHandover(handoverPreamble(caller), quotesAHandBack)), agent).toMatch(
+          writesIn('Chinese')
+        )
+      }
+      const ownersWordsIn = handoverPreamble({ ...caller, ownerWords: '先把侧栏修好' })
+      expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
+        writesIn('Chinese')
       )
-      expect(remindedQuote(prompt('tabLangHO', task), 'UserPromptSubmit')).toBe(
-        'review what Assist may do'
-      )
+      fs.rmSync(dir, { recursive: true, force: true })
     })
 
     // CODEX§27
@@ -1159,7 +1228,7 @@ esac
       path.join(regDir, 'pty-abc-1.json'),
       JSON.stringify({ tabId: 'pty-abc-1', event: 'end', reason: 'prompt_input_exit' })
     )
-    writeTabHookSettings(setupHooks(noPeerInstance), 'pty-abc-1')
+    writeTabHookSettings(setupHookScripts(noPeerInstance), 'pty-abc-1')
     expect(fs.existsSync(path.join(regDir, 'pty-abc-1.status.jsonl'))).toBe(false)
     expect(fs.existsSync(path.join(regDir, 'pty-abc-1.json'))).toBe(false)
   })
@@ -1195,7 +1264,13 @@ esac
     const hooksOf = (conductor: boolean): Hooks =>
       JSON.parse(
         fs.readFileSync(
-          writeTabHookSettings(setupHooks(noPeerInstance), 'tabG', undefined, true, conductor),
+          writeTabHookSettings(
+            setupHookScripts(noPeerInstance),
+            'tabG',
+            undefined,
+            true,
+            conductor
+          ),
           'utf8'
         )
       ).hooks
@@ -1205,7 +1280,13 @@ esac
       const settingsOf = (conductor: boolean): Record<string, unknown> =>
         JSON.parse(
           fs.readFileSync(
-            writeTabHookSettings(setupHooks(noPeerInstance), 'tabG', undefined, true, conductor),
+            writeTabHookSettings(
+              setupHookScripts(noPeerInstance),
+              'tabG',
+              undefined,
+              true,
+              conductor
+            ),
             'utf8'
           )
         )
@@ -1302,13 +1383,13 @@ esac
       JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PostToolUse
     const entries = (file: string): string[] =>
       postToolUse(file).map((e) => `${e.matcher} ${e.hooks[0].command.split(' ').pop()}`)
-    expect(entries(writeTabHookSettings(setupHooks(noPeerInstance), 'tabPT1', sl))).toEqual([
+    expect(entries(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabPT1', sl))).toEqual([
       '* tool',
       'Bash shell-after',
       'SendMessage sent',
       'Bash posttool'
     ])
-    expect(entries(writeTabHookSettings(setupHooks(noPeerInstance), 'tabPT2'))).toEqual([
+    expect(entries(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabPT2'))).toEqual([
       '* tool',
       'Bash shell-after',
       'SendMessage sent'
@@ -1317,7 +1398,7 @@ esac
 
   it('a Bash call that fails still gets the look at the folder after it', () => {
     const settings = JSON.parse(
-      fs.readFileSync(writeTabHookSettings(setupHooks(noPeerInstance), 'tabPTF'), 'utf8')
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabPTF'), 'utf8')
     )
     expect(
       settings.hooks.PostToolUseFailure.map(
@@ -1331,7 +1412,7 @@ esac
   // CC§8
   it('a Notification reaches Koloft only when claude stops to wait on the person, never for a mid-turn one', () => {
     const settings = JSON.parse(
-      fs.readFileSync(writeTabHookSettings(setupHooks(noPeerInstance), 'tabNT'), 'utf8')
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabNT'), 'utf8')
     )
     const types: string[] = settings.hooks.Notification[0].matcher.split('|')
     expect(types).toEqual(expect.arrayContaining(['permission_prompt', 'idle_prompt']))
@@ -1342,14 +1423,14 @@ esac
 
   it('carries a statusLine next to the hooks when the built-in statusline is on', () => {
     const sl = { type: 'command' as const, command: "'/x/statusline/run.sh'", padding: 0 }
-    const file = writeTabHookSettings(setupHooks(noPeerInstance), 'tabSL', sl)
+    const file = writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabSL', sl)
     const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
     expect(settings.statusLine).toEqual(sl)
     expect(settings.hooks.SessionStart).toBeTruthy()
   })
 
   it('omits statusLine when the toggle is off — the user’s own settings stay in charge', () => {
-    const file = writeTabHookSettings(setupHooks(noPeerInstance), 'tabSL2')
+    const file = writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabSL2')
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('statusLine')
   })
 
@@ -1358,11 +1439,12 @@ esac
     const read = (file: string): Record<string, unknown> =>
       JSON.parse(fs.readFileSync(file, 'utf8'))
     expect(
-      read(writeTabHookSettings(setupHooks(noPeerInstance), 'tabAG1', undefined, true)).permissions
+      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG1', undefined, true))
+        .permissions
     ).toEqual({ allow: ['Bash(koloft *)'] })
-    expect(read(writeTabHookSettings(setupHooks(noPeerInstance), 'tabAG2'))).not.toHaveProperty(
-      'permissions'
-    )
+    expect(
+      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG2'))
+    ).not.toHaveProperty('permissions')
     expect(hookSettings('/x/hook.sh', '/x/reg', 'tabAG3')).not.toHaveProperty('permissions')
     expect(machineHookSettings('tabAG4', '$HOME/.koloft/m', false, true).permissions).toEqual({
       allow: ['Bash(koloft *)']
@@ -1378,7 +1460,7 @@ esac
       JSON.parse(
         fs.readFileSync(
           writeTabHookSettings(
-            setupHooks(noPeerInstance),
+            setupHookScripts(noPeerInstance),
             'tabMCP',
             undefined,
             allowKoloft,
@@ -1399,7 +1481,7 @@ esac
     const off = { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' }
     expect(
       JSON.parse(
-        fs.readFileSync(writeTabHookSettings(setupHooks(noPeerInstance), 'tabTM1'), 'utf8')
+        fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabTM1'), 'utf8')
       ).env
     ).toEqual(off)
     expect(machineHookSettings('tabTM2', '$HOME/.koloft/m', false, false).env).toEqual(off)
@@ -1435,7 +1517,7 @@ esac
     it('every local tab waits up to an hour for an answer to any dialog; a tab on another machine only records it', () => {
       const read = (file: string): Record<string, Record<string, unknown>> =>
         JSON.parse(fs.readFileSync(file, 'utf8'))
-      const local = read(writeTabHookSettings(setupHooks(noPeerInstance), 'tabC1')).hooks
+      const local = read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabC1')).hooks
         .PermissionRequest as {
         matcher: string
         hooks: { command: string; timeout: number }[]
@@ -1620,7 +1702,7 @@ esac
 
 describe('setupHooks at startup', () => {
   it('prunes only reports and settings older than 12 hours — a fresh one, such as another Koloft instance’s in the same folder, survives', () => {
-    const { settingsDir } = setupHooks(noPeerInstance)
+    const { settingsDir } = setupHookScripts(noPeerInstance)
     const hoursAgo = (h: number): Date => new Date(Date.now() - h * 60 * 60 * 1000)
     const fresh = [
       path.join(regDir, 'peer-1.json'),
@@ -1636,7 +1718,7 @@ describe('setupHooks at startup', () => {
     for (const f of fresh) fs.utimesSync(f, hoursAgo(11), hoursAgo(11))
     for (const f of old) fs.utimesSync(f, hoursAgo(13), hoursAgo(13))
 
-    setupHooks(noPeerInstance)
+    setupHookScripts(noPeerInstance)
 
     for (const f of fresh) expect(fs.existsSync(f), f).toBe(true)
     for (const f of old) expect(fs.existsSync(f), f).toBe(false)
@@ -1664,7 +1746,7 @@ describe('setupHooks at startup', () => {
     const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
     for (const f of markers(peerTab)) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
 
-    setupHooks((tab) => tab === peerTab)
+    setupHookScripts((tab) => tab === peerTab)
 
     for (const f of markers(peerTab)) expect(fs.existsSync(f), f).toBe(true)
     for (const f of markers(crashedTab)) expect(fs.existsSync(f), f).toBe(false)

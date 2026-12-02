@@ -1,6 +1,5 @@
 // ADR-0051
 import type { ArtifactView, AttentionEvent, SessionStatus, TerminalExit } from '@shared/types'
-import type { AskPayload } from '@shared/sessionEvent'
 import type { Turn } from '@shared/turns'
 import type { PluginManifest } from './plugin'
 import { errorText } from './errorText'
@@ -47,7 +46,7 @@ export interface TurnEnded {
 
 export interface QuestionAsked {
   tabId: string
-  ask: AskPayload
+  id: string
 }
 
 export interface SessionBound {
@@ -62,9 +61,14 @@ export interface StateChanged {
   next: SessionStatus
 }
 
+export interface ToolCall {
+  name: string
+  input: Record<string, unknown>
+}
+
 export interface ToolDone {
   tabId: string
-  call: { name: string; input: Record<string, unknown> }
+  call: ToolCall
   endsTheAsk: boolean
 }
 

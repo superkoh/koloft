@@ -18,11 +18,12 @@ import type { InstructionsVersion } from '../../../../src/core/ownerInstructions
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
 import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
-import { FROM_KOLOFT } from '../../../../src/plugins/sessions/main/messageOpenings'
+import { FROM_KOLOFT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 
 const DEADLINE_MS = 1000
 const CLAUDE_KEY = 's1'
-const CODEX_KEY = 'codex:019a-thread'
+const CODEX_KEY = 'codex:local:019a-thread'
+const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
 
 let userData: string
 let name: string
@@ -584,16 +585,23 @@ describe('the butler', () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
-      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(off, on))
+      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
     await expect(
-      linesCameNews(butlerLinesGained({ on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))
+      linesCameNews(
+        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+      )
     ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
     expect(
-      butlerLinesGained({ on: { sessions: false }, facts: [] }, { on: {}, facts: [] })
+      butlerLinesGained(
+        name,
+        'claude',
+        { on: { sessions: false }, facts: [] },
+        { on: {}, facts: [] }
+      )
     ).toEqual([
       expect.stringContaining('koloft session list, with no options, gives you every session'),
       expect.stringContaining("What you send a project's session"),
@@ -612,7 +620,12 @@ describe('the butler', () => {
     expect(notices[0]).toBe(
       `${FROM_KOLOFT}${pluginsChangedNews(
         [{ name: 'Todo', on: true }],
-        butlerLinesGained({ on: { todo: false }, facts: [] }, { on: { todo: true }, facts: [] })
+        butlerLinesGained(
+          name,
+          'claude',
+          { on: { todo: false }, facts: [] },
+          { on: { todo: true }, facts: [] }
+        )
       )}`
     )
 
@@ -623,6 +636,28 @@ describe('the butler', () => {
     await vi.waitFor(() => expect(notices).toHaveLength(3))
     expect(notices[2]).not.toContain('Your instructions now also say')
   })
+
+  it.each([
+    ['claude', CLAUDE_KEY, true],
+    ['codex', CODEX_KEY, false],
+    ['agy', 'agy:local:t3', false]
+  ] as const)(
+    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs',
+    async (backend, key, asAnotherSession) => {
+      const fromAnotherSession = 'reach you as a message from another session'
+      choice = { backend }
+      const c = make()
+      const tab = await opened(c)
+      c.onBound(tab, key)
+      facts = [DISCORD_BOUND]
+      c.whatItKnowsMayHaveChanged()
+      expect(notices[0]).toContain('start with [Discord]')
+      expect(notices[0].includes(fromAnotherSession)).toBe(asAnotherSession)
+      const role = c.identityOfLaunch(conductorFolder(userData), key)?.role ?? ''
+      expect(role).toContain('start with [Discord]')
+      expect(role.includes(fromAnotherSession)).toBe(asAnotherSession)
+    }
+  )
 
   it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; unbound and bound again it is told nothing; one that missed them hears them at its next resume', async () => {
     const relay = "The owner's Discord messages reach you"
@@ -647,7 +682,7 @@ describe('the butler', () => {
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
     expect(notices[1]).toBe(
-      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained({ on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
+      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
     )
 
     c.onBound(back.tabId, CLAUDE_KEY)
@@ -759,6 +794,20 @@ describe('the butler', () => {
     expect(session.lastSessionKey).toBe(CODEX_KEY)
   })
 
+  it.each([REMOVED_AGENTS_KEY, 'muse:019a-thread', 'codex:019a-thread', `${CODEX_KEY}:more`])(
+    'a last conversation whose key is nobody’s session (%s: an agent this Koloft no longer has, or an agent on the list without three parts) is never resumed as another agent’s: the next open starts a new conversation and says so',
+    async (key) => {
+      session = { sessionIds: [key], lastSessionKey: key }
+      transcripts.add(key)
+      const c = make()
+      await opened(c)
+      expect(started[0].backend).toBe('claude')
+      expect(resumed).toEqual([])
+      expect(toasts).toEqual(['Alfred now runs on Claude, so it starts a new conversation.'])
+      expect(c.isButlerSession(key)).toBe(true)
+    }
+  )
+
   // AGY§21
   it('says which model it runs on in place of the picked one: under its own name, or in the same line as why it starts a new conversation', async () => {
     const modelNote = 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
@@ -849,6 +898,15 @@ describe('the butler', () => {
     expect(killed).toEqual([tab])
     expect(toasts).toEqual(['Alfred did not start.'])
   })
+
+  it.each(['claude', 'codex'] as const)(
+    'on %s, which has its conversation before any prompt, one started with nothing to say waits for no first words',
+    async (backend) => {
+      choice = { backend }
+      const c = make()
+      expect(c.firstWordsComing(await opened(c))).toBe(false)
+    }
+  )
 
   // AGY§5 AGY§8
   it('on Antigravity, one stuck on a setup screen at launch is closed at the deadline as not started, with no words sent', async () => {

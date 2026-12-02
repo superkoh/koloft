@@ -12,6 +12,7 @@ import {
 import { TEXT } from './prompts/text'
 import { TEXT as SKILL_TEXT } from './skill/text'
 import { CHANNELS } from './shared/ipc'
+import { DISCORD_HOOK_RULES } from './shared/hookRules'
 
 export const DISCORD_BIND = 'discord-bind'
 export const DISCORD_PAGE = 'discord'
@@ -27,11 +28,13 @@ export const plugin: PluginManifest = {
   settings: { page: { label: 'Discord', words: ['机器人'] }, keys: ['discord'] },
   commands: [{ verb: 'discord' }],
   text: [...TEXT, ...SKILL_TEXT],
+  slotsEachAgentFills: ['discord-setup-question-tool-note'],
   ui: [
     { place: 'dialog', id: DISCORD_BIND },
     { place: 'settings-page', id: DISCORD_PAGE }
   ],
   channels: Object.values(CHANNELS),
+  hookMomentRules: DISCORD_HOOK_RULES,
   moments: {
     listens: [
       FILE_OPENED.name,

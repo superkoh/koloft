@@ -104,32 +104,6 @@ describe('PtyManager per-tab environment', () => {
     expect(Object.keys(env).some((k) => k.startsWith('ANTIGRAVITY_'))).toBe(false)
   })
 
-  it('keeps the hook log and notice a local Antigravity launch passes, while stripping inherited ones when a remote tab starts without processEnv', () => {
-    const mgr = new PtyManager()
-    const envOf = (args: Parameters<PtyManager['create']>[0]): Record<string, string> => {
-      mocks.spawn.mockClear()
-      mgr.create(args)
-      return spawnedEnv()
-    }
-    const localAgy = envOf({
-      kind: 'agy',
-      koloftShim: false,
-      cwd: os.tmpdir(),
-      processEnv: {
-        PATH: '/usr/bin:/bin',
-        KOLOFT_AGY_LOG: '/tab/agy.jsonl',
-        KOLOFT_NOTICE: '/tab/pty-1.notice'
-      }
-    })
-    expect(localAgy.KOLOFT_AGY_LOG).toBe('/tab/agy.jsonl')
-    expect(localAgy.KOLOFT_NOTICE).toBe('/tab/pty-1.notice')
-    expect(localAgy.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined()
-
-    const remoteAgy = envOf({ kind: 'agy', koloftShim: SHIM, cwd: os.tmpdir() })
-    expect(remoteAgy.KOLOFT_AGY_LOG).toBeUndefined()
-    expect(remoteAgy.KOLOFT_NOTICE).toBeUndefined()
-  })
-
   it("a Workbench shell's processes carry its session tab's id, so what they start counts as the session's after its tab id changes; a placeholder id such as a sleeping tab's asleep-1, which later runs hand out again, is never carried", () => {
     const mgr = new PtyManager()
     const session = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
@@ -142,7 +116,7 @@ describe('PtyManager per-tab environment', () => {
     expect(envOf('asleep-1').KOLOFT_HOLD_TAB).toBeUndefined()
   })
 
-  it("a Claude launch's synchronized-output switches outlive the strip of every inherited CLAUDE_CODE_* variable", () => {
+  it("what a launch sets for its own tab outlives the strip of the same names inherited from an agent's session — Claude Code's synchronized-output switches, Antigravity's hook log and notice — and a tab that sets none gets none of them", () => {
     const outer = process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT
     process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT = 'inherited'
     try {
@@ -151,13 +125,21 @@ describe('PtyManager per-tab environment', () => {
         kind: 'claude',
         koloftShim: SHIM,
         cwd: os.tmpdir(),
-        extraEnv: { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDE_CODE_DECSTBM: '1' }
+        envSetForThisTab: {
+          CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
+          CLAUDE_CODE_DECSTBM: '1',
+          KOLOFT_AGY_LOG: '/tab/agy.jsonl',
+          KOLOFT_NOTICE: '/tab/pty-1.notice'
+        }
       })
       expect(spawnedEnv().CLAUDE_CODE_FORCE_SYNC_OUTPUT).toBe('1')
       expect(spawnedEnv().CLAUDE_CODE_DECSTBM).toBe('1')
+      expect(spawnedEnv().KOLOFT_AGY_LOG).toBe('/tab/agy.jsonl')
+      expect(spawnedEnv().KOLOFT_NOTICE).toBe('/tab/pty-1.notice')
       mocks.spawn.mockClear()
       mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().CLAUDE_CODE_FORCE_SYNC_OUTPUT).toBeUndefined()
+      expect(spawnedEnv().KOLOFT_AGY_LOG).toBeUndefined()
     } finally {
       if (outer === undefined) delete process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT
       else process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT = outer
@@ -375,6 +357,60 @@ describe('PtyManager handles after the pty exits', () => {
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     mocks.state.exit?.({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
+  })
+
+  describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const tooLongToType = `echo ${'x'.repeat(2000)}`
+    let kill: MockInstance
+    beforeEach(() => {
+      kill = vi.spyOn(mocks.proc, 'kill')
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+    const refusedLeavesNothing = (mgr: PtyManager, start: () => unknown): void => {
+      expect(start).toThrow(full)
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(kill).toHaveBeenCalledTimes(1)
+      expect(mgr.list()).toEqual([])
+    }
+
+    it('the launch line itself writes the tab files and that write fails', () => {
+      const mgr = new PtyManager()
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          launchCommand: () => {
+            throw full
+          }
+        })
+      )
+    })
+
+    it('a line too long to type is written to a file and that write fails after an earlier one worked', async () => {
+      const mgr = new PtyManager()
+      const write = fs.writeFileSync
+      const written: string[] = []
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (written.length > 0) throw full
+        written.push(String(file))
+        return write(file, ...rest)
+      })
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          setupCommand: tooLongToType,
+          launchCommand: tooLongToType
+        })
+      )
+      expect(written).toHaveLength(1)
+      await vi.waitFor(() => expect(fs.existsSync(written[0])).toBe(false))
+    })
   })
 })
 

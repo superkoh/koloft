@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveCodexRuntime } from '../../src/agents/codex/main/codexRuntime'
 import { PtyManager } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
-import { MIN_CODEX_VERSION } from '../../src/main/cliMinimums'
+import { MIN_CODEX_VERSION } from '../../src/agents/codex/main/codexMinimum'
 
 const fake = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node-pty', () => ({ spawn: fake.spawn }))
@@ -112,7 +112,8 @@ describe('Codex shell runtime', () => {
     { printed: '0.170.0', verified: true },
     { printed: '0.171.0', verified: true },
     { printed: '0.172.0', verified: true },
-    { printed: '0.173.0', verified: false },
+    { printed: '0.173.0', verified: true },
+    { printed: '0.174.0', verified: false },
     { printed: '1.0.0', verified: false }
   ])(
     'counts Codex $printed as tested only up to the last rechecked line, whatever the minimum (verified $verified)',

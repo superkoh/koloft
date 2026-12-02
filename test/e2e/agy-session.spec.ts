@@ -41,6 +41,7 @@ import {
   oneStillRunning,
   openMenu,
   openWorktreeSession,
+  killSession,
   processAlive,
   readAllCalls,
   readCalls,
@@ -1319,10 +1320,12 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('a Gemini key an older Koloft left in the Keychain when it deleted an account is cleared by a new Google sign-in under that name, which opens agy with no Gemini key and no API key route', async ({
+  test("a Gemini key an older Koloft left in the Keychain when it deleted an account is cleared by a new Google sign-in under that name, which opens agy with no API key route and without the Gemini key or agy's switch to Application Default Credentials that the user's own environment holds", async ({
     env
   }) => {
     installAgyWithNoAccount(env)
+    env.launchEnv.GEMINI_API_KEY = 'from-the-users-shell'
+    env.launchEnv.AGY_ADC_AUTH = '1'
     addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, 'left', 'AIza-left-behind')
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
@@ -1333,6 +1336,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
       const signIn = await signInWithGoogleAs(page, env, 'left')
       expect(signIn.env.GEMINI_API_KEY).toBe(false)
+      expect(signIn.env.AGY_ADC_AUTH).toBeUndefined()
       expect(apiKeyRouteOf(signIn.geminiDir)).toBeUndefined()
       expect(fs.readFileSync(env.keychainFile, 'utf8')).not.toContain('AIza-left-behind')
     } finally {
@@ -1552,6 +1556,71 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       ).toHaveCount(0)
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  // AGY§6 AGY§20
+  test("a throwaway Gemini folder a crash left is removed at start-up, and one still there at quit is removed at quit, with its copy of the sign-in token, and the account's own folder is left alone", async ({
+    env
+  }) => {
+    const shots = path.join(env.userData, 'agy-one-shots')
+    const token = (dir: string): string =>
+      path.join(dir, 'antigravity-cli', 'antigravity-oauth-token')
+    const account = token(path.join(env.userData, 'agy-homes', 'work'))
+    const leaveFolder = (name: string): void => {
+      fs.mkdirSync(path.dirname(token(path.join(shots, name))), { recursive: true })
+      fs.writeFileSync(token(path.join(shots, name)), 'fake token')
+    }
+    fs.mkdirSync(path.dirname(account), { recursive: true })
+    fs.writeFileSync(account, 'fake token')
+    leaveFolder('agy-crash')
+    const app = await launchApp(env)
+    try {
+      await waitBooted(await app.firstWindow())
+      expect(fs.existsSync(shots)).toBe(false)
+      leaveFolder('agy-running')
+    } finally {
+      await quitAndClose(app)
+    }
+    expect(fs.existsSync(shots)).toBe(false)
+    expect(fs.readFileSync(account, 'utf8')).toBe('fake token')
+  })
+
+  // AGY§6 AGY§20
+  test('an Assist agy -p still running when Koloft quits is stopped with it, and its throwaway Gemini folder stays gone', async ({
+    env
+  }) => {
+    installAgy(env)
+    seedSettings(env, { hintsOff: true, assist: { backend: 'agy' } })
+    fs.writeFileSync(
+      path.join(env.home, 'fake-agy-assist-reply'),
+      JSON.stringify({ workspace: 1, worktree: 'main', title: 'Flaky login', why: 'ws-a.' })
+    )
+    fs.writeFileSync(path.join(env.home, 'fake-agy-assist-ms'), '120000')
+    const shots = path.join(env.userData, 'agy-one-shots')
+    const running = (): AgyCall[] =>
+      agyCalls(env).filter((c) => c.argv.includes('-p') && !c.argv.includes('/usage'))
+    const app = await launchApp(env)
+    let pid = 0
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await sendShortcut(app, 'shortcut:command-palette')
+      const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
+      await expect(askBox).toBeFocused()
+      await askBox.fill('Fix the flaky login test')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => running().length, { timeout: 20_000 }).toBe(1)
+      pid = running()[0].pid
+      expect(processAlive(pid)).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+    try {
+      await expect.poll(() => processAlive(pid), { timeout: 5_000 }).toBe(false)
+      expect(fs.existsSync(shots)).toBe(false)
+    } finally {
+      if (pid) killSession(pid, env)
     }
   })
 

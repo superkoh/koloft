@@ -1,24 +1,15 @@
 // ADR-0051
-import type { BackendId } from '@shared/types'
-import { byBackend } from '@shared/sessionBackend'
-import { AGENT_PICKED_ON_FIRST_OPEN } from './agent/registry'
-import type { ModelAndEffort } from './assistModels'
+import type { AgentFlags, SmallJobKind } from './agent/manifest'
+import type { HookMomentRule } from './hookMoments'
 
-export const PLUGIN_FORMAT_VERSION = 1
+export const PLUGIN_FORMAT_VERSION = 2
 
 export interface TextBlock {
   slot: string
   text: string
-  byAgent?: Partial<Record<BackendId, string>>
-  byModel?: Readonly<Record<string, string>>
   when?: string
+  whenAgentFlag?: keyof AgentFlags
 }
-
-export const eachAgent = (slot: string, textOf: (agent: BackendId) => string): TextBlock => ({
-  slot,
-  text: textOf(AGENT_PICKED_ON_FIRST_OPEN),
-  byAgent: byBackend(textOf)
-})
 
 export interface PluginCommand {
   verb: string
@@ -63,7 +54,12 @@ export interface PluginAssistJob {
   id: string
   name: string
   does: string
-  defaults: Record<BackendId, ModelAndEffort>
+  kind: SmallJobKind
+}
+
+export interface PluginSkill {
+  name: string
+  group: string
 }
 
 export interface PluginMcpServer {
@@ -81,7 +77,9 @@ export interface PluginManifest {
   needs: readonly string[]
   offUntilSetUp?: string
   text?: readonly TextBlock[]
-  skills?: readonly string[]
+  slotsEachAgentFills?: readonly string[]
+  slotsAnyAgentAddsTo?: readonly string[]
+  skills?: readonly PluginSkill[]
   commands?: readonly PluginCommand[]
   channels?: readonly string[]
   moments?: PluginMoments
@@ -90,4 +88,5 @@ export interface PluginManifest {
   hints?: readonly string[]
   assistJobs?: readonly PluginAssistJob[]
   mcpServers?: readonly PluginMcpServer[]
+  hookMomentRules?: readonly HookMomentRule[]
 }

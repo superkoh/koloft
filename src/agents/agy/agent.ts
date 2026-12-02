@@ -5,9 +5,25 @@ import {
   AGY_SCRATCH_FOLDER,
   AGY_UPLOADS_FOLDER
 } from './shared/agyBrain'
+import { agyEffortsAModelTakes } from './shared/agyEfforts'
+import { AGY_INSTALLER_URL } from './shared/agyInstaller'
+import { agyInputBoxDraft } from './shared/inputBox'
+import { geminiPricing } from './shared/agyPrices'
+import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
+import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 
 export const agent = {
   id: 'agy',
+  name: 'Antigravity',
+  productName: 'Antigravity CLI',
+  shortProductName: 'Antigravity',
+  maker: 'Google',
+  command: 'agy',
+  // AGY§5
+  signInCommand: 'agy',
+  // AGY§3
+  installCommand: `curl -fsSL ${AGY_INSTALLER_URL} | bash`,
+  nodePackageFolderNames: [],
   wordsThatNameMe: {
     anyCase: ['agy', 'antigravity', 'google', 'gemini'],
     wholeWord: [
@@ -21,12 +37,119 @@ export const agent = {
     ],
     quoted: []
   },
+  // AGY§31
+  skillPrefix: '/',
+  // AGY§31
+  skillFolders: {
+    inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
+    inTheHome: { skills: [], commands: [] }
+  },
+  // AGY§13 AGY§14
+  questionToolName: 'ask_question',
+  // AGY§2 AGY§32
+  instructionFileNames: ['AGENTS.md', 'GEMINI.md'],
+  // AGY§5
+  trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8
   ownLogFolderNames: [AGY_LOGS_FOLDER],
+  tabFilesItsLaterProcessesRead: [],
   // AGY§8 AGY§19
   atTopOfSessionFolder: {
     internalNames: [AGY_LOGS_FOLDER, AGY_UPLOADS_FOLDER],
     internalNameEndings: [AGY_ARTIFACT_SIDECAR],
     foldersMadeEmptyAhead: [AGY_SCRATCH_FOLDER]
-  }
+  },
+  // AGY§9 AGY§25
+  envOfItsSessionThatMisleadsWhatStartsInside: {
+    named: [],
+    startingWith: ['ANTIGRAVITY_', 'KOLOFT_AGY_']
+  },
+  // AGY§21
+  normalTaskFamilyEveryAccountHas: 'argon',
+  // AGY§21
+  namedModels: [
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', notOnEveryAccount: true },
+    { id: 'gemini-4-argon', label: 'Gemini 4 Argon' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+    { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro' }
+  ],
+  // AGY§21
+  picksByTaskTier: {
+    'very simple': { model: 'flash', effort: 'low' },
+    normal: { model: 'neon', effort: 'medium' },
+    'very hard': { model: 'carbon', effort: 'high' }
+  },
+  // AGY§21
+  smallJobModels: {
+    smallAndQuick: { model: 'gemini-3.8-flash', effort: 'low' },
+    judgesAReply: { model: 'gemini-4-argon', effort: 'medium' },
+    picksFromAList: { model: 'gemini-3.8-flash', effort: 'low' }
+  },
+  ownSettings: {},
+  slotFills: SLOT_FILLS,
+  slotAdditions: SLOT_ADDITIONS,
+  // AGY§23
+  inputBoxKeys: {
+    clearALeftoverCommand: [],
+    makeEnterRunTheTypedText: [],
+    backToAnEmptyBox: [ESC, EMPTY_THE_BOX]
+  },
+  // AGY§13
+  howToStopItsBackgroundTasks:
+    'Stop them in the Antigravity session (/tasks lists them) to free the resources.',
+  flags: {
+    // AGY§5
+    resumeCanWaitOnAQuestionBeforeAnySign: false,
+    // AGY§8
+    conversationStartsAtFirstPrompt: true,
+    // AGY§15
+    pasteKeepsItsLastLineFeeds: false,
+    // AGY§15 AGY§16
+    passedOnMessageShowsAsFromAnotherSession: false,
+    sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
+    // AGY§16
+    mightNotTakeAMessageWhileItsTurnRuns: true,
+    // AGY§15 AGY§16
+    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
+    // AGY§25
+    commandsItRunsCanHaveATerminalOfTheirOwn: true,
+    // AGY§25
+    runsCommandsInASandboxWhereSudoCannotStart: false,
+    // AGY§14
+    questionToolTakesNoOptionDescriptions: true,
+    // AGY§35
+    removesItsWorktreeAsItExits: false,
+    turnEndCanComeBeforeItsReplyIsWritten: false,
+    // AGY§31
+    typesASkillOnlyByTheNameInItsFile: true,
+    // AGY§31
+    refusesATypedSkillMarkedNotUserInvocable: false,
+    // AGY§21
+    listsTheModelsAnAccountCanRun: true,
+    // AGY§14
+    aMouseClickCanAnswerItsDialog: false,
+    // AGY§29
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    aOneShotRunSometimesAnswersLate: false
+  },
+  pureFunctions: {
+    effortsAModelTakes: agyEffortsAModelTakes,
+    draftInItsInputBox: agyInputBoxDraft,
+    priceOf: geminiPricing
+  },
+  // AGY§5 AGY§6
+  accountKinds: [
+    {
+      id: 'agy-home',
+      keychainServiceSuffix: '-agy-home',
+      isASignInFolder: true,
+      signsInThroughABrowser: true,
+      storesAPastedKeyItself: false,
+      takesAnEndpoint: false,
+      asksItsFirstRunQuestionsForEachAccount: true,
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: true
+    }
+  ]
 } as const satisfies AgentManifest

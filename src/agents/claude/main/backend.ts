@@ -6,65 +6,110 @@ import type {
   BackendSessionInfo,
   CreateTabOptions,
   CreateTabResult,
+  DiscoveredFolder,
+  HostId,
   ResumePlan,
   SessionResumeRequest,
   SessionResumeResult,
   SessionRow
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
-import { formatRemoteKey, hostOf, isAbsoluteOnHost, parseRemoteKey } from '@shared/remoteKey'
+import {
+  barePath,
+  formatRemoteKey,
+  hostOf,
+  isAbsoluteOnHost,
+  isRemoteKey,
+  parseRemoteKey
+} from '@shared/remoteKey'
 import { hasUsableAccount } from '@shared/accountUsage'
 import type { Turn } from '@shared/turns'
-import { isValidWorktreeName } from '@shared/worktreeName'
-import type { ModeClass, SessionBackend } from '@core/agent/sessionBackends'
+import { isValidWorktreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import type {
+  HandOverLaunch,
+  MessageToSend,
+  ModeClass,
+  QuotedOwnerWords,
+  SendOutcome,
+  SessionBackend,
+  SessionMessages,
+  TabExit,
+  WorktreeExitWatch
+} from '@core/agent/sessionBackends'
+import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
+import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
+import { withHandover } from '@core/handOver'
+import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
+import {
+  claudeMessages,
+  messageSocket,
+  type ClaudeMessageDeps,
+  type MessageSocketDeps
+} from './messageSocket'
+import {
+  A_FOLDER_BEING_PREPARED,
+  A_NAME_WITH_A_RECOVERY_RECORD,
+  KEEPS_NO_WORKTREE_RECORDS
+} from '@core/agent/worktreeRecords'
+import { projectInfoFor } from '../../../main/projectInfo'
+import { realThroughItsParent } from '../../../main/treeRemovals'
+import {
+  A_PASS_WITH_NO_ROWS,
+  type RowsPass,
+  type RowsPassStart,
+  type WhereNow
+} from '@core/agent/sessionRows'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import type { PtyManager } from '../../../main/ptyManager'
-import type { SessionTracker } from '@plugins/sessions/main/sessionTracker'
-import type { WorkspaceManager } from '@plugins/sessions/main/workspaces'
+import type { SessionTracker } from './sessionTracker'
+import type { ClaudeSessionStore } from './claudeSessionStore'
 import type { Hosts } from '../../../main/host/hosts'
-import { publicClaudeSession } from '../../../main/host/hosts'
-import type { MachineAccount, SshHost } from '../../../main/host/sshHost'
-import type { ClaudeLaunch, Host } from '../../../main/host/host'
+import type { Host, RemoteTab } from '../../../main/host/host'
+import type { Machine } from '../../../main/host/machine'
 import type { RemoteSync } from '../../../main/remote/sync'
-import {
-  AGENT_DROP_NAME,
-  NOT_ITS_PASS,
-  REQUEST_NAME,
-  replyJson,
-  tabSpokenFor
-} from '../../../main/agentRequests'
-import { holdsPass, isStartedBeforeTabPasses } from '../../../main/tabPass'
-import { refused, type AgentReply } from '@core/command'
+import { AGENT_DROP_NAME } from '../../../main/agentRequests'
+import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
-import { accountEnv, sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
+import { within } from '@core/within'
+import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
+import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
 import {
-  dq,
-  mirrorHookDir,
-  mirrorProjectsRoot,
-  REMOTE_HOOK_DIR,
-  tabPackageDir
-} from '../../../main/remote/paths'
+  claudeRecordsFolder,
+  END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH,
+  mirrorProjectsRoot
+} from './claudeMirror'
+import { CLAUDE_HOOK_FILE, CLAUDE_STATUS_LINE_FILE } from './claudeMachinePackage'
+import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
-  SHELL_WROTE_EVENT,
   START_IN_STATUS_LOG,
-  STATUS_LOG_SUFFIX,
-  statusLogOf,
   TO_SESSION_FIELD
-} from '@plugins/sessions/main/hooks'
-import type { StatusLineSetting } from '../../../main/statusline'
-import { keychainRead, listAccounts } from '../../../main/accounts'
-import type { PickResponse } from '../../../main/accountPicker'
+} from './claudeHooks'
+import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
+import { quotedPrompt, STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
+import type { StatusLineSetting } from '../../../main/statuslineParts'
+import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
+import {
+  claudeTrustsFolderHere,
+  claudeTrustsFolderOnMachine,
+  launchClaudeHere,
+  launchClaudeOnMachine,
+  type ClaudeHereDeps,
+  type ClaudeLaunch,
+  type ClaudeOnMachineDeps
+} from './claudeLaunch'
+import { publicClaudeSession } from './publicClaudeSession'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import {
   OLD_CLAUDE_GOES_WITHIN_MS,
   claudePeerNames,
   claudePidsHolding,
+  claudeShowsAPanelInTab,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -74,7 +119,7 @@ import {
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns
-} from '@plugins/sessions/main/sessionTracker'
+} from './sessionTracker'
 import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
 import {
   continuedInOf,
@@ -85,7 +130,16 @@ import {
   replacesTheConversation,
   type HookReport
 } from '../../../main/hookRouting'
-import { registeredByTabRoot } from '../../../main/shim'
+import { registeredByTabRoot } from './claudeShim'
+import { ClaudeAsks } from './claudeAsks'
+import type {
+  AnswerOutcome,
+  AskEvents,
+  AskReadings,
+  AskServices,
+  PendingAsk
+} from '@core/agent/ask'
+import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import { copyWorktreeIncludes, type ScriptRunner } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
@@ -95,16 +149,28 @@ import {
   occupantName,
   planResume,
   rebuildsTheWorktree,
+  THE_SESSION_FOLDER_IS_MISSING,
+  worktreeFolderAround,
   worktreeHomeRoot,
   type ResumeProbes
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
+import {
+  holdingTheFolder,
+  preparedKeyOf,
+  whenNobodyPrepares,
+  type WorktreesBeingPrepared
+} from '../../../main/worktreesBeingPrepared'
 
 export interface ClaudeBackendDeps {
   pty: PtyManager
   tracker: SessionTracker
-  hosts: Hosts<SshHost>
-  workspaces(): WorkspaceManager | null
+  hosts: Hosts<Host & Machine>
+  launchHere: ClaudeHereDeps
+  launchOnMachine: ClaudeOnMachineDeps
+  store(): ClaudeSessionStore | null
+  remoteTargets(): { host: string; paths: string[] }[]
+  sessionRebound(prevId: string, nextId: string, source: string): void
   remoteSync(): RemoteSync | null
   userData(): string
   setupLine(): string | undefined
@@ -117,13 +183,15 @@ export interface ClaudeBackendDeps {
   playwrightMcp(cwd: string): Promise<string[]>
   ptysChanged(): void
   resumeProbes: ResumeProbes
+  worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
   messaged(tabId: string, fromSessionId: string): void
   error(message: string): void
-  machineOfTab(tabId: string): string | undefined
-  otherTabOnMachine?(machine: string, tmuxName: string, launchTab: string): string | undefined
+  liveRegistryOn(host: string): Promise<string>
+  messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
   projectRules?(workspace: string): Promise<string | undefined>
   workspaceInstructions?(workspace: string): Promise<string[]>
+  showsDialogsClosing(tabId: string): boolean
 }
 
 // PLATFORM§28
@@ -134,9 +202,8 @@ const LOCAL_STATUS_LOG_POLL_MS = 1000
 const SESSION_END_SETTLE_MS = 800
 // CC§1
 const EVICTING_END_REASONS = new Set(['prompt_input_exit', 'logout'])
-const REMOTE_EXIT_WAIT_MS = 10_000
-const REMOTE_EXIT_POLL_MS = 500
 const REMOTE_EXIT_SLACK_MS = 30_000
+const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 
@@ -202,63 +269,109 @@ async function remoteExitOnDisk(
   return undefined
 }
 
-class CallerOnTheMachine {
-  private state: 'unseen' | 'runs' | 'stopped' = 'unseen'
-  private asked = false
-  private checking?: Promise<void>
-
-  constructor(
-    private host: SshHost,
-    private requestId: string,
-    private pid: number
-  ) {}
-
-  stillWaiting = (): boolean => {
-    this.asked = true
-    void this.check()
-    return this.state !== 'stopped'
-  }
-
-  async stoppedWaiting(): Promise<boolean> {
-    if (this.asked && this.state !== 'stopped') {
-      await this.checking
-      await this.check()
-    }
-    return this.state === 'stopped'
-  }
-
-  private check(): Promise<void> {
-    this.checking ??= this.host
-      .agentCallerWaits(this.requestId, this.pid)
-      .catch(() => undefined)
-      .then((seen) => {
-        this.checking = undefined
-        if (seen === 'request-gone' || (seen === 'gone' && this.state === 'runs'))
-          this.state = 'stopped'
-        else if (seen === 'runs' && this.state === 'unseen') this.state = 'runs'
-      })
-    return this.checking
-  }
-}
-
 export class ClaudeBackend implements SessionBackend {
   readonly id = 'claude'
+  readonly worktreeRecords = KEEPS_NO_WORKTREE_RECORDS
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
-  private watchedHookMirrors = new Map<string, () => void>()
+  private watchedHookMirrors = hookMirrorWatches(
+    () => this.d.userData(),
+    () => this.d.remoteTargets(),
+    (dir, host) => this.watchHookRegistrations(dir, host)
+  )
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
-  agentReply?: (
-    tabId: string | undefined,
-    raw: unknown,
-    stillWaiting?: () => boolean
-  ) => Promise<AgentReply>
+  private messages?: SessionMessages
 
-  constructor(private d: ClaudeBackendDeps) {}
+  private asks: ClaudeAsks
+
+  constructor(private d: ClaudeBackendDeps) {
+    this.asks = new ClaudeAsks({
+      regDir: () => this.hookRegDir,
+      showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
+      onThisMac: (tabId) => !d.tracker.remoteOf(tabId)
+    })
+  }
+
+  private emit(tabId: string, event: SessionEvent): void {
+    this.asks.heard(tabId, event)
+    this.d.events(tabId, event)
+    if (event.type === 'asked') this.asks.onAsk(tabId, event.ask)
+  }
+
+  askNow(tabId: string): PendingAsk | undefined {
+    return this.asks.askNow(tabId)
+  }
+
+  askShown(tabId: string): PendingAsk | undefined {
+    return this.asks.askShown(tabId)
+  }
+
+  pendingAsk(tabId: string, s: AskReadings): Promise<PendingAsk | undefined> {
+    return this.asks.pendingAsk(tabId, s)
+  }
+
+  answer(tabId: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome> {
+    return this.asks.answer(tabId, askId, reply, s)
+  }
+
+  takesAReplyNow(tabId: string, s: AskServices): boolean {
+    return this.asks.takesAReplyNow(tabId, s)
+  }
+
+  waitsOnAnAnswerItsHookHolds(tabId: string): boolean {
+    return this.asks.waitsOnAnAnswerItsHookHolds(tabId)
+  }
+
+  askGone(tabId: string, closed: boolean): void {
+    this.asks.askGone(tabId, closed)
+  }
+
+  toolRan(tabId: string, call: ToolCall): boolean {
+    return this.asks.toolRan(tabId, call)
+  }
+
+  forgetAsks(tabId: string): void {
+    this.asks.forgetAsks(tabId)
+  }
+
+  answersMayComeFromElsewhere(tabId: string, on: boolean): void {
+    this.asks.answersMayComeFromElsewhere(tabId, on)
+  }
+
+  askWentUnanswered(): boolean {
+    return this.asks.askWentUnanswered()
+  }
+
+  listenToAsks(events: AskEvents): () => void {
+    return this.asks.listenToAsks(events)
+  }
+
+  private messagesNow(): SessionMessages {
+    return (this.messages ??= claudeMessages({
+      sendPeerLine: messageSocket({ ...this.d.messages, tracker: this.d.tracker }),
+      noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
+    }))
+  }
+
+  send(tabId: string, m: MessageToSend): Promise<SendOutcome> {
+    return this.messagesNow().send(tabId, m)
+  }
+
+  mightNotTakeAMessageNow(
+    tabId: string,
+    turnHasEnded: (tabId: string) => Promise<boolean>
+  ): Promise<boolean> {
+    return this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
+  }
+
+  handOverLaunch(handOver: string, task: string): HandOverLaunch {
+    return { firstPrompt: withHandover(handOver, task) }
+  }
 
   async availability(): Promise<BackendAvailability> {
     const { found } = await probeClaude()
@@ -273,8 +386,122 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.tracker.list().map(publicClaudeSession)
   }
 
+  runningBindings(): Map<string, string> {
+    return new Map(
+      this.d.tracker
+        .list()
+        .flatMap((s) => (s.alive && s.sessionId ? [[s.sessionId, s.tabId] as const] : []))
+    )
+  }
+
   async historyRows(workspacePath: string): Promise<SessionRow[]> {
-    return this.d.workspaces()?.historyRows(workspacePath) ?? []
+    return this.d.store()?.historyRows(workspacePath) ?? []
+  }
+
+  async rowsReady(): Promise<void> {
+    await this.d.store()?.rowsReady()
+  }
+
+  rowsPass(start: RowsPassStart): RowsPass {
+    return this.d.store()?.rowsPass(start) ?? A_PASS_WITH_NO_ROWS
+  }
+
+  members(): ReadonlySet<string> {
+    return this.d.store()?.members() ?? new Set()
+  }
+
+  async usedFolders(): Promise<DiscoveredFolder[]> {
+    return (await this.d.store()?.usedFolders()) ?? []
+  }
+
+  whereNow(): WhereNow {
+    return this.d.store()?.whereNow() ?? (() => ({}))
+  }
+
+  liveKey(): string {
+    return this.d.store()?.liveKey() ?? ''
+  }
+
+  worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch {
+    return claudeWorktreeExitWatch(tabId, hostOfTab, {
+      pidOf: (id) => this.d.pty.pidOf(id),
+      infoOf: (id) => this.d.tracker.infoOf(id),
+      store: () => this.d.store()
+    })
+  }
+
+  tabExited({ tabId, crashed }: TabExit): void {
+    this.onPtyExit(tabId, crashed)
+    this.d.tracker.setAlive(tabId, false)
+    this.d.store()?.launchEnded(tabId)
+  }
+
+  quitWaitsForIt(): boolean {
+    return this.liveRemoteTabsWithNoTranscriptHere().length > 0
+  }
+
+  async endBeforeQuit(): Promise<void> {
+    const ends = this.liveRemoteTabsWithNoTranscriptHere().map(({ host, tmuxName, sessionId }) =>
+      this.d.hosts
+        .machine(host)
+        .runScript(END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH, [sessionId, tmuxName])
+    )
+    await within(
+      Promise.allSettled(ends),
+      QUIT_WAITS_FOR_THE_MACHINES_MS,
+      'a machine did not answer before the quit'
+    )
+  }
+
+  private liveRemoteTabsWithNoTranscriptHere(): (RemoteTab & { sessionId: string })[] {
+    return this.d.tracker.list().flatMap(({ tabId, sessionId: bound, alive }) => {
+      const remote = this.d.tracker.remoteOf(tabId)
+      const sessionId = remote && sessionIdOfTmux(remote.tmuxName)
+      if (!sessionId || !alive || !this.d.remoteSync()?.connected(remote.host)) return []
+      return this.d.tracker.transcriptExists(bound) ? [] : [{ ...remote, sessionId }]
+    })
+  }
+
+  flushSync(): void {}
+
+  async beforeWorkspaceRemoved(): Promise<void> {}
+
+  showsPromptBeforeBind(): boolean {
+    return false
+  }
+
+  sessionGone(): boolean {
+    return true
+  }
+
+  mirrorPulled(): void {}
+
+  foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
+    return [claudeRecordsFolder(landing)]
+  }
+
+  tmuxOfTab(tabId: string): string | undefined {
+    return this.d.tracker.remoteOf(tabId)?.tmuxName
+  }
+
+  machineOfTab(tabId: string): string | undefined {
+    return machineOfItsTab(this.d.pty, this.id, tabId)
+  }
+
+  machinesWithTabs(): string[] {
+    return machinesWithItsTabs(this.d.pty, this.id)
+  }
+
+  sessionsRunningOnTheMachine(workspace: string): string[] {
+    return this.d.store()?.sessionsRunningOnTheMachine(workspace) ?? []
+  }
+
+  endOnTheMachine(host: string, sessionId: string): void {
+    this.endRemoteTmux(host, tmuxSessionName(sessionId))
+  }
+
+  goneFromTheMachine(host: string, sessionId: string): boolean {
+    return !this.d.remoteSync()?.alive(host).has(sessionId)
   }
 
   hasTab(tabId: string): boolean {
@@ -293,14 +520,14 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   occupantOf(dir: string): string | null {
+    if (isRemoteKey(dir)) return this.machineOccupantOf(dir)
     const target = path.resolve(dir)
     for (const s of this.d.tracker.list()) {
       if (!s.alive || s.remote) continue
-      if (s.treeRoot && path.resolve(s.treeRoot) === target) return occupantName(s)
+      const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
-      const bound = s.sessionId
-        ? this.d.workspaces()?.findRow(s.sessionId)?.worktreeState
-        : undefined
+      const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
     return null
@@ -320,20 +547,32 @@ export class ClaudeBackend implements SessionBackend {
     return pid !== null
   }
 
-  trustsFolder(dir: string): Promise<boolean> {
-    return this.d.hosts.of(dir).trustsFolder(dir)
+  workStillRunning(tabId: string): Promise<boolean> {
+    return this.d.tracker.workStillRunning(tabId)
+  }
+
+  showsAPanel(tabId: string): Promise<boolean | undefined> {
+    return claudeShowsAPanelInTab(tabId, this.d.tracker.infoOf(tabId)?.sessionId ?? '', {
+      remoteHostOf: (tab) => this.d.tracker.remoteOf(tab)?.host,
+      liveRegistryOn: (host) => this.d.liveRegistryOn(host)
+    })
+  }
+
+  async trustsFolder(dir: string): Promise<boolean> {
+    const machine = this.d.hosts.machineOf(dir)
+    return machine ? claudeTrustsFolderOnMachine(machine, dir) : claudeTrustsFolderHere(dir)
   }
 
   archive(key: string): boolean {
-    return this.d.workspaces()?.archiveSession(key) ?? false
+    return this.d.store()?.archiveSession(key) ?? false
   }
 
   adopt(keys: string[]): void {
-    this.d.workspaces()?.adopt(keys)
+    this.d.store()?.adopt(keys)
   }
 
   transcriptExists(key: string): boolean {
-    const listed = this.d.workspaces()?.transcriptFileOf(key)
+    const listed = this.d.store()?.transcriptFileOf(key)
     if (listed && fs.existsSync(listed)) return true
     return this.d.tracker.transcriptExists(key) || !!this.storedTranscript(key)
   }
@@ -366,6 +605,18 @@ export class ClaudeBackend implements SessionBackend {
     return injected || this.launchedBypassing.has(tabId) ? 'bypass' : 'prompting'
   }
 
+  // ADR-0031 CC§13
+  ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords {
+    if (!tabId) return { words: undefined }
+    const host = this.d.tracker.remoteOf(tabId)?.host
+    const dir = host ? mirrorHookDir(this.d.userData(), host) : this.hookRegDir
+    return { words: dir ? quotedPrompt(dir, tabId) : undefined }
+  }
+
+  accountItPicked(tabId: string): string | undefined {
+    return this.d.tracker.infoOf(tabId)?.pickedAccount
+  }
+
   stop(tabId: string): void {
     const sessionId = this.sessionIdOf(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
@@ -388,10 +639,10 @@ export class ClaudeBackend implements SessionBackend {
 
   endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
     const id = sessionIdOfTmux(tmuxName)
-    const title = id && this.d.workspaces()?.findRow(id)?.title
+    const title = id && this.d.store()?.findRow(id)?.title
     void this.d.hosts
       .machine(machine)
-      .endTmuxSession(tmuxName, tabId)
+      .tmux.end(tmuxName, tabId)
       .then((problem) => {
         if (problem) {
           const which = title ? `“${title}”` : 'a session'
@@ -409,10 +660,8 @@ export class ClaudeBackend implements SessionBackend {
 
   workspaceOfTab(tabId: string): string | undefined {
     const sessionId = this.sessionIdOf(tabId)
-    const workspaces = this.d.workspaces()
-    return (
-      (sessionId ? workspaces?.workspaceOf(sessionId) : undefined) ?? workspaces?.workspaceOf(tabId)
-    )
+    const store = this.d.store()
+    return (sessionId ? store?.workspaceOf(sessionId) : undefined) ?? store?.workspaceOf(tabId)
   }
 
   private titleOf(tabId: string): string | undefined {
@@ -468,7 +717,7 @@ export class ClaudeBackend implements SessionBackend {
       this.dropStatusLog(this.hookRegDir, tabId)
       removeConductorMarker(this.hookRegDir, tabId)
       if (crashed && sid && !reportedEnd)
-        this.d.events(tabId, { type: 'exited', clean: false, title, sessionId: sid })
+        this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
       return
     }
     this.d.tracker.untrack(tabId)
@@ -506,7 +755,7 @@ export class ClaudeBackend implements SessionBackend {
           const strikes = (goneStrikes.get(tabId) ?? 0) + 1
           if (strikes >= MISSED_SWEEPS_BEFORE_UNTRACK) {
             goneStrikes.delete(tabId)
-            this.d.events(tabId, {
+            this.emit(tabId, {
               type: 'exited',
               clean: false,
               title: this.titleOf(tabId),
@@ -537,9 +786,7 @@ export class ClaudeBackend implements SessionBackend {
       if (isNews && !isNews(full, JSON.stringify(obj))) return
       this.handleHookRegistration(obj)
     }
-    const drops = machine
-      ? this.watchMachineDrops(dir, machine, handle)
-      : watchJsonDrops(dir, () => handle)
+    const drops = machine ? this.watchMachineDrops(dir, handle) : watchJsonDrops(dir, () => handle)
     const tabNoteFirst = machine
       ? (statusLog: string): void => {
           const note = `${statusLog.slice(0, -STATUS_LOG_SUFFIX.length)}.json`
@@ -561,18 +808,9 @@ export class ClaudeBackend implements SessionBackend {
 
   private watchMachineDrops(
     dir: string,
-    machine: string,
     hookReport: (obj: unknown, full: string) => void
   ): fs.FSWatcher | null {
-    const agentRequest = oncePerName((name) => {
-      const id = REQUEST_NAME.exec(name)?.[1]
-      return id ? (raw): void => this.answerMachineRequest(machine, id, raw) : null
-    })
-    return watchAndSweepJsonDrops(
-      dir,
-      (name) => (AGENT_DROP_NAME.test(name) ? agentRequest(name) : hookReport),
-      agentRequest
-    )
+    return watchJsonDrops(dir, (name) => (AGENT_DROP_NAME.test(name) ? null : hookReport))
   }
 
   private watchStatusLogs(
@@ -665,6 +903,10 @@ export class ClaudeBackend implements SessionBackend {
     return report.tmux ? this.tabRunningTmux(report.tmux) : undefined
   }
 
+  tabOfTmuxSession(host: string, name: string): string | undefined {
+    return this.tabRunningTmux(name, host)
+  }
+
   private tabRunningTmux(tmuxName: string, machine?: string): string | undefined {
     const { pty, tracker } = this.d
     for (const s of tracker.list()) {
@@ -673,67 +915,6 @@ export class ClaudeBackend implements SessionBackend {
       if (!machine || remote.host === machine) return s.tabId
     }
     return undefined
-  }
-
-  // ADR-0052
-  private callerOnMachine(machine: string, raw: unknown): { tabId?: string; refusal?: string } {
-    const r = (raw ?? {}) as { tabId?: unknown; tmux?: unknown; pass?: unknown }
-    if (typeof r.pass === 'string' && r.pass) {
-      const asked = typeof r.tabId === 'string' ? r.tabId : ''
-      const facts = this.d.pty.get(asked)
-      if (!facts) return {}
-      if (!holdsPass(asked, r.pass)) return { refusal: NOT_ITS_PASS }
-      const tabId = tabSpokenFor(asked, facts)
-      return this.liveTabOnMachine(machine, tabId) === tabId ? { tabId } : {}
-    }
-    const named = this.namedOnMachine(machine, r)
-    if (!named) return {}
-    return isStartedBeforeTabPasses(named) ? { tabId: named } : { refusal: NOT_ITS_PASS }
-  }
-
-  private liveTabOnMachine(machine: string, tabId: string, tmux = ''): string | undefined {
-    if (this.d.machineOfTab(tabId) === machine && this.d.pty.get(tabId)) return tabId
-    const other = this.d.otherTabOnMachine?.(machine, tmux, tabId)
-    return other && this.d.pty.get(other) ? other : undefined
-  }
-
-  private namedOnMachine(
-    machine: string,
-    r: { tabId?: unknown; tmux?: unknown }
-  ): string | undefined {
-    const tmux = typeof r.tmux === 'string' ? r.tmux : ''
-    const byTmux = tmux && this.tabRunningTmux(tmux, machine)
-    if (byTmux) return byTmux
-    const asked = typeof r.tabId === 'string' ? r.tabId : ''
-    const facts = this.d.pty.get(asked)
-    return this.liveTabOnMachine(machine, facts ? tabSpokenFor(asked, facts) : asked, tmux)
-  }
-
-  private fromOwnWorkbenchShell(raw: unknown): boolean {
-    const { tabId } = (raw ?? {}) as { tabId?: unknown }
-    return typeof tabId === 'string' && !!this.d.pty.get(tabId)?.util
-  }
-
-  private answerMachineRequest(machine: string, requestId: string, raw: unknown): void {
-    const { tabId, refusal } = this.callerOnMachine(machine, raw)
-    const host = this.d.hosts.machine(machine)
-    const noOneWaits = (raw as { reply?: unknown } | null)?.reply === false
-    if (!this.agentReply || (!tabId && !refusal && !this.fromOwnWorkbenchShell(raw))) {
-      if (noOneWaits) void host.answerAgent(requestId, null)
-      return
-    }
-    const pid = (raw as { pid?: unknown } | null)?.pid
-    const caller =
-      noOneWaits || typeof pid !== 'number'
-        ? undefined
-        : new CallerOnTheMachine(host, requestId, pid)
-    const replied = refusal
-      ? Promise.resolve(refused(refusal))
-      : this.agentReply(tabId, raw, caller?.stillWaiting)
-    void replied.then(async (reply) => {
-      const nobodyReads = noOneWaits || !!(await caller?.stoppedWaiting())
-      await host.answerAgent(requestId, nobodyReads ? null : replyJson(reply))
-    })
   }
 
   private handleStatusRegistration(raw: unknown): void {
@@ -761,7 +942,7 @@ export class ClaudeBackend implements SessionBackend {
     if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
     if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
-    if (event) this.d.events(obj.tabId, event)
+    if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
 
@@ -810,7 +991,7 @@ export class ClaudeBackend implements SessionBackend {
       transcriptEnding(path.join(dir, `${heldBeforeStartup}.jsonl`)).continuedIn ===
         report.sessionId
     ) {
-      this.d.workspaces()?.dropOwnership(heldBeforeStartup, `continued in ${report.sessionId}`)
+      this.d.store()?.dropOwnership(heldBeforeStartup, `continued in ${report.sessionId}`)
     }
     return true
   }
@@ -823,7 +1004,7 @@ export class ClaudeBackend implements SessionBackend {
     const to = tmuxSessionName(sessionId)
     void this.d.hosts
       .machine(remote.host)
-      .renameTmuxSession(tabId, from, to)
+      .tmux.rename(tabId, from, to)
       .then((renamed) => {
         if (renamed && remote.tmuxName === from) this.d.tracker.setRemoteTmuxName(tabId, to)
       })
@@ -843,19 +1024,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private remoteSessionGone(host: string, sessionId: string): boolean {
-    const remoteSync = this.d.remoteSync()
-    return !!remoteSync?.connected(host) && !remoteSync.alive(host).has(sessionId)
-  }
-
-  async waitRemoteGone(host: string, sessionId: string): Promise<'gone' | 'alive' | 'unreachable'> {
-    this.d.remoteSync()?.pokeNow(host)
-    const deadline = Date.now() + REMOTE_EXIT_WAIT_MS
-    while (!this.remoteSessionGone(host, sessionId)) {
-      if (Date.now() >= deadline)
-        return this.d.remoteSync()?.connected(host) ? 'alive' : 'unreachable'
-      await new Promise((r) => setTimeout(r, REMOTE_EXIT_POLL_MS))
-    }
-    return 'gone'
+    return !!this.d.remoteSync()?.connected(host) && this.goneFromTheMachine(host, sessionId)
   }
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
@@ -869,14 +1038,14 @@ export class ClaudeBackend implements SessionBackend {
           .list()
           .some((t) => t.tabId === tabId && t.alive && t.sessionId === sessionId)
         if (!still || !this.remoteSessionGone(host, sessionId)) return
-        this.d.events(tabId, {
+        this.emit(tabId, {
           type: 'exited',
           clean: false,
           title: this.titleOf(tabId),
           sessionId
         })
         tracker.untrack(tabId)
-      }, REMOTE_EXIT_WAIT_MS).unref()
+      }, A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS).unref()
     }
   }
 
@@ -892,10 +1061,10 @@ export class ClaudeBackend implements SessionBackend {
     if (hit && EVICTING_END_REASONS.has(hit.raw.reason ?? '')) {
       const stillBound = !!sid && this.d.tracker.list().some((t) => t.alive && t.sessionId === sid)
       if (sid && !stillBound)
-        this.d.workspaces()?.dropOwnership(sid, `the remote claude ended (${hit.raw.reason})`)
+        this.d.store()?.dropOwnership(sid, `the remote claude ended (${hit.raw.reason})`)
     }
     if (!hit && sid && this.remoteSessionGone(host, sid))
-      this.d.events(tabId, { type: 'exited', clean: false, title, sessionId: sid })
+      this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
     for (const name of new Set([`${tabId}.json`, hit?.name ?? ''])) {
       if (name) fs.rmSync(path.join(mirrorDir, name), { force: true })
     }
@@ -917,7 +1086,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       const lastLook = setTimeout(
         () => void remoteExitOnDisk(mirrorDir, sid, since).then(wait.settle),
-        REMOTE_EXIT_WAIT_MS
+        A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS
       )
       this.remoteExitWaits.add(wait)
       void remoteExitOnDisk(mirrorDir, sid, since).then((hit) => hit && wait.settle(hit))
@@ -939,7 +1108,7 @@ export class ClaudeBackend implements SessionBackend {
 
   private handleHookRegistration(raw: unknown): void {
     const { tracker } = this.d
-    const workspaces = this.d.workspaces()
+    const store = this.d.store()
     const obj = raw as HookReport & {
       tabId?: string
       transcriptPath?: string
@@ -952,19 +1121,19 @@ export class ClaudeBackend implements SessionBackend {
     // CC§5
     if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId))) return
     if (obj.event === 'end') {
-      this.d.events(obj.tabId, { type: 'exited', clean: true })
+      this.emit(obj.tabId, { type: 'exited', clean: true })
       if (EVICTING_END_REASONS.has(obj.reason ?? '')) {
         const sid = this.sessionIdOf(obj.tabId)
         tracker.untrack(obj.tabId)
         const stillBound = !!sid && tracker.list().some((s) => s.alive && s.sessionId === sid)
-        if (sid && !stillBound) workspaces?.dropOwnership(sid, `claude ended (${obj.reason})`)
+        if (sid && !stillBound) store?.dropOwnership(sid, `claude ended (${obj.reason})`)
       } else {
         // CC§1
         this.untrackIfClaudeGone(obj.tabId)
       }
       return
     }
-    if (obj.cwd) workspaces?.onSessionStart(obj.tabId, obj.cwd)
+    if (obj.cwd) store?.onSessionStart(obj.tabId, obj.cwd)
     const prevId = this.sessionIdOf(obj.tabId)
     tracker.bindSession(
       obj.tabId,
@@ -981,14 +1150,14 @@ export class ClaudeBackend implements SessionBackend {
       else this.heldBeforeStartup.delete(obj.tabId)
       if (tracker.remoteOf(obj.tabId) && obj.source !== MOVED_CONVERSATION_SOURCE)
         tracker.setRemoteTmuxName(obj.tabId, tmuxSessionName(nextId))
-      workspaces?.onSessionRebind(prevId, nextId, obj.source || '')
+      this.d.sessionRebound(prevId, nextId, obj.source || '')
       if (replacesTheConversation(obj.source || '')) {
-        workspaces?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
+        store?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
       }
     }
-    if (nextId) workspaces?.onSessionBound(nextId)
+    if (nextId) store?.onSessionBound(nextId)
     if (nextId)
-      this.d.events(obj.tabId, {
+      this.emit(obj.tabId, {
         type: 'bound',
         key: nextId,
         ...(obj.source === 'compact' &&
@@ -997,32 +1166,15 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   watchRemoteHookMirrors(): void {
-    const userData = this.d.userData()
-    const wanted = new Map(
-      (this.d.workspaces()?.remoteTargets() ?? []).map((t) => [
-        mirrorHookDir(userData, t.host),
-        t.host
-      ])
-    )
-    for (const [dir, dispose] of this.watchedHookMirrors) {
-      if (wanted.has(dir)) continue
-      dispose()
-      this.watchedHookMirrors.delete(dir)
-    }
-    for (const [dir, host] of wanted) {
-      if (this.watchedHookMirrors.has(dir)) continue
-      try {
-        fs.mkdirSync(dir, { recursive: true })
-      } catch {}
-      this.watchedHookMirrors.set(dir, this.watchHookRegistrations(dir, host))
-    }
+    this.watchedHookMirrors()
   }
 
   async create(opts: CreateTabOptions): Promise<CreateTabResult> {
     const asked = typeof opts.cwd === 'string' ? opts.cwd : ''
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
-    const host = this.d.hosts.of(root)
-    return this.createTab(host, {
+    if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
+    else if (!opts.resumeSessionId) await this.refuseAWorktreeFolderThatIsGone(root)
+    return this.createTab({
       tabId: opts.tabId,
       root,
       resumeSessionId: opts.resumeSessionId,
@@ -1071,17 +1223,31 @@ export class ClaudeBackend implements SessionBackend {
         return { ok: false, code: 'invalid-args' }
       }
       worktree = req.worktree
+      await this.refuseANameAnotherAgentHolds(cwd, worktree)
     }
-    const rebuildable = !home || !!this.d.workspaces()?.findRow(sid)?.worktreeState
+    const bound = this.d.store()?.findRow(sid)?.worktreeState
+    const rebuildable = !home || !!bound
+    const { worktreesBeingPrepared } = this.d
+    await whenNobodyPrepares(
+      worktreesBeingPrepared,
+      preparedKeyOf(host.keyed(bound?.worktreePath ?? cwd))
+    )
     if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || host.dirExists(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
       if (plan.action === 'rebuild') {
+        const tree = host.keyed(plan.worktreePath)
         if (
           !GIT_REF_RE.test(plan.branch) ||
           !GIT_REF_RE.test(plan.baseRef) ||
-          !(await rebuildWorktree(plan, host, this.d.hosts.machineOf(home ?? asked)))
+          !(await holdingTheFolder(
+            worktreesBeingPrepared,
+            preparedKeyOf(tree),
+            async () =>
+              (await host.dirExists(tree)) ||
+              rebuildWorktree(plan, host, this.d.hosts.machineOf(home ?? asked))
+          ))
         ) {
           return { ok: false, code: 'rebuild-failed' }
         }
@@ -1092,13 +1258,13 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (!home) {
       if (mode === 'main' && !dirExistsSync(cwd)) {
-        const wt = this.d.workspaces()?.findRow(sid)?.worktreeState?.worktreePath
+        const wt = this.d.store()?.findRow(sid)?.worktreeState?.worktreePath
         const root = wt ? worktreeHomeRoot(wt) : null
         if (root && dirExistsSync(root)) cwd = root
       }
       if (!dirExistsSync(cwd)) return { ok: false, code: 'cwd-missing' }
     }
-    const r = await this.createTab(host, {
+    const r = await this.createTab({
       root: home ?? cwd,
       cwd,
       resumeSessionId: sid,
@@ -1115,6 +1281,31 @@ export class ClaudeBackend implements SessionBackend {
     return r.ok ? { ok: true, id: r.id, cwd: r.cwd } : { ok: false, code: r.code }
   }
 
+  private async refuseANameAnotherAgentHolds(where: string, name: string): Promise<void> {
+    const root = isRemoteKey(where) ? await this.mainCheckoutOn(where) : projectInfoFor(where).root
+    const tree = `${root}/${SESSION_WORKTREES_FOLDER}/${name}`
+    if (this.d.resumeProbes.recorded?.(tree)) throw new Error(A_NAME_WITH_A_RECOVERY_RECORD)
+    if (this.d.worktreesBeingPrepared.has(preparedKeyOf(tree)))
+      throw new Error(A_FOLDER_BEING_PREPARED)
+  }
+
+  private async refuseAWorktreeFolderThatIsGone(folder: string): Promise<void> {
+    if (!worktreeFolderAround(barePath(folder))) return
+    const host = this.d.hosts.of(folder)
+    await whenNobodyPrepares(this.d.worktreesBeingPrepared, preparedKeyOf(folder))
+    if (!(await host.dirExistsOrThrow(host.keyed(folder))))
+      throw new Error(THE_SESSION_FOLDER_IS_MISSING)
+  }
+
+  private async mainCheckoutOn(where: string): Promise<string> {
+    const host = this.d.hosts.of(where)
+    const listed = await host.gitOut(where, ['worktree', 'list', '--porcelain'])
+    const first = listed?.split('\n')[0]
+    return first?.startsWith('worktree ')
+      ? host.keyed(first.slice('worktree '.length))
+      : where.split(`/${SESSION_WORKTREES_FOLDER}/`)[0]
+  }
+
   resumePlan(key: string): Promise<ResumePlan> {
     const home = this.homeOf(key)
     return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localResumePlan(key)
@@ -1126,26 +1317,28 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
-    const workspaces = this.d.workspaces()
+    const store = this.d.store()
+    const probes = this.d.resumeProbes
     return planResume(
-      workspaces?.findRow(sessionId),
-      this.d.resumeProbes,
-      workspaces?.bucketDirOf(sessionId)
+      store?.findRow(sessionId),
+      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      store?.bucketDirOf(sessionId)
     )
   }
 
   private async machineResumePlan(host: Host, sessionId: string): Promise<ResumePlan> {
-    const row = this.d.workspaces()?.findRow(sessionId)
+    const row = this.d.store()?.findRow(sessionId)
     if (!row) return { action: 'unavailable', reason: 'not-found' }
     if (!row.worktreeState) return { action: 'direct', cwd: row.cwd }
     return planResume(
       row,
       {
         dirExists: (p) => host.dirExists(host.keyed(p)),
-        occupantOf: (dir) => this.machineOccupantOf(host.keyed(dir)),
+        occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
-      this.d.workspaces()?.bucketDirOf(sessionId)
+      this.d.store()?.bucketDirOf(sessionId)
     )
   }
 
@@ -1153,10 +1346,9 @@ export class ClaudeBackend implements SessionBackend {
     for (const s of this.d.tracker.list()) {
       if (!s.alive || !s.remote) continue
       const onMachine = (p: string): string => formatRemoteKey(s.remote!.host, p)
-      if (onMachine(s.cwd) === dir) return occupantName(s)
-      const bound = s.sessionId
-        ? this.d.workspaces()?.findRow(s.sessionId)?.worktreeState
-        : undefined
+      const places = [s.cwd, s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p !== undefined && onMachine(p) === dir)) return occupantName(s)
+      const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
     return null
@@ -1168,23 +1360,26 @@ export class ClaudeBackend implements SessionBackend {
       const remote = this.d.tracker.remoteOf(t.tabId)
       if (remote && t.sessionId === sessionId) return formatRemoteKey(remote.host, t.cwd)
     }
-    const ws = this.d.workspaces()?.workspaceOf(sessionId)
+    const ws = this.d.store()?.workspaceOf(sessionId)
     return ws && hostOf(ws) === 'ssh' ? ws : undefined
   }
 
   private async createTab(
-    host: Host,
     spec: ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
   ): Promise<CreateTabResult> {
     const { tracker } = this.d
-    const workspaces = this.d.workspaces()
-    const ws = spec.resumeSessionId ? workspaces?.workspaceOf(spec.resumeSessionId) : undefined
-    const plan = await host.launch({
+    const store = this.d.store()
+    const onMachine = this.d.hosts.machineOf(spec.root)
+    const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
+    const launch: ClaudeLaunch = {
       ...spec,
-      fallbackCwd: ws && this.d.hosts.of(ws) === host ? ws : undefined,
+      fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
       projectRules: await this.d.projectRules?.(spec.root),
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
-    })
+    }
+    const plan = onMachine
+      ? await launchClaudeOnMachine(onMachine, this.d.launchOnMachine, this.d.userData(), launch)
+      : await launchClaudeHere(this.d.launchHere, launch)
     if (!plan.ok) return plan
     const machine = plan.machine
     const playwrightServers = machine ? [] : await this.d.playwrightMcp(plan.spawnCwd)
@@ -1209,7 +1404,8 @@ export class ClaudeBackend implements SessionBackend {
       resized: plan.resized,
       remoteHost: machine?.tracking.host,
       shell: plan.shell,
-      extraEnv: plan.extraEnv
+      extraEnv: plan.extraEnv,
+      envSetForThisTab: plan.envSetForThisTab
     })
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
@@ -1220,10 +1416,10 @@ export class ClaudeBackend implements SessionBackend {
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
-        workspaces?.onSessionBound(machine.attachTo)
-        this.d.events(handle.id, { type: 'bound', key: machine.attachTo })
+        store?.onSessionBound(machine.attachTo)
+        this.emit(handle.id, { type: 'bound', key: machine.attachTo })
       } else if (!spec.resumeSessionId) {
-        workspaces?.launchStarted(
+        store?.launchStarted(
           handle.id,
           machine.root,
           spec.worktree,
@@ -1232,8 +1428,8 @@ export class ClaudeBackend implements SessionBackend {
         )
       }
       this.d.remoteSync()?.pokeNow(machine.tracking.host)
-    } else if (!spec.resumeSessionId || !workspaces?.isMember(spec.resumeSessionId)) {
-      workspaces?.launchStarted(handle.id, plan.cwd, spec.worktree)
+    } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
+      store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
     this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
@@ -1269,19 +1465,6 @@ function hostGit(host: Host): GitOut {
   return (dir, args) => host.gitOut(host.keyed(dir), args)
 }
 
-export async function pickMachineAccount(
-  pick: () => Promise<{ res: PickResponse; endpoint?: { baseUrl?: string; model?: string } }>
-): Promise<MachineAccount | undefined> {
-  const { res, endpoint } = await pick()
-  if (!res.account) return undefined
-  const secret = await keychainRead(res.kind, res.account)
-  if (!secret) return undefined
-  return {
-    env: accountEnv(res.kind, res.account, secret, endpoint),
-    banner: res.warning ? `${res.banner}\n${res.warning}` : res.banner
-  }
-}
-
 export function machineHookSettings(
   tabId: string,
   machineDir: string,
@@ -1289,9 +1472,9 @@ export function machineHookSettings(
   allowKoloft: boolean
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
-    ? { type: 'command', command: dq(`${machineDir}/statusline/run.sh`), padding: 0 }
+    ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
     : undefined
-  const settings = hookSettings(`${machineDir}/hook.sh`, REMOTE_HOOK_DIR, tabId, {
+  const settings = hookSettings(`${machineDir}/${CLAUDE_HOOK_FILE}`, REMOTE_HOOK_DIR, tabId, {
     statusLine: remoteStatusLine,
     quote: dq,
     dialogs: 'record-only'

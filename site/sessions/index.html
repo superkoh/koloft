@@ -402,9 +402,13 @@
                 <td>wants your OK</td>
                 <td>
                   <code>“…” wants to run a command</code>, with the command, and
-                  <code>Allow</code> or <code>Deny</code>. For a plan:
-                  <code>“…” asks you to approve a plan</code>, with <code>Approve</code> or
-                  <code>Reject</code>. Marked High.
+                  <code>Allow</code> or <code>Deny</code>. Other asks get the same two buttons:
+                  <code>“…” wants to edit a file</code> or <code>“…” wants to read a file</code>,
+                  with the file (a Claude Code card also shows the rest of the request, when there
+                  is more); <code>“…” wants to use a tool</code>, with the tool's name and its
+                  input; or <code>“…” asks for your approval</code>, with what the agent said, if
+                  anything. For a plan: <code>“…” asks you to approve a plan</code>, with
+                  <code>Approve</code> or <code>Reject</code>. All of these are marked High.
                 </td>
               </tr>
               <tr>
@@ -692,8 +696,10 @@
           </li>
           <li>
             A Codex worktree goes, folder and branch, when the last session in it ends and nothing
-            in it changed. A restart (<kbd>⇧⌘R</kbd>) or a sleep is not an end. If something did
-            change, it stays until you remove it yourself, or until the session is
+            in it changed. A restart (<kbd>⇧⌘R</kbd>) or a sleep is not an end. Some things can keep
+            it instead, such as a change in it, another agent's session still open in it when the
+            last Codex session ends, or an Antigravity session that was also started in it. A kept
+            worktree stays until you remove it yourself, or until a session in it is
             <a href="#close-for-good">closed for good</a> with <kbd>⌘W</kbd>, or by an agent with
             <code>koloft session close</code> (see <a href="../agents/#session-close">agents</a>,
             which says when that is allowed).

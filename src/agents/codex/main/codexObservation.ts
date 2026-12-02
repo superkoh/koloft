@@ -1,16 +1,12 @@
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
-import { codexEditTarget, codexItemDid, codexTaskName } from '../../../main/rowActivity'
+import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { Turn } from '@core/agent/sessionRuntime'
 import { nonEmptyString, record } from '@core/unknownValue'
 import path from 'path'
 import { schemeOf } from '@shared/browserRoute'
-import {
-  costUsdOf,
-  longContextSurchargeUsd,
-  resolvePricing,
-  type TokenCounts
-} from '@shared/pricing'
+import { costUsdOf, longContextSurchargeUsd, type TokenCounts } from '@shared/pricing'
+import { resolvePricing } from '@core/agent/prices'
 import {
   capTouched,
   noteRead,
@@ -18,15 +14,12 @@ import {
   touchedItem,
   type FileAcc
 } from '../../../main/touchedFiles'
-import { CODEX_OPEN_SENT } from '../../../main/openShimScript'
+import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
 import { TurnLog, type SaidLine } from '@shared/turns'
-import {
-  codexQuestionOf,
-  type Asked,
-  type CodexApproval,
-  type CodexQuestion
-} from '@plugins/sessions/main/dialog'
+import type { Question } from '@core/agent/ask'
+import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import { codexQuestionOf } from './codexAsk'
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
@@ -237,7 +230,7 @@ export class CodexObservation {
   private approvalThreads = new Map<string | number, string>()
   private approvalAsks = new Map<
     string | number,
-    { command?: string; reason?: string; question?: Asked }
+    { command?: string; reason?: string; question?: { questions: Question[] } }
   >()
   private generation = 0
   private threadId?: string
@@ -336,7 +329,7 @@ export class CodexObservation {
   }
 
   // CODEX§3
-  openApproval(): CodexApproval | undefined {
+  openApproval(): StoredApproval | undefined {
     for (const [id, method] of this.approvals)
       if (method.endsWith('/requestApproval')) return { id, ...this.approvalAsks.get(id) }
     return undefined
@@ -348,7 +341,7 @@ export class CodexObservation {
   }
 
   // CODEX§20
-  openQuestion(): CodexQuestion | undefined {
+  openQuestion(): StoredQuestion | undefined {
     for (const id of this.approvals.keys()) {
       const question = this.approvalAsks.get(id)?.question
       if (question) return { id, ...question }
@@ -640,7 +633,7 @@ export class CodexObservation {
         typeof action.command === 'string' ? openTarget(action.command, item.cwd) : null
       return target ? [target] : []
     })
-    if (!targets.length || String(item.aggregatedOutput ?? '').includes(CODEX_OPEN_SENT)) return
+    if (!targets.length || String(item.aggregatedOutput ?? '').includes(TAB_OPEN_SHIM_SENT)) return
     for (const target of targets) this.emit({ type: 'open', target })
   }
 

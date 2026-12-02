@@ -327,7 +327,7 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   inside the first turn (before and after the API call) and not at all in the second.
   Since 2.1.300 a tool result is on disk twice (the `api-request` records, below), so a
   few turns after a move can push the last pair past any fixed window; Koloft's rescan
-  in `workspaces.ts` reads the tail in doubling chunks until one holds a
+  in `claudeSessionStore.ts` reads the tail in doubling chunks until one holds a
   `worktree-state` or `relocated` line.
 - **Auto-memory lives beside the transcripts, in `~/.claude/projects/<slug>/memory/`**
   (`MEMORY.md` plus one `.md` per memory), and CC writes it with the ordinary
@@ -663,6 +663,14 @@ Unless a bullet below says more, it is inferred, not checked.
     its body as a `user` `isMeta` record, then a normal turn.
   - `/clear` writes its `<command-name>` record and an empty stdout into the new id's
     file.
+  - Rechecked 2026-12-01 on CC 2.1.334 (the macOS binary run straight from its versions
+    folder in a python pty read through `pyte`, a throwaway `HOME` and
+    `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a made-up key, a stand-in Messages API on
+    localhost; `/context` typed, Esc, Enter): its report landed in the session's jsonl
+    as a `system`/`local_command` record whose content is
+    `<local-command-stdout>` holding the colour-coded "Context usage" text, after a
+    `local_command` record holding its `<command-name>`. So a slash command's output can
+    still be read from the transcript, not only from the screen.
 - **A tool the person turns down still has its `tool_use`.** The `assistant` record with
   the `tool_use` is written before the permission dialog shows, so it is in the file
   whether or not the tool runs. When the person says No, its `tool_result` has
@@ -1140,17 +1148,21 @@ file with the field kept carries on both builds.
   `ExitWorktree` and the worktree exit dialog deleting a worktree that another running
   Claude Code session was working in". Not probed: Keep on 2.1.330, a second session
   started with `-w` or `-p`, a remote (Linux, tmux) tab. Koloft dependent:
-  `src/agents/claude/main/claudeWorktreeExit.ts` reads the kept line as a removal that did not happen
-  (the row comes back, the line shows in the "did not remove" toast), but the removal it
-  finishes after Koloft quits does not check for another session (issue #2343).
+  `src/agents/claude/main/claudeWorktreeExit.ts` and `claudeWorktreeExitWatch.ts` read the kept
+  line as a removal that did not happen (the row comes back, the line shows in the "did not
+  remove" toast), but the removal they finish after Koloft quits does not check for another
+  session (issue #2343).
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
 checked with `git worktree list`, `git branch` and `ls ~/.claude/projects/<slug>`); the
 unchanged-tree removal on 2026-09-08, claude 2.1.265.
 Koloft dependents: the §1 whitelist eviction path; `fake-claude.js`'s dirty-tree exit
-prompt and removal emulation; `src/agents/claude/main/claudeWorktreeExit.ts`, which hides a tab, on this Mac or on a machine, the
-moment its CC starts removing, and on this Mac finishes the removal if Koloft quits first.
+prompt and removal emulation; `removesItsWorktreeAsItExits` in `src/agents/claude/agent.ts`,
+which makes `src/main/worktreeExitFollow.ts` hide a tab, on this Mac or on a machine, the
+moment its CC starts removing; `src/agents/claude/main/claudeWorktreeExit.ts`, which sees that
+moment, and `src/agents/claude/main/claudeWorktreeExitWatch.ts`, which on this Mac finishes
+the removal if Koloft quits first.
 
 ## §5 fork and background sessions (claude daemon)
 
@@ -1315,6 +1327,47 @@ moment its CC starts removing, and on this Mac finishes the removal if Koloft qu
   - The tab's hooks got a SessionStart `source=startup` carrying a third
     `session_id`, which never wrote a transcript, at the same second. Every later
     Stop / UserPromptSubmit carried the new id.
+- **After `/background` the background process reads the `--settings` file by its path
+  once the window's claude has already exited; with the file gone it never starts.**
+  2026-11-25, CC 2.1.332 linux-arm64 in the e2e SSH lab image (Docker, `--network none`,
+  user `kuser`), claude in a plain tmux pane with `--settings <tabs>/T.json
+  --append-system-prompt-file <tabs>/T.prompt.md`, `ANTHROPIC_API_KEY` (pre-approved) and
+  `ANTHROPIC_BASE_URL` at a local stand-in Messages API, a logging hook on every event;
+  one prompt, then `/background`. The window's claude fired SessionEnd and exited; the
+  daemon gave the job to a spare (`bg claimed-spare … (slash)`), whose SessionStart came
+  about 0.2 s after that SessionEnd; its command line held `--settings <tabs>/T.json` and
+  no `--append-system-prompt-file`. With the file left in place the background session
+  started, 3 of 3 runs. With `rm -f` of both files run right after the window's claude
+  exited, it crashed, 3 of 3: `bg settled <id> (crashed): exit 1 before init — Error:
+  Settings file not found: <tabs>/T.json` in `~/.claude/daemon.log`. Not measured:
+  which account kinds Anthropic's own address lets into the background (above: an OAuth
+  token is let in, an API key or auth token may be refused).
+- **A stopped background job is started again from the same `--settings` path, and a
+  running one need not name that path in any process.** 2026-12-02 UTC, CC 2.1.333
+  linux-arm64, same lab image (`--network none`, user `node`), stand-in Messages API and
+  pre-approved made-up `ANTHROPIC_API_KEY` as above, `claude --settings <tabs>/T.json` in a
+  tmux pane, one prompt then `/background`; 4 runs, each in a fresh container.
+  3 of the 4 runs went on to stop and attach the job, as follows.
+  `claude stop <id>` logs `bg settled <id> (killed)`; `claude attach <id>` then logs
+  `bg claimed-spare <id> (fleet)` and runs the job again from `T.json`. With `T.json`
+  removed between the two it crashed, 2 of 2: `bg settled <id> (crashed): exit 1 before
+  init — Error: Settings file not found: <tabs>/T.json`, and `claude agents` showed
+  `"state": "failed"`; with it kept the job came back `"state": "working"`, 1 of 1. When
+  the daemon gave the job to a ready spare (`bg claimed-spare <id> (slash)`, 3 of 4), no
+  process named `T.json` — not in any command line, open file or environment; when it
+  spawned one (`bg spawned <id> (slash)`, 1 of 4) the command line held `--settings
+  <tabs>/T.json`. `~/.claude/jobs/<id>/state.json` held the path in both runs grepped.
+  `claude respawn <id>` was refused here ("Not restarted: this session runs through an
+  LLM gateway…"), so whether it reads the path is not measured.
+- **A running claude reads its `--settings` file and its `--append-system-prompt-file`
+  once, at start.** Same day, binary and lab: changing both files' content, or deleting
+  both, after the first turn changed nothing — every hook kept its first command
+  (UserPromptSubmit, Stop, the SessionEnd and SessionStart of `/clear`, PreCompact and the
+  compact SessionStart of `/compact`, the SessionEnd of `kill-session`), and every request
+  after it, the compaction's summary requests too, held the first prompt file's word; the
+  screen showed no error. One run each way. Only hooks and the prompt text were looked
+  at: whether `env`, `permissions`, the status line and subagents also take the first
+  read is not measured.
 - **Fork subagents (`subagent_type: "fork"`) in a `-p` run: off on 2.1.301, gated since
   2.1.302.** `strings`, 2026-10-17, not run: 2.1.301 returns `"disabled"` for every
   non-interactive run; 2.1.302 does so only when `CLAUDE_CODE_FORK_SUBAGENT` is not set
@@ -1322,12 +1375,16 @@ moment its CC starts removing, and on this Mac finishes the removal if Koloft qu
   changelog's "fork subagents … on by default in `claude -p`". Koloft's `-p` calls pass
   `--tools ''`, so no Agent tool exists there to fork.
 
-Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the two
-background-move bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
+Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
+background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
-never wrote a transcript.
+never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
+another machine removes its owner text once read and its project prompt once claude
+ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
+`src/agents/claude/agent.ts`, which the week-old sweep run when a tab is sent
+(`src/main/remote/launch.ts`) reads to keep that settings file.
 
 ## §6 Settings precedence & the statusLine protocol
 
@@ -1440,6 +1497,13 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   checked). A claude-fable-5 probe takes 4.0–5.1 s
   (n=8, three accounts; network floor 80–180 ms — the model itself is the cost);
   a probe consumes ~23 input tokens.
+- **A key in the environment beats an OAuth token there.** Measured 2026-11-29 on
+  2.1.332 (linux-arm64, npm, Docker, scratch `HOME`, made-up values, `claude -p ok
+  --max-turns 1` against a local stand-in for `ANTHROPIC_BASE_URL`): with
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` both set, every request carried
+  `x-api-key: <ANTHROPIC_API_KEY>` and no OAuth bearer; with `CLAUDE_CODE_OAUTH_TOKEN`
+  and `ANTHROPIC_AUTH_TOKEN`, `Authorization: Bearer <ANTHROPIC_AUTH_TOKEN>`; with
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, both headers.
 - **Auth env vocabulary**: `CLAUDE_CODE_OAUTH_TOKEN` (subscription OAuth),
   `ANTHROPIC_API_KEY` (x-api-key; API keys have no windowed quota buckets), and
   custom Anthropic-compatible endpoints via `ANTHROPIC_BASE_URL` +
@@ -1565,7 +1629,7 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` itself; it steps aside when either name is already
   in the env, so the pins the shim passes for a custom endpoint with a model set stay
   (`strings`, not run: inferred, not checked). A custom-endpoint account with no model
-  gets no pins from the shim (`src/main/shim.ts`), so there the mix could pick a
+  gets no pins from the shim (`src/agents/claude/main/claudeShim.ts`), so there the mix could pick a
   subagent model the endpoint does not serve; whether the server sends the mix to such
   an endpoint is not probed yet.
   `CLAUDE_CODE_DISABLE_NESTED_SESSION_ID` (2.1.317 changelog: a `claude -p` run inside
@@ -1573,7 +1637,7 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_REMOTE_SESSION_ID` are set (`strings`
   only, inferred, not checked). Koloft sets neither; a terminal tab drops every
   inherited `CLAUDE_CODE_*` (§9), but Assist's one-shot passes on Koloft's own env with
-  only the auth names removed (`pickedAccountEnv` in `src/main/index.ts`), so it would
+  only the auth names removed (`pickedAccountEnv` in `src/agents/claude/main/claudeAccounts.ts`), so it would
   carry them only if Koloft itself were started inside such a runner session.
   2.1.302 is the
   first build that reads `CLAUDE_CODE_AUTO_MODE_MODEL` (2.1.301 only names it in the env
@@ -1798,9 +1862,9 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
 
 Evidence: probe edge shapes curl-verified 2026-08-17; latency measured 2026-08-19–20;
 classifier fallback seen 2026-08-20. Koloft dependents:
-`src/main/usageProbe.ts` (marked `CC§7`; its parse rules are this section),
-`src/main/accountPicker.ts`, `src/shared/accountUsage.ts`, the shim's inject section
-in `src/main/shim.ts` and `accountEnv` in `src/main/remote/launch.ts` (the remote
+`src/agents/claude/main/claudeAccountProbe.ts` (marked `CC§7`; its parse rules are this section),
+`src/agents/claude/main/claudeAccountPicker.ts`, `src/shared/accountUsage.ts`, the shim's inject section
+in `src/agents/claude/main/claudeShim.ts` and `accountEnv` in `src/agents/claude/main/claudeAccountEnv.ts` (the remote
 launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.parse/score`, `accountPicker`,
 `accountUsage` unit suites and `test/e2e/multi-account.spec.ts`.
 
@@ -2154,9 +2218,9 @@ Stop records in Koloft's run-state logs cross-checked
 against their transcripts, `lsof`/`ps` on live sessions, and a headless probe
 (`printf <prompt> | claude -p --settings <stop-hook settings> --allowedTools Bash`;
 the prompt must ride stdin or `--allowedTools` swallows it). Koloft dependents: the
-`bgl` list in `src/plugins/sessions/main/hooks.ts`'s injected script, `src/main/taskProcs.ts`,
+`bgl` list in `src/plugins/sessions/main/hooks.ts`'s injected script, `src/agents/claude/main/taskProcs.ts`,
 `judgeReported` and the server test (`IDLE_SERVER_CPU_MS_PER_MINUTE`,
-`SERVER_QUIET_WINDOW_MS`) in `src/plugins/sessions/main/sessionTracker.ts`.
+`SERVER_QUIET_WINDOW_MS`) in `src/agents/claude/main/sessionTracker.ts`.
 
 ## §9 Launch flags for a run nobody is watching
 
@@ -2463,7 +2527,15 @@ other bullets of §9 were not re-measured on this build.
   footer are unchanged and the 100×30 screens identical; at 80×15 2.1.330 scrolls the
   top rule, `Accessing workspace:` and the start of the path off screen, while 2.1.331
   drops the blank lines and keeps the whole path in view; a trust entry written
-  beforehand for the folder's real path still skips the question. A worktree
+  beforehand for the folder's real path still skips the question. **2.1.332 draws
+  the same words** under "Accessing workspace: <folder>": "Quick safety check: Is this a
+  project you created or one you trust? (Like your own code, a well-known open source
+  project, or work from your team). If not, take a moment to review what's in this
+  folder first." then "Claude Code'll be able to read, edit, and execute files here.",
+  "Security guide", the two options and "Enter to confirm · Esc to cancel" (2026-11-29,
+  Linux arm64 from `npm pack`, Docker with no network, tmux 120×40, a scratch `HOME`
+  with `hasCompletedOnboarding` and a made-up `apiKeyHelper`, a fresh one-commit repo,
+  one run, the screen read at 12 s). A worktree
   created under an already-trusted repo inherits the trust and asks nothing. Anything
   automated that launches CC in a folder for the first time therefore stalls on a
   question. The answer is recorded in `~/.claude.json` as
@@ -2562,10 +2634,10 @@ other bullets of §9 were not re-measured on this build.
   Desktop app or VS Code.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
-branch (`src/main/shim.ts`), `src/agents/claude/main/claudeArgs.ts`, `src/main/skillList.ts`,
+branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
 `src/agents/claude/main/claudeTrust.ts`, the env scrubs in `src/main/ptyManager.ts` and
 `scripts/code-review.mjs`,
-`src/main/leftovers.ts`, the warm-up `claude -p ok --max-turns 1` in
+`src/main/leftoverProcesses.ts`, the warm-up `claude -p ok --max-turns 1` in
 `src/main/remote/launch.ts`, the remote launch and trust check in
 `src/main/host/sshHost.ts`, and the remote trust write, which the tab script in
 `src/main/remote/launch.ts` runs with node once `ensure.sh` has put node there.
@@ -2704,7 +2776,7 @@ rechecks against real installs of 2.1.322 on macOS (darwin-arm64) and Linux
   `~/.claude.json` (`src/agents/claude/main/claudeTrust.ts` locally, `src/main/remote/launch.ts`
   remotely), never `.config.json`, and never looks at `CLAUDE_CONFIG_DIR`. The local
   writer creates `~/.claude.json` when it is missing; the remote one does so only when
-  Koloft supplied the login (the tab's `.env` file exists). So on a home whose claude
+  Koloft supplied the login (the tab brought an account). So on a home whose claude
   runs from a non-empty `~/.claude/.config.json` alone, Koloft's first launch makes the
   second file: on both builds the onboarding flag and folder trust it writes go unread,
   on 2.1.319 every run prints the notice, and on a remote machine the warm-up, which
@@ -2720,14 +2792,14 @@ never through `sudo`, and treats node as a separate, non-fatal step); `tabs/<tab
 onboarding flag and runs `claude -p ok --max-turns 1` once when
 `cachedGrowthBookFeatures` is missing. Locally, `src/main/toolInstall.ts` runs the script
 in a terminal tab and puts `~/.local/bin` at the end of Koloft's own PATH, the hidden
-Claude sign-in stops an install that prints nothing for 30 minutes (`src/main/index.ts`:
+Claude sign-in stops an install that prints nothing for 30 minutes (`src/agents/claude/main/claudeAccounts.ts`:
 while the installer runs, the timer starts over at every byte it prints, so it has to
 outlast only the longest silent download above — the script's own, at most 338.4 MB
 on 2.1.322 and 359.1 MB on 2.1.323 for darwin-x64 without `zstd` by the manifests, about
 22.6 and 24 minutes at 2 Mbit/s; up to 2.1.322 a second, shorter one follows it (the
 measured arm64 one 112 MB over the wire)),
 and
-`launchClaude` in `src/main/host/localHost.ts` writes only the onboarding flag (no
+`launchClaudeHere` in `src/agents/claude/main/claudeLaunch.ts` writes only the onboarding flag (no
 warm-up, per the 2.1.296 bullet above).
 
 ## §11 Session registry (`~/.claude/sessions/`)
@@ -3548,7 +3620,8 @@ sessions.
   bullet above (Koloft's `claudeTabSpec` + `writeTabPackage` rendered from this repo, run
   as `ssh -tt <lab> 'sh "$HOME/.koloft/tabs/<tab>.sh" start 120 40'`, packages in with
   `docker cp`), the text handed as Koloft hands it, in the tab's `.owner.md` file that the
-  tab script reads into `--append-system-prompt "$(cat …)"`. It was two blocks of 9,845
+  tab script then read into `--append-system-prompt "$(cat …)"` (since 2026-11-25 it reads
+  the file into a shell variable, removes it, and passes the same bytes). It was two blocks of 9,845
   and 9,844 bytes under their headings, each at the 10,000-byte limit as Koloft counts
   it, made of lines holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`,
   `$(id)`, curly quotes and an emoji (19,691 bytes). The request's last `system` block
@@ -3707,6 +3780,15 @@ below was one run.
 - **The `Notification` hook (`permission_prompt`) comes about 6 s after
   `PermissionRequest`** for the same dialog (7.7→13.8 s, 6.4→12.4 s, 7.0→13.0 s in three
   runs), also for a plan in `bypassPermissions`.
+- **A `PermissionRequest` hook that holds the ask does not hide it: the session reads as
+  waiting on the person the whole time.** 2026-11-26, CC 2.1.332, python `pty.fork`, a
+  scratch `HOME` and `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a fake key, a local fake
+  Messages API answering one `AskUserQuestion`, a `PermissionRequest` hook (matcher `"*"`)
+  that slept 20 s and printed nothing, a logging `Notification` hook; 1 run. OSC 7501 went
+  `working` → `blocked:kind=question` at +6.64 s, the hook started at +6.72 s and ended at
+  +26.72 s, and `{"message":"Claude needs your permission","notification_type":"permission_prompt"}`
+  came at +12.72 s, while the hook still waited. So a held ask turns the row to
+  `approval` as an unheld one does.
 - **Plan mode in a session that has bypass permissions prints a notice, not a dialog.**
   2.1.299 adds the line "Session was started with bypass permissions, so plan mode won't
   ask before most edits or commands. Start a new session without bypass permissions for
@@ -3787,6 +3869,11 @@ below was one run.
     Claude's plan"), the turn ended and the session stayed in plan mode.
   - a `Bash` dialog (`--permission-mode default`) offers `1. Yes`, `2. Yes, and always
     allow …`, `3. No`; `1` ran it, `3` and Esc refused it (2026-10-02 round, same version).
+- **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
+  read from the tool's definition as the model of a live interactive session is given it (a
+  Koloft worktree session): each entry of a question's `options` is `{label, description,
+  preview?}`, and `label` and `description` are both required. What the dialog draws of a
+  description was not looked at in this round.
 - **The keys that answer an `AskUserQuestion` of several questions, or one that takes
   several picks.** 2026-11-03, CC 2.1.317 (the native binary, not the shim), a python
   pty rendered with `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`,
@@ -4034,6 +4121,12 @@ below was one run.
   managed settings, not project or local settings; it also stops offering
   `AskUserQuestion` and plan mode's tools to the model; and a run of refusals ends the
   turn. Absent from 2.1.318; Koloft does not set it.
+- **A question nobody answers stays open.** 2026-11-25, CC 2.1.332 in a python pty with
+  pyte at 100×40, a scratch `HOME` and `CLAUDE_CONFIG_DIR` (`apiKeyHelper` with a made-up
+  key, onboarding and folder trust seeded), `ANTHROPIC_BASE_URL` at a stand-in Messages
+  API that answered with an `AskUserQuestion` call (Red / Green), no hooks; 1 run. The
+  box stayed on screen for 150 s, 7501 stayed `blocked:kind=question`, and no
+  `tool_result` reached the model; `2` then sent `"Which colour do you prefer?"="Green"`.
 
 ## §15 The PreToolUse hook stops a tool even when permission checks are skipped
 
@@ -4781,7 +4874,7 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
   approval` until the folder's trust was accepted and its name was in
   `enabledMcpjsonServers` (which claude moves into `<A>/.claude/settings.local.json`).
 
-Koloft dependents: `claudeServers` in `src/main/mcpServers.ts`, which `koloft todo` lists,
+Koloft dependents: `claudeServers` in `src/agents/claude/main/claudeCatalog.ts`, which `koloft todo` lists,
 and `claudeProjectKey` in `src/agents/claude/main/claudeTrust.ts`, which picks the `projects` key it reads.
 
 ## §23 A resumed conversation keeps its first system prompt, until its next compaction
@@ -4890,7 +4983,7 @@ listed in the result's `permission_denials`. One interactive claude in a pty (py
   the top-level `mcpServers`, and the folder's own `.mcp.json` over one in the folder
   above it.
 
-Koloft dependents: `ownersClaudePlaywrightMcp` in `src/main/mcpServers.ts` and
+Koloft dependents: `ownersClaudePlaywrightMcp` in `src/agents/claude/main/claudeCatalog.ts` and
 `writeTabHookSettings` in `src/plugins/sessions/main/hooks.ts`.
 
 ## §25 A Bash call's `description` is its title on screen
@@ -5032,3 +5125,46 @@ a git repo's parent folders.
 
 Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks to the
 `AGENTS.md` beside them (`test/unit/devRules.test.ts`, ADR-0053).
+
+## §31 `claude --help` names no command that lists models
+
+2026-11-25, CC 2.1.332, read from `claude --help` on this Mac: none of its commands
+(`agents`, `attach`, `auth`, `auto-mode`, `doctor`, `gateway`, `import`, `install`, `logs`,
+`mcp`, `plugin`, `purge`, `respawn`, `rm`, `setup-token`, `stop`, `ultrareview`, `update`)
+lists models, and `--model` says "Use an alias for the latest model (e.g. 'fable', 'opus',
+or 'sonnet') or a model's full name." So a launch names a model by its alias and CC picks
+the newest one itself. Not probed: whether an account's models can be read some other way
+(the Messages API's model list, a slash command inside a session).
+
+Koloft dependents: Claude Code's manifest answers no to
+`listsTheModelsAnAccountCanRun`, and its catalog reads no model list.
+
+## §32 A stdio MCP server lives on through `/clear` and `/new`
+
+2026-12-01, CC 2.1.334, two builds: the macOS arm64 binary run straight from its versions
+folder in a python pty read through `pyte`, and the linux-arm64 build from `npm pack` in
+the e2e SSH lab image (Docker, `--network none`, a non-root user, tmux 120×40). Each run:
+a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with `apiKeyHelper` giving a made-up key and the
+folder trusted in `.claude.json`; `--strict-mcp-config --mcp-config <file>` naming one stdio
+server `probe` (a small Node script that logs its pid, ppid, every JSON-RPC line, stdin
+end, each signal and its exit, and on its first `tools/call` opens a TCP connection to a
+local listener that, like Koloft's browser relay, takes one client and refuses a second);
+`--allowedTools mcp__probe__ping --permission-mode default`; a stand-in Messages API on
+localhost that answers the prompt `callping` with a `tool_use` of `mcp__probe__ping`.
+The prompt was sent, then `/clear` (or `/new`) typed, Esc, Enter, then the prompt again,
+then the process list read every 5–10 s for 90 s, then `/exit`. Four runs: macOS `/clear`
+twice (one watched for 5 s only), macOS `/new` once, Linux `/clear` once.
+
+- **The same process serves the new session.** In every run one `probe` process started
+  with CC, and both tool calls — before and after `/clear` or `/new` — were answered by it
+  (same pid, its connection to the one-client listener still open, no second connection
+  tried). No second `probe` process started, and the first got no signal and no stdin end
+  while the session ran on. Each run left two transcripts, the second holding the `/clear`
+  record, so the session id did change.
+- **The server stops only with CC.** At `/exit` it got `SIGINT`, and the listener saw its
+  connection close at once.
+- `/new` behaved exactly as `/clear`. `/resume`, `/fork` and an MCP server over HTTP were
+  not probed.
+
+Koloft dependents: none yet. Today only a Codex tab drops the Workbench browser's old
+client when a new session takes over the tab (CODEX§26).

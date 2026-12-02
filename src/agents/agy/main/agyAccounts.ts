@@ -2,10 +2,33 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
-import type { QuotaBucket } from '@shared/types'
-import { FIVE_HOUR_MINUTES, WEEK_MINUTES, windowLabel } from '@shared/accountUsage'
-import { agyListedModels, type ListedModel } from '@shared/sessionPicks'
+import {
+  isCronEffort,
+  type AccountKind,
+  type AccountView,
+  type CronEffort,
+  type QuotaBucket,
+  type SignInCommand
+} from '@shared/types'
+import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
+import {
+  AUTO_PROBE_MS,
+  FIVE_HOUR_MINUTES,
+  WEEK_MINUTES,
+  launchLine,
+  windowLabel
+} from '@shared/accountUsage'
+import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import {
+  addHomeKey,
+  answerOfTerminalPick,
+  terminalPickOf,
+  type HomeAccountsDeps
+} from '../../kit/main/homeAccounts'
+import type { AgyHomePick, AgySessions } from './agySessions'
+import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { record } from '@core/unknownValue'
+import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { AGY_APP_DIR } from './agyStore'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
@@ -19,8 +42,16 @@ export function agyHomeOf(userData: string, name: string): string {
 // AGY§7
 export const AGY_FILE_CREDENTIALS: Record<string, string> = { WSL_INTEROP: 'koloft' }
 
+export const AGY_KEY_ENV = 'GEMINI_API_KEY'
+
+// AGY§6
+export const AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
+  AGY_KEY_ENV,
+  'AGY_ADC_AUTH'
+]
+
 export function agyAccountEnv(apiKey?: string): Record<string, string> {
-  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}) }
+  return { ...AGY_FILE_CREDENTIALS, ...(apiKey ? { [AGY_KEY_ENV]: apiKey } : {}) }
 }
 
 // AGY§4
@@ -200,27 +231,43 @@ export function readAgyQuota(
   env: NodeJS.ProcessEnv,
   home: string
 ): Promise<QuotaBucket[] | undefined> {
+  if (oneShotsEnded()) return Promise.resolve(undefined)
   return new Promise((resolve) => {
     execFile(
       binary,
       [`--gemini_dir=${home}`, '-p', '/usage', '--output-format', 'json'],
-      { env, cwd: os.homedir(), timeout: AGY_USAGE_TIMEOUT_MS },
+      { env, cwd: os.homedir(), timeout: AGY_USAGE_TIMEOUT_MS, signal: untilKoloftQuits() },
       (error, stdout) => resolve(error ? undefined : agyQuotaFrom(stdout))
     ).stdin?.end()
   })
 }
 
 // AGY§21
+export function agyListedModels(stdout: string): ListedModel[] {
+  const efforts = new Map<string, CronEffort[]>()
+  for (const line of stdout.split('\n')) {
+    const id = line.split('\t')[0].trim()
+    const cut = id.lastIndexOf('-')
+    const effort = id.slice(cut + 1)
+    if (cut < 1 || !isCronEffort(effort)) continue
+    const base = id.slice(0, cut)
+    efforts.set(base, [...(efforts.get(base) ?? []), effort])
+  }
+  return [...efforts].map(([id, taken]) => ({ id, efforts: knownEfforts(taken) }))
+}
+
+// AGY§20 AGY§21
 export function readAgyModels(
   binary: string,
   env: NodeJS.ProcessEnv,
   signedInArgs: string[]
 ): Promise<ListedModel[] | undefined> {
+  if (oneShotsEnded()) return Promise.resolve(undefined)
   return new Promise((resolve) => {
     execFile(
       binary,
       [...signedInArgs, 'models'],
-      { env, cwd: os.homedir(), timeout: AGY_USAGE_TIMEOUT_MS },
+      { env, cwd: os.homedir(), timeout: AGY_USAGE_TIMEOUT_MS, signal: untilKoloftQuits() },
       (error, stdout) => resolve(error ? undefined : agyListedModels(stdout))
     ).stdin?.end()
   })
@@ -271,6 +318,10 @@ export function agyApiKeyRoute(home: string): boolean {
 }
 
 // AGY§6
+export const agyKeyOnDisk = (userData: string, name: string): boolean =>
+  agyApiKeyRoute(agyHomeOf(userData, name))
+
+// AGY§6
 export function setAgyApiKeyRoute(home: string, on: boolean): void {
   if (on === agyApiKeyRoute(home)) return
   const own = readJson(settingsFile(home))
@@ -319,13 +370,18 @@ export function oneShotAgyHome(
   const dir = fs.mkdtempSync(path.join(tmpRoot, 'agy-'))
   const token = agyTokenFile(home)
   const copy = agyTokenFile(dir)
-  fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 })
   let before: string | undefined
-  if (!apiKey && fs.existsSync(token)) {
-    before = fs.readFileSync(token, 'utf8')
-    fs.writeFileSync(copy, before, { mode: 0o600 })
+  try {
+    fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 })
+    if (!apiKey && fs.existsSync(token)) {
+      before = fs.readFileSync(token, 'utf8')
+      fs.writeFileSync(copy, before, { mode: 0o600 })
+    }
+    if (apiKey) writeAgyJson(settingsFile(dir), { modelProvider: 'gemini' })
+  } catch (err) {
+    endAgyOneShots(dir)
+    throw err
   }
-  if (apiKey) writeAgyJson(settingsFile(dir), { modelProvider: 'gemini' })
   return {
     dir,
     done: () => {
@@ -338,6 +394,15 @@ export function oneShotAgyHome(
       } catch {}
       fs.rm(dir, { recursive: true, force: true }, () => {})
     }
+  }
+}
+
+// AGY§6
+export function endAgyOneShots(tmpRoot: string): void {
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  } catch (err) {
+    console.error('[koloft] could not remove the Antigravity one-shot folders:', err)
   }
 }
 
@@ -355,4 +420,177 @@ export function agyTrustsFolder(home: string, dir: string): boolean {
 export function anyAccountHomeTrusts(home: string, dir: string): boolean {
   const homes = path.dirname(home)
   return fs.readdirSync(homes).some((name) => agyTrustsFolder(path.join(homes, name), dir))
+}
+
+export interface AgyHomeAccountsDeps extends HomeAccountsDeps {
+  keychainRead(kind: AccountKind, name: string): Promise<string | null>
+  keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
+  ownersGemini(): string
+  agySessions(): AgySessions | null
+}
+
+export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
+  const {
+    app,
+    accountViews,
+    allLimitedNotice,
+    findAccount,
+    foldHomeSignIn,
+    keychainRead,
+    keychainWrite,
+    listAccounts,
+    ownersGemini,
+    pushHomeAccount,
+    savedHomeUsageOf,
+    usageViews,
+    viewKey
+  } = deps
+  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
+  const agyProbedAt = new Map<string, number>()
+  const preparedAgyHomes = new Set<string>()
+
+  // AGY§4
+  function agyHomeFor(name: string): string {
+    const home = agyHomeOf(app.getPath('userData'), name)
+    if (preparedAgyHomes.has(home)) return home
+    prepareAgyHome(home, ownersGemini())
+    preparedAgyHomes.add(home)
+    return home
+  }
+
+  async function agyApiKeyOf(name: string): Promise<string | undefined> {
+    return (await keychainRead('agy-home', name)) ?? undefined
+  }
+
+  // ADR-0030
+  function pickAgyHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined {
+    const agySessions = deps.agySessions()
+    const sessionAccounts = deps.sessionAccounts()
+    const views = accountViews()
+    const picked = onlyAsking
+      ? agyPicker.peek(views)
+      : agyPicker.pick(
+          views,
+          sessionAccounts?.of('agy', resumeSessionId),
+          agySessions?.launchedSessions()
+        )
+    const stale = (a: AccountView): boolean =>
+      Date.now() - (agyProbedAt.get(a.name) ?? 0) > AUTO_PROBE_MS
+    if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
+      void probeAgyAccounts()
+    return (
+      picked && {
+        account: picked.name,
+        home: agyHomeFor(picked.name),
+        banner: launchLine(picked, Date.now()),
+        notice: allLimitedNotice(picked, 'agy')
+      }
+    )
+  }
+
+  // AGY§5 AGY§6
+  async function probeAgyAccount(name: string): Promise<void> {
+    const acct = findAccount(name, 'agy-home')
+    if (!acct) return
+    agyProbedAt.set(name, Date.now())
+    const home = agyHomeFor(name)
+    const apiKey = await agyApiKeyOf(name)
+    const signedIn = agySignedIn(home, !!apiKey)
+    foldHomeSignIn(name, 'agy-home', signedIn)
+    const key = viewKey(name, 'agy-home')
+    if (apiKey) usageViews.set(key, { apiKey: true })
+    else if (signedIn) {
+      const quota = await agyUsage(home)
+      usageViews.set(
+        key,
+        quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
+      )
+    }
+    pushHomeAccount(name, 'agy-home')
+  }
+
+  async function agyBinary(): Promise<string | undefined> {
+    const agySessions = deps.agySessions()
+    return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
+  }
+
+  async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
+    const agySessions = deps.agySessions()
+    const binary = await agyBinary()
+    if (!binary) return undefined
+    return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
+  }
+
+  let agyProbeRound: Promise<void> | null = null
+
+  function probeAgyAccounts(): Promise<void> {
+    agyProbeRound ??= Promise.all(
+      listAccounts()
+        .filter((a) => a.kind === 'agy-home' && a.enabled)
+        .map((a) =>
+          probeAgyAccount(a.name).catch((err) =>
+            console.error(`[koloft] could not probe the Antigravity account ${a.name}:`, err)
+          )
+        )
+    ).then(() => {
+      agyProbeRound = null
+    })
+    return agyProbeRound
+  }
+
+  // AGY§6
+  async function storeHomeKey(name: string, key: string): Promise<void> {
+    if (!(await keychainWrite('agy-home', name, key))) throw new Error('Keychain write failed.')
+    setAgyApiKeyRoute(agyHomeFor(name), true)
+  }
+
+  // AGY§5 AGY§7
+  async function homeLogin(name: string): Promise<SignInCommand> {
+    const binary = await agyBinary()
+    const home = agyHomeFor(name)
+    const apiKey = await agyApiKeyOf(name)
+    setAgyApiKeyRoute(home, !!apiKey)
+    return {
+      binary,
+      env: agyAccountEnv(apiKey),
+      envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+      args: [`--gemini_dir=${home}`]
+    }
+  }
+
+  return {
+    agyPicker,
+    agyHomeFor,
+    agyApiKeyOf,
+    pickAgyHome,
+    agyBinary,
+    probeAgyAccounts,
+    accounts: {
+      signIn: (_kind, name, again) =>
+        deps.signInInATab('agy-home', name, again, {
+          homeLogin,
+          probeHomeAccount: probeAgyAccount
+        }),
+      cancelSignIn: () => {},
+      act: async () => NO_SUCH_ACTION,
+      pickForThisStart: () =>
+        answerOfTerminalPick('agy', () => {
+          const picked = terminalPickOf(pickAgyHome())
+          return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
+        }),
+      takeWhyAStartFoundNoAccount: () => undefined,
+      probeAll: probeAgyAccounts,
+      addSecret: (_kind, name, secret) =>
+        addHomeKey(
+          'agy-home',
+          name,
+          secret,
+          { storeHomeKey, probeHomeAccount: probeAgyAccount },
+          deps
+        ),
+      forget: () => {},
+      folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
+      standInForTheVeryHardModel: () => null
+    } satisfies AgentAccounts
+  }
 }

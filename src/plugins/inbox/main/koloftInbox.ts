@@ -1,7 +1,8 @@
 import type { AttentionEvent, BackendId } from '@shared/types'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
+  OPEN_STATES,
   type InboxAction,
   type InboxAnswers,
   type InboxBlock,
@@ -9,18 +10,16 @@ import {
   type InboxCardInput,
   type InboxQuestion
 } from '@shared/inbox'
-import type { AskPayload } from '@shared/sessionEvent'
+import type { PendingAsk } from '@core/agent/ask'
 import type { AnswerResult, Inbox, InboxCaller } from './inbox'
 import {
-  planOf,
-  questionsOf,
-  type CodexApproval,
-  type CodexQuestion,
   ANSWER_NOT_TAKEN,
+  PLAN_IS_IN_ITS_SESSION,
   type Question,
   type ReplyChoices,
   type Verdict,
-  SHOWS_NO_DIALOG
+  SHOWS_NO_DIALOG,
+  NO_LONGER_OPEN
 } from '@plugins/sessions/api'
 
 export const KOLOFT_SOURCE = { id: 'koloft', name: 'Koloft' }
@@ -33,9 +32,15 @@ export const CARRY_ON =
 export const CLOSE_YOURSELF =
   'Wrap up and close this session: commit what is still open, then run koloft session close as your very last step. If Koloft refuses, say why and stop.'
 
+type Approval =
+  | { plan: string }
+  | { command: string }
+  | { file: string; read: boolean; input?: string }
+  | { tool: string; input: string }
+  | { said?: string }
+
 export type KoloftAsk =
-  | { kind: 'question'; questions: Question[] }
-  | { kind: 'approval'; command?: string; plan?: string }
+  { kind: 'question'; questions: Question[] } | ({ kind: 'approval' } & Approval)
 
 export interface AskedSession {
   sessionId: string
@@ -50,30 +55,38 @@ export interface KoloftInboxDeps {
   marks(): AttentionEvent[]
   sessionOfTab(tabId: string): AskedSession | undefined
   liveTabOf(ref: string): { tabId: string; backend: BackendId } | undefined
-  askOf(tabId: string): Promise<KoloftAsk | undefined>
-  answer(tabId: string, reply: string): Promise<string | undefined>
+  askOf(tabId: string): Promise<(KoloftAsk & { id: string }) | undefined>
+  answer(tabId: string, reply: string, askId: string | undefined): Promise<string | undefined>
   butlerSide(tabId: string): boolean
   watching(): string | null
 }
 
-export function askFromClaude(p: AskPayload): KoloftAsk {
-  if (p.tool_name === 'AskUserQuestion') return { kind: 'question', questions: questionsOf(p) }
-  const plan = planOf(p)
-  if (plan !== undefined) return { kind: 'approval', plan }
-  const command = p.tool_input?.command
-  return {
-    kind: 'approval',
-    command:
-      typeof command === 'string'
-        ? command
-        : `${p.tool_name ?? 'A tool'} ${JSON.stringify(p.tool_input ?? {})}`
-  }
+export function askFrom({ what }: PendingAsk): KoloftAsk {
+  if (what.kind === 'questions') return { kind: 'question', questions: what.questions }
+  if (what.kind === 'plan') return { kind: 'approval', plan: what.plan ?? PLAN_IS_IN_ITS_SESSION }
+  if (what.file)
+    return {
+      kind: 'approval',
+      file: what.file.path,
+      read: what.file.reads,
+      ...(what.input !== undefined && { input: what.input })
+    }
+  if (what.command) return { kind: 'approval', command: what.command }
+  if (what.tool) return { kind: 'approval', tool: what.tool.name, input: what.input ?? '' }
+  return { kind: 'approval', said: what.reason }
 }
 
-export function askFromCodex(a: CodexApproval | CodexQuestion): KoloftAsk {
-  if ('questions' in a) return { kind: 'question', questions: a.questions }
-  if (a.plan) return { kind: 'approval', plan: a.reason ?? 'Open the session to read the plan.' }
-  return { kind: 'approval', command: a.command ?? a.file ?? a.reason }
+function approvalShown(a: Approval): { asks: string; who: string; text?: string } {
+  if ('plan' in a) return { asks: 'asks you to approve a plan', who: PLAN_QUOTE, text: a.plan }
+  if ('command' in a) return { asks: 'wants to run a command', who: 'Command', text: a.command }
+  if ('file' in a)
+    return {
+      asks: `wants to ${a.read ? 'read' : 'edit'} a file`,
+      who: 'File',
+      text: a.input === undefined ? a.file : `${a.file}\n${a.input}`
+    }
+  if ('tool' in a) return { asks: 'wants to use a tool', who: a.tool, text: a.input }
+  return { asks: 'asks for your approval', who: 'It said', text: a.said }
 }
 
 export const ASKED_BEFORE_IT_STOPPED =
@@ -132,12 +145,12 @@ export function where(s: AskedSession): Record<string, string> {
   }
 }
 
-function asQuestions(qs: Question[], backend: BackendId): InboxQuestion[] {
+function asQuestions(qs: Question[]): InboxQuestion[] {
   return qs.map((q, i) => ({
     id: `q${i}`,
     text: q.question,
-    multi: !!q.multiSelect,
-    ownAnswer: backend === 'claude' || !!q.ownWords,
+    multi: q.picksSeveral,
+    ownAnswer: q.takesOwnWords,
     options: q.options.map((o, j) => ({
       id: `o${j}`,
       label: o.label,
@@ -216,7 +229,7 @@ export function askCard(
     links: [{ label: 'Open session', to: { type: 'session' as const, session: s.sessionId } }]
   }
   if (ask?.kind === 'question' && ask.questions.length) {
-    const questions = asQuestions(ask.questions, s.backend)
+    const questions = asQuestions(ask.questions)
     const one = questions.length === 1 && !questions[0].multi
     return {
       ...base,
@@ -236,14 +249,12 @@ export function askCard(
     }
   }
   if (ask?.kind === 'approval') {
-    const plan = ask.plan !== undefined
-    const what = ask.plan ?? ask.command
+    const plan = 'plan' in ask
+    const { asks, who, text } = approvalShown(ask)
     return {
       ...base,
-      title: plan
-        ? `“${s.title}” asks you to approve a plan`
-        : `“${s.title}” wants to run a command`,
-      blocks: what ? [{ type: 'quote', who: plan ? PLAN_QUOTE : 'Command', text: what }] : [],
+      title: `“${s.title}” ${asks}`,
+      blocks: text ? [{ type: 'quote', who, text }] : [],
       actions: [
         {
           id: plan ? APPROVE_PLAN : 'allow',
@@ -405,6 +416,8 @@ export class KoloftInbox {
   private building = new Set<string>()
   private finished = new Map<string, { reply: string; forTheOwner: boolean }>()
   private planAskedAgain = new Set<string>()
+  private askIdOfCard = new Map<string, string>()
+  private postAgain = new Set<string>()
 
   constructor(private d: KoloftInboxDeps) {
     d.inbox.register(KOLOFT_SOURCE)
@@ -451,7 +464,8 @@ export class KoloftInbox {
   private agentStoppedWithKoloft(c: InboxCard): boolean {
     if (!c.where.machine) return true
     if (this.d.marks().some((m) => m.sessionId === c.session && m.stoppedByRestart)) return true
-    return !!c.session && this.d.liveTabOf(c.session)?.backend === 'codex'
+    const live = c.session ? this.d.liveTabOf(c.session) : undefined
+    return !!live && runsItsProgramOnThisMac(live.backend, 'ssh')
   }
 
   // CC§3 CODEX§34 AGY§14
@@ -507,7 +521,7 @@ export class KoloftInbox {
 
   private async post(m: AttentionEvent, retry: boolean): Promise<void> {
     const key = signalKey(m)
-    if (this.building.has(key)) return
+    if (this.building.has(key)) return void this.postAgain.add(key)
     this.building.add(key)
     try {
       const s = this.d.sessionOfTab(m.tabId)
@@ -524,18 +538,30 @@ export class KoloftInbox {
       const card = m.kind === 'exited' ? exitCard(m, s) : askCard(m, s, ask)
       if (
         existing &&
+        this.askIdOfCard.get(key) === ask?.id &&
         JSON.stringify([existing.title, existing.blocks, existing.actions]) ===
           JSON.stringify([card.title, card.blocks, card.actions])
       )
         return
       this.d.inbox.add(KOLOFT, card)
+      this.rememberAskOf(key, ask?.id)
       if (m.kind === 'approval' && !ask && retry)
         setTimeout(() => void this.post(m, false), DETAILS_RETRY_MS)
     } catch {
       return
     } finally {
       this.building.delete(key)
+      if (this.postAgain.delete(key)) void this.post(m, false)
     }
+  }
+
+  private rememberAskOf(key: string, askId: string | undefined): void {
+    for (const k of this.askIdOfCard.keys()) {
+      const state = this.d.inbox.find(KOLOFT, k)?.state
+      if (!state || !OPEN_STATES.includes(state)) this.askIdOfCard.delete(k)
+    }
+    if (askId === undefined) this.askIdOfCard.delete(key)
+    else this.askIdOfCard.set(key, askId)
   }
 
   asked(tabId: string): void {
@@ -561,22 +587,25 @@ export class KoloftInbox {
 
   async answer(
     ref: string,
-    given: { answers?: InboxAnswers[string]; pick?: string }
+    given: { answers?: InboxAnswers[string]; pick?: string },
+    cardKey: string
   ): Promise<AnswerResult> {
     const live = this.d.liveTabOf(ref)
     if (!live || !this.d.marks().some((m) => m.tabId === live.tabId && m.kind === 'approval'))
       return this.d.marks().some((m) => m.sessionId === ref && m.wasAsking)
         ? NOT_BACK_YET
         : ANSWERED_ELSEWHERE
+    const askId = this.askIdOfCard.get(cardKey)
     let reply = given.pick
     if (reply === undefined) {
       const ask = await this.d.askOf(live.tabId)
-      if (ask?.kind !== 'question') return ANSWERED_ELSEWHERE
-      reply = replyFor(asQuestions(ask.questions, live.backend), given.answers)
+      if (ask?.kind !== 'question' || (askId !== undefined && ask.id !== askId))
+        return ANSWERED_ELSEWHERE
+      reply = replyFor(asQuestions(ask.questions), given.answers)
       if (reply === undefined) return { ok: false, why: 'Some question has no answer yet' }
     }
-    const error = await this.d.answer(live.tabId, reply)
-    if (error === SHOWS_NO_DIALOG) return ANSWERED_ELSEWHERE
+    const error = await this.d.answer(live.tabId, reply, askId)
+    if (error === SHOWS_NO_DIALOG || error === NO_LONGER_OPEN) return ANSWERED_ELSEWHERE
     if (error === ANSWER_NOT_TAKEN)
       return { ok: false, why: ANSWER_NOT_TAKEN_ON_A_CARD, retryHelps: false }
     if (error !== undefined) return { ok: false, why: error }

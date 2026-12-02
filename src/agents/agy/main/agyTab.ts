@@ -1,28 +1,34 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
+import { agent } from '../agent'
 import { AGY_APP_DIR, TOP_LEVEL_ROWS } from './agyStore'
-import { SHARED_FILES, SHARED_FOLDERS } from './agyAccounts'
+import {
+  AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+  AGY_KEY_ENV,
+  SHARED_FILES,
+  SHARED_FOLDERS
+} from './agyAccounts'
 import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
-import { NOTICE_ENV, remoteNoticeFile } from '@plugins/sessions/main/hooks'
+import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { CSRF_HEADER, SERVICE } from './agyApi'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
+import type { TabProgram } from '../../../main/host/machine'
 import {
   EXEC_ARGS_THROUGH_THE_STATUS_RELAY,
-  machineToolProgram,
-  skillsFromMachineLine,
-  type TabProgram
+  skillsFromMachineLine
 } from '../../../main/remote/launch'
 import {
   REMOTE_COMPILE_CACHE,
   REMOTE_HOOK_DIR,
   REMOTE_HOME,
-  remoteMachineDir
+  remoteMachineDir,
+  STATUS_LINE_DIR
 } from '../../../main/remote/paths'
 import { STATUS_RELAY_FILE } from '../../../main/remote/statusRelay'
 
-const AGY_KEY_ENV = 'GEMINI_API_KEY'
 const AGY_STATUS_FRAMES_ENV = 'AGY_CLI_OSC7501'
 export const AGY_KEY_FROM_KOLOFT = 'KOLOFT_AGY_KEY'
+export const AGY_SIGN_IN_FROM_KOLOFT = 'KOLOFT_AGY_SIGN_IN'
 
 // AGY§8 AGY§19
 export const AGY_BRAIN_FLAGS = [
@@ -43,7 +49,7 @@ export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
 export const AGY_HOOK_FILE = 'agy-hook.sh'
 export const AGY_TITLE_FILE = 'agy-title.sh'
 export const AGY_LIST_FILE = 'agy-list.mjs'
-export const AGY_STATUSLINE_FILE = 'statusline/agy.sh'
+export const AGY_STATUSLINE_FILE = `${STATUS_LINE_DIR}agy.sh`
 
 const REMOTE_GEMINI = `$HOME/${AGY_REMOTE_GEMINI}`
 const REMOTE_NODE = `${REMOTE_HOME}/node/bin/node`
@@ -92,10 +98,11 @@ export interface AgyTabSpec {
   settings: string
   hooks: string
   onboarding?: string
-  token?: string
   start?: string
   koloftSkill: boolean
 }
+
+const START_OF_THIS_RUN = '"$T.start.$$.json"'
 
 // AGY§31
 export const AGY_SKILLS = `${AGY_APP_DIR}/skills`
@@ -114,6 +121,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...(s.start ? [AGY_START_ENV] : [])
   ]
   const run = [
+    ...(s.start ? [`mv -f "$T.start.json" ${START_OF_THIS_RUN}`] : []),
     // PLATFORM§35
     ...(s.banner ? [`printf '%s\\n' ${shq(s.banner)}`] : []),
     `A=${remoteAgyHome(s.account)}; G="${REMOTE_GEMINI}"`,
@@ -122,27 +130,34 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
     seed('onboarding.json', `${own}/cache/onboarding.json`),
-    seed('auth.json', `${own}/antigravity-oauth-token`),
+    // PLATFORM§75
+    `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', s.koloftSkill),
-    `unset ${AGY_KEY_ENV}; [ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
+    `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
     `${AGY_STATUS_FRAMES_ENV}=off`,
-    ...(s.start ? [`${AGY_START_ENV}="$T.start.json"`] : []),
+    ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
     `set -- agy --gemini_dir=${remoteAgyHome(s.account)} ${s.args.map(shq).join(' ')}`,
     // AGY§29
     ...EXEC_ARGS_THROUGH_THE_STATUS_RELAY
   ]
   const file = (name: string): string => `${s.tabId}.${name}`
-  return machineToolProgram('agy', run.map((line) => `  ${line}\n`).join(''), {
-    [file('settings.json')]: s.settings,
-    [file('hooks.json')]: s.hooks,
-    ...(s.onboarding ? { [file('onboarding.json')]: s.onboarding } : {}),
-    ...(s.token ? { [file('auth.json')]: s.token } : {}),
-    ...(s.start ? { [file('start.json')]: s.start } : {})
-  })
+  return {
+    run: run.map((line) => `  ${line}\n`).join(''),
+    ensureTool: agent.command,
+    beforeTmux: '',
+    whenItEnds: s.start ? `rm -f ${START_OF_THIS_RUN}` : '',
+    envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+    files: {
+      [file('settings.json')]: s.settings,
+      [file('hooks.json')]: s.hooks,
+      ...(s.onboarding ? { [file('onboarding.json')]: s.onboarding } : {}),
+      ...(s.start ? { [file('start.json')]: s.start } : {})
+    }
+  }
 }
 
 const CONFIG_SPLIT = '\u0001'
@@ -241,15 +256,19 @@ flock -n "$l" true || exit 1`,
 
 export const AGY_HELD_ELSEWHERE_EXIT = 1
 
+const AGY_SEND = 'send'
+const AGY_RENAME = 'rename'
+export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME
+
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
 export const AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS = 30_000
 
 // AGY§16 AGY§29
-const AGY_SEND_JS = `import fs from 'fs'
+const AGY_API_JS = `import fs from 'fs'
 import { execFileSync } from 'child_process'
 const started = Date.now()
-const [tmuxName, cascadeId] = process.argv.slice(1)
+const [tmuxName, cascadeId, action] = process.argv.slice(1)
 const text = fs.readFileSync(0, 'utf8')
 const out = (cmd, args) => {
   try {
@@ -309,6 +328,19 @@ const post = async (port, method, body) => {
   return t ? JSON.parse(t) : {}
 }
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
+  if (action === '${AGY_RENAME}') {
+    try {
+      await post(port, 'GetStatus', {})
+      await post(port, 'UpdateConversationAnnotations', {
+        cascadeId,
+        annotations: { title: text },
+        mergeAnnotations: true
+      })
+      process.exit(0)
+    } catch {
+      continue
+    }
+  }
   let cascadeConfig
   try {
     await post(port, 'GetStatus', {})
@@ -327,10 +359,10 @@ process.exit(1)
 `
 
 // AGY§16 AGY§29
-export function agySendCmd(tmuxName: string, conversationId: string): string {
+export function agyApiCmd(tmuxName: string, conversationId: string, action: AgyApiAction): string {
   return remoteShCommand(
-    `exec "${REMOTE_NODE}" --input-type=module -e ${shq(AGY_SEND_JS)} "$1" "$2"`,
-    [tmuxName, conversationId]
+    `exec "${REMOTE_NODE}" --input-type=module -e ${shq(AGY_API_JS)} "$1" "$2" "$3"`,
+    [tmuxName, conversationId, action]
   )
 }
 

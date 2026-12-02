@@ -38,9 +38,10 @@ const FAKE_CLAUDE_SRC = path.join(__dirname, '..', 'fixtures', 'fake-claude.js')
 
 const UNPACKAGED_BUILD_APIKEY_SVC = 'koloft-dev-anthropic-api'
 export const E2E_CLAUDE_ACCOUNT = 'e2e-key'
-const E2E_CLAUDE_ACCOUNT_KEY = 'sk-ant-api03-e2e-fixture'
+export const E2E_CLAUDE_ACCOUNT_KEY = 'sk-ant-api03-e2e-fixture'
 export const E2E_CODEX_ACCOUNT = 'e2e-codex'
 export const E2E_AGY_ACCOUNT = 'e2e-agy'
+export const E2E_AGY_ACCOUNT_KEY = 'fake-gemini-key'
 export const UNPACKAGED_BUILD_AGY_SVC = 'koloft-dev-agy-home'
 
 export function seededAccount(
@@ -173,6 +174,7 @@ export function setupE2EEnv(): E2EEnv {
         !key.startsWith('KOLOFT_') &&
         !key.startsWith('ANTIGRAVITY_') &&
         !key.startsWith('CLAUDE_CODE_') &&
+        !key.startsWith('ANTHROPIC_') &&
         !key.startsWith('CODEX_') &&
         !key.startsWith('PLAYWRIGHT_') &&
         !key.startsWith('PWTEST_') &&
@@ -309,12 +311,16 @@ export function seedClaudeTrust(env: E2EEnv, dirs: string[]): void {
   fs.writeFileSync(path.join(env.home, '.claude.json'), JSON.stringify({ projects }))
 }
 
-export function installCodex(env: E2EEnv, authJson = '{}'): void {
+export function installCodexWithNoAccount(env: E2EEnv): void {
   const binary = path.join(env.fakeBin, 'codex')
   fs.symlinkSync(path.join(__dirname, '..', 'fixtures', 'fake-codex.js'), binary)
   env.launchEnv.KOLOFT_CODEX_CMD = binary
   env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
   fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
+}
+
+export function installCodex(env: E2EEnv, authJson = '{}'): void {
+  installCodexWithNoAccount(env)
   addCodexAccount(env, authJson)
 }
 
@@ -371,7 +377,7 @@ export function addAgyAccount(env: E2EEnv, name = E2E_AGY_ACCOUNT): void {
     path.join(cache, 'onboarding.json'),
     JSON.stringify({ onboardingComplete: true })
   )
-  addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, name, 'fake-gemini-key')
+  addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, name, E2E_AGY_ACCOUNT_KEY)
   const file = path.join(env.userData, 'settings.json')
   const current = JSON.parse(fs.readFileSync(file, 'utf8')) as { accounts?: unknown[] }
   seedSettings(env, {

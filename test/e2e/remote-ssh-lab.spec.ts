@@ -6,6 +6,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
+  E2E_CLAUDE_ACCOUNT_KEY,
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
   addCodexAccount,
@@ -94,6 +95,7 @@ import {
   dockerAvailable,
   FAKE_RESPONSES_PORT,
   installCurlOnTarget,
+  installCurlThatNeverAnswersOnTarget,
   installFakeCodexOnTarget,
   installLabSsh,
   startFakeResponsesOnTarget,
@@ -102,6 +104,7 @@ import {
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
+  runOnTargetAsRoot,
   servePageOnTarget,
   startSshLab,
   stopMachine,
@@ -193,9 +196,11 @@ const STAND_IN_MODEL_CONFIG = [
   ''
 ].join('\n')
 // CODEX§15
+const MADE_UP_CODEX_API_KEY = 'sk-not-a-real-key'
 const A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN = JSON.stringify({
-  OPENAI_API_KEY: 'sk-not-a-real-key'
+  OPENAI_API_KEY: MADE_UP_CODEX_API_KEY
 })
+const AN_OLDER_KOLOFTS_CODEX_API_KEY = 'sk-left-by-an-older-koloft'
 const MACHINES_FOR_THE_KOLOFT_COMMAND: [LabAlias, string][] = [
   ['kt-key', 'kuser'],
   ['kt-few', 'muser'],
@@ -217,26 +222,79 @@ test.beforeAll(() =>
   test.skip(!dockerAvailable(), 'needs a running Docker (for example `colima start`)')
 )
 
+interface Lab {
+  app: ElectronApplication
+  page: Page
+  lab: SshLab
+  quitKoloft: () => Promise<void>
+  openKoloftAgain: () => Promise<Page>
+}
+
 async function withLab(
   env: E2EEnv,
-  body: (ctx: { app: ElectronApplication; page: Page; lab: SshLab }) => Promise<void>,
+  body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
   machines: { noNode?: boolean } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
   let app: ElectronApplication | null = null
+  const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
+    const opened = await launchApp(env)
+    app = opened
+    const page = await opened.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await waitBooted(page)
+    return { app: opened, page }
+  }
+  const quitKoloft = async (): Promise<void> => {
+    if (app) await quitAndClose(app)
+    app = null
+  }
   try {
     installLabSsh(env, lab)
     beforeLaunch?.(lab)
-    app = await launchApp(env)
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-    await waitBooted(page)
-    await body({ app, page, lab })
+    await body({
+      ...(await open()),
+      lab,
+      quitKoloft,
+      openKoloftAgain: async () => (await open()).page
+    })
   } finally {
-    if (app) await quitAndClose(app)
+    await quitKoloft()
     stopSshLab(lab, defaultControlDir())
   }
+}
+
+const filesHoldingTheKeyOn = (
+  lab: SshLab,
+  user: string,
+  keys = [E2E_CLAUDE_ACCOUNT_KEY],
+  under = '.koloft'
+): string[] =>
+  runOnTarget(
+    lab,
+    user,
+    `grep -rl ${keys.map((key) => `-e '${key}'`).join(' ')} ${under} 2>/dev/null || true`
+  )
+    .split('\n')
+    .filter(Boolean)
+
+const tabScriptsRunningOn = (lab: SshLab, user: string): string[] =>
+  runOnTarget(lab, user, "ps -eo args= | grep -e '[.]koloft/tabs/' || true")
+    .split('\n')
+    .filter(Boolean)
+
+async function newClaudeTabOn(page: Page, alias: LabAlias): Promise<string> {
+  const before = await termIds(page)
+  await openMenu(page, page.locator('.ws-head', { hasText: alias }))
+  await page.locator('.menu .mi', { hasText: 'New session' }).click()
+  let tabId = ''
+  await expect
+    .poll(async () => (tabId = (await termIds(page)).find((id) => !before.includes(id)) ?? ''), {
+      timeout: 60_000
+    })
+    .not.toBe('')
+  return tabId
 }
 
 async function refusedSessionNewOnKtKey(
@@ -479,6 +537,147 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       expect(beforeTmux).toContain('koloft:')
       expect(beforeTmux).not.toContain('tar: ')
     })
+  })
+
+  test('E-SSH-54: a Claude Code start that fails before tmux, on a machine without tmux that cannot install it, leaves the account’s key in no file there, before and after its tab closes', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const tabId = await newClaudeTabOn(page, 'kt-key')
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: 90_000 })
+          .toContain('stopped with exit code 4')
+        expect(await terminalText(page, tabId)).toContain('[Koloft] tmux is missing')
+        await expect.poll(() => tabScriptsRunningOn(lab, 'kuser'), { timeout: 30_000 }).toEqual([])
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => runOnTargetAsRoot(lab, 'mv /usr/bin/tmux /usr/bin/tmux-away')
+    )
+  })
+
+  test('E-SSH-55: a Claude Code tab keeps running in tmux on the machine while Koloft is closed, and each reopened Koloft attaches to it again with the account’s key in no file there, not even the one an older Koloft left there hours ago', async ({
+    env
+  }) => {
+    const leftByAnOlderKoloft = `printf "ANTHROPIC_API_KEY='%s'\\n" '${E2E_CLAUDE_ACCOUNT_KEY}' > .koloft/tabs/pty-old-1.env`
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+        await addMachine(firstWindow, 'kt-key', 'kuser')
+        await startSessionIn(firstWindow, 'kt-key', { remote: true })
+        await expect(wsRows(firstWindow, 'kt-key')).toHaveClass(/\bst-waiting\b/, {
+          timeout: 60_000
+        })
+        const { sessionId } = (await firstWindow.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.alive
+        )!
+        for (let reopen = 1; reopen <= 2; reopen++) {
+          await quitKoloft()
+          expect(
+            runOnTarget(lab, 'kuser', "tmux -L koloft list-sessions -F '#{session_name}'")
+          ).toContain(`k-${sessionId}`)
+          const page = await openKoloftAgain()
+          await expect
+            .poll(
+              async () =>
+                (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive)
+                  ?.sessionId ?? '',
+              { timeout: 90_000 }
+            )
+            .toBe(sessionId)
+          await expect
+            .poll(
+              () => tabScriptsRunningOn(lab, 'kuser').filter((l) => /\.sh attach\b/.test(l)).length,
+              { timeout: 60_000 }
+            )
+            .toBe(1)
+          expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+        }
+      },
+      (lab) =>
+        runOnTarget(
+          lab,
+          'kuser',
+          `umask 077 && mkdir -p .koloft/tabs && ${leftByAnOlderKoloft} && touch -d '3 hours ago' .koloft/tabs/pty-old-1.env`
+        )
+    )
+  })
+
+  // PLATFORM§35
+  test('E-SSH-57: a Claude Code tab a reopened Koloft attached to again, whose claude then dies, says claude’s own exit code and shows the screen claude left, as a tab Koloft never closed does, and once it has, that code and screen are gone from the machine', async ({
+    env
+  }) => {
+    const said = 'left on the screen before Koloft closed'
+    const answered = `answered: ${said}`
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      await addMachine(firstWindow, 'kt-key', 'kuser')
+      await startSessionIn(firstWindow, 'kt-key', { remote: true })
+      await expect(wsRows(firstWindow, 'kt-key')).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+      const firstTab = (await wsRows(firstWindow, 'kt-key').getAttribute('data-tab-id'))!
+      await runIn(firstWindow, centerTerm(firstWindow), `/answer ${said}`)
+      await expect
+        .poll(() => terminalText(firstWindow, firstTab), { timeout: 60_000 })
+        .toContain(answered)
+      await quitKoloft()
+      const page = await openKoloftAgain()
+      await expect
+        .poll(
+          () => tabScriptsRunningOn(lab, 'kuser').filter((l) => /\.sh attach\b/.test(l)).length,
+          { timeout: 90_000 }
+        )
+        .toBe(1)
+      const row = wsRows(page, 'kt-key')
+      await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+
+      runOnTarget(lab, 'kuser', "pkill -KILL -u kuser -f '[/]usr/local/bin/claude'")
+
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+        .toContain('stopped with exit code 137')
+      expect(await terminalText(page, tabId)).toContain(answered)
+      await expect
+        .poll(
+          () =>
+            runOnTarget(lab, 'kuser', 'ls -A .koloft/tabs')
+              .split('\n')
+              .filter((name) => [firstTab, tabId].some((tab) => name.startsWith(`${tab}.`)))
+              .filter((name) => /\.(exit|screen)$/.test(name)),
+          { timeout: 30_000 }
+        )
+        .toEqual([])
+    })
+  })
+
+  test('E-SSH-56: Koloft closed while a Claude Code start is still installing Claude Code on the machine, before tmux, leaves the account’s key in no file there', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab, quitKoloft }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        const tabId = await newClaudeTabOn(page, 'kt-key')
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: 90_000 })
+          .toContain('[Koloft] installing claude (official installer)')
+        await quitKoloft()
+        await expect.poll(() => tabScriptsRunningOn(lab, 'kuser'), { timeout: 30_000 }).toEqual([])
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => {
+        installCurlThatNeverAnswersOnTarget(lab)
+        runOnTargetAsRoot(lab, 'mv /usr/local/bin/claude /usr/local/bin/claude-away')
+      }
+    )
   })
 
   test('E-SSH-02: a password login says so on the dot, and once the password is typed in the session tab, files and sessions work', async ({
@@ -2157,7 +2356,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0039 CODEX§16
-  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer (opt-in, spends nothing)', async ({
+  test('E-SSH-24: a REAL Codex, which Koloft installs on the Linux machine with npm, runs there under the Mac’s real Codex screen, and a turn there (a stand-in model on the machine, a made-up API key, no real account) runs koloft with its own shell tool and gets this Koloft’s answer; neither that key nor one an older Koloft left there is in any file in the machine’s home while the tab is open, after it closes, or after Koloft quits (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -2177,9 +2376,20 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
     const turns = '/home/kuser/stand-in-model.jsonl'
     const config = Buffer.from(STAND_IN_MODEL_CONFIG).toString('base64')
+    const keyHolders = (lab: SshLab): string[] =>
+      filesHoldingTheKeyOn(
+        lab,
+        'kuser',
+        [MADE_UP_CODEX_API_KEY, AN_OLDER_KOLOFTS_CODEX_API_KEY],
+        '.'
+      )
+    const leftByAnOlderKoloft = JSON.stringify({
+      auth_mode: 'apikey',
+      OPENAI_API_KEY: AN_OLDER_KOLOFTS_CODEX_API_KEY
+    })
     await withLab(
       env,
-      async ({ page, lab }) => {
+      async ({ app, page, lab, quitKoloft }) => {
         await addMachine(page, 'kt-key', 'kuser')
         await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
         await newSessionInWith(page, 'kt-key', 'Codex')
@@ -2212,13 +2422,31 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(asked, { timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS })
           .toContain('koloft lets you ask Koloft')
+        const whileOpen = keyHolders(lab)
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+        await expect
+          .poll(
+            () =>
+              runOnTarget(lab, 'kuser', 'ps -eo args= | grep -e "app-server [-]-listen" || true'),
+            { timeout: 30_000 }
+          )
+          .toBe('')
+        const afterClose = keyHolders(lab)
+        await quitKoloft()
+        expect({ whileOpen, afterClose, afterQuit: keyHolders(lab) }).toEqual({
+          whileOpen: [],
+          afterClose: [],
+          afterQuit: []
+        })
       },
       (lab) => {
         startFakeResponsesOnTarget(lab, 'koloft help', turns)
         runOnTarget(
           lab,
           'kuser',
-          `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml`
+          `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml && ` +
+            `(umask 077 && printf '%s' '${leftByAnOlderKoloft}' > .koloft/codex-home/auth.json)`
         )
       }
     )

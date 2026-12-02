@@ -19,20 +19,16 @@ import type {
 import { CHANNELS, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 import type { InstructionAsks } from './instructionAsks'
-import type { SessionsWithStore } from '@agents/kit/main/storedSessions'
-
-interface SessionBackend {
-  id: BackendId
-  aliveTabFor(key: string): string | undefined
-  transcriptExists(key: string): boolean | Promise<boolean>
-  resumePlan(key: string): Promise<ResumePlan>
-  resume(request: SessionResumeRequest): Promise<SessionResumeResult>
-}
+import type { WorktreeRecordsOfEveryAgent } from '@core/agent/worktreeRecords'
 
 export interface Backends {
-  forSession(key: string): SessionBackend
-  noUsableAccount(kind: BackendId): string | null
+  aliveTabFor(key: string): string | undefined
+  transcriptExists(key: string): boolean | Promise<boolean>
+  noAccountToResume(key: string): string | null
+  resumePlan(key: string): Promise<ResumePlan>
+  resume(request: SessionResumeRequest): Promise<SessionResumeResult>
   forgetAvailability(): void
+  worktreeRecords: Pick<WorktreeRecordsOfEveryAgent, 'of'>
 }
 
 export interface ChannelDeps {
@@ -44,6 +40,7 @@ export interface ChannelDeps {
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
+  endOnTheMachine(sessionKey: string): Promise<boolean>
   closingLoses(sessionId: string, tabId: string): Promise<string[]>
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
@@ -59,7 +56,6 @@ export interface ChannelDeps {
   saveEveryWorkspace(text: string, opened: string): InstructionsSaveResult
   instructionAsks(): Pick<InstructionAsks, 'views' | 'answer'>
   worktrees(workspacePath: string): Promise<WorktreeInfo[]>
-  storedSessions(): Pick<SessionsWithStore, 'id' | 'store'>[]
   dirExists(dir: string): Promise<boolean>
 }
 
@@ -90,9 +86,8 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   })
   ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<{ ok: boolean }> => {
     if (typeof id !== 'string' || !id) return { ok: false }
-    const tabId = backends.forSession(id).aliveTabFor(id)
-    if (!tabId) return { ok: false }
-    return { ok: await deps.killTab(tabId) }
+    const tabId = backends.aliveTabFor(id)
+    return { ok: await (tabId ? deps.killTab(tabId) : deps.endOnTheMachine(id)) }
   })
   const ids = (id: unknown, tabId: unknown): [string, string] | null =>
     typeof id === 'string' && id && typeof tabId === 'string' && tabId ? [id, tabId] : null
@@ -107,11 +102,11 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   // CC§2
   ipc.handle(CHANNELS.transcriptExists, (id: unknown): boolean | Promise<boolean> => {
     if (typeof id !== 'string' || !id) return false
-    return backends.forSession(id).transcriptExists(id)
+    return backends.transcriptExists(id)
   })
   ipc.handle(CHANNELS.noAccountToResume, (id: unknown): string | null => {
     if (typeof id !== 'string' || !id) return null
-    return backends.noUsableAccount(backends.forSession(id).id)
+    return backends.noAccountToResume(id)
   })
   ipc.on(CHANNELS.search, (searchId: unknown, term: unknown) => {
     if (typeof searchId !== 'number' || typeof term !== 'string') return
@@ -130,11 +125,11 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof id !== 'string' || !id) {
       return Promise.resolve({ action: 'unavailable', reason: 'not-found' })
     }
-    return backends.forSession(id).resumePlan(id)
+    return backends.resumePlan(id)
   })
   ipc.handle(CHANNELS.resume, (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
-    return backends.forSession(req.sessionId).resume(req)
+    return backends.resume(req)
   })
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
@@ -171,26 +166,24 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   })
   ipc.handle(CHANNELS.worktrees, async (p: string) => {
     const trees = await deps.worktrees(p)
-    for (const stored of deps.storedSessions()) {
-      const mine = stored.store.listResources().filter((r) => r.originalCwd === p)
-      const there = await Promise.all(
-        mine.map((r) => r.state === 'ready' && deps.dirExists(r.worktreePath))
-      )
-      for (const [i, resource] of mine.entries()) {
-        if (there[i]) continue
-        const existing = trees.find((t) => t.dir === resource.worktreePath)
-        if (existing) {
-          existing.recoveryResourceId = resource.id
-          existing.recoveryBackend = stored.id
-        } else
-          trees.push({
-            name: resource.worktreeName,
-            dir: resource.worktreePath,
-            branch: resource.worktreeBranch ?? undefined,
-            recoveryResourceId: resource.id,
-            recoveryBackend: stored.id
-          })
-      }
+    const recorded = backends.worktreeRecords.of(p)
+    const there = await Promise.all(
+      recorded.map(({ record }) => record.state === 'ready' && deps.dirExists(record.worktreePath))
+    )
+    for (const [i, { backendId, record }] of recorded.entries()) {
+      if (there[i]) continue
+      const existing = trees.find((t) => t.dir === record.worktreePath)
+      if (existing) {
+        existing.recoveryResourceId = record.id
+        existing.recoveryBackend = backendId
+      } else
+        trees.push({
+          name: record.worktreeName,
+          dir: record.worktreePath,
+          branch: record.worktreeBranch ?? undefined,
+          recoveryResourceId: record.id,
+          recoveryBackend: backendId
+        })
     }
     return trees
   })
@@ -199,7 +192,8 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
 export const pushes = (ipc: MainIpc) => ({
   sessions: (sessions: SessionInfo[]): boolean => ipc.push(CHANNELS.update, sessions),
   toolsChanged: (): boolean => ipc.push(CHANNELS.toolsChanged),
-  relocated: (e: { tabId: string; dir: string }): boolean => ipc.push(CHANNELS.relocated, e),
+  relocated: (e: { tabId: string; dir: string; backendId: BackendId }): boolean =>
+    ipc.push(CHANNELS.relocated, e),
   leftovers: (leftovers: Record<string, LeftoverProcess[]>): boolean =>
     ipc.push(CHANNELS.leftovers, leftovers),
   searchHits: (found: SessionSearchHits): boolean => ipc.push(CHANNELS.searchHits, found),

@@ -246,6 +246,16 @@ method. A recheck adds its date, version and command to the bullet.
   leaves the headers out, and the same package then unpacked whole with no output on
   `debian:bookworm-slim` (GNU tar 1.34) and `alpine:3` (BusyBox). (2026-11-09, bsdtar
   3.5.3 on macOS 27, piped into `docker run -i <image> tar xzf -`.)
+- **GNU tar unpacking into a folder the login cannot write exits 2**, after printing
+  `tar: <file>: Cannot open: Permission denied` and `tar: Exiting with failure status due
+  to previous errors`, so an `&& echo <marker>` after it prints nothing. (2026-11-24, GNU
+  tar 1.34 on Debian bookworm, the e2e Docker ssh lab image, as uid 1000:
+  `tar cf - f | tar xmf - -C <folder with mode 555>`.) **When the archive holds its top
+  folder (`tar cf - -C <dir> .`), that failed unpack still sets the target folder's mode
+  to the archived folder's**: a `555` folder the login owns was `700` afterwards, with no
+  file in it, and the exit code was still 2 — so the same unpack run again succeeds. (Same
+  day and image: `tar cf - -C <dir with mode 700> . | tar xmf - -C <folder with mode
+  555>`, then `stat -c %a`.)
 - **A copy of a signed system binary saved under another name is SIGKILLed** when run.
 - **A file downloaded by Node has no `com.apple.quarantine` flag**, so an app installed
   from it opens without Gatekeeper.
@@ -2248,6 +2258,19 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a ProxyJump bastion, Koloft's
   `sshOptions` with BatchMode, the e2e Docker ssh lab image, a scratch node script timing
   `spawnSync`.)
+- **Ending every sshd process of one login on the machine drops the Mac's connections
+  there, and what was started over them fares three ways.** After
+  `pkill -u <user> -f '^sshd(-session)?: <user>'` on the machine:
+  - a program run in the foreground of an `ssh` (Codex's `app-server proxy`) is gone;
+  - a program started over ssh with `setsid nohup … &` keeps running under the same pid
+    (Codex's `app-server --listen`);
+  - the tmux server and its pane keep running under the same pane pid, and a later
+    `tmux attach` over a new connection lands in that pane, also after the session was
+    renamed.
+
+  (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
+  E-SSH-E8.)
 
 ## §34 rsync
 
@@ -2426,6 +2449,21 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   the client exits with it; `tmux capture-pane -p` run from that shell after the program
   ended still holds the program's last screen (2026-10-28, tmux 3.3a in the
   `koloft-e2e-sshd` Docker image: codes 3, 137 and 0 came through, the screen was captured).
+- **`list-panes -s -t '=<name>:' -F '#{pane_start_command}'` gives the command every pane
+  of the session was started with, one per line, the same after `rename-session`, so a
+  client that attaches later can read which tab script started the session.**
+  `display-message -p` with the same target gives only the active pane's: with a pane
+  split off and a second window opened, it gave that window's `sleep 31`, while
+  `list-panes -s` listed all three, the tab script's first. The quoting differs by
+  version: 2.6 prints the command bare (`sh "$HOME/.koloft/tabs/OLD.sh" run`), 3.2a and
+  3.3a wrap it in `"` with `\"` and `\$`, 3.4 with `\"` and `\\$`; the
+  `/.koloft/tabs/<id>.sh` part is the same in all. `=<name>:` matches the whole name only:
+  `=k-:` found no session `k-b`, while a bare `k-` did. A session that is gone, or a `=`
+  prefix only, prints `can't find session` to stderr and exits 1 on every version, and so
+  does no server running (2026-11-25, Docker: Ubuntu 18.04's 2.6, 22.04's 3.2a, 24.04's
+  3.4 and the `koloft-e2e-sshd` image's 3.3a, a detached session on a `-L` socket started
+  as `sh "$HOME/.koloft/tabs/OLD.sh" run`, then renamed, split and given a second window,
+  1 run each).
 - **On a machine whose `/bin/sh` is dash, a Ctrl-C reaching the pane kills the waiting
   shell** once its child exits, even when the child handled the signal, so nothing after the
   child runs. `trap : INT QUIT` in that shell keeps it alive and still hands the child the
@@ -3750,6 +3788,10 @@ call twice on one home, the second time over the link the first one made.
   that way differs from its own echo on the typed line.
 - Measured 2026-10-28 in the `debian:bookworm` Docker image: fish 3.6.0, zsh 5.9, the
   image's bash, `fakecli` a `/bin/sh` script printing `$A`.
+- **`env -u A` takes `A` out of what `cmd` gets.** On this Mac, `/usr/bin/env -u PATH -u
+  HOME A=1 /usr/bin/printenv A HOME PATH` printed `1` and nothing for `HOME` or `PATH`,
+  and `env -u A A=1 printenv A` printed `1`: the assignment wins over the `-u` before it.
+  Measured 2026-12-01, macOS 27.2's `/usr/bin/env` and GNU coreutils' in the e2e sshd image.
 - **zsh's `exec name` runs a function or a `hash` entry called `name`; a program that
   starts `name` itself never does.** With `claude() { …; command claude --from-function
   "$@"; }` in `.zshrc`, `zsh -i -c 'exec claude --resume x'` ran the function, and `exec
@@ -3759,10 +3801,11 @@ call twice on one home, the second time over the link the first one made.
   `claude` on `PATH` in all six. Measured 2026-11-11, this Mac's `/bin/zsh` and
   `/bin/bash`, a scratch `ZDOTDIR`; fish not run.
 
-Koloft dependents: `signInToHome` in `src/main/index.ts`, which types a Codex or
-Antigravity sign-in into the user's login shell with an account's environment,
-`MARK_OUTPUT_START` in `src/main/signInOutput.ts`, and `launchClaude` in
-`src/main/host/localHost.ts`, whose `exec /usr/sbin/taskpolicy -a claude …` (ADR-0042)
+Koloft dependents: `signInToHome` in `src/main/terminalSignIn.ts`, which types a Codex or
+Antigravity sign-in into the user's login shell with an account's environment, less the
+variables that would sign it in as another account,
+`MARK_OUTPUT_START` in `src/main/signInOutput.ts`, and `launchClaudeHere` in
+`src/agents/claude/main/claudeLaunch.ts`, whose `exec /usr/sbin/taskpolicy -a claude …` (ADR-0042)
 no longer runs a zsh function or `hash` entry named `claude`.
 
 ## §64 What a phone copy can be: a Markdown file in a hidden view, a diff on Discord's phone app
@@ -4192,3 +4235,68 @@ a `chown`, a `chmod`) write no file, and do not.
 
 Koloft dependents: what `KOLOFT_TAB_PASS` (`src/main/tabPass.ts`) stops and what it does
 not, ADR-0052.
+
+## §75 A remote tab's account file: what each way out of its script leaves
+
+- **dash runs no EXIT trap when SIGHUP kills it.** On Debian 12's `/bin/sh` (dash
+  0.5.12-2), `sh -c 'trap "touch f" EXIT; sleep 5' &` then `kill -HUP` ended with code 129
+  and no `f`. With `trap "exit 129" HUP` added, the same signal left `f`. A cut ssh link,
+  and quitting Koloft, end a tab's script with SIGHUP, so a `trap … EXIT` that deletes a
+  file does nothing in exactly those cases.
+- **The files land readable by the user alone.** Sent with `tar xmf` under `umask 077`
+  (GNU tar 1.34, as the user), `stat` read `~/.koloft/tabs` 700, `<tab>.env` and the other
+  data files 600, `<tab>.sh` 700, all owned by the user; `~/.koloft` was 755.
+- **What each way out left while the tab script kept the account file on disk until tmux**
+  (the e2e fakes and made-up keys, `grep -rl <key> ~/.koloft` on the machine): a start that
+  failed before tmux — Antigravity with no agy and no curl to install it, Claude Code with
+  tmux moved away, both exit 4 — left `<tab>.env` with the key, also after the tab closed;
+  Koloft quit while the start still waited on the installer (a `curl` that never answered)
+  left it too; an Antigravity tab reattached after Koloft reopened left one more per
+  reopen. A Claude Code tab reattached after two reopens left none, since a reattach
+  picks no account. A start that ran left none.
+- **An Antigravity account signed in on the web, whose sign-in went as its own
+  `<tab>.auth.json` deleted by `trap … EXIT`:** a start that failed before tmux (no agy,
+  nothing to install it with, exit 4) left nothing, as the trap ran on that exit; Koloft
+  quit while the start still waited on the installer left `<tab>.auth.json` holding the
+  sign-in, as the SIGHUP skipped the trap (first bullet). Reattaching after a dropped link
+  and after a reopen left nothing, and no process environment on the machine held the
+  sign-in.
+- Measured 2026-11-24 in the `koloft-e2e-sshd` Docker image (Debian 12, OpenSSH 9.2p1),
+  reached through the lab's jump host by a dev build.
+
+Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) reads `<tab>.env`
+into a shell variable and deletes it before the machine's setup, and writes it back
+only just before it starts tmux, whose new session's script reads and deletes it at once
+(a start that lands on a session already running leaves it until its own end); sending a
+tab deletes such files left over an hour ago whose tab has no script running.
+
+## §76 A tmux server shows the command line of the client that started it
+
+- **The server process keeps its first client's argv for as long as it lives.** In the
+  `koloft-e2e-sshd` Docker image (Debian 12, tmux 3.3a), after
+  `tmux -L koloft new-session -d -s k-x 'sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60'`,
+  `ps -A -o args=` listed the server as
+  `tmux -L koloft new-session -d -s k-x sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60`,
+  next to the pane's own processes. Every later session on that socket runs under the same
+  server, so its line still names the first tab after that tab's own script is gone.
+- Measured 2026-11-29, one run.
+
+Koloft dependents: the sweep run when a tab is sent (`SWEEP_FILES_NO_RUNNING_TAB_READS`,
+`src/main/remote/launch.ts`) drops every `tmux` line from the process list before asking
+whether a running process names a tab, so the tab that started the server is not kept
+for good.
+
+## §77 An interactive zsh refuses `exit` while a job it started still runs
+
+- **`cmd & exit 5` leaves the shell running with its code lost; `( cmd & ); exit 5` ends
+  it with 5.** `/bin/zsh -f -i -c '<line>'` on a pty (Python `pty.fork`), macOS 27, zsh of
+  the system: with `{ nohup sleep 2 >/dev/null 2>&1 & exit 5; }` the shell printed
+  `you have running jobs.` and `warning: 1 jobs SIGHUPed`, and ended with 0, not 5. With
+  the job started inside a subshell, `{ ( nohup sh -c "sleep 1; : > f" >/dev/null 2>&1 & ); exit 5; }`,
+  it ended at once with 5 and `f` appeared a second later: the job is in no job table of
+  the shell, and `nohup` keeps it alive past the pty's end.
+- Measured 2026-11-30, one run of each.
+
+Koloft dependents: `launchLine` (`src/main/remote/launch.ts`) types into a tab's
+interactive login shell, and starts the ssh that clears a read ending from the machine
+inside a subshell before its `exit`.

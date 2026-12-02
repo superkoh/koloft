@@ -1,27 +1,34 @@
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import { A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS } from '@shared/koloftOpenings'
 import { nonEmptyString, record } from '@core/unknownValue'
+import { isAnOpeningRule, messageArrivesRules, textOf } from '@core/hookMoments'
 import {
-  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS,
-  FROM_A_SESSION,
-  FROM_KOLOFT
-} from '@plugins/sessions/main/messageOpenings'
-import {
+  CUT_AN_ENGLISH_HANDOVER,
+  HAND_BACK_LINE_ERE,
   hookField,
+  inASingleQuotedSedProgram,
+  insideAJsonString,
   JSON_STRING_BODY,
   KEEP_GOING_FOR_THE_NOTICE_FN,
   LANGUAGE_FNS,
-  NOTICE_ENV,
-  NOTICE_THIS_TURN,
   QUOTED_NOTE_BYTES,
   QUOTED_PROMPT_BYTES,
+  RESULT_GOES_BACK_ERE,
   SHELL_WRITES_FNS,
   STALE_PR_STATUS_FN,
   TAKE_NOTICE_FN,
   TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE
-} from '@plugins/sessions/main/hooks'
+} from '@agents/kit/main/hookScriptParts'
+import { NOTICE_ENV, NOTICE_THIS_TURN } from '../../../main/hookFiles'
 import { UUID } from '@agents/kit/main/sessionStore'
+import { OWNER_QUOTE_CLOSES, OWNER_QUOTE_OPENS } from '@core/ownerWords'
+import {
+  DO_NOT_ACT_ON_THE_OWNERS_WORDS,
+  HANDOVER_OPENING,
+  THE_OWNER_LAST_WROTE
+} from '@core/handOver'
 
 export const AGY_LOG_ENV = 'KOLOFT_AGY_LOG'
 export const AGY_START_ENV = 'KOLOFT_AGY_START'
@@ -33,9 +40,25 @@ export const AGY_COST_ENV = 'KOLOFT_AGY_COST'
 const EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop'] as const
 type AgyHookName = (typeof EVENTS)[number]
 
-const NOT_THE_OWNERS_WORDS = [FROM_A_SESSION, FROM_KOLOFT, A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS]
-  .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${opening}`)}`)
+// AGY§8 ADR-0028 ADR-0031
+const NOT_THE_OWNERS_WORDS = [
+  ...messageArrivesRules()
+    .filter(isAnOpeningRule)
+    .filter((r) => r.countsAs === 'not-the-owners-words')
+    .map(textOf),
+  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS
+]
+  .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
   .join(' ')
+
+// ADR-0031 AGY§8
+const KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER = `s/^.*${HANDOVER_OPENING}.*${inASingleQuotedSedProgram(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}(.*)${inASingleQuotedSedProgram(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}.*${RESULT_GOES_BACK_ERE}.*/\\1/`
+const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
+  `s/${HAND_BACK_LINE_ERE}/\\
+&/`,
+  's/^.*\\\\n\\\\n(.*\\n)/\\1/',
+  's/\\n//'
+].join('; ')
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {
@@ -92,7 +115,7 @@ case "$event" in
   SessionStart) [ -f "$${AGY_START_ENV}" ] && cat "$${AGY_START_ENV}" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"transcriptPath" *: *"\\([^"]*\\)".*/\\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F ${NOT_THE_OWNERS_WORDS} | tail -n 1 | sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; s/^.*koloft session send [^ ]+ \\\\"<your result>\\\\"\\\\n\\\\n//; s/\\\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//')"
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F ${NOT_THE_OWNERS_WORDS} | tail -n 1 | sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/\\\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//')"
     [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac

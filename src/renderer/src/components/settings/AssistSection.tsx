@@ -8,7 +8,8 @@ import { assistEfforts, assistModels, assistRunsOn, withAssistPick } from '@shar
 import { CRON_SAVE_MESSAGES } from '@shared/cronMessages'
 import { takenEffort } from '@shared/cronModels'
 import { isValidModelName } from '@shared/cronNames'
-import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
+import { agentManifest } from '@core/agent/registry'
+import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf, whenAny } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
 import type { AssistPick, AssistRowId, BackendId } from '@shared/types'
 import { IconChevronDown, IconChevronRight, IconChevronUp } from '../../icons'
@@ -25,8 +26,13 @@ import '../../cronJobs.css'
 
 const NO_ACCOUNT_LINE = 'no account — add one in Settings ▸ Accounts'
 
-const SMALL_JOB_WAIT_HINT =
-  'A small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more thinking is slower; when no answer comes, Koloft does the job without AI.'
+const SMALL_JOB_WAIT_HINT = `A small job waits 15 seconds for its answer${whenAny(
+  kindsOf(
+    SESSION_BACKENDS.filter((b) => agentManifest(b).flags.aOneShotRunSometimesAnswersLate),
+    'and'
+  ),
+  (late) => `, 30 on ${late}`
+)}. A bigger model or more thinking is slower; when no answer comes, Koloft does the job without AI.`
 
 function useAgentChoice(setup: AssistSetupState): {
   listed: BackendId[]

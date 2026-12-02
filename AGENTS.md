@@ -111,6 +111,54 @@ Working principles:
   line that truly must stay, and any new `awaitingMove` or `allowed` entry, gets its
   reason in the PR body (`npm run check:agent-words -- --accept-new` takes new lines
   in and drops gone ones); removed lines leave with `-- --prune`.
+- Who may import whom around `src/agents` is checked the same way (ADR-0054):
+  `npm run check:agent-imports` (CI and the before-push hook).
+
+  ```
+  src/plugins, src/main, src/renderer,  ✗→ an agent's folder, src/agents/kit
+  src/shared, src/core, src/preload
+  src/plugins                           ✗→ a list of agents (read the registry in core)
+  a list of agents                      ✓→ only each agent's entry: list.ts its agent.ts,
+                                            starts.ts its main/start.ts, uis.ts its
+                                            renderer/ui.tsx, usageWorkerScans.ts (the
+                                            usage worker's) its main/usageWorkerScan.ts
+  an agent's folder, and kit            ✗→ anything under src/plugins, a list of agents,
+                                            another agent's folder, src/renderer,
+                                            src/preload
+  there, anything outside main/         ✗→ main-process code (src/main, the main/ of an
+  (agent.ts, shared/, renderer/ …)          agent or of kit)
+  its agent.ts, at run time             ✗→ a file that loads the list (use `import type`)
+  its main/                             ✓→ a src/main module that names no agent, when
+                                            no chain of src/main modules from it imports
+                                            anything under src/plugins, a list of agents
+                                            or another agent's folder
+  ```
+
+  An import counts both at the file it names and where the name is really declared, so
+  a re-export, another name, `import type` or `import()` changes nothing. The same
+  script fails on a new optional method on the run-time interfaces (`src/core/agent`
+  but not `manifest.ts`, `src/agents/kit/main`, and `src/main/agentServices.ts`, what
+  Koloft hands each agent; a caller never picks an agent's way
+  by whether a method is there) and on a new use of `messagingOf` outside the three
+  agents' own folders. It fails too, with no baseline, on a flag in a manifest that is
+  not yes-or-no (a field of `flags`: `boolean`, or one `boolean` each for `local` and
+  `ssh`), and where common code, `kit` or a plugin compares a text from a manifest, or from a
+  table built from one such as `BACKEND_LABEL`, with a text written in the code; and it
+  prints each flag's answer for the six kinds of tab (`scripts/agent-facts.mjs`). A
+  manifest field states the agent's own fact, never what Koloft does with it
+  (`ownLogFolderNames`, not `folderNamesNotWatched`). The script's `RULES` table is the full wording. What exists today is in
+  `scripts/agent-imports-baseline.json`, each entry with the step of issue #2410 that
+  removes it; the baseline only shrinks. An entry that truly must be added gets its
+  reason in the PR body (`npm run check:agent-imports -- --accept-new <step>`); removed
+  ones leave with `-- --prune`. A PR of issue #2410 reports the numbers the script
+  prints: what is left, by rule and by step.
+- `npm run check:agent-removal` deletes each agent in turn from a copy of the repo (its
+  folder and its entries in the list files) and runs the main-process and window
+  typechecks (not the tests'); it prints, per agent, each check's files and errors, the
+  files with an error by area, and the markers to its ledger left in `src` (`-- --files`
+  lists the files). It only reports: it fails only when the
+  copy with nothing deleted does not typecheck, and is not in CI or the before-push hook
+  until issue #2410 ends with it at 0. A PR of issue #2410 reports its table.
 - Comments: none. In `.ts/.tsx/.js/.mjs/.cjs/.css` — and in the `#` lines of a
   `#!/` script written as a template string — `npm run check:comments` (CI, an
   after-edit hook, and the before-push hook) rejects every comment except two kinds,
@@ -174,10 +222,11 @@ Working principles:
   hand-back says it was checked. An agent that cannot launch agents says its report
   is unreviewed.
 - Finish the code, then review, then test. While writing code, only the fast checks
-  run (`format`, typecheck, `check:comments`, `check:agent-words`, `test:unit:changed`;
-  there is no lint) — CI's first gate is `format:check`. No hook rewrites files: every
-  agent's `git push` or `gh pr create` waits for `format:check`, `check:comments`,
-  `check:agent-words` and typecheck (`scripts/push-checks.mjs`) and is stopped if one
+  run (`format`, typecheck, `check:comments`, `check:agent-words`, `check:agent-imports`,
+  `test:unit:changed`; there is no lint) — CI's first gate is `format:check`. No hook
+  rewrites files: every agent's `git push` or `gh pr create` waits for `format:check`,
+  `check:comments`, `check:agent-words`, `check:agent-imports` and typecheck
+  (`scripts/push-checks.mjs`) and is stopped if one
   finds problems. Once the
   diff is final, commit it, `git fetch origin`, and start `node scripts/code-review.mjs`
   in the background: two reviews at once, up to about 15 minutes (ADR-0040); it runs

@@ -412,7 +412,9 @@ Koloft's own stop, ownership and retry rules are product rules, covered by
 **Measured without a model call.** In a temporary repository with a committed baseline,
 Git created a linked worktree. The real TUI and app-server ran in that checkout using
 `-C`. The returned thread cwd matched it. After native `/exit`, the checkout directory,
-branch and HEAD were still present and unchanged.
+branch and HEAD were still present and unchanged. Koloft dependents:
+`removesItsWorktreeAsItExits` in `src/agents/codex/agent.ts` and `worktreeExitWatch` in
+`src/agents/codex/main/backend.ts`.
 
 **Codex 0.162.0 makes worktrees of its own ("managed worktrees"), on by default.**
 Read 2026-10-11 from Codex CLI 0.162.1: `codex features list` prints `worktrees stable
@@ -490,9 +492,9 @@ archived afterwards.
 ## 7. Rechecking a CLI upgrade
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
-0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0 or 0.172.0. Koloft
+0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0 or 0.173.0. Koloft
 keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
-`src/main/cliMinimums.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
+`src/agents/codex/main/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
 treats every version up to that line as verified (`verified` in
 `src/main/cliRuntime.ts`, pinned by `test/unit/codexRuntime.test.ts`) and warns on
 anything newer. A recheck on a newer Codex moves the tested line, not the minimum,
@@ -905,6 +907,39 @@ Linux, and 0.161.0 on the app-server side. Sections 2–4, 6, 9–12, 17, 19, 22
 28–34 and 38 stand on earlier measurements. Nothing here breaks a Koloft tab, so
 `TESTED_CODEX_LINE` moves to 0.172.
 
+On 0.173.0 (2026-12-02, against 0.172.0, one throwaway `CODEX_HOME` and `HOME` per probe
+holding a copied login with a dummy refresh token; app-server probes over `--stdio` with
+Koloft's `-c` overrides, two real `gpt-6-luna` turns per build for §17/§33; on the TUI
+side a python pty with `pyte` running Koloft's TUI flags on an `app-server --listen` of
+the same build; one run per cell unless said): the `--help` of `codex` and its
+subcommands (138 pages) is byte-identical to 0.172.0's, so §18 gains no subcommand.
+`features list` adds `daemon_updates` (`stable true`), drops `hosted_search_policy`,
+and turns `mcp_connection_sharing` from `under development false` to `stable true`
+(§26). The npm package keeps the same `.bin/codex` wrapper (`codex.js` byte-identical)
+and the same `vendor/<triple>/bin/codex` layout on darwin-arm64 and linux-arm64; only the
+native binary is smaller. Measured again: sections 1 (`thread/list` with Koloft's
+`archived` and `sourceKinds`, archived and not, and `thread/search`: the same JSON on both
+once `status` and `cliVersion` are left out, 34 keys per thread; a `thread/resume` of an
+idle thread answers the same keys), 8 (the footer with Koloft's `tui.status_line` list
+the same on both but the version, no "Ignored invalid status line items" warning;
+#62569/#62637 change only a custom status-line script's `justify`), 13 (`model/list` the
+same ten models, `gpt-6.2-sol` the default, each priced in `OPENAI_PRICING`), 17 and 33
+(a `thread/queue/add` during a turn starts the next turn 11 ms after it ends on 0.173.0,
+13 ms on 0.172.0, `clientId` kept, a trusted UserPromptSubmit hook's `additionalContext`
+reached the model on both), 23 (there), 26 (MCP sharing, there) and 27 (`hooks/list` for
+Koloft's hook shape: the same keys, `currentHash` and `timeoutSec` on both, so a trust
+Koloft wrote still holds; a hook entry may now carry `onFailure`, `continue` when left
+out, as before, and an entry without it hashes as before; read from openai/codex#62831,
+the hashes run). The four real-CLI e2e specs ran green with 0.173.0 on the Mac,
+including the real-Codex local cases and E-SSH-25's real Codex on the Linux lab machine
+(which version Koloft installed there was not watched; it installs the Mac's, inferred,
+not checked). Not reached on 0.173.0: a hook that fails or times out (its default did
+not change), a message queued into an idle thread, the resume replay's backpressure
+(#62609) on a thread with a turn running, and 0.161.0 on the app-server side. Sections
+2–6, 9–12, 14, 15, 19–22, 24, 25, 28–32 and 34–38 stand on earlier measurements (16
+only through E-SSH-25 above). Nothing here breaks a Koloft tab, so `TESTED_CODEX_LINE`
+moves to 0.173.
+
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
 approval keys `1`, Enter and `3`; `y` and Esc were rechecked on 0.167.0), 4 (but how
@@ -1129,8 +1164,21 @@ no key.
   ask at all. Probed with a pty driver, a temp HOME and `CODEX_HOME` holding an
   API-key `auth.json`.
 - The same table shape (`[projects."<absolute path>"]` / `trust_level = "trusted"`) is
-  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on the
-  same day.
+  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on
+  2026-09-24.
+- **Codex CLI 0.172.0 (2026-11-29) still asks "Trust this folder?"**, the wording first
+  seen on 0.159.3 above (the versions between were not probed). Its screen: "Folder access", the folder,
+  then "Trust this folder? Codex can read, edit, and run files here, subject to your
+  permission settings. Folder settings can run code automatically, even without a
+  model request. Continue only if you trust these files. Your trust decision will be
+  saved.", the options "1. Trust and continue / 2. Back to Agent Command Center" and
+  "enter continue · esc back". The same screen with `--no-daemon` and with `--remote
+  unix://<sock> -C <repo>` against a `codex app-server --listen` in the same home.
+  Plain `codex` with no daemon running exited 1 at once with "this CLI has no complete
+  local package; install a packaged Codex CLI or use the standalone installer". Linux
+  arm64 from `npm pack @openai/codex@0.172.0-linux-arm64`, Docker with no network,
+  tmux 120×40, a fresh one-commit repo, a `CODEX_HOME` with a test provider on an unused
+  localhost port and an API-key `auth.json`, one run each, the screen read at 12 s.
 - **Keys typed before the question shows (codex-cli 0.166.0, macOS, 2026-11-15).** The
   TUI under `--remote` (an app-server already listening, a throwaway `CODEX_HOME` with a
   made-up API key, a fresh `git init` folder, a pty answering the terminal's queries,
@@ -2239,6 +2287,40 @@ A copied `auth.json` (refresh token replaced by a dummy before Codex started) al
 signed the machine in (`authMode:"chatgpt"`) and ran turns; its `last_refresh` and mtime
 did not change. A real refresh token on the machine was not probed.
 
+**An API key handed over with `account/login/start` is written to `auth.json`.** Checked
+2026-11-24 with codex-cli 0.169.0 on this Mac, `codex app-server` on stdio in a throwaway
+`HOME` and `CODEX_HOME`, `initialize` with `experimentalApi: true`, a made-up key:
+`account/login/start {type:"apiKey", apiKey}` answered `{type:"apiKey"}`, then
+`account/login/completed {success:true}` and `account/updated {authMode:"apikey"}`; the
+home then held `auth.json` (mode 600, keys `auth_mode` and `OPENAI_API_KEY`), the only file
+under `HOME` holding the key, and it stayed after the server was stopped. Unlike
+`chatgptAuthTokens`, such a login outlives the process.
+
+**`cli_auth_credentials_store="ephemeral"` keeps an API-key login in the process.**
+Measured 2026-11-25, `@openai/codex@0.169.0` by npm in `node:22-bookworm-slim` (Docker,
+arm64) as a non-root user, `app-server --stdio` in a throwaway `HOME` and `CODEX_HOME`,
+`initialize` with `experimentalApi: true`, a stand-in Responses provider with
+`requires_openai_auth = true` that logged each request's `Authorization`, made-up keys and
+tokens:
+
+| home, server flags | what happened |
+|---|---|
+| empty, no flag | `account/login/start {type:"apiKey"}` wrote `auth.json` (plus `auth.json.lock`, `auth.lock`); the turn sent `Bearer <key>` |
+| empty, `-c cli_auth_credentials_store="ephemeral"` | the same login answers (`{type:"apiKey"}`, `login/completed success:true`, `account/updated {authMode:"apikey"}`), `account/read` `{type:"apiKey"}`, two turns each sent `Bearer <key>`; no file under `HOME` held the key while the server ran or after it stopped; a new server on that home, with or without the flag, answered `account: null` |
+| an old API-key `auth.json`, the flag | `account/read` before any login answered `account: null` and a turn sent no `Authorization`: the file is not read; after a login with another key the turn sent the new one, and `auth.json` stayed as it was, holding the old key |
+| empty, no flag / the flag, `chatgptAuthTokens` (`chatgpt_base_url` on a stub answering `wham/accounts/check` and `wham/config/bundle`) | the same both ways: `login/completed success:true`, `account/updated {authMode:"chatgptAuthTokens"}`, `account/read` `{type:"chatgpt"}`, the turn sent `Bearer <access token>`, no file held the token |
+| an old API-key `auth.json`, no flag / the flag, `chatgptAuthTokens` | before the login `account/read` answered `{type:"apiKey"}` without the flag, `account: null` with it; after it both read `chatgpt` and the turn sent the access token; `auth.json` stayed with the old key both ways |
+
+The same script gave the same answers in every row on 0.161.0 (Koloft's lowest) and on
+0.172.0 (npm's latest that day). The 0.169.0 source (`codex-rs/login/src/auth/manager.rs`,
+tag `rust-v0.169.0`) agrees: `login_with_chatgpt_auth_tokens` saves with
+`AuthCredentialsStoreMode::Ephemeral`, and `storage_mode` picks `Ephemeral` for a
+`ChatgptAuthTokens` login whatever the config says. So the tab's app-server runs with that
+flag, and every start of a tab's or the side app-server removes
+`~/.koloft/codex-home/auth.json`, which an older Koloft's API-key login left and which the
+flag would leave in place; a server already running keeps the login it read when it
+started (§15).
+
 **Turns over ssh.** Same frames as section 12: `thread/started`, `turn/started`,
 `item/started`/`item/completed`, `item/agentMessage/delta`, `turn/diff/updated`,
 `thread/tokenUsage/updated`, `account/rateLimits/updated`, `turn/moderationMetadata`,
@@ -2668,7 +2750,32 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
     same for a repo skill. Both paths.
   - `/<name>`, `use the <name> skill …`, and `$<folder>` sent the text alone.
   - `/prompts:<n>` with `$CODEX_HOME/prompts/<n>.md` sent the text alone, both paths.
-  - What a `SKILL.md` without a `name` line is called is inferred, not checked.
+- **A skill whose file has no `name` goes by its folder's name, and one marked
+  `user-invocable: false` is listed and runs like any other.** 2026-11-25, Codex CLI
+  0.169.0 (Homebrew, macOS), the same set-up as the bullet above: a throwaway `HOME` and
+  `CODEX_HOME` with `cli_auth_credentials_store = "file"`, a made-up API key and a
+  `model_providers` entry pointing at a local stand-in Responses server that saved each
+  request body. Three skills in `$CODEX_HOME/skills/<folder>/SKILL.md`, each body holding
+  its own codeword: `folder-without-name` (a `description`, no `name`),
+  `folder-of-hidden` (`name: hidden-skill`, `user-invocable: false`) and
+  `folder-of-named` (`name: named-skill`, the control). `skills/list {cwds:[<proj>]}`
+  on `codex app-server --stdio` listed all three, `enabled: true`, as
+  `folder-without-name`, `hidden-skill` and `named-skill`, scope `user`; the same three
+  put in `<proj>/.agents/skills/<folder>/` instead were listed the same, scope `repo`.
+  Each text was then sent on a new thread by `turn/start`, and as the last argument of a
+  real TUI in a python pty, both `codex --no-daemon -C <proj> "<text>"` and, as Koloft
+  starts one, `codex --remote ws://127.0.0.1:<port> -C <proj> "<text>"` against a
+  `codex app-server --listen` on that port (the TUI's "Meet GPT-6 Sol" model notice
+  answered with `2` and Enter, without which no request was sent in 45 s):
+  - `$hidden-skill go`, `$folder-without-name go` and `$named-skill go` each sent that
+    skill's whole body to the model as a `<skill>` user item, all three paths, the skills
+    in either folder (the `--no-daemon` TUI twice for `$hidden-skill` and `$named-skill`
+    in `$CODEX_HOME`).
+  - `$folder-of-named go` sent the text alone, all three paths, as above.
+  - With every skill in both `<proj>/.agents/skills/` and `$CODEX_HOME/skills/`,
+    `skills/list` listed each name twice (scope `repo` and `user`). Then `turn/start`
+    sent no body for any `$<name>`, the control included (2 runs), while the TUI sent the
+    `$CODEX_HOME` copy's body for each (2 runs).
 - **`skills/extraRoots/set {extraRoots: [<folder>]}` adds a skills folder for that one
   app-server, and the model gets it.** 2026-10-27, Codex CLI 0.162.0 (model turns, a
   throwaway `CODEX_HOME` holding a copy of this Mac's login, deleted afterwards) and
@@ -2779,7 +2886,7 @@ Codex's own full-screen screen from one that prints and exits.
   `app-server daemon pid-update-loop` from `$CODEX_HOME/packages/app-server-daemon/`,
   and both were still running after the TUI quit. A bare `agents` on 0.166.0 was not
   run. Koloft starts no `agents`: a Workbench terminal refuses it as a line that opens
-  the TUI (`agents` is not on `CODEX_SUBCOMMANDS_WITHOUT_A_TUI`, `shim.ts`; read from
+  the TUI (`agents` is not on `CODEX_SUBCOMMANDS_WITHOUT_A_TUI`, `codexShim.ts`; read from
   the code, not run), and a Codex tab's own line is never `agents`.
 - **Subcommands that print or run and exit:** `exec` (alias `e`, "Run Codex
   non-interactively"), `review` ("non-interactively"), `login`, `logout`, `mcp`, `plugin`,
@@ -3086,6 +3193,15 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   app-server in the machine's); without that line `view_image` was sent (0.171.0, 1 run
   each; a real SSH machine not probed). Codex 0.161.0 starts with both flags on its TUI
   and asks and takes the answer the same way (same setup, 2026-11-20, 1 run).
+- **A mouse click on an option does not answer a question.** 2026-11-25, codex-cli
+  0.169.0, `codex --no-daemon` in a python pty with pyte at 100×40, a throwaway
+  `CODEX_HOME` with an API-key `auth.json` (made-up key), `openai_base_url` at a stand-in
+  Responses server that answered with a `request_user_input` call (one `isOther` question,
+  Red / Green), `features.default_mode_request_user_input=true`; 2 runs. With the box on
+  screen the TUI had turned on `?1000h ?1002h ?1003h ?1006h`; an SGR click (`ESC[<0;9;36M`
+  then `…m`) on the row `2. Green` left `› 1. Red` highlighted and "(1 unanswered)" shown,
+  and nothing went to the model; `2` then sent `{"answers":{"colour":{"answers":["Green"]}}}`.
+  The TUI launched as Koloft's tabs do (`--remote` to Koloft's app-server) was not run.
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, and
   an elicitation `mode` other than `form`.
 
@@ -3154,6 +3270,26 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   `git … diff --no-textconv --no-ext-diff --submodule=short --ignore-submodules=dirty
   --color`, `git ls-files --others --exclude-standard`), and the `diff` reply's `stdout`
   held the diff the pager showed, colour codes included.
+- **The same on 0.169.0, and what one Esc does after it** (2026-12-01, Codex CLI 0.169.0
+  from Homebrew, the same setup: a `codex --remote unix://…` TUI in a python pty at 120×40
+  read through `pyte`, a Node relay in front of `codex app-server --stdio` that logged
+  every line both ways, a throwaway `HOME` and `CODEX_HOME` whose provider was a stand-in
+  Responses API on localhost with a made-up key, no login; one turn, then `/status`,
+  `/mcp`, `/diff` in a folder that is not a repository, each typed, Esc, Enter; two runs).
+  The screen showed `/status`'s card (Server, Model, Model provider, Directory,
+  Permissions, Agents.md, Collaboration mode, Session, Token usage, Context window,
+  Limits), `/mcp`'s "🔌 MCP Tools … No MCP servers configured." and the `/diff` pager
+  with "`/diff` — _not inside a git repository_". None of those phrases were in any file
+  Codex writes under `CODEX_HOME` — the rollout, `history.jsonl`, every `*.sqlite` and
+  its `-wal` and `-shm` (left out of the search: `tmp/arg0-*`, which holds a copy of the
+  program itself and so all its strings, and `.tmp/plugins`, downloaded plugin docs) —
+  while the turn's reply was in the rollout, `logs_2.sqlite` and
+  `thread_history_1.sqlite`. No app-server notification carried them. On the wire
+  `/status` sent nothing, `/mcp` one `mcpServerStatus/list` (data), `/diff` one
+  `command/exec` whose reply held git's own "not a git repository" error, not the drawn
+  sentence. One Esc after `/status` or `/mcp` left their text where it was and put
+  "esc again to edit previous message" under the composer, so a second Esc would open
+  "Browsing transcript" (below); one Esc on the `/diff` pager left it open (`q close`).
 - **Every menu, list and pager a slash command opens names its closing key in its bottom
   rows; nothing else there does** (2026-10-31, Codex CLI 0.166.0 and 0.161.0,
   `codex --no-daemon` in a python pty at 120×40, the screen read through `pyte`, a
@@ -3366,6 +3502,16 @@ message" (3 runs).
   included, then a second item `<skill><name>probe-skill</name>…<body></skill>`;
   `$ARGUMENTS` in the body is not filled in. No run attached an image item; the path is
   text, the title request included.
+- **A paste that is only an image path becomes `[Image #1]`; a path with words after it
+  stays text, on 0.172.0 and 0.173.0.** 2026-12-02, a python pty with `pyte` running
+  Koloft's TUI flags against an `app-server --listen` of the same build, one bracketed
+  paste per case, one run each: an absolute PNG path alone, and the same after `\n\n`,
+  became `[Image #1]` in the composer; a PNG path followed by words, a Koloft hunk comment
+  (it starts with the file path), and `\n\nshot.png\n` with a note after it stayed text.
+  Nothing was sent in any case (no prompt reached the rollout). 0.173.0 (openai/codex#62687)
+  also leaves a `codex-clipboard-*.png` copy of the image in `$TMPDIR` and does not delete
+  it. A Koloft hunk comment carries words after its path, so it lands as text; that no
+  Koloft paste is a bare image path is **inferred, not checked**.
 
 ## 24. Searching the words of every thread
 
@@ -3722,10 +3868,62 @@ so its folders were not writable by default.
     probe MCP server to run tool "stamp_note"?`, `1. Allow / 2. Allow for this session /
     3. Always allow / 4. Cancel`, `enter to submit | esc to cancel`; it takes a digit or
     Enter, not `y`), and so is `message`. 0.167.0's `_meta` adds `tool_name` and
-    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`); Koloft reads
-    no `_meta`. Koloft never presses `y` for it: `openApproval` in
-    `codexObservation.ts` counts only `*/requestApproval`, and `codexQuestionOf` drops a
-    form with no fields.
+    `tool_annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+- **What each key on that question sends, and which choices it has.** 2026-12-01,
+  codex-cli 0.161.0, 0.169.0 and 0.173.0 (npm `darwin-arm64` builds for 0.161.0 and
+  0.173.0), a throwaway `HOME` and `CODEX_HOME` with no login, `model_provider` a fake
+  Responses server (`wire_api = "responses"`, a made-up `env_key`) that answered the
+  first turn with a call to the MCP tool; a tiny stdio MCP server (`[mcp_servers.probe]`,
+  one tool `ping` with no annotations, so `auto` mode asks); `approval_policy =
+  "on-request"`, `sandbox_mode = "workspace-write"`. The real TUI ran in a python pty
+  (120×40, `pyte`) with `--remote ws://…` to a relay in front of `codex app-server --stdio`
+  that logged every frame. Each key its own write, 0.4 s apart; one run per cell, every
+  key below on all three builds.
+  - The request: `{id, method: "mcpServer/elicitation/request", params: {threadId,
+    turnId, serverName: "probe", mode: "form", _meta: {codex_approval_kind:
+    "mcp_tool_call", persist: ["session","always"], tool_name: "ping",
+    tool_description, tool_params, tool_params_display: [{name, value,
+    display_name}]}, message: "Allow the probe MCP server to run tool \"ping\"?",
+    requestedSchema: {type: "object", properties: {}}}}`. `tool_name` is missing on
+    0.161.0; `tool_params_display` is on all three. `thread/status/changed` with
+    `activeFlags: ["waitingOnApproval"]` comes a few ms before it.
+  - The screen: "Field 1/1", the `message`, a blank line, the parameters, a blank
+    line, `1. Allow  Run the tool and continue`, `2. Allow for this session  Run the
+    tool and remember this choice for this session`, `3. Always allow  Run the tool and
+    remember this choice for future tool calls`, `4. Cancel  Cancel this tool call`,
+    "enter to submit | esc to cancel".
+  - A digit answers at once, with no Enter. `1` and Enter (the highlight starts on row 1)
+    sent `{action: "accept", content: null, _meta: null}`; the tool ran, and its next call
+    in the thread asked again. `2` sent `{action: "accept", _meta: {persist: "session"}}`
+    and `3` `{action: "accept", _meta: {persist: "always"}}`; the next call in the thread
+    ran with no question, and after `3` the `CODEX_HOME`'s `config.toml` held
+    `[mcp_servers.probe.tools.ping] approval_mode = "approve"`. `4`, Esc and Ctrl+C sent
+    `{action: "cancel", content: null, _meta: {codex_approval_cancellation_reason:
+    "user"}}` (`_meta: null` on 0.161.0): the tool did not run, the screen read "Failed
+    probe.ping / Error: user cancelled MCP tool call", the model got that line as the
+    tool's output and the turn went on to complete; no "Conversation interrupted". `y`
+    sent nothing in 6 s. No key sent `decline`.
+  - With `default_tools_approval_mode = "prompt"` on the entry the request's `_meta` has
+    no `persist` key at all (not `null`), and the screen has only `1. Allow` and
+    `2. Cancel`: `2` sent the cancel above, `1` the accept (0.169.0) and the next call
+    asked again. `"writes"` gives the same request and the same two rows (0.161.0,
+    0.169.0). A tool marked `destructiveHint: true, openWorldHint: true` under no mode
+    gets `persist: ["session","always"]` and the four rows (0.169.0, 0.173.0). A request
+    whose `persist` holds only one of the two was not seen.
+  - The parameters: the first three of `tool_params_display` in its order (it lists
+    them sorted by name), each `display_name: value`; nothing says more were left out.
+    A string shows bare, its newlines as spaces (`c_note: line one line two`); any
+    other value as JSON with a space after each `:` and `,` (`{"a": 1, "b": "two"}`,
+    `["x", "y"]`, `3`, `true`); an empty string as `c_empty:`. A value longer than 60
+    characters shows as its first 57 and `...` (seen on a string; 0.169.0, 120 columns
+    only). `display_name` was the name even where the input schema gave a `title`. How
+    the screen shows several spaces or tabs in a row, and the key order of an object with
+    number-like keys, were not tried.
+  Koloft dependents: `toolApprovalOf` in `src/agents/codex/main/codexAsk.ts` copies the
+  choices, their order and the `name: value` layout from this screen, and answers by
+  digit. It lists every parameter, whole, since the owner may pick "Always allow" from a
+  card with no screen in sight. Recheck this screen on every new Codex, since a row added
+  or moved while `persist` stays the same sends the owner's digit to another choice.
 - **The same with the real Playwright MCP, checked 2026-11-02** on codex-cli 0.166.0 and
   `@playwright/mcp` 0.0.84 (`--headless --isolated`, installed into a scratch folder), a
   Node script driving `codex app-server` in a temporary `CODEX_HOME` holding a copied
@@ -3804,6 +4002,30 @@ so its folders were not writable by default.
   first browser call; the CDP relay is reached only at that call anyway (above). The
   real `@playwright/mcp` was not run on 0.172.0, and that the tool list is cached only
   in the process is **inferred, not checked**.
+- **From 0.173.0 threads on one app-server share a stdio MCP server that speaks MCP
+  2026-07-28; Koloft's Playwright server does not, so each thread keeps its own, and no
+  server is ever shared across app-servers** (`mcp_connection_sharing`, `stable true` on
+  0.173.0, openai/codex#62552). 2026-12-02, 0.172.0 and 0.173.0, two `app-server --stdio`
+  processes on one `CODEX_HOME`, each with a different `PLAYWRIGHT_MCP_CDP_ENDPOINT` in
+  its environment, configured as Koloft configures the owner's Playwright entry (`-c`
+  `env_vars` and `default_tools_approval_mode="approve"`), two threads on the first
+  process and one on the second, each calling the server's tool through
+  `mcpServer/tool/call`, then once more after a `thread/unsubscribe` of the first thread;
+  one run per cell:
+  - A stand-in server that answers 0.173.0's new first request, `server/discover`, was
+    started once for both threads of the first process on 0.173.0, and once per thread
+    on 0.172.0 (which never sends `server/discover`). A stand-in that answers it with
+    `-32601` got `initialize` next in the same process and was started once per thread.
+  - The real `@playwright/mcp` 0.0.83 and 0.0.86 were started once per thread on 0.173.0.
+  - `-c features.mcp_connection_sharing=false` put the 2026 stand-in back to one process
+    per thread.
+  - Every call, on both builds, read back its own process's endpoint: nothing reached the
+    other app-server's server.
+  - On both builds the second thread's server started at its first tool call, as the
+    bullet above says.
+  Should a later `@playwright/mcp` answer `server/discover`, the threads of one tab's
+  app-server would share one Playwright process; the CDP relay keeps its connection
+  across a session switch in the tab, so that this is safe is **inferred, not checked**.
 
 ## 27. Hooks on one app-server, and their trust
 

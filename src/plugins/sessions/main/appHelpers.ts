@@ -1,36 +1,41 @@
-export { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '@agents/agy/main/agyHooks'
-export { agyBackend } from '@agents/agy/main/backend'
-export { machineHookSettings, pickMachineAccount } from '@agents/claude/main/backend'
-export { codexBackend, trustCodexFolder } from '@agents/codex/main/backend'
-export { A_HELPER_HAS_IT } from './messageOpenings'
+export { machineHookSettings } from '@agents/claude/main/backend'
+export { codexBackend } from '@agents/codex/main/backend'
+export { A_HELPER_HAS_IT } from '../shared/messageOpenings'
 export { writeLineInTurn } from '@agents/claude/main/crossSessionMessage'
-export { claudeDialog, codexDialog, isAskedCall, questionsOf } from './dialog'
+export { dialogView } from './dialog'
 export {
   everyWorkspaceBlock,
   ownerPartsOf,
   savedByTheOwner as everyWorkspaceSavedByTheOwner
 } from './everyWorkspaceInstructions'
 export {
-  CODEX_REPLY_LANGUAGE_SCRIPT,
-  HOOK_SCRIPT,
   forgetAssistMarkers,
-  localNotice,
-  markAnswerable,
   markOwnerAsleep,
-  noteOfWhatKoloftSends,
   noteSent,
-  noticeFile,
+  opensAsOnlyKoloftSends,
   pruneStale,
-  quotedPrompt,
-  setupHooks,
-  writeTabHookSettings
+  setupHooks
 } from './hooks'
+export {
+  localNotice,
+  noticeFile,
+  saidFile,
+  seedHandedOverOwnerWords
+} from '../../../main/hookFiles'
+export {
+  writeClaudeHookScript,
+  writeConductorMarker,
+  writeTabHookSettings
+} from '@agents/claude/main/claudeHooks'
+export { writeCodexReplyLanguageScript } from '@agents/codex/main/codexHooks'
 export { resolveWorkspace } from './placedRows'
 export {
+  anotherSessionIn,
   closingTree,
   leftText,
   machineUnreachable,
   removeTree,
+  stillOpenIn,
   tidyTree,
   whatIsLeft
 } from './sessionClose'
@@ -41,3 +46,4 @@ export { toCaller } from './slashCommands'
 export { judgeTurn, waitsOnOtherWork } from './turnNews'
 export { savedFromTheDialog, workspaceBlock } from './workspaceInstructions'
 export { scratchRootsAround } from './workspaces'
+export { sessionsChangedIn } from './sessionsChanged'

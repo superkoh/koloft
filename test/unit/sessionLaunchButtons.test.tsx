@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest'
 import type { JSX } from 'react'
-import type { BackendId, WorkspacePullResult, WorkspaceRows } from '../../src/shared/types'
+import type {
+  BackendId,
+  WorkspacePullResult,
+  WorkspaceRows,
+  WorktreeInfo
+} from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 
@@ -190,6 +195,41 @@ describe('SessionLaunchButtons while a behind workspace pulls before a start', (
       await waitFor(() => expect(started).toEqual(['claude']))
     }
   )
+})
+
+describe('C8 New Worktree Session while its worktree list still loads', () => {
+  it('Enter pressed before the list is in acts once it is, on that list: a name listed there opens that worktree', async () => {
+    useStore.setState((s) => ({ settings: { ...s.settings, gitAutoFetch: false } }))
+    const sessions = (
+      window as unknown as { api: { sessions: { worktrees: () => Promise<WorktreeInfo[]> } } }
+    ).api.sessions
+    let answerList: (w: WorktreeInfo[]) => void = () => {}
+    const list = vi
+      .spyOn(sessions, 'worktrees')
+      .mockImplementation(() => new Promise((resolve) => (answerList = resolve)))
+    const upToDate: WorkspaceRows = {
+      ...behind,
+      workspace: { ...behind.workspace, freshness: { ...behind.workspace.freshness!, behind: 0 } }
+    }
+    const started: unknown[] = []
+    render(
+      <WorktreeSessionDialog
+        ws={upToDate}
+        launchLock={{ current: false }}
+        onClose={() => {}}
+        onStart={async (opts) => void started.push(opts)}
+      />
+    )
+    await screen.findByRole('button', { name: 'Pick an agent' })
+    const field = screen.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'feat' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(started).toEqual([])
+
+    act(() => answerList([{ name: 'feat', dir: '/repo/.claude/worktrees/feat' }]))
+    await waitFor(() => expect(started).toEqual([{ cwd: '/repo/.claude/worktrees/feat' }]))
+    list.mockRestore()
+  })
 })
 
 describe('New Project after a start fails', () => {

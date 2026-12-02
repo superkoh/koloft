@@ -11,37 +11,33 @@ import { settingsPaneName } from './settingsPanes'
 import {
   AGENT_IDS,
   AGENT_OF_UNNAMED_OLD_DATA,
-  AGENT_PICKED_ON_FIRST_OPEN
+  AGENT_PICKED_ON_FIRST_OPEN,
+  agentManifest,
+  ofEachAgent
 } from '@core/agent/registry'
-
-export const BACKEND_LABEL: Record<BackendId, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  agy: 'Antigravity'
-}
-
-export const BACKEND_PRODUCT: Record<BackendId, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  agy: 'Antigravity CLI'
-}
 
 // ADR-0054
 export const SESSION_BACKENDS: BackendId[] = [...AGENT_IDS]
 
-export const kindsOf = (backends: BackendId[], joiner: 'or' | 'and'): string => {
-  const labels = backends.map((b) => BACKEND_LABEL[b])
-  return labels.length < 2
-    ? labels.join('')
-    : `${labels.slice(0, -1).join(', ')} ${joiner} ${labels[labels.length - 1]}`
-}
+export const BACKEND_LABEL = ofEachAgent((b) => agentManifest(b).name)
 
-// CC§9 CODEX§17 AGY§31
-export const SKILL_PREFIX: Record<BackendId, string> = {
-  claude: '/',
-  codex: '$',
-  agy: '/'
-}
+export const BACKEND_PRODUCT = ofEachAgent((b) => agentManifest(b).productName)
+
+export const inWords = (items: readonly string[], joiner: 'or' | 'and'): string =>
+  items.length < 2
+    ? items.join('')
+    : `${items.slice(0, -1).join(', ')} ${joiner} ${items[items.length - 1]}`
+
+export const kindsOf = (backends: BackendId[], joiner: 'or' | 'and'): string =>
+  inWords(
+    backends.map((b) => BACKEND_LABEL[b]),
+    joiner
+  )
+
+export const whenAny = (named: string, say: (named: string) => string): string =>
+  named ? say(named) : ''
+
+export const SKILL_PREFIX = ofEachAgent((b) => agentManifest(b).skillPrefix)
 
 export function turnedOffLead(backend: BackendId): string {
   return `${BACKEND_LABEL[backend]} is turned off in `
@@ -51,23 +47,26 @@ export function turnedOffLine(backend: BackendId): string {
   return turnedOffLead(backend) + settingsPaneName('sessions')
 }
 
-export function byBackend<T>(value: (backend: BackendId) => T): Record<BackendId, T> {
-  return Object.fromEntries(SESSION_BACKENDS.map((b) => [b, value(b)])) as Record<BackendId, T>
-}
-
 export function backendsFrom(preferred: BackendId): BackendId[] {
   return [preferred, ...SESSION_BACKENDS.filter((b) => b !== preferred)]
 }
 
 export function productList(backends: readonly BackendId[], joiner: 'or' | 'and'): string {
-  const names = backends.map((b) => BACKEND_PRODUCT[b])
-  return names.length < 2
-    ? (names[0] ?? '')
-    : `${names.slice(0, -1).join(', ')} ${joiner} ${names[names.length - 1]}`
+  return inWords(
+    backends.map((b) => BACKEND_PRODUCT[b]),
+    joiner
+  )
+}
+
+export function shortProductList(backends: readonly BackendId[], joiner: 'or' | 'and'): string {
+  return inWords(
+    backends.map((b) => agentManifest(b).shortProductName),
+    joiner
+  )
 }
 
 export function statusUnavailable(session?: Pick<SessionInfo, 'details'>): boolean {
-  return session?.details?.codex?.observation === 'degraded'
+  return session?.details?.observation === 'degraded'
 }
 
 export function backendIdOf(value: unknown): BackendId | undefined {
@@ -76,7 +75,7 @@ export function backendIdOf(value: unknown): BackendId | undefined {
 
 export function normalizeSessionMethods(raw: unknown): SessionMethods {
   const value = raw && typeof raw === 'object' ? (raw as Partial<SessionMethods>) : {}
-  const enabled = byBackend((b) => value.enabled?.[b] !== false)
+  const enabled = ofEachAgent((b) => value.enabled?.[b] !== false)
   if (!SESSION_BACKENDS.some((b) => enabled[b])) enabled[AGENT_PICKED_ON_FIRST_OPEN] = true
   const picked = backendIdOf(value.defaultBackend)
   return {
@@ -97,72 +96,20 @@ export function shownAsInstalled(list: BackendAvailability[] | null, id: Backend
   return list ? backendAvailable(list, id) : id === AGENT_PICKED_ON_FIRST_OPEN
 }
 
-export type Messaging = 'queue' | 'peerLine' | 'typed'
-
-const MESSAGING: Record<BackendId, Record<HostId, Messaging>> = {
-  // CC§13
-  claude: { local: 'peerLine', ssh: 'peerLine' },
-  // CODEX§17
-  codex: { local: 'queue', ssh: 'queue' },
-  // AGY§15 AGY§16
-  agy: { local: 'typed', ssh: 'typed' }
+export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {
+  return agentManifest(backend).flags.aMessageSentDuringATurnWaitsForATurnOfItsOwn
 }
 
-export function messagingOf(backend: BackendId, remote: boolean): Messaging {
-  return MESSAGING[backend][remote ? 'ssh' : 'local']
-}
-
-export function reachedBySendMessage(backend: BackendId): boolean {
-  return MESSAGING[backend].local === 'peerLine'
-}
-
-export interface PeerTraits {
-  handoverAsRole: boolean
-  quotesOwnerWordsInHooks: boolean
-}
-
-export const PEER_TRAITS: Record<BackendId, PeerTraits> = {
-  // CC§13
-  claude: {
-    handoverAsRole: false,
-    quotesOwnerWordsInHooks: true
-  },
-  // CODEX§17
-  codex: {
-    handoverAsRole: true,
-    quotesOwnerWordsInHooks: false
-  },
-  agy: {
-    handoverAsRole: false,
-    quotesOwnerWordsInHooks: false
-  }
-}
-
-const CONVERSATION_AT_FIRST_PROMPT: Record<BackendId, boolean> = {
-  claude: false,
-  codex: false,
-  // AGY§8
-  agy: true
+export function talksWithItsOwnTool(backend: BackendId): boolean {
+  return agentManifest(backend).flags.sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool
 }
 
 export function conversationAtFirstPrompt(backend: BackendId): boolean {
-  return CONVERSATION_AT_FIRST_PROMPT[backend]
-}
-
-const PASTE_KEEPS_ITS_LAST_LINE_FEEDS: Record<BackendId, boolean> = {
-  claude: true,
-  codex: true,
-  // AGY§15
-  agy: false
+  return agentManifest(backend).flags.conversationStartsAtFirstPrompt
 }
 
 export function pasteKeepsItsLastLineFeeds(backend: BackendId): boolean {
-  return PASTE_KEEPS_ITS_LAST_LINE_FEEDS[backend]
-}
-
-// AGY§16
-export function namedAtLaunch(backend: BackendId, remote: boolean): boolean {
-  return !(backend === 'agy' && remote)
+  return agentManifest(backend).flags.pasteKeepsItsLastLineFeeds
 }
 
 export function sourceOf(backendId: BackendId, workspacePath: string): SessionSource {
@@ -172,53 +119,34 @@ export function sourceOf(backendId: BackendId, workspacePath: string): SessionSo
 export type Capability = true | { pending: true }
 
 export interface Capabilities {
-  workbench: Capability
-  scheduledTasks: Capability
-  agentTools: Capability
   browserControl: Capability
-  askHookWaitsForDiscord: Capability
-  panelSeen: Capability
-  worktreeRemovalFollowed: Capability
 }
 
 const PENDING = { pending: true } as const
 
 const EVERYTHING: Capabilities = {
-  workbench: true,
-  scheduledTasks: true,
-  agentTools: true,
-  browserControl: true,
-  askHookWaitsForDiscord: true,
-  panelSeen: true,
-  worktreeRemovalFollowed: true
-}
-
-const OUTSIDE_LOCAL_CLAUDE: Capabilities = {
-  ...EVERYTHING,
-  askHookWaitsForDiscord: PENDING,
-  worktreeRemovalFollowed: PENDING
+  browserControl: true
 }
 
 const ON_A_MACHINE: Capabilities = {
-  ...OUTSIDE_LOCAL_CLAUDE,
   browserControl: PENDING
 }
 
 const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
-  // CC§4 CC§11 CC§14
+  // CC§11
   claude: {
     local: EVERYTHING,
     // PLATFORM§33
-    ssh: { ...ON_A_MACHINE, browserControl: true, worktreeRemovalFollowed: true }
+    ssh: EVERYTHING
   },
   codex: {
-    local: OUTSIDE_LOCAL_CLAUDE,
+    local: EVERYTHING,
     // CODEX§16
     ssh: ON_A_MACHINE
   },
   agy: {
-    local: { ...OUTSIDE_LOCAL_CLAUDE, panelSeen: PENDING },
-    ssh: { ...ON_A_MACHINE, panelSeen: PENDING }
+    local: EVERYTHING,
+    ssh: ON_A_MACHINE
   }
 }
 
@@ -236,32 +164,54 @@ export function sessionKey(ref: SessionIdentity): string {
   return [ref.backendId, ref.sourceId, ref.nativeSessionId].map(encodeURIComponent).join(':')
 }
 
-export function identityOf(key: string): SessionIdentity {
+export function identityOf(key: string): SessionIdentity | undefined {
   const parts = key.split(':')
-  const backendId = backendIdOf(parts[0])
-  if (parts.length === 3 && backendId) {
-    return {
-      backendId,
-      sourceId: decodeURIComponent(parts[1]),
-      nativeSessionId: decodeURIComponent(parts[2])
-    }
+  const named = backendIdOf(parts[0])
+  if (parts.length > 1) {
+    return named && parts.length === 3
+      ? {
+          backendId: named,
+          sourceId: decodeURIComponent(parts[1]),
+          nativeSessionId: decodeURIComponent(parts[2])
+        }
+      : undefined
   }
-  return { backendId: AGENT_OF_UNNAMED_OLD_DATA, sourceId: 'local', nativeSessionId: key }
+  return (
+    AGENT_OF_UNNAMED_OLD_DATA && {
+      backendId: AGENT_OF_UNNAMED_OLD_DATA,
+      sourceId: 'local',
+      nativeSessionId: key
+    }
+  )
 }
 
-// CC§10 CODEX§16
-export function checkedOnThisMac(backend: BackendId, host: HostId): boolean {
-  return host === 'local' || backend !== 'claude'
+export function agentSessionId(key: string): string {
+  return identityOf(key)?.nativeSessionId ?? key
+}
+
+export function ownedByTheOwnerOfUnnamedOldData(key: string): boolean {
+  const owner = identityOf(key)?.backendId
+  return owner !== undefined && owner === AGENT_OF_UNNAMED_OLD_DATA
+}
+
+export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boolean {
+  return (
+    host === 'local' ||
+    agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+  )
 }
 
 export function listedBackends(
   methods: SessionMethods,
   installed: ((backend: BackendId) => boolean) | null,
-  host: HostId
+  host: HostId,
+  hasAnAccount: (backend: BackendId) => boolean
 ): BackendId[] {
   const listed = installed
     ? SESSION_BACKENDS.filter(
-        (b) => methods.enabled[b] && (installed(b) || !checkedOnThisMac(b, host))
+        (b) =>
+          methods.enabled[b] &&
+          (installed(b) || (!runsItsProgramOnThisMac(b, host) && hasAnAccount(b)))
       )
     : []
   return listed.length ? listed : [methods.defaultBackend]
@@ -275,10 +225,11 @@ export interface LaunchMenu {
 
 export function launchMenus(
   methods: SessionMethods,
-  installed: ((backend: BackendId) => boolean) | null
+  installed: ((backend: BackendId) => boolean) | null,
+  hasAnAccount: (backend: BackendId) => boolean
 ): Record<HostId, LaunchMenu> {
   const on = (host: HostId): LaunchMenu => {
-    const listed = listedBackends(methods, installed, host)
+    const listed = listedBackends(methods, installed, host, hasAnAccount)
     const { defaultBackend } = methods
     return {
       listed,

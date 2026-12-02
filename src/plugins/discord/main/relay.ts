@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
+
 import type { Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
@@ -18,24 +18,16 @@ import { toDiscordMarkdown } from './markdown'
 import { CONDUCTOR_ACCENT, type Card } from './cards'
 import type { PlacedAsk } from './buttons'
 import { didNotRun, slashCommandProblem, waitingForAnswer } from '@shared/slashCommands'
-import type { AskPayload } from '@shared/sessionEvent'
+import type { PendingAsk } from '@core/agent/ask'
 import { DISCORD_PREFIX } from '@plugins/discord/api'
 import type { HandOver, HandingMarks, Recipient } from '@plugins/sessions/api'
 import {
   ANSWER_NOT_TAKEN,
   askHow,
-  claudeDialog,
-  codexDialog,
-  howToAnswer,
-  type CodexApproval,
-  type CodexQuestion,
+  dialogView,
   type DialogView
 } from '@plugins/sessions/main/dialog'
-import {
-  answerKeysOf,
-  CODEX_NEEDS_YES_OR_NO,
-  type SessionAsks
-} from '@plugins/sessions/main/sessionAsks'
+import type { SessionAsks } from '@plugins/sessions/main/sessionAsks'
 
 export const OFFLINE_REPLY = 'Koloft was offline, this message was not delivered.'
 export const butlerAsks = (name: string): string => `❓ **${name}** is waiting for you.`
@@ -44,6 +36,8 @@ export const unreadableInRoom = (butler: string, lobby: string | undefined): str
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
   `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+const filesAreNoAnswer = (name: string): string =>
+  `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
 const QUEUED = '⏳'
 const DELIVERED = '✅'
@@ -68,18 +62,16 @@ export interface RelayDeps {
   backendOf(tabId: string): BackendId | undefined
   status(tabId: string): SessionStatus | undefined
   awaitsInput(tabId: string): boolean
-  pendingApproval(tabId: string): CodexApproval | undefined
-  pendingQuestion(tabId: string): CodexQuestion | undefined
   asks: Pick<
     SessionAsks,
     | 'listen'
     | 'dialogOpen'
     | 'typable'
     | 'takesCommand'
-    | 'askOf'
+    | 'askNow'
+    | 'whoAsks'
     | 'stillAsks'
-    | 'claudeAskAnswerable'
-    | 'dropClaudeAsk'
+    | 'takesAReplyNow'
     | 'answerSession'
   >
   link: Pick<DiscordLink, 'post' | 'upload' | 'react' | 'messages' | 'card'>
@@ -95,7 +87,7 @@ export interface RelayDeps {
   lobbyLink(): string | undefined
   helperTitle(tabId: string): string | undefined
   inRoom(tabId: string): boolean
-  withButtons(tabId: string, view: DialogView, card: Card): Card
+  withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
   attachmentsDir: string
@@ -118,7 +110,8 @@ function withoutOne(texts: string[], text: string): string[] {
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
-  private codexAsks = new Map<string, string | number>()
+  private posted = new Map<string, string>()
+  private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
   private quietTurns = new Set<string>()
   private answering = new Map<string, DiscordAnswer>()
@@ -130,8 +123,11 @@ export class DiscordRelay {
 
   constructor(private d: RelayDeps) {
     d.asks.listen({
-      asked: (tab, payload) => this.postClaudeAsk(tab, payload),
-      answerGoingIn: (tab) => void this.codexAsks.delete(tab)
+      asked: (tab, ask) => {
+        this.seenAsAsked.set(tab, ask.id)
+        this.postAsked(tab, ask)
+      },
+      answerGoingIn: (tab) => void this.posted.delete(tab)
     })
   }
 
@@ -172,14 +168,14 @@ export class DiscordRelay {
   roomOpened(tab: string): void {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
+    this.posted.delete(tab)
+    this.unreadable.delete(tab)
     this.postOpenAsk(tab)
   }
 
   private postOpenAsk(tab: string): void {
-    const asked = this.d.asks.askOf(tab)
-    if (asked) return this.postClaudeAsk(tab, asked)
-    const open = this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab)
-    if (open) return this.codexAsked(tab, open)
+    const open = this.d.asks.askNow(tab)
+    if (open) return this.postAsked(tab, open)
     if (this.d.status(tab) === 'approval' || this.d.awaitsInput(tab)) this.asksUnreadably(tab)
   }
 
@@ -237,7 +233,8 @@ export class DiscordRelay {
       dest.seen(m.id)
       return
     }
-    const answering = command === undefined && tab ? this.answerDialog(tab, m) : undefined
+    const answering =
+      command === undefined && tab ? this.answerDialog(tab, m, dest.name) : undefined
     if (tab && answering) {
       void answering.catch(errorText).then((error) => {
         if (!error || error === ANSWER_NOT_TAKEN) this.answersDiscord(tab, 'turn')
@@ -347,14 +344,15 @@ export class DiscordRelay {
     return helper === undefined ? butler : this.d.inRoom(tab) ? helper : helperOf(helper, butler)
   }
 
-  private askCard(tab: string, view: DialogView, how: string, shown = view.text): Card {
+  private askCard(tab: string, ask: PendingAsk): Card {
+    const view = dialogView(ask, this.d.asks.whoAsks(tab))
     const card: Card = {
       accent: CONDUCTOR_ACCENT,
       header: butlerAsks(this.askerName(tab)),
-      body: shown,
-      footer: `-# ${how}`
+      body: view.text,
+      footer: `-# ${askHow(ask)}`
     }
-    return view.choices.length ? this.d.withButtons(tab, view, card) : card
+    return view.choices.length ? this.d.withButtons(tab, ask.id, view, card) : card
   }
 
   asksUnreadably(tab: string): void {
@@ -439,51 +437,37 @@ export class DiscordRelay {
     )
   }
 
-  private postClaudeAsk(tab: string, payload: AskPayload): void {
+  private postAsked(tab: string, ask: PendingAsk): void {
     const channelId = this.d.askChannelOf(tab)
-    const stillAsked = this.d.asks.stillAsks(tab)
-    if (channelId && !this.holds(tab))
-      this.postAsk(
-        tab,
-        channelId,
-        this.askCard(tab, claudeDialog(payload), askHow(payload)),
-        stillAsked
-      )
+    if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
+    this.posted.set(tab, ask.id)
+    this.postAsk(tab, channelId, this.askCard(tab, ask), this.d.asks.stillAsks(tab, ask.id))
   }
 
-  codexAsked(tab: string, a: CodexApproval | CodexQuestion): void {
-    const channelId = this.d.askChannelOf(tab)
-    if (!channelId || this.codexAsks.get(tab) === a.id || this.holds(tab)) return
-    this.codexAsks.set(tab, a.id)
-    const view = codexDialog(a)
-    const question = 'questions' in a
-    const how = question ? howToAnswer(a) : CODEX_NEEDS_YES_OR_NO
-    const label = BACKEND_LABEL[this.d.backendOf(tab) ?? 'codex']
-    const shown =
-      question || a.plan ? view.text : `${label} asks to run: ${view.text || 'a command'}`
-    this.postAsk(
-      tab,
-      channelId,
-      this.askCard(tab, view, how, shown),
-      () => (this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab))?.id === a.id
-    )
+  askedAtItsState(tab: string, ask: PendingAsk): void {
+    if (this.seenAsAsked.get(tab) !== ask.id) this.postAsked(tab, ask)
   }
 
-  private answerDialog(tab: string, m: DiscordMessage): Promise<string | undefined> | undefined {
-    if (this.d.asks.claudeAskAnswerable(tab)) return this.d.asks.answerSession(tab, m.content)
-    this.d.asks.dropClaudeAsk(tab)
-    const asked = this.codexAsks.get(tab)
-    if (asked === undefined) return undefined
-    const open = this.d.pendingApproval(tab) ?? this.d.pendingQuestion(tab)
-    if (!open || open.id !== asked || !answerKeysOf(this.d.backendOf(tab))) {
-      this.codexAsks.delete(tab)
-      return undefined
+  private answerDialog(
+    tab: string,
+    m: DiscordMessage,
+    name: string
+  ): Promise<string | undefined> | undefined {
+    const posted = this.posted.get(tab)
+    const open = this.d.asks.askNow(tab)
+    if (open?.id !== posted) this.posted.delete(tab)
+    if (!this.d.asks.takesAReplyNow(tab)) return undefined
+    if (m.attachments.length) {
+      this.answersDiscord(tab, 'turn')
+      this.postOpenAsk(tab)
+      return Promise.resolve(filesAreNoAnswer(name))
     }
-    return this.d.asks.answerSession(tab, m.content, { toItsCard: true })
+    return this.d.asks.answerSession(tab, m.content, { toItsCard: open?.id === posted })
   }
 
   forget(tab: string): void {
-    this.codexAsks.delete(tab)
+    this.posted.delete(tab)
+    this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)

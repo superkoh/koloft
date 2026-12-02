@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, afterAll, vi } from 'vitest'
 import { knowPluginStates } from '../../src/core/switches'
 import crypto from 'crypto'
 import fs from 'fs'
@@ -8,26 +8,32 @@ import { spawn, spawnSync } from 'child_process'
 
 import {
   accountEnv,
-  claudeCodeGuessesWindowOf,
+  claudeCodeGuessesWindowOf
+} from '../../src/agents/claude/main/claudeAccountEnv'
+import {
   buildMachinePackage,
-  claudeTabSpec,
   killSessionCmd,
   launchLine,
+  renameSessionCmd,
   skillsFromMachineLine,
-  machineToolProgram,
   tabScript,
   utilShellLine,
   writeTabPassFile,
   writeTabPackage,
-  type ClaudeTab,
   type TabSpec
 } from '../../src/main/remote/launch'
+import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
-import { utilTerminalGuard } from '../../src/main/shim'
+import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
+import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
-import { AGY_KEY_FROM_KOLOFT, agyTab } from '../../src/agents/agy/main/agyTab'
+import {
+  AGY_KEY_FROM_KOLOFT,
+  AGY_SIGN_IN_FROM_KOLOFT,
+  agyTab
+} from '../../src/agents/agy/main/agyTab'
 
 const PLAINEST_SHELL_THE_LINE_MUST_SURVIVE = fs.existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh'
 const PYTHON_WITH_PTY = spawnSync('python3', ['-c', 'import pty, termios']).status === 0
@@ -108,6 +114,9 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 
 const SSH_LINK_BROKE_EXIT = 255
 
+const callsReach = (r: Remote, n: number): Promise<void> =>
+  vi.waitFor(() => expect(r.calls()).toBe(n))
+
 const koloft = (r: Remote, ...rest: string[]): string =>
   path.join(r.machineHome, '.koloft', ...rest)
 
@@ -120,6 +129,27 @@ function typeLine(r: Remote, line: string): { status: number | null; stdout: str
     timeout: 60_000
   })
   return { status: res.status, stdout: res.stdout }
+}
+
+const RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY = `import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv('/bin/zsh', ['/bin/zsh', '-f', '-i', '-c', sys.argv[1]])
+while True:
+    try:
+        if not os.read(fd, 4096):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`
+
+function typeLineIntoAnInteractiveZsh(r: Remote, line: string): number | null {
+  return spawnSync('python3', ['-c', RUN_IN_AN_INTERACTIVE_ZSH_ON_A_PTY, line], {
+    env: { HOME: process.env.HOME, PATH: `${r.bin}:/usr/bin:/bin` },
+    stdio: ['ignore', 'ignore', 'ignore'],
+    timeout: 60_000
+  }).status
 }
 
 function typeLineWithStdinOpen(
@@ -156,9 +186,11 @@ const spec = ({
     banner: 'koloft: bravo',
     ...over
   }
-  return program
-    ? { ...tab, program }
-    : claudeTabSpec(tab, {
+  return {
+    ...tab,
+    program:
+      program ??
+      claudeTabProgram(tab, {
         settings,
         claudeArgs,
         agentPlugin,
@@ -166,6 +198,7 @@ const spec = ({
         trustFolder,
         pictureFolder
       })
+  }
 }
 
 function stage(r: Remote, files: Record<string, string | Buffer>, s: TabSpec) {
@@ -188,13 +221,13 @@ function stage(r: Remote, files: Record<string, string | Buffer>, s: TabSpec) {
 }
 
 describe('U-LINE-*: the launch line', () => {
-  it('once the machine package is on the machine, a tab takes one ssh to push its package and one to run; before that the machine package goes first and the tab package after it, every ssh before the run reading a pipe and never the terminal keystrokes', () => {
+  it('once the machine package is on the machine, a tab takes one ssh to push its package, one to run and one in the background once it has ended; before that the machine package goes first and the tab package after it, every ssh before the run reading a pipe and never the terminal keystrokes', async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'echo hi\n', 'theme.json': '{}' }, spec())
     const first = typeLine(r, st.line())
 
     expect(first.status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
     expect(r.argv(2).at(-1)).toContain(st.pkg.name)
     expect(fs.readFileSync(koloft(r, st.pkg.name, 'run.sh'), 'utf8')).toBe('echo hi\n')
     expect(r.argv(3).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
@@ -212,21 +245,21 @@ describe('U-LINE-*: the launch line', () => {
     const st2 = stage(r, { 'run.sh': 'echo hi\n', 'theme.json': '{}' }, spec({ tabId: 'T2' }))
     const again = typeLine(r, st2.line())
     expect(again.status).toBe(0)
-    expect(r.calls()).toBe(6)
-    expect(r.argv(5).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
+    await callsReach(r, 8)
+    expect(r.argv(6).at(-1)).toContain('tar xmf - -C "$HOME/.koloft/tabs"')
     expect(fs.existsSync(koloft(r, 'tabs', 'T2.sh'))).toBe(true)
-    expect(r.argv(6)).toContain('-tt')
+    expect(r.argv(7)).toContain('-tt')
   })
 
-  it('on a machine whose login shell prints a greeting, the tab still starts and the machine package goes over only once', () => {
+  it('on a machine whose login shell prints a greeting, the tab still starts and the machine package goes over only once', async () => {
     const r = remote()
     r.greet('Welcome to the box')
     const st = stage(r, { 'run.sh': 'x' }, spec())
     expect(typeLine(r, st.line()).status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
     const st2 = stage(r, { 'run.sh': 'x' }, spec({ tabId: 'T2' }))
     expect(typeLine(r, st2.line()).status).toBe(0)
-    expect(r.calls()).toBe(6)
+    await callsReach(r, 8)
   })
 
   // PLATFORM§3
@@ -279,13 +312,13 @@ describe('U-LINE-*: the launch line', () => {
     }
   })
 
-  it("reconnects only on ssh’s own link-broke code, turning claude's mouse and paste modes off before the notice, and reconnecting attaches", () => {
+  it("reconnects only on ssh’s own link-broke code, turning claude's mouse and paste modes off before the notice, and reconnecting attaches", async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     r.fail(4, SSH_LINK_BROKE_EXIT)
     const res = typeLine(r, st.line())
     expect(res.status).toBe(0)
-    expect(r.calls()).toBe(5)
+    await callsReach(r, 6)
     expect(r.argv(5).at(-1)).toContain(`T.sh" attach`)
     expect(res.stdout).toContain('\u001b[?1000l')
     expect(res.stdout).toContain('\u001b[?2004l')
@@ -294,14 +327,57 @@ describe('U-LINE-*: the launch line', () => {
     )
   }, 20_000)
 
-  it('a Claude that exits on its own ends the line with Claude’s code', () => {
+  it('a Claude that exits on its own ends the line with Claude’s code', async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     r.fail(4, 7)
     const res = typeLine(r, st.line())
     expect(res.status).toBe(7)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
   })
+
+  // PLATFORM§77
+  it.skipIf(!PYTHON_WITH_PTY || !fs.existsSync('/bin/zsh'))(
+    'typed into an interactive zsh, as a tab’s shell is, the line still ends that shell with the session’s code while it clears the code from the machine in the background',
+    async () => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      r.fail(4, 7)
+      expect(typeLineIntoAnInteractiveZsh(r, st.line())).toBe(7)
+      await callsReach(r, 5)
+    },
+    30_000
+  )
+
+  it.each([
+    {
+      ended: 'its own session',
+      left: ['T.exit', 'T.screen', 'T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['T.exit', 'T.screen']
+    },
+    {
+      ended: 'the session of the tab it followed',
+      left: ['T.started-by', 'OLD.exit', 'OLD.screen'],
+      gone: ['OLD.exit', 'OLD.screen']
+    },
+    { ended: 'nothing, as another client took the session over', left: ['T.started-by'], gone: [] }
+  ])(
+    'once the line has its code, having read the ending of $ended, it removes from the machine that code and last screen alone, in the background',
+    async ({ left, gone }) => {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      const tabs = koloft(r, 'tabs')
+      fs.mkdirSync(tabs, { recursive: true })
+      for (const n of left) fs.writeFileSync(path.join(tabs, n), n === 'T.started-by' ? 'OLD' : 'x')
+      r.fail(4, 3)
+      expect(typeLine(r, st.line()).status).toBe(3)
+      await callsReach(r, 5)
+      await vi.waitFor(() =>
+        expect(left.filter((n) => !fs.existsSync(path.join(tabs, n)))).toEqual(gone)
+      )
+      expect(fs.existsSync(path.join(tabs, 'T.sh'))).toBe(true)
+    }
+  )
 
   it('a session that failed to start or ended with an error says its exit code and ends at once, waiting for no key, since Koloft keeps the tab and its screen', async () => {
     const r = remote()
@@ -399,6 +475,136 @@ describe('the Workbench shell of a remote session', () => {
     expect(fs.existsSync(fresh)).toBe(true)
   })
 
+  it('sending a tab removes the account files an older Koloft left on the machine over an hour ago, but not one a tab script of that tab still running there may read, nor one just sent', async () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    const tabs = path.join(r.machineHome, '.koloft', 'tabs')
+    const left = (name: string, minutesAgo: number): string => {
+      const file = path.join(tabs, name)
+      fs.writeFileSync(file, 'ANTHROPIC_API_KEY=old\n')
+      const then = new Date(Date.now() - minutesAgo * 60_000)
+      fs.utimesSync(file, then, then)
+      return file
+    }
+    const gone = [left('pty-a-1.env', 120), left('pty-a-2.auth.json', 120)]
+    const kept = [left('pty-a-3.env', 120), left('pty-a-4.env', 5)]
+    const runs = path.join(r.dir, 'pty-a-3-runs')
+    fs.writeFileSync(path.join(tabs, 'pty-a-3.sh'), `: > ${JSON.stringify(runs)}\nsleep 30\n`)
+    const stillRunning = spawn('/bin/sh', [path.join(tabs, 'pty-a-3.sh')], {
+      detached: true,
+      stdio: 'ignore'
+    })
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(runs)).toBe(true))
+      typeLine(r, shellLine(r))
+    } finally {
+      process.kill(-stillRunning.pid!)
+    }
+    expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
+    expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
+  })
+
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, but keeps Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    const tabs = path.join(r.machineHome, '.koloft', 'tabs')
+    const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const aDayAgo = new Date(Date.now() - 24 * 60 * 60_000)
+    const noOtherProcessNamesIt = `pty-${crypto.randomBytes(4).toString('hex')}`
+    const tab = (n: number): string => `${noOtherProcessNamesIt}-${n}`
+    const leave = (dir: string, name: string, when = aWeekAndADayAgo): string => {
+      const file = path.join(dir, name)
+      fs.writeFileSync(file, name.endsWith('.started-by') ? tab(9) : 'x')
+      fs.utimesSync(file, when, when)
+      return file
+    }
+    const everyFileOf = (id: string): string[] => [
+      ...[
+        '.sh',
+        '.exit',
+        '.screen',
+        '.started-by',
+        '.tmux',
+        '.owner.md',
+        '.prompt.md',
+        '.prompt.4242.md',
+        '.start.4242.json',
+        '.settings.json',
+        '.hooks.json',
+        '.onboarding.json'
+      ].map((suffix) => leave(tabs, `${id}${suffix}`)),
+      ...[
+        '.json',
+        '.said',
+        '.said.task-first',
+        '.status.jsonl',
+        '.notice',
+        '.notice.turn',
+        '.discord-said',
+        '.discord-ids',
+        '.answerable',
+        '.conductor',
+        '.typed',
+        '.shell-wrote.jsonl',
+        '.agy.jsonl'
+      ].map((suffix) => leave(hooks, `${id}${suffix}`))
+    ]
+    const ended = everyFileOf(tab(1))
+    const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
+    const running = everyFileOf(tab(2))
+    const takenBackFromRunning = everyFileOf(tab(3))
+    const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
+    fs.writeFileSync(takenBackBy, tab(2))
+    fs.utimesSync(takenBackBy, aWeekAndADayAgo, aWeekAndADayAgo)
+    const endedWhileItsLinkWasDown = [
+      ...everyFileOf(tab(4)),
+      leave(tabs, `${tab(4)}.exit`, aDayAgo)
+    ]
+    const inABackgroundSession = everyFileOf(tab(5))
+    const startedTheTmuxServer = everyFileOf(tab(6))
+
+    const started = path.join(r.dir, 'running-started')
+    const stillRunning = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `: > ${JSON.stringify(started)}; sleep 30; :`,
+        path.join(tabs, `${tab(2)}.sh`),
+        `--settings=${path.join(tabs, `${tab(5)}.json`)}`
+      ],
+      { detached: true, stdio: 'ignore' }
+    )
+    const serverUp = path.join(r.dir, 'tmux-server-started')
+    const tmuxServer = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `: > ${JSON.stringify(serverUp)}; sleep 30; :`,
+        'new-session',
+        `sh ${path.join(tabs, `${tab(6)}.sh`)} run`
+      ],
+      { argv0: 'tmux', detached: true, stdio: 'ignore' }
+    )
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(started) && fs.existsSync(serverUp)).toBe(true))
+      typeLine(r, shellLine(r))
+    } finally {
+      process.kill(-stillRunning.pid!)
+      process.kill(-tmuxServer.pid!)
+    }
+    expect([...ended, ...startedTheTmuxServer].filter((f) => fs.existsSync(f))).toEqual([])
+    const kept = [
+      settingsOfEnded,
+      ...running,
+      ...takenBackFromRunning,
+      ...endedWhileItsLinkWasDown,
+      ...inABackgroundSession
+    ]
+    expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
+  })
+
   it("hands the machine the session tab's id this Mac gave the shell, so a server started there still counts as the session's after a Koloft restart", () => {
     const r = remote()
     typeLine(r, shellLine(r))
@@ -427,6 +633,8 @@ describe('the Workbench shell of a remote session', () => {
   })
 })
 
+const SESSIONS_THERE = 'sessions-there'
+
 interface Box {
   home: string
   tabs: string
@@ -442,6 +650,7 @@ interface Box {
   order(): string[]
   standIn(): string[]
   run(...args: string[]): { status: number | null; stdout: string }
+  runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
 }
 
 function box(
@@ -461,7 +670,7 @@ function box(
   fs.writeFileSync(path.join(m, 'bin', 'claude'), MACHINE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(
     path.join(m, 'ensure.sh'),
-    `#!/bin/sh\n: > ${JSON.stringify(path.join(logs, 'ensure'))}\n${
+    `#!/bin/sh\n: > ${JSON.stringify(path.join(logs, 'ensure'))}\nenv > ${JSON.stringify(path.join(logs, 'ensure-env'))}\nls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'ensure-tab-files'))}\n${
       opts.ensureBringsNode
         ? `mkdir -p "$HOME/.koloft/node/bin" && ln -s ${JSON.stringify(process.execPath)} "$HOME/.koloft/node/bin/node"\n`
         : ''
@@ -475,12 +684,26 @@ function box(
     `#!/bin/sh
 printf '%s\\n' "$@" >> ${JSON.stringify(path.join(logs, 'tmux'))}
 printf 'tmux %s\\n' "$*" >> ${JSON.stringify(path.join(logs, 'order'))}
-conf=""; prev=""; last=""
-for a in "$@"; do [ "$prev" = -f ] && conf="$a"; last="$a"; prev="$a"; done
+conf=""; prev=""; last=""; before=""; target=""
+for a in "$@"; do [ "$prev" = -f ] && conf="$a"; [ "$prev" = -t ] && target="$a"; before="$last"; last="$a"; prev="$a"; done
 case " $* " in *" capture-pane "*) printf 'the last screen\\n\\n\\n'; exit 0;; esac
+there=${JSON.stringify(path.join(logs, SESSIONS_THERE))}
+named="\${target#=}"; named="\${named%:}"
+if [ -f "$there" ]; then
+  case " $* " in
+    *" list-panes "*) grep -qxF -- "$named" "$there" || exit 1;;
+    *" kill-session "*) grep -qxF -- "$last" "$there" || exit 1; grep -vxF -- "$last" "$there" > "$there.new"; mv "$there.new" "$there"; exit 0;;
+    *" rename-session "*) grep -qxF -- "$before" "$there" || exit 1; { grep -vxF -- "$before" "$there"; printf '%s\\n' "$last"; } > "$there.new"; mv "$there.new" "$there"; exit 0;;
+  esac
+fi
+panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
+[ -f "$panes.$named" ] && panes="$panes.$named"
+case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
+case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
 case " $* " in *" new-session "*) ;; *) exit 0;; esac
+[ -f ${JSON.stringify(path.join(logs, 'running'))} ] && { ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0; }
 if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$last"; else "$SHELL" -c "$last"; fi
 exit 0
 `,
@@ -545,20 +768,24 @@ exit ${opts.claudeExit ?? 0}
     onATerminal: () => fs.existsSync(path.join(logs, 'tty')),
     standIn: () =>
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
-    run: (...args) => {
-      const res = spawnSync('/bin/sh', [path.join(tabs, `${s.tabId}.sh`), ...args], {
-        encoding: 'utf8',
-        env: {
-          HOME: home,
-          PATH: '/usr/bin:/bin',
-          SHELL: path.join(bin, 'fish'),
-          ANTHROPIC_API_KEY: 'stale-machine-key',
-          GEMINI_API_KEY: 'stale-machine-key'
-        },
-        timeout: 30_000
-      })
-      return { status: res.status, stdout: res.stdout }
-    }
+    run: (...args) => runTab(s.tabId, ...args),
+    runTab
+  }
+  function runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string } {
+    const res = spawnSync('/bin/sh', [path.join(tabs, `${tabId}.sh`), ...args], {
+      encoding: 'utf8',
+      env: {
+        HOME: home,
+        PATH: '/usr/bin:/bin',
+        SHELL: path.join(bin, 'fish'),
+        ANTHROPIC_API_KEY: 'stale-machine-key',
+        ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
+        GEMINI_API_KEY: 'stale-machine-key',
+        AGY_ADC_AUTH: '1'
+      },
+      timeout: 30_000
+    })
+    return { status: res.status, stdout: res.stdout }
   }
 }
 
@@ -806,30 +1033,41 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(nested(['--model', 'opus'], '--model fable')).toEqual(['1', '1'])
   })
 
-  it("the machine's claude wrapper hands over to the real claude past any Koloft wrapper on PATH — an older package's, its own spelled with //, or the Workbench shell's guard in front of it", () => {
+  it("the machine's claude wrapper hands over to the real claude past any Koloft wrapper on PATH — an older package's, its own spelled with //, or the Workbench shell's guard in front of it or after it, however many times the package's folders repeat — and says not found when there is none", () => {
     const root = mkroot('wrappers')
     const dir = (n: string, text: string): string => {
       fs.mkdirSync(path.join(root, n), { recursive: true })
       fs.writeFileSync(path.join(root, n, 'claude'), text, { mode: 0o755 })
       return path.join(root, n)
     }
-    const [util, fresh, old, real] = [
-      dir('util', utilTerminalGuard('claude')),
+    const guard = utilTerminalGuard('claude', CLAUDE_UTIL_TERMINAL_REFUSAL)
+    const [util, fresh, oldUtil, old, real] = [
+      dir('util', guard),
       dir('new', MACHINE_CLAUDE),
+      dir('old-util', guard.replace(': koloft util guard\n', '')),
       dir('old', MACHINE_CLAUDE),
       dir('real', '#!/bin/sh\necho "real $*"\n')
     ]
     fs.mkdirSync(path.join(real, 'claude-dir', 'claude'), { recursive: true })
-    const run = (first: string, PATH: string[]): string =>
-      spawnSync(path.join(first, 'claude'), ['-p', '--model', 'opus'], {
+    const run = (first: string, PATH: string[]): { status: number | null; out: string } => {
+      const r = spawnSync(path.join(first, 'claude'), ['-p', '--model', 'opus'], {
         encoding: 'utf8',
         env: { PATH: [...PATH, '/usr/bin:/bin'].join(':'), KOLOFT_UTIL: '1' },
-        timeout: 10_000
-      }).stdout
-    expect(run(fresh, [`${root}//new/`, old, fresh, path.join(real, 'claude-dir'), real])).toBe(
-      'real -p --model opus\n'
+        timeout: 5_000
+      })
+      return { status: r.status, out: r.stdout + r.stderr }
+    }
+    const ranTheReal = { status: 0, out: 'real -p --model opus\n' }
+    expect(run(fresh, [`${root}//new/`, old, fresh, path.join(real, 'claude-dir'), real])).toEqual(
+      ranTheReal
     )
-    expect(run(util, [util, fresh, real])).toBe('real -p --model opus\n')
+    expect(run(util, [util, fresh, real])).toEqual(ranTheReal)
+    expect(run(util, [util, fresh, util, fresh, real])).toEqual(ranTheReal)
+    expect(run(util, [util, fresh, oldUtil, old, real])).toEqual(ranTheReal)
+    expect(run(util, [util, fresh, util, fresh])).toEqual({
+      status: 127,
+      out: 'claude: not found\n'
+    })
   })
 
   it("with agent tools on, claude gets Koloft's skill and Koloft's prompt from the machine package next to the koloft-docs skill it always gets, and finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
@@ -868,22 +1106,21 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(handed.slice(-2)).toEqual(['/opt/rc only/bin', "/home/u/it's/bin"])
   })
 
-  it("an Antigravity tab puts Koloft's settings, hooks and carried sign-in into its account's folder on the machine, links the machine user's own conversations there, runs agy with Koloft's API key and never the machine's own, with its status frames off since no one on the Mac reads them, and a reconnect attaches by the name agy's title script gave the tmux session", () => {
+  // AGY§6
+  it("an Antigravity tab puts Koloft's settings, hooks and carried sign-in into its account's folder on the machine, links the machine user's own conversations there, runs agy with Koloft's API key and never the machine's own key or its switch to Application Default Credentials, which would replace the account, with its status frames off since no one on the Mac reads them, and a reconnect attaches by the name agy's title script gave the tmux session", () => {
     const tabFiles = {
       'T.settings.json': '{"koloft":1}',
-      'T.hooks.json': '{"hooks":{}}',
-      'T.auth.json': 'oauth-token'
+      'T.hooks.json': '{"hooks":{}}'
     }
     const s = spec({
       tmuxName: 'm-T-t',
-      env: { [AGY_KEY_FROM_KOLOFT]: 'koloft-key' },
+      env: { [AGY_KEY_FROM_KOLOFT]: 'koloft-key', [AGY_SIGN_IN_FROM_KOLOFT]: "{'oauth-token'}\n" },
       program: agyTab({
         tabId: 'T',
         account: "o'brien",
         args: ['--csrf_token=x', 'say hi'],
         settings: tabFiles['T.settings.json'],
         hooks: tabFiles['T.hooks.json'],
-        token: tabFiles['T.auth.json'],
         koloftSkill: false
       })
     })
@@ -898,15 +1135,18 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const account = path.join(b.home, '.koloft', 'agy', "o'brien")
     expect(b.argv()).toEqual([`--gemini_dir=${account}`, '--csrf_token=x', 'say hi'])
     expect(b.env().GEMINI_API_KEY).toBe('koloft-key')
+    expect(b.env().AGY_ADC_AUTH).toBeUndefined()
     expect(b.env()[AGY_KEY_FROM_KOLOFT]).toBeUndefined()
+    expect(b.env()[AGY_SIGN_IN_FROM_KOLOFT]).toBeUndefined()
     expect(b.env().AGY_CLI_OSC7501).toBe('off')
     expect(b.env().KOLOFT_AGY_LOG).toBe(`${b.home}/.koloft/hook-sessions/T.agy.jsonl`)
     const app = path.join(account, 'antigravity-cli')
     expect(fs.readFileSync(path.join(app, 'settings.json'), 'utf8')).toBe('{"koloft":1}')
     expect(fs.readFileSync(path.join(account, 'config', 'hooks.json'), 'utf8')).toBe('{"hooks":{}}')
-    expect(fs.readFileSync(path.join(app, 'antigravity-oauth-token'), 'utf8')).toBe('oauth-token')
-    for (const name of Object.keys(tabFiles))
-      expect(fs.existsSync(path.join(b.tabs, name))).toBe(false)
+    const signIn = path.join(app, 'antigravity-oauth-token')
+    expect(fs.readFileSync(signIn, 'utf8')).toBe("{'oauth-token'}\n")
+    expect(fs.statSync(signIn).mode & 0o777).toBe(0o600)
+    expect(fs.readdirSync(b.tabs).filter((n) => /\.(json|env)$/.test(n))).toEqual([])
     expect(fs.readlinkSync(path.join(app, 'conversations'))).toBe(
       `${b.home}/.gemini/antigravity-cli/conversations`
     )
@@ -915,7 +1155,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
 
-  it("an Antigravity tab started without an API key runs agy without the machine's own key", () => {
+  // AGY§6
+  it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
     const b = box(
       spec({
         program: agyTab({
@@ -935,6 +1176,116 @@ describe('U-TAB-*: the tab script on the machine', () => {
     )
     expect(b.run().status).toBe(0)
     expect(b.env().GEMINI_API_KEY).toBeUndefined()
+    expect(b.env().AGY_ADC_AUTH).toBeUndefined()
+  })
+
+  // AGY§12 AGY§17
+  it.each([
+    { how: 'exits on its own', hangsUp: false },
+    { how: 'is hung up on, as when Koloft ends its tmux session', hangsUp: true }
+  ])(
+    "an Antigravity tab's start instructions stay readable on the machine for as long as agy runs, and are gone once it $how, with no exit code written for it",
+    ({ hangsUp }) => {
+      const b = box(
+        spec({
+          program: agyTab({
+            tabId: 'T',
+            account: 'a',
+            args: [],
+            settings: '{}',
+            hooks: '{}',
+            start: 'START TEXT',
+            koloftSkill: false
+          })
+        })
+      )
+      fs.writeFileSync(path.join(b.home, '.local', 'bin', 'python3'), '#!/bin/sh\nexit 1\n', {
+        mode: 0o755
+      })
+      fs.writeFileSync(
+        path.join(b.home, '.local', 'bin', 'agy'),
+        `#!/bin/sh\ncat "$KOLOFT_AGY_START" > ${JSON.stringify(path.join(b.logs, 'start'))}\n${hangsUp ? 'kill -HUP $PPID\nsleep 1\n' : ''}cat "$KOLOFT_AGY_START" >> ${JSON.stringify(path.join(b.logs, 'start'))}\n`,
+        { mode: 0o755 }
+      )
+      b.run()
+      expect(fs.readFileSync(path.join(b.logs, 'start'), 'utf8')).toBe('START TEXTSTART TEXT')
+      expect(fs.readdirSync(b.tabs).filter((n) => n.includes('start'))).toEqual([])
+      expect(fs.existsSync(path.join(b.tabs, 'T.exit'))).toBe(!hangsUp)
+    }
+  )
+
+  const claudeTabWithOwnerTextAndProjectPrompt = (): TabSpec =>
+    spec({
+      program: claudeTabProgram(
+        { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp' },
+        {
+          settings: { hooks: {} },
+          agentPlugin: true,
+          projectPrompt: 'PROJECT RULES',
+          ownerText: 'OWNER WORDS',
+          claudeArgs: ['--session-id', 'sess1']
+        }
+      )
+    })
+
+  const claudeReadingItsPromptTwice = (b: Box, meanwhile: string): void => {
+    fs.writeFileSync(path.join(b.home, '.local', 'bin', 'python3'), '#!/bin/sh\nexit 1\n', {
+      mode: 0o755
+    })
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'claude'),
+      `#!/bin/sh
+L=${JSON.stringify(b.logs)}
+ls -A "$HOME/.koloft/tabs" > "$L/while-running"
+p=""; o=""; prev=""
+for a in "$@"; do
+  [ "$prev" = --append-system-prompt-file ] && p="$a"
+  [ "$prev" = --append-system-prompt ] && o="$a"
+  prev="$a"
+done
+printf '%s' "$o" > "$L/owner"
+cat "$p" > "$L/prompt"
+${meanwhile}
+cat "$p" >> "$L/prompt"
+`,
+      { mode: 0o755 }
+    )
+  }
+
+  // CC§5 CC§23
+  it.each([
+    { how: 'exits on its own', hangsUp: false },
+    { how: 'is hung up on, as when Koloft ends its tmux session', hangsUp: true }
+  ])(
+    "a Claude Code tab's owner text is gone from the machine once claude has it, and its project prompt stays readable for as long as claude runs and is gone once it $how, while its settings stay for a session claude moves to the background",
+    ({ hangsUp }) => {
+      const b = box(claudeTabWithOwnerTextAndProjectPrompt())
+      claudeReadingItsPromptTwice(b, hangsUp ? 'kill -HUP $PPID\nsleep 1' : '')
+      b.run()
+      expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('OWNER WORDS')
+      expect(fs.readFileSync(path.join(b.logs, 'prompt'), 'utf8')).toBe(
+        'PROJECT RULESPROJECT RULES'
+      )
+      const whileRunning = fs.readFileSync(path.join(b.logs, 'while-running'), 'utf8').split('\n')
+      expect(whileRunning).toContain('T.json')
+      expect(whileRunning).not.toContain('T.owner.md')
+      expect(fs.readdirSync(b.tabs).filter((n) => /prompt|owner/.test(n))).toEqual([])
+      expect(fs.existsSync(path.join(b.tabs, 'T.json'))).toBe(true)
+      expect(fs.existsSync(path.join(b.tabs, 'T.exit'))).toBe(!hangsUp)
+    }
+  )
+
+  it("when the same Claude Code tab starts again while its old claude still runs, the old one's end leaves the new launch's project prompt and owner text in place", () => {
+    const b = box(claudeTabWithOwnerTextAndProjectPrompt())
+    const tabs = JSON.stringify(path.join(b.home, '.koloft', 'tabs'))
+    claudeReadingItsPromptTwice(
+      b,
+      `printf 'NEW RULES' > ${tabs}/T.prompt.md\nprintf 'NEW WORDS' > ${tabs}/T.owner.md`
+    )
+    b.run()
+    expect(fs.readFileSync(path.join(b.logs, 'prompt'), 'utf8')).toBe('PROJECT RULESPROJECT RULES')
+    expect(fs.readFileSync(path.join(b.tabs, 'T.prompt.md'), 'utf8')).toBe('NEW RULES')
+    expect(fs.readFileSync(path.join(b.tabs, 'T.owner.md'), 'utf8')).toBe('NEW WORDS')
   })
 
   it('the tab ends with the code the agent exited with inside tmux, though tmux itself always exits 0, and shows the screen the agent left when that code is not 0', () => {
@@ -944,6 +1295,197 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const clean = box(spec()).run()
     expect(clean.status).toBe(0)
     expect(clean.stdout).not.toContain('the last screen')
+  })
+
+  const PANES_OF_A_SESSION_TAB_OLD_STARTED =
+    '"less \\$HOME/.koloft/tabs/X.shell"\n"claude --agent-id teammate"\n"sh \\"\\$HOME/.koloft/tabs/OLD.sh\\" run"\n'
+  const startedByOld = (b: Box): void => {
+    fs.writeFileSync(path.join(b.logs, 'pane-start-command'), PANES_OF_A_SESSION_TAB_OLD_STARTED)
+    writeTabPackage(b.tabs, spec({ tabId: 'NEW' }))
+  }
+  const sessionGone = (b: Box): void => fs.rmSync(path.join(b.logs, 'pane-start-command'))
+
+  // PLATFORM§35
+  it('a tab that attaches, under a new tab id after a Koloft restart, to a session another tab started ends with the code and shows the screen the agent left there, read from the tab that started it, and the same again on a reconnect, as a tab that started it reads its own', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    expect(b.run().status).toBe(3)
+    startedByOld(b)
+    const attached = b.runTab('NEW', 'attach')
+    expect(attached.status).toBe(3)
+    expect(attached.stdout).toMatch(/the last screen\n$/)
+    sessionGone(b)
+    const reconnected = b.runTab('NEW', 'attach')
+    expect(reconnected.status).toBe(3)
+    expect(reconnected.stdout).toMatch(/the last screen\n$/)
+  })
+
+  const liveThere = (b: Box, ...names: string[]): void =>
+    fs.writeFileSync(path.join(b.logs, SESSIONS_THERE), names.map((n) => `${n}\n`).join(''))
+  const agentRenames = (b: Box, to: string): void => {
+    fs.writeFileSync(path.join(b.tabs, 'OLD.tmux'), to)
+    liveThere(b, to)
+  }
+  const onTheMachine = (b: Box, cmd: string): number | null =>
+    spawnSync('/bin/sh', ['-c', cmd], { env: { HOME: b.home, PATH: '/usr/bin:/bin' } }).status
+  const RENAMES = {
+    '/clear': (b: Box, _from: string, to: string) => agentRenames(b, to),
+    '/background move': (b: Box, from: string, to: string) =>
+      expect(onTheMachine(b, renameSessionCmd('NEW', from, to))).toBe(0)
+  }
+  const ORDERS: (keyof typeof RENAMES)[][] = [
+    ['/clear'],
+    ['/background move'],
+    ['/clear', '/background move'],
+    ['/background move', '/clear']
+  ]
+  // PLATFORM§35 ADR-0044
+  for (const renames of ORDERS)
+    it(`a tab taken back after a Koloft restart reconnects, after ${renames.join(' then ')}, to the tmux session its agent runs in, whichever tab's name file the last rename wrote`, () => {
+      const b = box(spec({ tabId: 'OLD' }))
+      startedByOld(b)
+      liveThere(b, 'k-sess1')
+      expect(b.runTab('NEW', 'attach').status).toBe(0)
+      renames.forEach((rename, i) => RENAMES[rename](b, `k-sess${i + 1}`, `k-sess${i + 2}`))
+      b.runTab('NEW', 'attach')
+      expect(b.tmux().slice(-1)).toEqual([`k-sess${renames.length + 1}`])
+    })
+
+  const resumedInTabX = (b: Box, name: string): void => {
+    fs.appendFileSync(path.join(b.logs, SESSIONS_THERE), `${name}\n`)
+    fs.writeFileSync(
+      path.join(b.logs, `pane-start-command.${name}`),
+      '"sh \\"\\$HOME/.koloft/tabs/X.sh\\" run"\n'
+    )
+  }
+  const killThere = (b: Box, trackerName: string): ReturnType<typeof spawnSync> =>
+    spawnSync('/bin/sh', ['-c', killSessionCmd(trackerName, undefined, 'NEW')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
+  const sessionsLeft = (b: Box): string[] =>
+    fs.readFileSync(path.join(b.logs, SESSIONS_THERE), 'utf8').split('\n').filter(Boolean)
+
+  // ADR-0044
+  it('a tab taken back after a Koloft restart never reconnects to, nor on its close ends, another tab’s session that now has the name one of its name files still holds from before a rename', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    RENAMES['/clear'](b, 'k-sess1', 'k-sess2')
+    RENAMES['/background move'](b, 'k-sess2', 'k-sess3')
+    resumedInTabX(b, 'k-sess2')
+    b.runTab('NEW', 'attach')
+    expect(b.tmux().slice(-1)).toEqual(['k-sess3'])
+    expect(killThere(b, 'k-sess1').status).toBe(0)
+    expect(sessionsLeft(b)).toEqual(['k-sess2'])
+  })
+
+  // ADR-0044
+  it('a tab taken back after a Koloft restart whose agent ended while its link was down, and whose name another tab’s session took since, does not reconnect to that session but ends with its own agent’s code', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.run().status).toBe(3)
+    liveThere(b)
+    resumedInTabX(b, 'k-sess1')
+    const reconnected = b.runTab('NEW', 'attach')
+    expect(reconnected.status).toBe(3)
+    expect(b.tmux().filter((a) => a === 'attach')).toHaveLength(1)
+  })
+
+  // ADR-0044
+  it('closing a tab, after its agent renamed its tmux session and before Koloft learned the new name, ends that session even where tmux does not say which tab started it', () => {
+    const b = box(spec())
+    liveThere(b, 'k-sess2')
+    fs.writeFileSync(path.join(b.tabs, 'T.tmux'), 'k-sess2')
+    const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'T')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
+    expect(kill.status).toBe(0)
+    expect(sessionsLeft(b)).toEqual([])
+  })
+
+  // ADR-0044
+  it('closing a tab taken back after a Koloft restart, after its agent renamed its tmux session and before Koloft learned the new name, ends that session under the name the agent wrote', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    agentRenames(b, 'k-sess2')
+    const kill = killThere(b, 'k-sess1')
+    expect(kill.status).toBe(0)
+    expect(kill.stdout).toMatch(/k-sess2$/)
+    expect(sessionsLeft(b)).toEqual([])
+  })
+
+  // PLATFORM§35 ADR-0044 AGY§11
+  it('an Antigravity tab taken back after a Koloft restart, whose agent then moved to a new conversation, reconnects to the tmux session its agent runs in', () => {
+    const agyTabOf = (tabId: string, tmuxName: string): TabSpec => {
+      const program = agyTab({
+        tabId,
+        account: 'a',
+        args: [],
+        settings: '{}',
+        hooks: '{}',
+        koloftSkill: false
+      })
+      return spec({ tabId, tmuxName, program: { ...program, files: {} } })
+    }
+    const b = box(agyTabOf('OLD', 'k-conv1'))
+    fs.writeFileSync(path.join(b.logs, 'pane-start-command'), PANES_OF_A_SESSION_TAB_OLD_STARTED)
+    writeTabPackage(b.tabs, agyTabOf('NEW', 'k-conv1'))
+    liveThere(b, 'k-conv1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    agentRenames(b, 'k-conv2')
+    b.runTab('NEW', 'attach')
+    expect(b.tmux().slice(-1)).toEqual(['k-conv2'])
+  })
+
+  // PLATFORM§35 PLATFORM§75
+  it('a tab taken back after a Koloft restart whose link drops while its agent ends still ends, once it reconnects, with that agent’s code and screen, though its tmux session is gone by then', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    startedByOld(b)
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.run().status).toBe(3)
+    sessionGone(b)
+    const reconnected = b.runTab('NEW', 'attach')
+    expect(reconnected.status).toBe(3)
+    expect(reconnected.stdout).toMatch(/the last screen\n$/)
+  })
+
+  // PLATFORM§35
+  it('a start that lands on a session another tab started, still running there, ends with that agent’s code and screen', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    expect(b.run().status).toBe(3)
+    startedByOld(b)
+    fs.writeFileSync(path.join(b.logs, 'running'), '')
+    const started = b.runTab('NEW')
+    expect(started.status).toBe(3)
+    expect(started.stdout).toMatch(/the last screen\n$/)
+  })
+
+  it('a start that found the session another tab started, which then ended before tmux ran this tab’s own agent, ends with its own agent’s code and no earlier screen', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    expect(b.run().status).toBe(3)
+    startedByOld(b)
+    fs.writeFileSync(path.join(b.home, '.local', 'bin', 'claude'), '#!/bin/sh\nexit 0\n')
+    const started = b.runTab('NEW')
+    expect(started.status).toBe(0)
+    expect(started.stdout).not.toContain('the last screen')
+  })
+
+  it('a tab started again in place, after it followed another tab’s session and left it before that agent ended, never takes that agent’s ending as its own', () => {
+    const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
+    startedByOld(b)
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.run().status).toBe(3)
+    sessionGone(b)
+    fs.writeFileSync(path.join(b.logs, 'running'), '')
+    const again = b.runTab('NEW')
+    expect(again.status).toBe(0)
+    expect(again.stdout).not.toContain('the last screen')
   })
 
   it('an agent that exits 255 ends the tab with 254, since 255 from ssh means the link broke and the tab would reconnect', () => {
@@ -956,6 +1498,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const res = b.run('attach')
     expect(res.status).toBe(0)
     expect(b.tmux()).toEqual([
+      ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
       ...['-L', 'koloft', 'show-environment', '-t', 'k-sess1', 'KOLOFT_TAB_PASS'],
       ...['-L', 'koloft', 'set', '-gq', 'set-titles', 'on', ';'],
       ...['set', '-gq', 'set-titles-string', '#{pane_title}', ';'],
@@ -1007,10 +1550,56 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(passFilesLeft(b)).toEqual([])
   })
 
-  it('a start that stops before tmux, as when its tool cannot be set up, leaves no pass file on the machine', () => {
-    const b = box(spec(), { ensureExit: 7 })
-    expect(b.run().status).toBe(7)
-    expect(passFilesLeft(b)).toEqual([])
+  const withAccount = (over: Partial<TabSpec> = {}): TabSpec =>
+    spec({ env: accountEnv('oauth', 'bravo', 'sk-ant-oat01-held'), ...over })
+  const accountFileLeft = (b: Box): boolean => fs.existsSync(path.join(b.tabs, 'T.env'))
+
+  it('a start that stops before tmux, as when its tool cannot be set up or its folder is gone, leaves no pass file and no account file on the machine', () => {
+    const noTool = box(withAccount(), { ensureExit: 7 })
+    expect(noTool.run().status).toBe(7)
+    expect(passFilesLeft(noTool)).toEqual([])
+    expect(accountFileLeft(noTool)).toBe(false)
+    const noFolder = box(withAccount({ cwd: path.join(mkroot('gone'), 'gone') }))
+    expect(noFolder.run().status).toBe(3)
+    expect(accountFileLeft(noFolder)).toBe(false)
+  })
+
+  it("a start keeps the account's key out of every file, and out of the environment of the machine's setup it runs before tmux, so a link cut meanwhile leaves it nowhere; the agent inside tmux still gets it, through a stand-in terminal too", () => {
+    for (const args of [[], ['start', '120', '40']]) {
+      const b = box(withAccount())
+      expect(b.run(...args).status).toBe(0)
+      expect(fs.readFileSync(path.join(b.logs, 'ensure-env'), 'utf8')).not.toContain(
+        'sk-ant-oat01-held'
+      )
+      expect(fs.readFileSync(path.join(b.logs, 'ensure-tab-files'), 'utf8')).not.toContain('T.env')
+      expect(b.env().CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-held')
+      expect(accountFileLeft(b)).toBe(false)
+    }
+  })
+
+  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running leaves its account file there while attached, and takes it away when it ends', () => {
+    const reconnect = box(withAccount())
+    expect(reconnect.run('attach').status).toBe(0)
+    expect(
+      fs.readFileSync(path.join(reconnect.logs, 'tab-files-while-attached'), 'utf8')
+    ).toContain('T.env')
+    const landed = box(withAccount())
+    fs.writeFileSync(path.join(landed.logs, 'running'), '')
+    expect(landed.run().status).toBe(0)
+    expect(fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')).toContain(
+      'T.env'
+    )
+    expect(accountFileLeft(landed)).toBe(false)
+  })
+
+  it('a tab that names a tool for the machine to set up first hands that name to ensure.sh, and refuses a name that would not stay one plain word on that script line', () => {
+    const s = spec()
+    const naming = (ensureTool: string): TabSpec => ({
+      ...s,
+      program: { ...s.program, ensureTool }
+    })
+    expect(tabScript(naming('some-tool'))).toContain('sh "$M/ensure.sh" some-tool || exit $?')
+    expect(() => tabScript(naming('some-tool; rm -rf "$HOME"'))).toThrow('unsafe')
   })
 
   it("on a machine whose ssh gives the command no terminal, a start and a reconnect each run inside a stand-in terminal of the tab's size, where tmux can open", () => {
@@ -1115,7 +1704,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
   })
 
   // CC§10
-  it("warms claude's server-side settings once, with the account, on a machine that has never run it", () => {
+  // CC§7
+  it("warms claude's server-side settings once, with the account and never the machine's own key, which claude would take over the account's, and with the account's key in no file meanwhile, on a machine that has never run it", () => {
     const b = box(spec({ env: accountEnv('oauth', 'bravo', 'sk-ant-oat01-warm') }))
     const res = b.run()
 
@@ -1129,7 +1719,10 @@ describe('U-TAB-*: the tab script on the machine', () => {
       b.order().findIndex((l) => l.includes('new-session'))
     )
     expect(b.envAt(1).CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-warm')
-    expect(b.tabEnvSeenAt(1)).toBe(true)
+    expect(b.envAt(1).ANTHROPIC_API_KEY).toBeUndefined()
+    expect(b.envAt(1).ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+    expect(b.tabEnvSeenAt(1)).toBe(false)
+    expect(b.envAt(2).CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-warm')
     expect(fs.existsSync(path.join(b.tabs, 'T.env'))).toBe(false)
   })
 
@@ -1195,11 +1788,11 @@ describe('U-TAB-*: the tab script on the machine', () => {
 })
 
 describe('remote commands under a fish login shell', () => {
-  it("every remote command string — the launch line's ssh commands, the heartbeat and the kill — still works when the remote login shell is fish: no bare export, { } or $$ outside sh -c", () => {
+  it("every remote command string — the launch line's ssh commands, the heartbeat and the kill — still works when the remote login shell is fish: no bare export, { } or $$ outside sh -c", async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     expect(typeLine(r, st.line()).status).toBe(0)
-    expect(r.calls()).toBe(4)
+    await callsReach(r, 5)
 
     const machineHome = mkroot('fishhome')
     const machineBin = path.join(machineHome, '.local', 'bin')

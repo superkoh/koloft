@@ -310,6 +310,7 @@ appendJsonl(sentinel('fake-agy-calls.jsonl'), {
             'AGY_CLI_OSC7501',
             'AGY_CLI_OSC7501_MESSAGES',
             'AGY_CLI_DISABLE_AUTO_UPDATE',
+            'AGY_ADC_AUTH',
             'GOOGLE_GEMINI_BASE_URL',
             'TERM_PROGRAM',
             'ANT_ACCOUNT'
@@ -1805,7 +1806,9 @@ function openPanel(name, text, onKey) {
   }
 }
 function usageData() {
-  const custom = readJson(sentinel('fake-agy-usage.json'), null)
+  const custom =
+    readJson(path.join(appDir, 'fake-agy-usage.json'), null) ??
+    readJson(sentinel('fake-agy-usage.json'), null)
   if (custom) return custom
   if (apiKeyRoute()) return { groups: [] }
   return {

@@ -16,47 +16,21 @@ import path from 'path'
 import fs from 'fs'
 import os from 'os'
 import { pathToFileURL } from 'url'
-import { anotherLiveInstanceOwns, PtyManager, type PtyHandle } from './ptyManager'
+import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } from './ptyManager'
 import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import type { CommandOutput } from '@agents/claude/main/claudeCommandOutput'
-import { codexShowsAPanel } from './inputBox'
-import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from './remote/statusRelay'
+import type { CommandOutput } from '@core/agent/commandOutput'
+import type { MachineReach } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
-import {
-  agyAccountEnv,
-  agyApiKeyRoute,
-  agyHomeOf,
-  agySignedIn,
-  oneShotAgyHome,
-  readAgyModels,
-  prepareAgyHome,
-  readAgyQuota,
-  setAgyApiKeyRoute
-} from '@agents/agy/main/agyAccounts'
-import { AGY_APP_DIR, AGY_LIST_JS, ownersGeminiDir } from '@agents/agy/main/agyStore'
-import {
-  AGY_BRAIN_FLAGS,
-  AGY_HOOK_FILE,
-  AGY_LIST_FILE,
-  AGY_REMOTE_BRAIN,
-  AGY_STATUSLINE_FILE,
-  AGY_TITLE_FILE,
-  agyStatuslineScript
-} from '@agents/agy/main/agyTab'
-import { homeKeyOnDisk } from './homeKeyOnDisk'
+import { AGENT_STARTS } from '@agents/starts'
+import { sessionsOfEach, type KoloftSessions, type StartedAgent } from './agentServices'
 import { watchHistoryOf } from './historyWatch'
-import {
-  MARK_OUTPUT_START,
-  SignInOutput,
-  afterOutputStart,
-  outputStartCarry,
-  plainTerminalTail
-} from './signInOutput'
-import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
-import { claudeAskLine, storedAskLine } from './rowActivity'
+import { terminalSignInsOf } from './terminalSignIn'
+import { SignInsWithoutATab } from './signInsWithoutATab'
+import type { SessionEvent } from '@shared/sessionEvent'
+import { askWiring } from './askWiring'
 import {
   OpenTabsFile,
   openTabsNow,
@@ -73,7 +47,7 @@ import {
   backendIdOf,
   capabilitiesFor,
   identityOf,
-  reachedBySendMessage,
+  talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
   SESSION_BACKENDS
@@ -90,11 +64,10 @@ import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
 import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
 import { route, dockBadgeText } from './notifyRouter'
-import { setupShim, utilTerminalGuard } from './shim'
+import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
-import { stripTerminalCodes } from '@core/terminalCodes'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import { formatRemoteKey, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import {
@@ -102,76 +75,44 @@ import {
   ensureControlDir,
   rsyncPull,
   listenOverSsh,
-  backgroundOptions,
   masterCommandOutlivingKoloft,
   runMasterCommand,
   runSsh,
   runSshBytes,
   problemOf,
-  sshOptions,
-  writeToMachineSocket
+  sshOptions
 } from './remote/ssh'
+import { sessionMessaging } from './sessionMessaging'
+import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
-import { MACHINE_PLAYWRIGHT_CLI } from './remote/playwrightCli'
-import { MACHINE_CLAUDE } from '@agents/claude/main/advisorOnFable'
+import { remoteAnswerCommand, remoteShCommand } from './remote/install'
+import { codexMachineInstance, codexMachinePackage } from '@agents/codex/main/codexMachine'
 import {
-  ENSURE_CODEX_SH,
-  ENSURE_SH,
-  TMUX_CONF,
-  UTIL_BASH_LOGIN,
-  UTIL_BASH_LOGIN_FILE,
-  UTIL_SH,
-  remoteAnswerCommand,
-  remoteShCommand
-} from './remote/install'
-import {
-  codexMachineInstance,
-  ENSURE_CODEX_FILE,
-  replyLanguageFiles
-} from '@agents/codex/main/codexMachine'
-import { machineGhWrapperScript } from './gitCredentialScripts'
-import {
-  AGENT_PLUGIN_DIR,
-  DOCS_PLUGIN_DIR,
   buildMachinePackage,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
-  SESSION_BIN_DIR,
-  CLAUDE_BIN_DIR,
-  tmuxSessionName,
-  UTIL_BIN_DIR,
+  removeTabPackagesNoTabNeeds,
   utilShellLine,
   writeTabPassFile,
-  CLAUDE_AUTH_ENV_VARS,
-  claudeCodeGuessesWindowOf,
   type MachinePackage
 } from './remote/launch'
 import {
   browserForwardFile,
   machinePackageBase,
   pageForwardsFile,
-  mirrorAgyGemini,
   mirrorHookDir,
-  mirrorProjectsRoot,
   remoteShellPidFile,
   tabPackageDir
 } from './remote/paths'
+import { mirrorProjectsRoot } from '@agents/claude/main/claudeMirror'
 import { RemoteSync } from './remote/sync'
-import { machineUsageDirs, usagePulls } from './remote/usageMirror'
-import { OWNER_TYPES_A_SECRET_WITHIN_MS, REMOTE_AGENT_SHIM } from './agentShim'
-import { REMOTE_OPEN_SHIM } from './openShimScript'
+import { syncMirrorsOf } from './remote/syncMirrors'
+import { machinePackageFiles } from './remote/machinePackageFiles'
+import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
-import {
-  AGY_STATUSLINE_JS,
-  bundlePath,
-  DEFAULT_THEME,
-  remoteWrapperScript,
-  setupStatusline,
-  setupAgyStatusline,
-  statusLineSetting
-} from './statusline'
+import { setupStatusline, statusLineSetting } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
 import {
   bundledGcm,
@@ -203,8 +144,6 @@ import {
   keychainDelete,
   keychainRead,
   keychainWrite,
-  recordFableCapability,
-  recordProbeOutcome,
   removeAccountMeta,
   setAccountEnabled,
   listAccounts,
@@ -212,13 +151,7 @@ import {
   upsertAccountMeta,
   validateNewAccount
 } from './accounts'
-import { probeAccount, shouldSkipFable } from './usageProbe'
-import {
-  AccountPicker,
-  PROBE_TIMEOUT_MS,
-  allLimitedNotice,
-  type PickResponse
-} from './accountPicker'
+import { allLimitedNotice } from './accountPicker'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { ensureNotesFile, notesBaseDir } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
@@ -237,10 +170,9 @@ import {
 import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
 import { codexConfigFile } from '@agents/codex/main/codexTrust'
 import {
-  HomeAccountPicker,
+  codexHomeAccounts,
   codexHomeOf,
   codexHomes,
-  limitsFrom,
   prepareCodexHome
 } from '@agents/codex/main/codexAccounts'
 import { shq } from '@shared/shellQuote'
@@ -263,7 +195,7 @@ import { closeAllFileWatchers, closeAllDirWatchers } from './fileWatch'
 import { sanitizeBase } from './gitStatus'
 import { Hosts } from './host/hosts'
 import { localGitOut, localHost } from './host/localHost'
-import { SshHost } from './host/sshHost'
+import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
@@ -285,14 +217,16 @@ import {
 } from '@shared/browserRoute'
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
-import { pidAlive, scanLeftovers, stopLeftover } from './leftovers'
+import { pidAlive } from './leftovers'
+import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
 import { mapAtMost } from '@core/mapAtMost'
 import { SessionSearch } from './sessionSearch'
-import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
+import createTranscriptSearchWorker from '@agents/claude/main/transcriptSearchWorker?nodeWorker'
 import createUsageScanWorker from './usageScanWorker?nodeWorker'
-import { UsageCache, listUsageFiles, statOf, type ScannedFile } from './usageCache'
+import { UsageCache, usageFilesOf, statOf } from './usageCache'
+import type { ScannedFile } from '@core/agent/usage'
 import { applyWindowCommand } from '@shared/shortcutDispatch'
 import {
   attentionReason,
@@ -304,18 +238,16 @@ import {
   isHttpUrl,
   keychainNamespace,
   keepsSecretInKeychain,
+  takesAnEndpoint,
   BACKEND_OF_SIGN_IN_FOLDER,
-  isSignInFolderKind,
+  isAccountKind,
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
-  AUTO_PROBE_MS,
-  launchLine,
   launchUsageProbe,
-  noAccountLine,
   noAccountMessage,
   SHIM_FOUND_NO_ACCOUNT_EXIT,
   type LaunchUsageProbe
@@ -324,20 +256,16 @@ import type {
   AccountAddResult,
   AccountKind,
   ListeningPort,
-  QuotaBucket,
   AccountMeta,
   AccountView,
   ArtifactView,
   BackendId,
-  CodexResetOutcome,
-  SignInResult,
-  SignInFailure,
+  SignInStart,
   ScreenAnswer,
   ScreenRequest,
   TerminalExit,
   UnexpectedExitScreen,
   BrowserOpenRequest,
-  LoginProgress,
   CreateTabOptions,
   CreateTabResult,
   ConductorOpenResult,
@@ -363,6 +291,7 @@ import type {
 } from '@shared/types'
 import { copyWorktreeIncludes } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
+import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
 import { projectRulesForTheButler } from '@shared/agentGuide'
 import {
@@ -386,24 +315,16 @@ import { within } from '@core/within'
 import { clicksTheMouse, pressesAKey, typeKeys } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
-import { claudeJsonPath, claudeProjectKey } from '@agents/claude/main/claudeTrust'
-import {
-  AGY_PROJECT_MCP_FILE,
-  PROJECT_MCP_FILE,
-  claudeServers,
-  codexServers,
-  foldersUpToRepoTop,
-  foldersUpToRoot,
-  jsonServers,
-  ownersClaudePlaywrightMcp,
-  textOrNull,
-  type ConfigText
-} from './mcpServers'
+import { claudeCatalog, ownersClaudePlaywrightMcp } from '@agents/claude/main/claudeCatalog'
+import { codexCatalog } from '@agents/codex/main/codexCatalog'
+import { claudeTools } from '@agents/claude/main/claudeShim'
+import { codexTools } from '@agents/codex/main/codexShim'
+import { claudeMachinePackage } from '@agents/claude/main/claudeMachinePackage'
+import { claudeSearch, claudeUsage } from '@agents/claude/main/claudeUsage'
+import { codexSearch, codexUsage } from '@agents/codex/main/codexUsage'
 import type { McpServer } from '@shared/types'
 import {
   LIVE_REGISTRY_ON_A_MACHINE_SH,
-  claudeShowsAPanel,
-  claudeShowsAPanelOnMachine,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from '@agents/claude/main/claudeSessionRegistry'
@@ -433,25 +354,32 @@ import {
   type TurnOver
 } from '@core/moment'
 import type { MainIpc } from '@core/ipc'
+import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'
+import { claudeAccountsOf } from '@agents/claude/main/claudeAccounts'
+import { pickMachineAccount } from '@agents/claude/main/claudeAccountEnv'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import type { SessionsWithStore } from '@plugins/sessions/api'
+import { koloftPrompt } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
-import { koloftAssist, type AssistTarget } from './assist'
+import { koloftAssist } from './assist'
+import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
+import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import type { ToolCall } from '@core/moment'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
-import {
-  finishAfterKoloftQuits,
-  WorktreeRemovalWatch
-} from '@agents/claude/main/claudeWorktreeExit'
+import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
+import { removingTheWorktree, type WorktreesBeingPrepared } from './worktreesBeingPrepared'
+import { worktreeExitFollow } from './worktreeExitFollow'
 import { discordTokenRead, discordTokenWrite } from './accounts'
 import {
-  agentPluginFiles,
   checkSkillsAgain,
+  claudeProjectPrompt,
+  keepSkillsIn,
   pluginSkills,
-  docsPluginFiles,
+  projectPromptFile,
   writeAgentPlugin,
   writeDocsPlugin
 } from './agentPlugin'
@@ -467,17 +395,8 @@ type SlashTarget = Parameters<SessionsStarted['slash']['typeWhenIdle']>[0]
 type SlashReplyTo = Parameters<SessionsStarted['slash']['typeWhenIdle']>[2]
 type Recipient = Parameters<ReturnType<SessionsStarted['buildHandOver']>['tell']>[0]
 type MergedHeads = NonNullable<Parameters<SessionsStarted['whatIsLeft']>[2]>
-type WorktreeResource = Parameters<SessionsWithStore['worktrees']['untouched']>[0]
 type NoticeFile = ReturnType<SessionsStarted['localNotice']>
-type WorkspaceDeps = Parameters<SessionsStarted['buildWorkspaces']>[0]
-type LiveSession = Parameters<ReturnType<NonNullable<WorkspaceDeps['liveSessions']>>['set']>[1]
 type SyncSession = Parameters<SessionsStarted['sessionSync']['observe']>[0][number]
-type CodexAsk = Parameters<SessionsStarted['codexDialog']>[0]
-type DialogView = ReturnType<SessionsStarted['claudeDialog']>
-type ToolCall = Parameters<SessionsStarted['isAskedCall']>[1]
-type AgyHomePick = NonNullable<
-  ReturnType<Parameters<SessionsStarted['buildAgySessions']>[0]['pickHome']>
->
 
 const pluginIpc: MainIpc = {
   handle: (channel, handler) =>
@@ -542,18 +461,15 @@ const terminalOutput = new TerminalOutput({
   rendererUp: () => rendererReady,
   now: () => performance.now()
 })
+const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
-const claudeAsks = new Map<string, AskPayload>()
+const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
+  runtime: () => runtime,
+  agents: () => sessionBackends,
+  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
+})
 let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
-let agySessions: ReturnType<typeof buildAgySessions> | null = null
 const startupErrors: Partial<Record<BackendId, string>> = {}
-
-function storedSessions(): SessionsWithStore[] {
-  return [codexSessions, agySessions].filter((s): s is NonNullable<typeof s> => !!s)
-}
-function storedOwnerOf(tabId: string): SessionsWithStore | undefined {
-  return storedSessions().find((s) => s.hasTab(tabId))
-}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
 const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
@@ -568,12 +484,12 @@ const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn) => announceNow(TURN_ENDED, { tabId, turn }),
   prompted: (tabId) => {
-    claudeAsks.delete(tabId)
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
   bound: (tabId, key, idleCompaction) => {
-    claudeAsks.delete(tabId)
+    const session = sessionOfTab(tabId)
+    if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction })
     startedSessions.bound(tabId, key)
@@ -584,10 +500,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
-  asked: (tabId, ask) => {
-    claudeAsks.set(tabId, ask)
-    announceNow(QUESTION_ASKED, { tabId, ask })
-  },
+  asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
   clearAttention: (tabId) => attention.clear(tabId),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -595,20 +508,13 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   }
 }
 const backendHooks: PluginStartDeps['sessions']['backendHooks'] = {}
-backendHooks.isOverseerSession = (id) => !!butler?.isButlerSession(id)
-backendHooks.turnOver = (tabId) => tracker.turnOver(tabId)
-backendHooks.askingOf = (tabId) => {
-  if (tracker.statusOf(tabId) !== 'approval') return undefined
-  const owner = storedOwnerOf(tabId)
-  const stored = owner?.openApproval(tabId) ?? owner?.openQuestion(tabId)
-  if (stored) return storedAskLine(stored)
-  const ask = claudeAsks.get(tabId) ?? sessionAsks?.heldAsk(tabId)
-  return ask && claudeAskLine(ask)
-}
+backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
+backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
+backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
-  if (tracker.statusOf(tabId) === 'approval') pushToSessions.sessions(onSessionsChanged())
+  if (runtime.statusOf(tabId) === 'approval') pushToSessions.sessions(onSessionsChanged())
 }
-backendHooks.docVerdictsOf = (sessionId) => readerDocs.of(sessionId)
+backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
 const noAccountNow = (backend: BackendId): string => noAccountMessage(listAccounts(), backend)
 backendHooks.noAccountMessage = noAccountNow
 backendHooks.turnedOff = turnedOffNow
@@ -625,46 +531,16 @@ const newsJudgeDeps: PluginStartDeps['sessions']['newsJudge'] = {
 
 // CC§14
 function asksTheOwner(tabId: string): boolean {
-  return tracker.statusOf(tabId) === 'approval' || !!sessionAsks?.dialogOpen(tabId)
-}
-
-type PanelOpen = (
-  tabId: string,
-  sessionId: string,
-  screen?: string[]
-) => Promise<boolean | undefined>
-
-function panelOnScreen(shows: (lines: string[]) => boolean | undefined): PanelOpen {
-  return async (tabId, _sessionId, screen) => {
-    const lines = screen ?? (await screenLines(tabId))
-    const somethingDrawn = lines?.some((line) => line.trim())
-    return lines && somethingDrawn ? shows(lines) : undefined
-  }
-}
-
-const panelOpenOn: Record<BackendId, PanelOpen> = {
-  claude: async (tabId, sessionId) => {
-    if (!sessionId) return undefined
-    const host = tracker.remoteOf(tabId)?.host
-    if (!host) return claudeShowsAPanel(sessionId)
-    const registry = await liveClaudeRegistryOn(host).catch(() => undefined)
-    return registry === undefined ? undefined : claudeShowsAPanelOnMachine(registry, sessionId)
-  },
-  codex: panelOnScreen(codexShowsAPanel),
-  agy: async () => undefined
+  return runtime.statusOf(tabId) === 'approval' || !!sessionAsks?.dialogOpen(tabId)
 }
 
 const slashDeps: PluginStartDeps['sessions']['slash'] = {
   backendOf: (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind),
   keyOf: (tabId) => sessionOfTab(tabId)?.sessionId || undefined,
-  turnOver: (tabId) => tracker.turnOver(tabId),
+  turnOver: (tabId) => runtime.turnOver(tabId),
   asking: asksTheOwner,
   takesTyping: (tabId) => !!sessionAsks?.takesCommand(tabId),
-  panelOpen: async (tabId, screen) => {
-    const s = sessionOfTab(tabId)
-    if (!s || capabilitiesFor(s.backendId, s.host).panelSeen !== true) return undefined
-    return panelOpenOn[s.backendId](tabId, s.sessionId, screen)
-  },
+  panelOpen: (tabId, screen) => sessionBackends.showsAPanel(tabId, screen),
   screen: screenLines,
   nextMirrorPull: (tabId) => {
     const host = remoteHostOfTab(tabId)
@@ -683,8 +559,8 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
 }
 trackerDeps.pidOf = (tabId) => ptyMgr.pidOf(tabId)
 const dirtyTabIds = new Set<string>()
-trackerDeps.activeTabId = () => uiActiveTabId
-trackerDeps.heldTabs = () => {
+runtimeDeps.activeTabId = () => uiActiveTabId
+runtimeDeps.heldTabs = () => {
   const held = new Set(dirtyTabIds)
   for (const h of ptyMgr.list()) if (h.util && h.alive && h.ownerTabId) held.add(h.ownerTabId)
   for (const s of allSessions())
@@ -697,7 +573,7 @@ trackerDeps.heldTabs = () => {
       held.add(s.tabId)
   return held
 }
-trackerDeps.needsUser = (id) => attention.waitsOnApproval(id)
+runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
 trackerDeps.leftBehind = (sessionId) => !!leftovers[sessionId]?.length
 const LEFTOVER_SCAN_MS = 30_000
@@ -737,35 +613,15 @@ if (process.platform !== 'win32') {
 }
 let quitCommitted = false
 
-interface ClaudeTabExit {
-  watch: WorktreeRemovalWatch
-  leaving?: { sessionId?: string; claudePid?: number; treeRoot?: string }
-}
-const claudeTabExits = new Map<string, ClaudeTabExit>()
+const worktreeExits = worktreeExitFollow({
+  ptyMgr,
+  watchOf: (backend, tabId, host) => sessionBackends.get(backend).worktreeExitWatch(tabId, host),
+  hostOfTab,
+  sendToRenderer
+})
 const closedTabs = new Map<string, LeftTab | null>()
 const treeRemovals = new TreeRemovals()
-
-function watchForWorktreeRemoval(tabId: string, data: string): void {
-  let exit = claudeTabExits.get(tabId)
-  if (!exit) {
-    const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
-    if (!backend || capabilitiesFor(backend, hostOfTab(tabId)).worktreeRemovalFollowed !== true)
-      return
-    claudeTabExits.set(tabId, (exit = { watch: new WorktreeRemovalWatch() }))
-  }
-  if (!exit.watch.started(data)) return
-  const session = tracker.infoOf(tabId)
-  const removalOutlivesKoloftsQuit = hostOfTab(tabId) === 'ssh'
-  exit.leaving = {
-    sessionId: session?.sessionId,
-    ...(!removalOutlivesKoloftsQuit && {
-      claudePid: ptyMgr.pidOf(tabId),
-      treeRoot: session?.treeRoot
-    })
-  }
-  if (session?.sessionId) workspaceMgr?.leavingWorktree(session.sessionId, tabId)
-  sendToRenderer(CH.tab.killedByMain, tabId)
-}
+const worktreesBeingPrepared: WorktreesBeingPrepared = new Map()
 
 const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   onChange: (pending, event) => {
@@ -819,19 +675,24 @@ let sessionAccounts: SessionAccounts | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
-const TAB_IDS_KEPT_PER_TAB = 8
 const earlierTabIds = new Map<string, string[]>()
+const carriedAgentStart = new Map<string, string>()
+
+const startedUnderOf = (tabId: string): string =>
+  sleepers.get(tabId)?.startedUnder ??
+  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1)) ??
+  tabId
 
 const tabIdsOf = (tabId: string): string[] =>
-  [tabId, ...(earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [])].slice(
-    0,
-    TAB_IDS_KEPT_PER_TAB
+  tabIdList(
+    tabId,
+    earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [],
+    startedUnderOf(tabId)
   )
 
-function carryTabIds(newId: string, ids: string[]): void {
-  const merged = new Set([...(earlierTabIds.get(newId) ?? []), ...ids])
-  merged.delete(newId)
-  earlierTabIds.set(newId, [...merged].slice(0, TAB_IDS_KEPT_PER_TAB - 1))
+function carryTabIds(newId: string, ids: string[], started: string | undefined): void {
+  earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids, started))
+  if (started) carriedAgentStart.set(newId, started)
 }
 
 function openTabOf(s: SessionInfo): OpenTab {
@@ -840,7 +701,8 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
-    tabIds: tabIdsOf(s.tabId)
+    tabIds: tabIdsOf(s.tabId),
+    startedUnder: startedUnderOf(s.tabId)
   }
 }
 
@@ -855,7 +717,8 @@ function rememberOpenTabs(all = allSessions()): void {
       kind,
       title: '',
       cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id)
+      tabIds: tabIdsOf(h.id),
+      startedUnder: startedUnderOf(h.id)
     })
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
@@ -918,7 +781,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (tab.tabIds) carryTabIds(newId, tab.tabIds)
+    if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
   }
   if (woken.length) tabLifecycle.emit('woken')
 }
@@ -957,13 +820,7 @@ function handsOnKoloft(_e: unknown, input: { type: string }): void {
 }
 const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
   presence,
-  machines: () => [
-    THIS_MAC,
-    ...new Set([
-      ...ptyMgr.list().flatMap((h) => (h.alive && h.remoteHost ? [h.remoteHost] : [])),
-      ...(codexSessions?.machinesWithTabs() ?? [])
-    ])
-  ],
+  machines: () => [THIS_MAC, ...sessionBackends.machinesWithTabs()],
   mark: async (machine, awakeTabs) => {
     if (machine !== THIS_MAC) return hosts.machine(machine).markOwnerAsleep(awakeTabs)
     if (hookRegDir) markOwnerAsleep(hookRegDir, awakeTabs)
@@ -974,20 +831,8 @@ const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
     return tab ? [tab] : []
   },
   tabs: agentTabIds,
-  asked: async (tabId) => {
-    const stored = await pendingAskOf(tabId)
-    if (stored) {
-      const questions = 'questions' in stored ? stored.questions.length : 0
-      return { question: questions > 0, questions, text: codexDialog(stored).text }
-    }
-    const claude =
-      sessionAsks?.heldAsk(tabId) ??
-      (tracker.statusOf(tabId) === 'approval' ? sessionAsks?.askOf(tabId) : undefined)
-    if (!claude) return undefined
-    const questions = questionsOf(claude).length
-    return { question: questions > 0, questions, text: claudeDialog(claude).text }
-  },
-  answer: (tabId, reply) => answerSession(tabId, reply, true),
+  asked: ownerAsleepAsked,
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, true, askId),
   titleOf: (tabId) => sessionOfTab(tabId)?.title ?? 'A session',
   changedSince: (since) => awayDigest?.changedSince(since) ?? [],
   report: (text) => void handOver?.tell(butlerRecipient(), text),
@@ -1073,7 +918,7 @@ function activateTabFromNotification(tabId: string): void {
   const win = mainWindow
   if (win && !win.isDestroyed()) {
     uiActiveTabId = tabId
-    tracker.noteActivity(tabId)
+    runtime.noteActivity(tabId)
     showMainWindow(win)
     win.focus()
     app.focus({ steal: true })
@@ -1229,6 +1074,7 @@ function requestWebglRepair(): void {
 }
 
 let workspaceMgr: ReturnType<typeof buildWorkspaces> | null = null
+let claudeStore: ReturnType<typeof buildClaudeStore> | null = null
 
 let freshness: GitFreshnessEngine | null = null
 let gitAccounts: GitAccountService | null = null
@@ -1276,48 +1122,7 @@ function loginEnvReady(): Promise<void> {
 
 function machinePackage(): MachinePackage {
   if (machinePkg) return machinePkg
-  const pkgFiles: Record<string, string | Buffer> = {
-    'ensure.sh': ENSURE_SH,
-    [ENSURE_CODEX_FILE]: ENSURE_CODEX_SH,
-    ...replyLanguageFiles(CODEX_REPLY_LANGUAGE_SCRIPT),
-    'hook.sh': HOOK_SCRIPT,
-    'tmux.conf': TMUX_CONF,
-    'util.sh': UTIL_SH,
-    [UTIL_BASH_LOGIN_FILE]: UTIL_BASH_LOGIN,
-    [`${UTIL_BIN_DIR}claude`]: utilTerminalGuard('claude'),
-    [`${UTIL_BIN_DIR}codex`]: utilTerminalGuard('codex'),
-    [`${UTIL_BIN_DIR}agy`]: utilTerminalGuard('agy'),
-    [`${SESSION_BIN_DIR}koloft`]: REMOTE_AGENT_SHIM,
-    [`${SESSION_BIN_DIR}open`]: REMOTE_OPEN_SHIM,
-    [`${SESSION_BIN_DIR}gh`]: machineGhWrapperScript(),
-    [`${CLAUDE_BIN_DIR}playwright-cli`]: MACHINE_PLAYWRIGHT_CLI,
-    [`${SESSION_BIN_DIR}claude`]: MACHINE_CLAUDE,
-    [`${UTIL_BIN_DIR}gh`]: machineGhWrapperScript(),
-    [STATUS_RELAY_FILE]: STATUS_RELAY_PY,
-    [AGY_HOOK_FILE]: AGY_HOOK_SCRIPT,
-    [AGY_TITLE_FILE]: AGY_TITLE_SCRIPT,
-    [AGY_LIST_FILE]: AGY_LIST_JS
-  }
-  if (passwordsOn())
-    for (const [name, text] of Object.entries(SUDO_SHIM_FILES))
-      pkgFiles[`${SESSION_BIN_DIR}${name}`] = text
-  for (const [rel, text] of Object.entries(agentPluginFiles()))
-    pkgFiles[`${AGENT_PLUGIN_DIR}${rel}`] = text
-  for (const [rel, text] of Object.entries(docsPluginFiles()))
-    pkgFiles[`${DOCS_PLUGIN_DIR}${rel}`] = text
-  try {
-    // PLATFORM§36
-    const bundleDir = path.dirname(bundlePath())
-    for (const name of fs.readdirSync(bundleDir))
-      pkgFiles[`statusline/${name}`] = fs.readFileSync(path.join(bundleDir, name))
-    pkgFiles['statusline/package.json'] = '{"type":"module"}\n'
-    pkgFiles['statusline/theme.json'] = JSON.stringify(DEFAULT_THEME, null, 2)
-    pkgFiles['statusline/run.sh'] = remoteWrapperScript()
-    pkgFiles['statusline/agy.cjs'] = AGY_STATUSLINE_JS
-    pkgFiles[AGY_STATUSLINE_FILE] = agyStatuslineScript()
-  } catch (err) {
-    console.error('[koloft] remote statusline bundle unreadable:', err)
-  }
+  const pkgFiles = machinePackageFiles(agentsMain)
   return (machinePkg = buildMachinePackage(machinePackageBase(app.getPath('userData')), pkgFiles))
 }
 
@@ -1346,7 +1151,6 @@ type OwnerAsk = Parameters<SecretAsks['ask']>[0]
 type SecretAnswer = Awaited<ReturnType<SecretAsks['ask']>>
 let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
-const answerable = new Set<string>()
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
 let writeHookSettings:
@@ -1360,12 +1164,11 @@ let writeHookSettings:
 const PLAIN_KOLOFT_SHIM = {
   hookSettings: (tabId: string): string | undefined => writeHookSettings?.(tabId, false, false)
 }
-let claudeAgentPlugin: string | undefined
-let claudeDocsPlugin: string | undefined
-const docsPluginWhileOn = (): string | undefined => (docsWritingOn() ? claudeDocsPlugin : undefined)
+let agentToolsPlugin: string | undefined
+let docsWritingPlugin: string | undefined
+const docsPluginWhileOn = (): string | undefined =>
+  docsWritingOn() ? docsWritingPlugin : undefined
 
-const CODEX_REQUEST_TRAILS_ITS_STATUS_POLLS = 8
-const CODEX_REQUEST_POLL_MS = 250
 const ATTACHMENTS_KEPT_MS = 7 * 24 * 60 * 60 * 1000
 const SWITCH_FLIPS_GATHER_MS = 2000
 const ATTACHMENTS_PRUNED_EVERY_MS = 24 * 60 * 60 * 1000
@@ -1425,28 +1228,14 @@ async function withPastedPicturesOnItsMachine(
   return { ...options, firstPrompt }
 }
 
-// CODEX§3 CODEX§20
-async function pendingAskOf(tabId: string): Promise<CodexAsk | undefined> {
-  for (let polls = CODEX_REQUEST_TRAILS_ITS_STATUS_POLLS; ; polls--) {
-    const owner = storedOwnerOf(tabId)
-    const ask = owner?.openApproval(tabId) ?? owner?.openQuestion(tabId)
-    if (ask || !polls || !owner) return ask
-    if (tracker.statusOf(tabId) !== 'approval' && !tracker.awaitsInput(tabId)) return undefined
-    await sleep(CODEX_REQUEST_POLL_MS)
-  }
-}
-
 function syncAnswerable(): void {
   const binding = discordBinding
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
-    if (!s.alive || capabilitiesFor(s.backendId, s.host).askHookWaitsForDiscord !== true) continue
+    if (!s.alive) continue
     const on =
       ownerAsleep.answersFor(s.tabId) || (discordConnected() && !!binding.channelOfTab(s.tabId))
-    if (on === answerable.has(s.tabId)) continue
-    if (on) answerable.add(s.tabId)
-    else answerable.delete(s.tabId)
-    markAnswerable(hookRegDir, s.tabId, on)
+    sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
 
@@ -1476,43 +1265,39 @@ function notifyExpired(name: string, label = 'Claude'): void {
   )
 }
 
-function foldProbeResult(
-  name: string,
-  kind: AccountKind,
-  result: Awaited<ReturnType<typeof probeAccount>>
-): void {
-  const prevStatus = findAccount(name, kind)?.status
-  const key = viewKey(name, kind)
-  if (result.ok) {
-    recordProbeOutcome(name, kind, 'ok')
-    if (result.fable) recordFableCapability(name, kind, result.fable)
-    usageViews.set(key, { usage: result.usage ?? usageViews.get(key)?.usage })
-  } else {
-    const status = recordProbeOutcome(name, kind, result.error === 'expired' ? '401' : 'fail')
-    usageViews.set(key, { ...usageViews.get(key), probeError: result.error })
-    if (status === 'expired' && prevStatus !== 'expired') notifyExpired(name)
-  }
-  pushAccounts()
-}
-
 const savedUsage = new SavedUsage(path.join(app.getPath('userData'), 'usage-snapshots.json'))
-const picker = new AccountPicker(
-  {
-    listAccounts,
-    fablePriority: () => loadSettings().fablePriority,
-    readSecret: (kind, name) => keychainRead(kind, name),
-    probe: (a, secret) =>
-      probeAccount(a.kind, secret, {
-        timeoutMs: PROBE_TIMEOUT_MS,
-        skipFable: shouldSkipFable(a, Date.now())
-      }),
-    onProbeOutcome: foldProbeResult,
+const signInsWithoutATab = new SignInsWithoutATab()
+const {
+  pickForLaunch,
+  pickedAccountEnv,
+  accounts: claudeAccounts
+} = claudeAccountsOf({
+  ptyMgr,
+  usageViews,
+  viewKey,
+  accountViews,
+  pushAccounts,
+  notifyExpired,
+  signInChanged: (progress) => agentsMain.signInChanged(progress),
+  savedUsage,
+  tracker: {
     launchedSessions: () => tracker.launchedSessions(),
-    recordPick: (tabId, account) => tracker.setPickedAccount(tabId, account),
-    now: () => Date.now()
+    setPickedAccount: (tabId, account) => tracker.setPickedAccount(tabId, account)
   },
-  savedUsage
-)
+  sessionAccounts: { of: (backend, sessionId) => sessionAccounts?.of(backend, sessionId) },
+  claudeBackend: {
+    picked: (tabId, skipFlag) => claudeBackend.picked(tabId, skipFlag),
+    forgetAvailability: () => claudeBackend.forgetAvailability(),
+    availability: () => claudeBackend.availability()
+  },
+  loginEnvReady,
+  cronTestMs,
+  setupLine,
+  PLAIN_KOLOFT_SHIM,
+  installThen,
+  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
+  signInsWithoutATab
+})
 
 const savedHomeUsage = new SavedUsage<HomeUsage>(
   path.join(app.getPath('userData'), 'home-usage-snapshots.json')
@@ -1529,6 +1314,38 @@ function pushHomeAccount(name: string, kind: SignInFolderKind): void {
   pushAccounts()
 }
 
+const homeAccountsDeps = {
+  app,
+  accountViews,
+  allLimitedNotice,
+  findAccount,
+  foldHomeSignIn,
+  listAccounts,
+  noteHomeAccount,
+  pushHomeAccount,
+  savedHomeUsageOf,
+  usageViews,
+  viewKey,
+  sessionAccounts: () => sessionAccounts,
+  signInInATab: (...signIn: Parameters<typeof signInToHome>) => signInToHome(...signIn)
+}
+const codexAccounts = codexHomeAccounts({
+  ...homeAccountsDeps,
+  codexSharedConfig,
+  codexSessions: () => codexSessions
+})
+const { pickCodexHome } = codexAccounts
+const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
+  start({
+    userData: app.getPath('userData'),
+    homeAccounts: homeAccountsDeps,
+    keychainRead,
+    keychainWrite,
+    isGitCheckout: isGitCheckoutAsync,
+    oneShotsEnded
+  })
+)
+
 function watchPickRequests(pickDir: string): fs.FSWatcher | null {
   return watchAndSweepJsonDrops(
     pickDir,
@@ -1539,15 +1356,15 @@ function watchPickRequests(pickDir: string): fs.FSWatcher | null {
 }
 
 function machineOfTab(tabId: string): string | undefined {
-  return remoteHostOfTab(tabId) ?? codexSessions?.machineOfTab(tabId)
+  return sessionBackends.machineOfTab(tabId)
 }
 
 function hostOfTab(tabId: string): HostId {
   return machineOfTab(tabId) ? 'ssh' : 'local'
 }
 
-function agentToolsFor(backend: BackendId, host: HostId): boolean {
-  return loadSettings().agentTools && capabilitiesFor(backend, host).agentTools === true
+function agentToolsOn(): boolean {
+  return loadSettings().agentTools
 }
 
 // CC§2
@@ -1594,13 +1411,17 @@ function machineTreeIo(cwd: string): TreeIo {
   }
 }
 
+const machineReach: MachineReach = {
+  poke: (host) => remoteSync?.pokeNow(host),
+  connected: (host) => !!remoteSync?.connected(host)
+}
+
 const machineRemoteDeps = {
   machine: (host: string) => hosts.machine(host),
   hosts: () => workspaceMgr?.remoteTargets().map((t) => t.host) ?? [],
   keyed: pinnedKeyOn,
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
-  gone: (host: string, sessionId: string) =>
-    !!remoteSync?.connected(host) && !remoteSync.alive(host).has(sessionId),
+  alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
   setupLine: () => setupLine(playwrightCliBin),
   hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
@@ -1611,6 +1432,7 @@ function machineProbes(cwd: string): ResumeProbes {
   return {
     dirExists: (p) => host.dirExists(host.keyed(p)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
+    recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
   }
 }
@@ -1635,38 +1457,7 @@ async function mcpServersNow(): Promise<McpServer[]> {
     ...(workspaceMgr?.pinnedPathList() ?? []).filter((p) => !isRemoteKey(p)),
     conductorFolder(app.getPath('userData'))
   ]
-  const walks = await Promise.all(
-    folders.map(async (onlyIn) => ({
-      onlyIn,
-      toRoot: foldersUpToRoot(onlyIn),
-      toRepoTop: await foldersUpToRepoTop(onlyIn, isGitCheckoutAsync)
-    }))
-  )
-  const inFolders = (file: string, walk: 'toRoot' | 'toRepoTop'): Promise<ConfigText[]> =>
-    Promise.all(
-      walks.flatMap((w) =>
-        w[walk].map(async (folder) => ({
-          onlyIn: w.onlyIn,
-          text: await textOrNull(path.join(folder, file))
-        }))
-      )
-    )
-  const [claudeJson, projectFiles, agyProjectFiles, codexToml, agy] = await Promise.all([
-    textOrNull(claudeJsonPath()),
-    inFolders(PROJECT_MCP_FILE, 'toRoot'),
-    inFolders(AGY_PROJECT_MCP_FILE, 'toRepoTop'),
-    textOrNull(codexSharedConfig()),
-    textOrNull(path.join(ownersGemini(), 'config', 'mcp_config.json'))
-  ])
-  const claudeFolders = folders.map((folder) => ({
-    folder,
-    projectKey: claudeProjectKey(folder)
-  }))
-  return [
-    ...claudeServers(claudeJson, projectFiles, claudeFolders),
-    ...codexServers(codexToml),
-    ...jsonServers('agy', [{ text: agy }, ...agyProjectFiles])
-  ]
+  return agentsMain.mcpServersOn(folders)
 }
 
 function pinnedWorkspaceOfTab(tabId: string): string | undefined {
@@ -1700,25 +1491,68 @@ const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
   }
 }
 
-const assistTargets: Record<BackendId, () => Promise<AssistTarget | null>> = {
-  claude: async () => {
+const leavesNothingToCleanUp = (): void => {}
+const agentsMain = new AgentsMain()
+for (const agent of startedAgents) agentsMain.register(agent.main)
+agentsMain.register({
+  id: 'claude',
+  oneShotTarget: async () => {
     const env = await pickedAccountEnv()
     if (!env) return null
-    return { binary: ptyMgr.shimDir ? path.join(ptyMgr.shimDir, 'claude') : 'claude', env }
+    const binary = ptyMgr.shimDir ? path.join(ptyMgr.shimDir, 'claude') : 'claude'
+    return { binary, env, done: leavesNothingToCleanUp }
   },
-  codex: async () => {
+  catalog: claudeCatalog,
+  tools: claudeTools,
+  machinePackage: claudeMachinePackage,
+  accounts: claudeAccounts,
+  usage: claudeUsage(() => claudeStore),
+  search: claudeSearch(
+    () => claudeStore,
+    (files, term, found) => {
+      // PLATFORM§4
+      const worker = createTranscriptSearchWorker({ workerData: { files, term } })
+      worker.on('message', (hit: { id: string; snippet: SearchSnippet }) =>
+        found(hit.id, hit.snippet)
+      )
+      worker.on('error', (error) => console.error('[koloft] session search failed', error))
+      return {
+        done: new Promise((resolve) => worker.once('exit', () => resolve())),
+        stop: () => void worker.terminate()
+      }
+    }
+  ),
+  terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),
+  terminalEnded: (tabId) => claudeDialogs.forget(tabId)
+})
+agentsMain.register({
+  id: 'codex',
+  oneShotTarget: async () => {
     const picked = pickCodexHome()
     if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null
     const binary = codexSessions.cliBinary
     if (!binary) return null
-    return { binary, env: { ...codexSessions.defaultEnv, CODEX_HOME: picked.home } }
+    const env = { ...codexSessions.defaultEnv, CODEX_HOME: picked.home }
+    return { binary, env, done: leavesNothingToCleanUp }
   },
-  agy: () => agyOneShotTarget()
-}
+  catalog: codexCatalog(codexSharedConfig, codexAccounts.listedModels),
+  tools: codexTools,
+  machinePackage: codexMachinePackage,
+  accounts: codexAccounts.accounts,
+  usage: codexUsage(
+    () => codexSessions,
+    () => path.dirname(codexSharedConfig()),
+    () => app.getPath('userData')
+  ),
+  search: codexSearch(() => codexSessions),
+  terminalSaid: () => {},
+  terminalEnded: () => {}
+})
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  target: (backend) => assistTargets[backend](),
+  target: (backend) => agentsMain.oneShotTarget(backend),
+  oneShot: (backend) => agentsMain.oneShot(backend),
   onThisAccount: assistJobPick
 })
 const assistRuns = new Map<number, AbortController>()
@@ -1784,28 +1618,32 @@ async function liveClaudeRegistryOn(host: string): Promise<string> {
   return r.stdout
 }
 
-// CC§13
-async function sendPeerLine(tabId: string, line: string, ms: number): Promise<void> {
-  const sessionId = sessionOfTab(tabId)?.sessionId
-  const host = tracker.remoteOf(tabId)?.host
-  if (!sessionId) throw new Error(NO_MESSAGE_SOCKET)
-  if (!host) {
-    const socket = await whenMessagingSocket(sessionId, ms)
-    if (!socket) throw new Error(NO_MESSAGE_SOCKET)
-    return writeLineInTurn(socket, line)
-  }
-  const socket = await whenMessagingSocketOnMachine(sessionId, ms, () => liveClaudeRegistryOn(host))
-  if (!socket) throw new Error(NO_MESSAGE_SOCKET)
-  await writeLineInTurn(`${host}:${socket}`, line, (l) =>
-    writeToMachineSocket(host, socket, l, { controlDir: remoteControlDir })
-  )
-}
-const NO_MESSAGE_SOCKET = 'Koloft could not find where that session takes messages.'
-
-async function queueCodexMessage(tabId: string, text: string, clientId: string): Promise<void> {
-  if (!codexSessions) throw new Error(startupErrors.codex ?? 'Codex is not available.')
-  await codexSessions.queueMessage(tabId, text, clientId)
-}
+const messaging = sessionMessaging({
+  get hosts() {
+    return hosts
+  },
+  get hookRegDir() {
+    return hookRegDir
+  },
+  get butler() {
+    return butler
+  },
+  get sessionBackends() {
+    return sessionBackends
+  },
+  get noteSent() {
+    return noteSent
+  },
+  get opensAsOnlyKoloftSends() {
+    return opensAsOnlyKoloftSends
+  },
+  get buildHandOver() {
+    return buildHandOver
+  },
+  ptyMgr,
+  machineOfTab,
+  tabIdsOf
+})
 
 const syncRepoKeys = new GitRepoKeys(undefined, (machine, paths) =>
   Promise.all(
@@ -1834,27 +1672,18 @@ function syncSessionsOf(all: SessionInfo[]): SyncSession[] {
   )
 }
 
-// ADR-0028
-async function noteSentByKoloft(
-  tabId: string,
-  text: string,
-  id: string | undefined
-): Promise<void> {
-  const note = noteOfWhatKoloftSends(backendIdOf(ptyMgr.get(tabId)?.kind), text, id)
-  if (!note) return
-  const host = machineOfTab(tabId)
-  if (host) return hosts.machine(host).noteSent(tabId, note)
-  if (hookRegDir) noteSent(hookRegDir, tabId, note)
-}
-
-async function deliverViaOwner(tabId: string, text: string): Promise<boolean> {
-  return (await storedOwnerOf(tabId)?.deliver?.(tabId, text)) ?? false
-}
-
 function noticeOf(tabId: string): NoticeFile | undefined {
   const host = machineOfTab(tabId)
-  if (host) return hosts.machine(host).notice(tabId)
-  return hookRegDir ? localNotice(noticeFile(hookRegDir, tabId)) : undefined
+  const carried = carriedAgentStart.get(tabId)
+  if (host) {
+    const started = agentStartedUnder(tabId, carried)
+    return started
+      ? hosts.machine(host).notice([started], carried)
+      : hosts.machine(host).notice(tabIdsOf(tabId), startedUnderOf(tabId))
+  }
+  return hookRegDir
+    ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
+    : undefined
 }
 
 const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
@@ -1866,20 +1695,10 @@ const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
 const A_MODEL_LIST_IS_READ_AGAIN_AFTER_MS = 3_600_000
 const modelLists = new Map<BackendId, { at: number; listed: Promise<ListedModel[] | undefined> }>()
 
-async function readModelList(backend: BackendId): Promise<ListedModel[] | undefined> {
-  if (backend === 'codex') {
-    const picked = codexPicker.peek(accountViews())
-    return codexSessions?.listedModels(picked && codexHomeOf(app.getPath('userData'), picked.name))
-  }
-  const target = await agyOneShotTarget()
-  if (!target) return undefined
-  return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done?.())
-}
-
 function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   const kept = modelLists.get(backend)
   if (kept && Date.now() - kept.at < A_MODEL_LIST_IS_READ_AGAIN_AFTER_MS) return kept.listed
-  const listed = readModelList(backend).catch(() => undefined)
+  const listed = agentsMain.listedModels(backend).catch(() => undefined)
   modelLists.set(backend, { at: Date.now(), listed })
   void listed.then((models) => {
     if (models?.length) modelsLastRead.set(backend, models)
@@ -1968,7 +1787,7 @@ const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 const sessionDeps: SessionVerbDeps = {
   projectRules: rulesOf,
   pickFacts: async (backend) => ({
-    fableLeft: picker.fableLeft(),
+    standInForTheVeryHardModel: agentsMain.standInForTheVeryHardModel(backend),
     ...(listsModels(backend) && { listed: await listedModels(backend) })
   }),
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
@@ -1981,8 +1800,10 @@ const sessionDeps: SessionVerbDeps = {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
   },
+  handOverLaunch: (backend, handOver, task) =>
+    sessionBackends.handOverLaunch(backend, handOver, task),
   assist,
-  queue: async (tabId, text, clientId) => codexSessions?.queueMessage(tabId, text, clientId),
+  ...messaging.forSessionVerbs,
   get startedSessions() {
     return startedSessions
   },
@@ -2004,11 +1825,7 @@ const sessionDeps: SessionVerbDeps = {
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
-  quotedPrompt: (tabId) => {
-    const host = tracker.remoteOf(tabId)?.host
-    const dir = host ? mirrorHookDir(app.getPath('userData'), host) : hookRegDir
-    return dir ? quotedPrompt(dir, tabId) : undefined
-  },
+  ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
   resume: async (row) => {
     const resumed = await resumeRow(row, { rebuildGoneWorktree: true })
     if (!resumed.ok) throw new Error(resumed.error)
@@ -2017,14 +1834,6 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
-  sendLine: sendPeerLine,
-  press: async (tabId, keys) => {
-    butler?.firstWordsComing(tabId)
-    await ptyMgr.type(tabId, keys)
-  },
-  deliver: deliverViaOwner,
-  noteSent: noteSentByKoloft,
-  modeOf: (tabId) => sessionBackends.permissionClass(tabId),
   stop: killTabFromMain,
   answer: answerSession,
   undelivered: (callerTab, target, why) => {
@@ -2083,7 +1892,9 @@ function inboxSessionOfEndedTab(tabId: string): AskedSession | undefined {
   const ended = attention.list().find((m) => m.tabId === tabId && m.kind === 'exited')
   if (!ended?.sessionId || !sessionsEndedThisRun.has(ended.sessionId)) return undefined
   const ws = workspaceMgr?.workspaceOf(ended.sessionId)
-  const { backendId, sourceId } = identityOf(ended.sessionId)
+  const identity = identityOf(ended.sessionId)
+  if (!identity) return undefined
+  const { backendId, sourceId } = identity
   const machine = (ws && parseRemoteKey(ws)?.host) ?? (sourceId === 'local' ? undefined : sourceId)
   return askedSession(ended.sessionId, ended.title, backendId, ws, machine)
 }
@@ -2111,39 +1922,37 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  claudeAskOf: (tabId) => claudeAsks.get(tabId),
-  pendingAskOf,
-  answer: answerSession,
+  pendingAskOf: shownAskOf,
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
   butlerSide,
   watching: () => attention.watching()
 }
 
 const claudeDialogs = new ClaudeDialogWatch({
-  watchedProcess: (tabId) => {
-    const pty = ptyMgr.get(tabId)
-    return backendIdOf(pty?.kind) === 'claude' ? pty : undefined
-  },
+  watchedProcess: (tabId) => ptyMgr.get(tabId),
   reply: (tabId, text) => ptyMgr.write(tabId, text),
-  dialogShown: (tabId, onScreen) => tracker.showDialog(tabId, onScreen),
+  dialogShown: (tabId, onScreen) => runtime.showDialog(tabId, onScreen),
   closed: (tabId, stateAfter) => {
-    claudeAskEnded(tabId)
+    askEnded(tabId)
     announceNow(DIALOG_CLOSED, tabId)
     if (stateAfter === 'working') tracker.dialogAnswered(tabId)
   }
 })
 trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)
 
-function claudeAskEnded(tabId: string): void {
-  claudeAsks.delete(tabId)
+function askEnded(tabId: string): void {
   questionSeen.delete(tabId)
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false
+  byTheOverseer = false,
+  askId?: string
 ): Promise<string | undefined> {
-  return sessionAsks ? sessionAsks.answerSession(tabId, reply, { byTheOverseer }) : STILL_STARTING
+  return sessionAsks
+    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId })
+    : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -2276,72 +2085,10 @@ const agentRequests = new AgentRequests({
   session: sessionOfTab,
   enabled: (tabId) => {
     const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
-    return !!backend && agentToolsFor(backend, hostOfTab(tabId))
+    return !!backend && agentToolsOn()
   },
   alive: pidAlive
 })
-
-async function pickForLaunch(
-  tabId?: string,
-  resumeSessionId?: string
-): Promise<{
-  res: PickResponse
-  endpoint?: { baseUrl?: string; model?: string }
-}> {
-  let res: PickResponse
-  try {
-    res = await picker.pick(tabId, sessionAccounts?.of('claude', resumeSessionId))
-  } catch {
-    res = { account: null, reason: 'no-usable' }
-  }
-  if (!res.account || res.kind !== 'custom') return { res }
-  const meta = findAccount(res.account, 'custom')
-  return { res, endpoint: { baseUrl: meta?.baseUrl, model: meta?.model } }
-}
-
-async function pickedAccountEnv(): Promise<NodeJS.ProcessEnv | null> {
-  await loginEnvReady()
-  const picked = await pickMachineAccount(() => pickForLaunch())
-  if (!picked) return null
-  const env = { ...process.env }
-  for (const k of CLAUDE_AUTH_ENV_VARS) delete env[k]
-  // ADR-0030
-  return { ...env, ...picked.env, KOLOFT_ACCOUNT_PICKED: '1' }
-}
-
-interface UtilTerminalPick {
-  account: string
-  home: string
-  banner?: string
-  warning?: string
-  kind?: 'apikey'
-}
-
-const utilTerminalPicks: Record<
-  Exclude<BackendId, 'claude'>,
-  () => UtilTerminalPick | undefined
-> = {
-  codex: () => terminalPickOf(pickCodexHome()),
-  agy: () => {
-    const picked = terminalPickOf(pickAgyHome())
-    return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
-  }
-}
-
-function terminalPickOf(
-  picked: { account: string; home: string; banner?: string; notice?: string } | undefined
-): UtilTerminalPick | undefined {
-  return (
-    picked && {
-      account: picked.account,
-      home: picked.home,
-      banner: picked.banner,
-      warning: picked.notice
-    }
-  )
-}
-
-const shimAccountRefusals = new Map<string, string>()
 
 async function handlePickRequest(pickDir: string, reqName: string, raw: unknown): Promise<void> {
   const obj = raw as { tabId?: string; ts?: number; backend?: string }
@@ -2357,249 +2104,23 @@ async function handlePickRequest(pickDir: string, reqName: string, raw: unknown)
     } catch {}
     return
   }
-  if (backend && backend !== 'claude') {
-    let picked: UtilTerminalPick | undefined
-    try {
-      picked = utilTerminalPicks[backend]()
-    } catch (err) {
-      console.error(`[koloft] picking a ${backend} account for a terminal failed:`, err)
-    }
-    try {
-      writeWholeBeforeVisible(resPath, JSON.stringify(picked ?? {}))
-    } catch {}
-    pushAccounts()
-    return
-  }
-  const { res, endpoint } = await pickForLaunch(obj.tabId, tab.resumeSessionId)
-  const accountIssue = res.account === null && noAccountLine(listAccounts(), 'claude')
-  if (accountIssue) shimAccountRefusals.set(obj.tabId, accountIssue)
-  else shimAccountRefusals.delete(obj.tabId)
-  const payload: Record<string, unknown> = { ...res }
-  if (res.account && loadSettings().skipPermissions) payload.skipFlag = true
-  claudeBackend.picked(obj.tabId, payload.skipFlag === true)
-  if (endpoint?.baseUrl) payload.baseUrl = endpoint.baseUrl
-  if (endpoint?.model) {
-    payload.model = endpoint.model
-    if (claudeCodeGuessesWindowOf(endpoint.model)) payload.disable1mContext = true
-  }
+  const picked = await agentsMain.pickForThisStart(backend ?? AGENT_OF_UNNAMED_OLD_DATA, {
+    tabId: obj.tabId,
+    resumeSessionId: tab.resumeSessionId
+  })
   try {
-    writeWholeBeforeVisible(resPath, JSON.stringify(payload))
+    writeWholeBeforeVisible(resPath, JSON.stringify(picked))
   } catch {}
   pushAccounts()
-}
-
-// CC§7
-interface LoginWatch {
-  name: string
-  buf: string
-  sawUrl: boolean
-  done: boolean
-  giveUp: NodeJS.Timeout
-  installing?: { carry: string }
-}
-const loginWatchers = new Map<string, LoginWatch>()
-const loginPtys = new Set<string>()
-const LOGIN_TIMEOUT_MS = 10 * 60_000
-const LOGIN_TIMED_OUT = 'Sign-in timed out'
-// CC§10
-const INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS = 30 * 60_000
-const INSTALL_STALLED = `The Claude Code install did not finish: it printed nothing for ${INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS / 60_000} minutes`
-const LOGIN_BUF_MAX = 8192
-const LOGIN_PTY_COLS_WIDER_THAN_TOKEN = 800
-const ACCOUNT_PROBE_TIMEOUT_MS = 10_000
-// CC§7
-const AUTH_URL_RE = /https?:\/\/[^\s'"`<>\x00-\x1f\x7f]+(?=[\s'"`<>\x00-\x1f\x7f])/
-// CC§7
-const TOKEN_RE = /sk-ant-[A-Za-z0-9]{2,12}-[A-Za-z0-9_-]{24,}/
-
-function loginTimeoutMs(): number {
-  return cronTestMs('KOLOFT_LOGIN_TIMEOUT_MS', LOGIN_TIMEOUT_MS)
-}
-
-function sendLoginProgress(p: LoginProgress): void {
-  sendToRenderer(CH.accounts.loginProgress, p)
-}
-
-function feedLoginWatcher(tabId: string, data: string): void {
-  const w = loginWatchers.get(tabId)
-  if (!w || w.done) return
-  if (w.installing) {
-    const seen = w.installing.carry + data
-    const rest = afterOutputStart(seen)
-    if (rest === null) {
-      w.installing.carry = outputStartCarry(seen)
-      w.giveUp.refresh()
-      w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
-      return
-    }
-    clearTimeout(w.giveUp)
-    w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
-    w.installing = undefined
-    w.buf = ''
-    data = rest
-  }
-  w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
-  const m = TOKEN_RE.exec(w.buf)
-  if (!m) {
-    if (!w.sawUrl) {
-      const u = AUTH_URL_RE.exec(w.buf)
-      if (u) {
-        w.sawUrl = true
-        sendLoginProgress({ phase: 'browser', name: w.name, url: u[0] })
-      }
-    }
-    return
-  }
-  endLoginWatch(tabId, w)
-  void completeLogin(tabId, w.name, m[0])
-}
-
-function endLoginWatch(tabId: string, w: LoginWatch): void {
-  w.done = true
-  loginWatchers.delete(tabId)
-  clearTimeout(w.giveUp)
-}
-
-function failLogin(tabId: string, why: string, terminalKept = true): void {
-  const w = loginWatchers.get(tabId)
-  if (!w || w.done) return
-  endLoginWatch(tabId, w)
-  const tail = plainTerminalTail(w.buf)
-  sendLoginProgress({
-    phase: 'failed',
-    name: w.name,
-    tail: `${why}${tail ? `\n${tail}` : ''}`,
-    ...(terminalKept && { tabId, cwd: ptyMgr.get(tabId)?.cwd })
-  })
-}
-
-function giveUpLoginAfter(tabId: string, ms: number, why: string): NodeJS.Timeout {
-  return setTimeout(() => {
-    failLogin(tabId, why, false)
-    try {
-      ptyMgr.kill(tabId)
-    } catch {}
-  }, ms)
-}
-
-function cancelGuidedLogin(tabId: string): void {
-  const w = loginWatchers.get(tabId)
-  if (!w) return
-  endLoginWatch(tabId, w)
-  try {
-    ptyMgr.kill(tabId)
-  } catch {}
-}
-
-function startGuidedLogin(name: string, installFirst: boolean): string {
-  const handle = ptyMgr.create({
-    kind: 'shell',
-    koloftShim: PLAIN_KOLOFT_SHIM,
-    cwd: os.homedir(),
-    // CC§7
-    cols: LOGIN_PTY_COLS_WIDER_THAN_TOKEN,
-    rows: 50,
-    setupCommand: setupLine(),
-    launchCommand: installFirst
-      ? installThen(
-          'claude',
-          (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
-          process.env.KOLOFT_TEST_TOOL_INSTALLER
-        )
-      : 'claude setup-token'
-  })
-  loginWatchers.set(handle.id, {
-    name,
-    buf: '',
-    sawUrl: false,
-    done: false,
-    giveUp: installFirst
-      ? giveUpLoginAfter(
-          handle.id,
-          cronTestMs(
-            'KOLOFT_INSTALL_SILENCE_MS',
-            INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS
-          ),
-          INSTALL_STALLED
-        )
-      : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
-    ...(installFirst && { installing: { carry: '' } })
-  })
-  loginPtys.add(handle.id)
-  if (installFirst) toolInstallPtys.add(handle.id)
-  sendLoginProgress({ phase: 'starting', name })
-  return handle.id
-}
-
-async function completeLogin(tabId: string, name: string, token: string): Promise<void> {
-  const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
-  if (!result.ok && result.error === 'expired') {
-    sendLoginProgress({
-      phase: 'failed',
-      name,
-      tail:
-        'The captured token was rejected — usually that means the capture was incomplete. ' +
-        'Use “Paste token” instead, or “Show terminal” to see the raw output.',
-      tabId,
-      cwd: ptyMgr.get(tabId)?.cwd
-    })
-    return
-  }
-  const stored = await keychainWrite('oauth', name, token)
-  if (!stored) return
-  const prev = findAccount(name, 'oauth')
-  upsertAccountMeta({
-    name,
-    kind: 'oauth',
-    enabled: prev ? prev.enabled : true,
-    fable: result.ok && result.fable ? result.fable : (prev?.fable ?? 'unknown'),
-    ...(prev?.fableCheckedAt !== undefined ? { fableCheckedAt: prev.fableCheckedAt } : {}),
-    status: result.ok ? 'ok' : 'unverified',
-    addedAt: prev?.addedAt ?? Date.now()
-  })
-  if (result.ok && result.fable) recordFableCapability(name, 'oauth', result.fable)
-  const key = viewKey(name, 'oauth')
-  if (result.ok) {
-    usageViews.set(key, { usage: result.usage })
-    picker.probed('oauth', name, result)
-  } else {
-    usageViews.set(key, { probeError: result.error })
-  }
-  pushAccounts()
-  sendLoginProgress({ phase: 'saved', name })
-  try {
-    ptyMgr.kill(tabId)
-  } catch {}
 }
 
 let probeAllInFlight: Promise<AccountView[]> | null = null
 let probeOnceTheRendererIsUp: LaunchUsageProbe = null
 
-function probeSignInFolderAccounts(): Promise<void> {
-  return Promise.all([probeCodexAccounts(), probeAgyAccounts()]).then(() => undefined)
-}
-
 function probeAllForPanel(): Promise<AccountView[]> {
   if (probeAllInFlight) return probeAllInFlight
   const round = (async (): Promise<AccountView[]> => {
-    const claude = listAccounts().filter(
-      (a) => a.enabled && ACCOUNT_KINDS_OF.claude.includes(a.kind)
-    )
-    await Promise.all([
-      probeSignInFolderAccounts(),
-      ...claude.map(async (a) => {
-        const secret = await keychainRead(a.kind, a.name)
-        if (!secret) return
-        const result = await probeAccount(a.kind, secret, {
-          timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS,
-          skipFable: shouldSkipFable(a, Date.now()),
-          baseUrl: a.baseUrl,
-          model: a.model
-        })
-        foldProbeResult(a.name, a.kind, result)
-        picker.probed(a.kind, a.name, result)
-      })
-    ])
+    await agentsMain.probeAllAccounts()
     pushAccounts()
     return accountViews()
   })()
@@ -2613,7 +2134,7 @@ function probeAllForPanel(): Promise<AccountView[]> {
 
 const LAUNCH_PROBES: Record<NonNullable<LaunchUsageProbe>, () => Promise<unknown>> = {
   everyAccount: probeAllForPanel,
-  signInFoldersOnly: probeSignInFolderAccounts
+  signInFoldersOnly: () => agentsMain.probeSignInFolderAccounts()
 }
 
 async function addAccount(
@@ -2626,33 +2147,10 @@ async function addAccount(
   if (v !== 'ok') return { ok: false, error: v }
   const trimmed = typeof secret === 'string' ? secret.trim() : ''
   if (!trimmed) return { ok: false, error: 'unknown' }
-  if (isSignInFolderKind(kind)) return addHomeKey(kind, name, trimmed)
   const baseUrl = endpoint?.baseUrl?.trim()
   const model = endpoint?.model?.trim() || undefined
-  if (kind === 'custom' && !isHttpUrl(baseUrl)) return { ok: false, error: 'invalid-endpoint' }
-  if (!(await keychainWrite(kind, name, trimmed))) return { ok: false, error: 'unknown' }
-  const result = await probeAccount(kind, trimmed, {
-    timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS,
-    baseUrl,
-    model
-  })
-  const meta: AccountMeta = {
-    name,
-    kind,
-    enabled: true,
-    fable: result.ok && result.fable ? result.fable : 'unknown',
-    status: result.ok ? 'ok' : 'unverified',
-    addedAt: Date.now(),
-    ...(kind === 'custom' ? { baseUrl, model } : {})
-  }
-  upsertAccountMeta(meta)
-  if (result.ok && result.fable) recordFableCapability(name, kind, result.fable)
-  const key = viewKey(name, kind)
-  if (result.ok) usageViews.set(key, { usage: result.usage })
-  else usageViews.set(key, { probeError: result.error })
-  pushAccounts()
-  const account = accountViews().find((a) => a.kind === kind && a.name === name)
-  return result.ok ? { ok: true, account } : { ok: false, error: result.error, account }
+  if (takesAnEndpoint(kind) && !isHttpUrl(baseUrl)) return { ok: false, error: 'invalid-endpoint' }
+  return agentsMain.addSecret(kind, name, trimmed, { baseUrl, model })
 }
 
 function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void {
@@ -2665,115 +2163,16 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
   if (status === 'expired') notifyExpired(name, BACKEND_LABEL[BACKEND_OF_SIGN_IN_FOLDER[kind]])
 }
 
-const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
-
 function codexSharedConfig(): string {
   return codexConfigFile(codexSessions?.defaultEnv)
-}
-
-// CODEX§15
-function pickCodexHome(
-  resumeSessionId?: string
-): { account: string; home: string; banner: string; notice?: string } | undefined {
-  const views = accountViews()
-  const picked = codexPicker.pick(
-    views,
-    sessionAccounts?.of('codex', resumeSessionId),
-    codexSessions?.launchedSessions()
-  )
-  if (!picked) return undefined
-  const stale = (a: AccountView): boolean =>
-    a.apiKey ? !!a.probeError : !a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS
-  if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a))) void probeCodexAccounts()
-  const home = codexHomeOf(app.getPath('userData'), picked.name)
-  prepareCodexHome(home, codexSharedConfig())
-  return {
-    account: picked.name,
-    home,
-    banner: launchLine(picked, Date.now()),
-    notice: allLimitedNotice(picked, 'codex')
-  }
-}
-
-async function probeCodexAccount(name: string): Promise<void> {
-  const acct = findAccount(name, 'codex-home')
-  if (!acct || !codexSessions) return
-  const key = viewKey(name, 'codex-home')
-  try {
-    const r = await codexSessions.readAccount(codexHomeOf(app.getPath('userData'), name))
-    foldHomeSignIn(name, 'codex-home', r.signedIn)
-    usageViews.set(
-      key,
-      r.apiKey
-        ? { apiKey: true }
-        : {
-            limits: (r.signedIn && limitsFrom(r.limits, Date.now())) || usageViews.get(key)?.limits
-          }
-    )
-  } catch {
-    usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
-  }
-  pushHomeAccount(name, 'codex-home')
-}
-
-async function codexUseReset(name: string): Promise<CodexResetOutcome> {
-  if (!findAccount(name, 'codex-home') || !codexSessions) return 'failed'
-  const outcome = await codexSessions
-    .useResetCredit(codexHomeOf(app.getPath('userData'), name))
-    .catch((): CodexResetOutcome => 'failed')
-  await probeCodexAccount(name)
-  return outcome
-}
-
-let codexProbeRound: Promise<void> | null = null
-
-function probeCodexAccounts(): Promise<void> {
-  codexProbeRound ??= Promise.all(
-    listAccounts()
-      .filter((a) => a.kind === 'codex-home' && a.enabled)
-      .map((a) => probeCodexAccount(a.name))
-  ).then(() => {
-    codexProbeRound = null
-  })
-  return codexProbeRound
-}
-
-interface HomeSignInTab {
-  kind: SignInFolderKind
-  name: string
-  again: boolean
-  output: SignInOutput
-}
-const signInPtys = new Map<string, HomeSignInTab>()
-let signInFailure: SignInFailure | null = null
-
-function setSignInFailure(f: SignInFailure | null): void {
-  signInFailure = f
-  sendToRenderer(CH.accounts.signInFailure, f)
 }
 
 function forgetAccount(name: string, kind: AccountKind): void {
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
   savedHomeUsage.delete(viewKey(name, kind))
-  picker.forget(kind, name)
+  agentsMain.forgetAccount(kind, name)
   pushAccounts()
-}
-
-async function endHomeSignIn(s: HomeSignInTab): Promise<void> {
-  const probeAnswered = await probeHomeAccount[s.kind](s.name).then(
-    () => !usageViews.get(viewKey(s.name, s.kind))?.probeError,
-    () => false
-  )
-  const account = findAccount(s.name, s.kind)
-  if (!probeAnswered || !account || account.status === 'ok') return
-  if (!s.again) forgetAccount(s.name, s.kind)
-  setSignInFailure({
-    backend: BACKEND_OF_SIGN_IN_FOLDER[s.kind],
-    name: s.name,
-    again: s.again,
-    tail: s.output.tail()
-  })
 }
 
 function noteHomeAccount(name: string, kind: SignInFolderKind): void {
@@ -2789,214 +2188,26 @@ function noteHomeAccount(name: string, kind: SignInFolderKind): void {
   pushAccounts()
 }
 
-const homeLogin: Record<
-  SignInFolderKind,
-  (name: string) => Promise<{ binary?: string; env: Record<string, string>; args?: string[] }>
-> = {
-  // CODEX§15
-  'codex-home': async (name) => {
-    const available = (await codexSessions?.availability())?.available
-    const home = codexHomeOf(app.getPath('userData'), name)
-    prepareCodexHome(home, codexSharedConfig())
-    return { binary: available ? codexSessions?.cliBinary : undefined, env: { CODEX_HOME: home } }
-  },
-  // AGY§5 AGY§7
-  'agy-home': async (name) => {
-    const binary = await agyBinary()
-    const home = agyHomeFor(name)
-    const apiKey = await agyApiKeyOf(name)
-    setAgyApiKeyRoute(home, !!apiKey)
-    return { binary, env: agyAccountEnv(apiKey), args: [`--gemini_dir=${home}`] }
-  }
-}
+const { signInPtys, endHomeSignIn, signInToHome } = terminalSignInsOf({
+  usageViews,
+  viewKey,
+  forgetAccount,
+  noteHomeAccount,
+  homeShellTab,
+  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
+  signInChanged: (progress) => agentsMain.signInChanged(progress),
+  heldSignInFailure: () => agentsMain.heldSignInFailure(),
+  forgetHeldSignInFailure: () => agentsMain.forgetHeldSignInFailure()
+})
 
-const probeHomeAccount: Record<SignInFolderKind, (name: string) => Promise<void>> = {
-  'codex-home': async (name) => {
-    await codexSessions?.rereadSignIn(codexHomeOf(app.getPath('userData'), name))
-    await probeCodexAccount(name)
-  },
-  'agy-home': (name) => probeAgyAccount(name)
-}
-
-async function signInToHome(
-  kind: SignInFolderKind,
-  name: string,
-  again: boolean
-): Promise<SignInResult> {
-  const v = again
-    ? findAccount(name, kind)
-      ? 'ok'
-      : 'invalid-name'
-    : validateNewAccount(name, kind)
-  if (v !== 'ok') return { ok: false, error: v }
-  if (!again && keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name)))
-    return { ok: false, error: 'keychain' }
-  if (signInFailure) setSignInFailure(null)
-  const login = await homeLogin[kind](name)
-  noteHomeAccount(name, kind)
-  const assignments = Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
-  const args = (login.args ?? ['login']).map(shq).join(' ')
-  // PLATFORM§63
-  const signIn = (quotedBinary: string): string =>
-    `exec env ${assignments.join(' ')} ${quotedBinary} ${args}`
-  const tab = homeShellTab(
-    `${MARK_OUTPUT_START}; ` +
-      (login.binary
-        ? signIn(shq(login.binary))
-        : installThen(
-            BACKEND_OF_SIGN_IN_FOLDER[kind],
-            signIn,
-            process.env.KOLOFT_TEST_TOOL_INSTALLER
-          ))
-  )
-  signInPtys.set(tab.tabId, { kind, name, again, output: new SignInOutput() })
-  if (!login.binary) toolInstallPtys.add(tab.tabId)
-  return { ok: true, ...tab }
-}
-
-const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
-const agyProbedAt = new Map<string, number>()
-const preparedAgyHomes = new Set<string>()
-
-function ownersGemini(): string {
-  return ownersGeminiDir(agySessions?.defaultEnv ?? process.env)
-}
-
-// AGY§4
-function agyHomeFor(name: string): string {
-  const home = agyHomeOf(app.getPath('userData'), name)
-  if (preparedAgyHomes.has(home)) return home
-  prepareAgyHome(home, ownersGemini())
-  preparedAgyHomes.add(home)
-  return home
-}
-
-async function agyApiKeyOf(name: string): Promise<string | undefined> {
-  return (await keychainRead('agy-home', name)) ?? undefined
-}
-
-// ADR-0030
-function pickAgyHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined {
-  const views = accountViews()
-  const picked = onlyAsking
-    ? agyPicker.peek(views)
-    : agyPicker.pick(
-        views,
-        sessionAccounts?.of('agy', resumeSessionId),
-        agySessions?.launchedSessions()
-      )
-  const stale = (a: AccountView): boolean =>
-    Date.now() - (agyProbedAt.get(a.name) ?? 0) > AUTO_PROBE_MS
-  if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
-    void probeAgyAccounts()
-  return (
-    picked && {
-      account: picked.name,
-      home: agyHomeFor(picked.name),
-      banner: launchLine(picked, Date.now()),
-      notice: allLimitedNotice(picked, 'agy')
-    }
-  )
-}
-
-// AGY§5 AGY§6
-async function probeAgyAccount(name: string): Promise<void> {
-  const acct = findAccount(name, 'agy-home')
-  if (!acct) return
-  agyProbedAt.set(name, Date.now())
-  const home = agyHomeFor(name)
-  const apiKey = await agyApiKeyOf(name)
-  const signedIn = agySignedIn(home, !!apiKey)
-  foldHomeSignIn(name, 'agy-home', signedIn)
-  const key = viewKey(name, 'agy-home')
-  if (apiKey) usageViews.set(key, { apiKey: true })
-  else if (signedIn) {
-    const quota = await agyUsage(home)
-    usageViews.set(
-      key,
-      quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
-    )
-  }
-  pushHomeAccount(name, 'agy-home')
-}
-
-async function agyBinary(): Promise<string | undefined> {
-  return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
-}
-
-async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
-  const binary = await agyBinary()
-  if (!binary) return undefined
-  return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
-}
-
-let agyProbeRound: Promise<void> | null = null
-
-function probeAgyAccounts(): Promise<void> {
-  agyProbeRound ??= Promise.all(
-    listAccounts()
-      .filter((a) => a.kind === 'agy-home' && a.enabled)
-      .map((a) => probeAgyAccount(a.name))
-  ).then(() => {
-    agyProbeRound = null
-  })
-  return agyProbeRound
-}
+agentsMain.watchSignIns((news) => {
+  sendToRenderer(CH.accounts.signInProgress, news)
+})
 
 function markKeyAccountsSavedOnDisk(): void {
   for (const a of listAccounts())
-    if (isSignInFolderKind(a.kind) && homeKeyOnDisk[a.kind](app.getPath('userData'), a.name))
+    if (agentsMain.folderSaysItRunsOnAKey(a.kind, a.name))
       usageViews.set(viewKey(a.name, a.kind), { apiKey: true })
-}
-
-const storeHomeKey: Record<SignInFolderKind, (name: string, key: string) => Promise<void>> = {
-  // CODEX§15
-  'codex-home': async (name, key) => {
-    if (!codexSessions) throw new Error('Codex is not set up.')
-    const home = codexHomeOf(app.getPath('userData'), name)
-    prepareCodexHome(home, codexSharedConfig())
-    await codexSessions.storeApiKey(home, key)
-  },
-  // AGY§6
-  'agy-home': async (name, key) => {
-    if (!(await keychainWrite('agy-home', name, key))) throw new Error('Keychain write failed.')
-    setAgyApiKeyRoute(agyHomeFor(name), true)
-  }
-}
-
-async function addHomeKey(
-  kind: SignInFolderKind,
-  name: string,
-  key: string
-): Promise<AccountAddResult> {
-  try {
-    await storeHomeKey[kind](name, key)
-  } catch {
-    return { ok: false, error: 'unknown' }
-  }
-  noteHomeAccount(name, kind)
-  await probeHomeAccount[kind](name)
-  const account = accountViews().find((a) => a.kind === kind && a.name === name)
-  return { ok: account?.status === 'ok', account }
-}
-
-// AGY§6 AGY§20
-async function agyOneShotTarget(): Promise<AssistTarget | null> {
-  const picked = agyPicker.pick(accountViews())
-  const binary = await agyBinary()
-  if (!picked || !binary) return null
-  const apiKey = await agyApiKeyOf(picked.name)
-  const shot = oneShotAgyHome(
-    agyHomeFor(picked.name),
-    path.join(app.getPath('userData'), 'agy-one-shots'),
-    !!apiKey
-  )
-  return {
-    binary,
-    env: { ...agySessions?.defaultEnv, ...agyAccountEnv(apiKey) },
-    args: [`--gemini_dir=${shot.dir}`],
-    done: shot.done
-  }
 }
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
@@ -3271,18 +2482,19 @@ app.whenReady().then(() => {
   const gitRequestDir = newGitRequestDir()
   const { shimDir, regDir, openDir, pickDir, agentDir, gitHelper, ghWrapper } = setupShim(
     gitRequestDir,
-    conductorFolder(app.getPath('userData'))
+    conductorFolder(app.getPath('userData')),
+    agentsMain.shimScripts()
   )
   ptyMgr.shimDir = shimDir
   ptyMgr.regDir = regDir
   try {
-    claudeDocsPlugin = writeDocsPlugin(app.getPath('userData'))
+    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'))
   } catch (err) {
     console.error('[koloft] the koloft-docs plugin could not be written:', err)
   }
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
-    claudeAgentPlugin = writeAgentPlugin(app.getPath('userData'))
+    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
@@ -3300,14 +2512,21 @@ app.whenReady().then(() => {
     startedPlugins.github.followSwitch()
     try {
       writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-      if (claudeAgentPlugin) claudeAgentPlugin = writeAgentPlugin(app.getPath('userData'))
+      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
     }
     butlerHearsSoon()
   })
-  claudeBackend.agentReply = (tabId, raw, stillWaiting) =>
-    agentRequests.replyFor(tabId, raw, stillWaiting)
+  const machineRequests = new MachineRequests({
+    pty: ptyMgr,
+    hosts,
+    remoteTargets: () => workspaceMgr?.remoteTargets() ?? [],
+    userData: () => app.getPath('userData'),
+    machineOfTab,
+    tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
+    agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
+  })
   claudeBackend.watchShimRegistrations(regDir)
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
   if (watchPickRequests(pickDir)) ptyMgr.pickDir = pickDir
@@ -3323,9 +2542,13 @@ app.whenReady().then(() => {
   startRelay()
   setRelayEnabled(loadSettings().browserControl, ptyTabIds())
 
-  const hookPaths = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookPaths = {
+    ...hookDirs,
+    hookScript: writeClaudeHookScript(hookDirs.hookDir),
+    codexReplyLanguage: writeCodexReplyLanguageScript(hookDirs.hookDir)
+  }
   const statusline = setupStatusline()
-  const agyStatusline = setupAgyStatusline(statusline)
   const playwrightBin = setupPlaywrightCli()
   playwrightCliBin = playwrightBin
   fallbackBin = bundledGhDir()
@@ -3338,6 +2561,8 @@ app.whenReady().then(() => {
   // PLATFORM§2
   linkOrUnlink(path.join(shimDir, 'git'), gitFirstBin && path.join(gitFirstBin, 'git'))
   removeStaleLoginDirs(app.getPath('userData'))
+  for (const agent of startedAgents) agent.appReady()
+  removeRemoteTabFilesNoLiveTabNeeds()
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
     requestDir: gitRequestDir,
@@ -3401,10 +2626,11 @@ app.whenReady().then(() => {
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
     if (sleepers.has(d.id)) return
-    claudeDialogs.data(d.id, d.data)
-    if (loginWatchers.size) feedLoginWatcher(d.id, d.data)
+    const kind = ptyMgr.get(d.id)?.kind
+    if (kind && kind !== 'shell') agentsMain.terminalSaid(kind, d.id, d.data)
+    signInsWithoutATab.said(d.id, d.data)
     if (signInPtys.size) signInPtys.get(d.id)?.output.feed(d.data)
-    watchForWorktreeRemoval(d.id, d.data)
+    worktreeExits.watchForWorktreeRemoval(d.id, d.data)
     terminalOutput.push(d.id, d.data)
   })
   ptyMgr.on('process-title', (t: { id: string; name: string }) => {
@@ -3414,14 +2640,13 @@ app.whenReady().then(() => {
     sendToRenderer(CH.terminal.cwd, c)
   })
   subscribeTabSubsystems({
-    storedOwnerOf,
     toast: (message) => sendToRenderer(CH.toast.show, message),
     workspaces: () => workspaceMgr,
     announce: announceNow
   })
   ptyMgr.on('exit', (e) => {
     const exited = ptyMgr.get(e.id)
-    if (!exited?.alive) claudeDialogs.forget(e.id)
+    if (!exited?.alive) agentsMain.terminalEnded(e.id)
     // CC§12 CODEX§5 AGY§1
     const unexpected =
       !e.endedByKoloft &&
@@ -3447,14 +2672,18 @@ app.whenReady().then(() => {
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     tabLifecycle.emit('exit', exit)
     touchedAt.delete(e.id)
-    if (!restarting) earlierTabIds.delete(e.id)
+    if (!restarting) {
+      earlierTabIds.delete(e.id)
+      carriedAgentStart.delete(e.id)
+      markAttached(e.id, false)
+    }
     ownerTouchedAt.delete(e.id)
     questionSeen.delete(e.id)
-    if (answerable.delete(e.id) && hookRegDir) markAnswerable(hookRegDir, e.id, false)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
-    const signInNobodyOpened = loginPtys.delete(e.id) && !terminalOutput.isAttached(e.id)
+    const signInNobodyOpened =
+      signInsWithoutATab.terminalEnded(e.id) && !terminalOutput.isAttached(e.id)
     if (toolInstallPtys.delete(e.id)) {
       sessionBackends.forgetAvailability()
       pushToSessions.toolsChanged()
@@ -3468,62 +2697,48 @@ app.whenReady().then(() => {
       terminalOutput.end(e.id, false)
       return
     }
-    if (loginWatchers.has(e.id))
-      failLogin(
-        e.id,
-        loginWatchers.get(e.id)?.installing
-          ? 'Installing Claude Code failed'
-          : 'setup-token exited without printing a token'
-      )
-    const claudeExit = claudeTabExits.get(e.id)
-    claudeTabExits.delete(e.id)
-    if (claudeExit?.leaving) {
-      const { sessionId } = claudeExit.leaving
-      const claudeSaid = claudeExit.watch.failure()
-      if (sessionId) workspaceMgr?.leftWorktree(sessionId, !claudeSaid)
-      if (claudeSaid)
-        sendToRenderer(CH.toast.show, `Claude Code did not remove the worktree: ${claudeSaid}`)
-    }
+    signInsWithoutATab.endedBeforeItWasDone(e.id)
+    worktreeExits.tabExited(e)
     // PLATFORM§21
     terminalOutput.end(e.id, !sleepers.has(e.id) && !signInNobodyOpened)
-    claudeAsks.delete(e.id)
     tabLifecycle.emit('teardown', exit)
     const sent: TerminalExit = { id: e.id, exitCode: e.exitCode, signal: e.signal }
-    const accountIssue = shimAccountRefusals.get(e.id)
-    shimAccountRefusals.delete(e.id)
+    const accountIssue = agentsMain.takeWhyAStartFoundNoAccount(e.id)
     // ADR-0030
     if (accountIssue && !e.signal && e.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
       sent.accountIssue = accountIssue
     sendToRenderer(CH.terminal.exit, unexpected ? { ...sent, unexpected } : sent)
   })
-  tracker.on('update', () => {
-    const all = onSessionsChanged()
-    pushToSessions.sessions(all)
-    workspaceMgr?.onTrackerUpdate()
-    syncAnswerable()
+  const sessionsChanged = sessionsChangedIn({
+    noteSessions: onSessionsChanged,
+    sendSessions: (all) => pushToSessions.sessions(all),
+    workspaces: () => workspaceMgr,
+    syncAnswerable
   })
-  tracker.on('relocated', (e: { tabId: string; dir: string }) => {
+  tracker.on('update', sessionsChanged)
+  tracker.on('relocated', (e: { tabId: string; dir: string; backendId: BackendId }) => {
     pushToSessions.relocated(e)
   })
-  tracker.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
+  runtime.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
   tracker.on('tool-done', ({ tabId, ...call }: ToolCall & { tabId: string }) => {
-    const ask = claudeAsks.get(tabId)
-    const endsTheAsk = !!ask && isAskedCall(ask, call)
-    if (endsTheAsk) claudeAskEnded(tabId)
+    const endsTheAsk = sessionBackends
+      .everyAgent()
+      .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
+    if (endsTheAsk) askEnded(tabId)
     announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
   })
   tracker.on('command-output', ({ tabId, ...output }: CommandOutput & { tabId: string }) =>
     slash.output(tabId, output)
   )
-  tracker.on('turn-over', ({ tabId, over }: TurnOver) => {
+  runtime.on('turn-over', ({ tabId, over }: TurnOver) => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
     if (!over) return
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
   })
-  tracker.on('status', (t: StateChanged) => {
-    if (t.prev === 'approval') claudeAskEnded(t.tabId)
+  runtime.on('status', (t: StateChanged) => {
+    if (t.prev === 'approval') askEnded(t.tabId)
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
   })
@@ -3536,22 +2751,25 @@ app.whenReady().then(() => {
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
   const storedDeps = {
     pty: ptyMgr,
-    runtime: tracker,
+    runtime,
     projectInfo: projectInfoOnHost,
     projectRules: rulesOf,
     workspaceInstructions: instructionsOf,
     remoteDirExists: (dir: string) => hosts.machineOf(dir)!.sessionDirThere(dir),
     remoteTreeIo: machineTreeIo,
-    realFilesOn,
-    changed: () => {
-      const all = onSessionsChanged()
-      pushToSessions.sessions(all)
-      workspaceMgr?.onAdditionalSessionsChanged()
+    worktreesOfEveryAgent: {
+      recorded: (dir: string) => sessionBackends.worktreeRecords.recorded(dir),
+      preparing: worktreesBeingPrepared
     },
+    realFilesOn,
+    changed: sessionsChanged,
+    pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
+    rereadRows: () => workspaceMgr?.refresh(),
     replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
+    koloftPrompt,
     hookRegDir: hookPaths.regDir
   }
   try {
@@ -3560,25 +2778,12 @@ app.whenReady().then(() => {
       ...storedDeps,
       machine: {
         instance: codexMachineInstance(userData),
-        ready: loginEnvReady,
-        run: (host, cmd) =>
-          loginEnvReady().then(() => runSsh(host, cmd, { controlDir: remoteControlDir })),
-        sshArgs: (machine, background) => {
-          ensureControlDir(remoteControlDir)
-          return background
-            ? backgroundOptions(machine, remoteControlDir)
-            : sshOptions(remoteControlDir, false)
-        },
-        machinePackage,
-        tabDir: (tabId) => tabPackageDir(userData, tabId),
-        fileExists: (file) => hosts.machine(parseRemoteKey(file)!.host).fileExists(file),
+        machine: (host) => hosts.machine(host),
         keyed: pinnedKeyOn,
         mirrorDir: (host) => mirrorHookDir(userData, host),
-        nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
-        loginPath: (host) => gitAccounts?.machineLoginPath(host) ?? Promise.resolve('')
+        nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve()
       },
       leftWorktree: (resource) => removeUntouchedWorktree(codexSessions, resource),
-      trustFolder: trustCodexFolder,
       pickHome: pickCodexHome,
       homeOf: (sessionId) => {
         const name = sessionAccounts?.of('codex', sessionId)
@@ -3598,9 +2803,9 @@ app.whenReady().then(() => {
         return docs && pluginSkills(docs)
       },
       agent: {
-        enabled: (host) => agentToolsFor('codex', host),
+        enabled: agentToolsOn,
         answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
-        skillsFolder: () => claudeAgentPlugin && pluginSkills(claudeAgentPlugin)
+        skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
       },
       gitAccounts: {
         configEnv: (env) => gitAccounts!.configEnv(env),
@@ -3610,58 +2815,16 @@ app.whenReady().then(() => {
   } catch (error) {
     startupErrors.codex = `Codex session data could not be loaded; the original file is preserved. ${String(error)}`
   }
-  try {
-    agySessions = buildAgySessions({
-      file: path.join(userData, 'agy-sessions.json'),
-      ...storedDeps,
-      projectInfo: projectInfoOnHost,
-      remoteTreeIo: machineTreeIo,
-      remote: {
-        ...machineRemoteDeps,
-        machine: (host) => hosts.machine(host),
-        mirrorGemini: (host) => mirrorAgyGemini(userData, host),
-        nextPull: (host) => {
-          if (!remoteSync) return Promise.resolve()
-          const pulled = remoteSync.nextPullDone(host)
-          remoteSync.pokeNow(host)
-          return pulled
-        },
-        machineName: () => machinePackage().name
-      },
-      leftWorktree: (resource) => removeUntouchedWorktree(agySessions, resource),
-      openShimRoot: path.join(userData, 'agy-open'),
-      scriptsDir: path.join(userData, 'agy-scripts'),
-      ownersGemini,
-      pickHome: pickAgyHome,
-      apiKeyOf: agyApiKeyOf,
-      builtInStatusLine: () => (loadSettings().statuslineBuiltin ? agyStatusline : undefined),
-      skipPermissions: () => loadSettings().skipPermissions,
-      assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-      browserEndpoint: relayEndpoint,
-      playwrightBin,
-      fallbackBin,
-      gitBin: gitFirstBin,
-      agent: {
-        enabled: (remote) => agentToolsFor('agy', remote ? 'ssh' : 'local'),
-        answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
-      },
-      gitAccounts: {
-        configEnv: (env) => gitAccounts!.configEnv(env),
-        ghWrapper
-      }
-    })
-  } catch (error) {
-    startupErrors.agy = `Antigravity session data could not be loaded; the original file is preserved. ${String(error)}`
-  }
-  if (agySessions) {
-    sessionBackends.register(agyBackend(agySessions, resumeProbes, machineProbes))
-    void agySessions
-      .availability()
-      .then((agy) => (agy.available ? agySessions!.refreshHistory() : undefined))
-      .catch((error) => sendToRenderer(CH.toast.show, String(error)))
-  }
   if (codexSessions) {
-    sessionBackends.register(codexBackend(codexSessions, resumeProbes, machineProbes))
+    sessionBackends.register(
+      codexBackend(
+        codexSessions,
+        resumeProbes,
+        machineProbes,
+        messaging.noteKoloftSent,
+        screenLines
+      )
+    )
     void codexSessions
       .availability()
       .then((codex) => {
@@ -3671,48 +2834,60 @@ app.whenReady().then(() => {
         return codexSessions!.refreshHistory()
       })
       .catch((error) => sendToRenderer(CH.toast.show, String(error)))
+    void watchHistoryOf(codexSessions).catch(() => undefined)
   }
-  for (const stored of [codexSessions, agySessions])
-    if (stored) void watchHistoryOf(stored).catch(() => undefined)
-  workspaceMgr = buildWorkspaces({
-    additionalRows: (wsPath) =>
-      storedSessions().flatMap((stored) =>
-        stored.rows(wsPath).map((r) => ({ ...r, backendId: stored.id }))
-      ),
-    additionalMembers: () => new Set(storedSessions().flatMap((stored) => [...stored.members()])),
-    additionalFolders: async () =>
-      (
-        await Promise.all(
-          storedSessions().map((stored) => stored.localHistoryFolders().catch(() => []))
-        )
-      ).flat(),
-    projectsRoot: path.join(os.homedir(), '.claude', 'projects'),
-    headCache: { file: path.join(userData, 'transcript-heads.json'), version: app.getVersion() },
+  const koloftSessions: KoloftSessions = {
+    stored: storedDeps,
+    machines: {
+      ...machineRemoteDeps,
+      nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
+      pokeNow: (host) => {
+        remoteSync?.pokeNow(host)
+      },
+      saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst
+    },
+    resumeProbes,
+    machineProbes,
+    removeUntouchedWorktree: (id, resource) => removeUntouchedWorktree({ id }, resource),
+    keepSkillsIn,
+    builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
+    skipPermissions: () => loadSettings().skipPermissions,
+    assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
+    browserEndpoint: relayEndpoint,
+    playwrightBin,
+    fallbackBin,
+    gitBin: gitFirstBin,
+    agentTools: {
+      enabled: agentToolsOn,
+      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
+    },
+    gitAccounts: {
+      configEnv: (env) => gitAccounts!.configEnv(env),
+      ghWrapper
+    }
+  }
+  sessionsOfEach(
+    startedAgents,
+    koloftSessions,
+    (backend) => sessionBackends.register(backend),
+    (id, error) => {
+      startupErrors[id] =
+        `${agentManifest(id).name} session data could not be loaded; the original file is preserved. ${String(error)}`
+    }
+  )
+  const runningBindings = (): Map<string, string> => {
+    const m = sessionBackends.runningBindings()
+    for (const [tabId, t] of sleepers) if (!m.has(t.sessionId)) m.set(t.sessionId, tabId)
+    return m
+  }
+  const remoteRunning = (host: string): Set<string> => remoteSync?.alive(host) ?? new Set()
+  const workspaces = buildWorkspaces({
+    agents: sessionBackends.rows,
     loadLayout,
     saveLayout,
     projectInfo: projectInfoFor,
-    runningBindings: () => {
-      const m = new Map<string, string>()
-      for (const s of allSessions()) if (s.alive && s.sessionId) m.set(s.sessionId, s.tabId)
-      for (const stored of storedSessions())
-        for (const [key, tabId] of stored.runningBindings()) m.set(key, tabId)
-      for (const [tabId, t] of sleepers) if (!m.has(t.sessionId)) m.set(t.sessionId, tabId)
-      return m
-    },
+    runningBindings,
     killTab: (tabId) => void killTabPty(tabId),
-    liveSessions: () => {
-      const m = new Map<string, LiveSession>()
-      for (const s of tracker.list()) {
-        if (!s.alive || !s.sessionId) continue
-        m.set(s.sessionId, {
-          treeRoot: s.treeRoot,
-          worktree: s.worktree,
-          remote: !!s.remote,
-          relocated: s.relocated
-        })
-      }
-      return m
-    },
     pushRows: (payload) => {
       sendToRenderer(CH.workspace.rows, payload)
       syncAnswerable()
@@ -3726,27 +2901,38 @@ app.whenReady().then(() => {
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()
       claudeBackend.watchRemoteHookMirrors()
+      machineRequests.watchRemoteHookMirrors()
     },
     jobCountFor: (wsPath) => cronRunner?.jobCountFor(wsPath) ?? 0,
-    remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
-    remoteRunning: (host) => remoteSync?.alive(host) ?? new Set(),
+    remoteRunning,
     remoteConnected: (host) => remoteSync?.connected(host) ?? false,
     remoteProblem: (host) => remoteSync?.problem(host),
     remoteGit: (host, p) => remoteSync?.gitInfo(host, p),
-    killRemoteSession: (host, sessionId) =>
-      claudeBackend.endRemoteTmux(host, tmuxSessionName(sessionId)),
-    hiddenRow: (id) => sessionBackends.isOverseerSession(id),
+    sessionsRunningOnTheMachine: (wsPath) => sessionBackends.sessionsRunningOnTheMachine(wsPath),
+    endOnTheMachine: (host, key) => sessionBackends.endOnTheMachine(host, key),
+    hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.parentOfRow(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
-    claimedFolder: butlersFolderClaim(userData),
-    sessionsOnDiskOrRunning: (ids) =>
-      butler?.forgetGone(
-        (key) =>
-          ids.has(key) ||
-          (identityOf(key).backendId !== 'claude' &&
-            !storedSessions().some((s) => s.id === identityOf(key).backendId && s.threadGone(key)))
-      ),
+    claimedFolder: butlersFolderClaim(userData)
+  })
+  workspaceMgr = workspaces
+  claudeStore = buildClaudeStore({
+    projectsRoot: path.join(os.homedir(), '.claude', 'projects'),
+    headCache: { file: path.join(userData, 'transcript-heads.json'), version: app.getVersion() },
+    remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
+    pinnedPaths: () => workspaces.pinnedPathList(),
+    remoteTargets: () => workspaces.remoteTargets(),
+    kept: workspaces.keptInLayout,
+    rereadRows: () => workspaces.refresh(),
+    rereadGrownRows: () => workspaces.rescanForGrowth(),
+    runningBindings,
+    remoteRunning,
+    sessionsOnDiskOrRunning: (ids) => {
+      const stillThere = (key: string): boolean => sessionBackends.sessionStillThere(key, ids)
+      butler?.forgetGone(stillThere)
+      attention.forgetLastRunGone(stillThere)
+    },
     memberDropped: (sessionId, why) => droppedSessionsLog(`${sessionId} ${why}`)
   })
   const bindingNow = buildDiscordBinding({
@@ -3785,7 +2971,7 @@ app.whenReady().then(() => {
           permission: ownersPermission(),
           trustFolder: true,
           firstPrompt: l.firstPrompt,
-          name: reachedBySendMessage(l.backend) ? asPeerName(l.title) : l.title,
+          name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
           effort: l.effort
         },
@@ -3838,16 +3024,14 @@ app.whenReady().then(() => {
   const tabState = {
     backendOf: (tabId: string) => backendIdOf(ptyMgr.get(tabId)?.kind),
     boundKey: (tabId: string) => sessionOfTab(tabId)?.sessionId || undefined,
-    status: (tabId: string) => tracker.statusOf(tabId),
-    awaitsInput: (tabId: string) => tracker.awaitsInput(tabId),
+    status: (tabId: string) => runtime.statusOf(tabId),
+    awaitsInput: (tabId: string) => runtime.awaitsInput(tabId),
     type: (tabId: string, keys: string[], stillWanted?: () => boolean) =>
-      ptyMgr.type(tabId, keys, stillWanted),
-    pendingApproval: (tabId: string) => storedOwnerOf(tabId)?.openApproval(tabId),
-    pendingQuestion: (tabId: string) => storedOwnerOf(tabId)?.openQuestion(tabId)
+      ptyMgr.type(tabId, keys, stillWanted)
   }
   const asks = buildSessionAsks({
     ...tabState,
-    turnOver: (tabId) => tracker.turnOver(tabId),
+    turnOver: (tabId) => runtime.turnOver(tabId),
     showsPromptBeforeBind,
     queueDrained: (tabId) => codexSessions?.queueDrained(tabId) ?? true,
     touchedSinceAsked: (tabId) => {
@@ -3855,18 +3039,12 @@ app.whenReady().then(() => {
       return asked !== undefined && ownerTouchedSince(tabId, asked)
     },
     ownerTouchedSince,
-    answerable: async (tabId) => {
-      await storedOwnerOf(tabId)?.answerable?.(tabId)
-    },
-    answerInPlace: async (tabId, reply) => {
-      return storedOwnerOf(tabId)?.answer?.(tabId, reply) ?? false
-    },
-    showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
-    regDir: hookPaths.regDir
+    agents: sessionBackends
   })
   sessionAsks = asks
+  asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
   const waitsBesidesInstructions = (tabId: string): boolean =>
-    tracker.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
+    runtime.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
   const ownerWaits = {
     waitsOnTheOwner: (tabId: string) => attention.waitsOnTheOwner(tabId, attentionSubjectOf(tabId)),
     ownerAnswered: (tabId: string) => {
@@ -3919,17 +3097,13 @@ app.whenReady().then(() => {
       discordRelay?.reaches(tabId) && !discordRelay.quietTurn(tabId)
         ? bindingNow.channelOfTab(tabId)
         : undefined,
-    status: (tabId) => tracker.statusOf(tabId),
+    status: (tabId) => runtime.statusOf(tabId),
     alive: (tabId) => !!ptyMgr.get(tabId)?.alive
   })
-  const dialogOf = async (tabId: string): Promise<DialogView | undefined> => {
-    const ask = await pendingAskOf(tabId)
-    return ask ? codexDialog(ask) : asks.dialog(tabId)
-  }
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
-    dialogText: async (tabId) => (await dialogOf(tabId))?.text,
-    answer: answerSession,
+    openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3986,16 +3160,7 @@ app.whenReady().then(() => {
     respond: (i, body) => link.respond(i, body)
   })
   const attachmentsDir = path.join(userData, 'discord-attachments')
-  const handOverNow = buildHandOver({
-    ...tabState,
-    alive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    typable: (tabId) => asks.typable(tabId),
-    ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
-    queue: queueCodexMessage,
-    sendLine: sendPeerLine,
-    modeOf: (tabId) => sessionBackends.permissionClass(tabId),
-    noteSent: noteSentByKoloft
-  })
+  const handOverNow = messaging.handOver(tabState, asks)
   handOver = handOverNow
   discordRelay = buildDiscordRelay({
     ...tabState,
@@ -4016,7 +3181,7 @@ app.whenReady().then(() => {
     inRoom: (tabId) => !!roomOfTab(tabId),
     helperTitle: (tabId) =>
       butlerNow.isButlerTab(tabId) ? undefined : (sessionOfTab(tabId)?.title ?? 'helper'),
-    withButtons: (tabId, view, card) => buttons.attach(tabId, view, card),
+    withButtons: (tabId, askId, view, card) => buttons.attach(tabId, askId, view, card),
     askPlaced: (card, at) => buttons.placed(card, at),
     attachmentsDir
   })
@@ -4067,8 +3232,7 @@ app.whenReady().then(() => {
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {
-      const codexMachines = new Set(codexSessions?.machinesWithTabs())
-      const live = new Set(codexMachines)
+      const live = new Set(sessionBackends.machinesWithTabs())
       const agentTabsOn = new Set<string>()
       const shellTabsOn = new Map<string, string[]>()
       for (const h of ptyMgr.list()) {
@@ -4090,23 +3254,7 @@ app.whenReady().then(() => {
       )
       return (workspaceMgr?.remoteTargets() ?? []).map((t) => ({
         host: t.host,
-        mirrorProjectsRoot: mirrorProjectsRoot(userData, t.host),
-        mirrorHookDir: mirrorHookDir(userData, t.host),
-        extraPulls: [
-          ...(agySessions?.usesHost(t.host)
-            ? [
-                {
-                  from: AGY_REMOTE_BRAIN,
-                  to: path.join(mirrorAgyGemini(userData, t.host), AGY_APP_DIR, 'brain'),
-                  flags: AGY_BRAIN_FLAGS
-                }
-              ]
-            : []),
-          ...usagePulls(userData, t.host, {
-            codex: codexMachines.has(t.host) || !!codexSessions?.hasHistoryOn(t.host),
-            agy: !!agySessions?.usesHost(t.host)
-          })
-        ],
+        ...syncMirrorsOf(t.host, userData, sessionBackends),
         paths: t.paths,
         hasTabs: live.has(t.host),
         agentTabs: agentTabsOn.has(t.host),
@@ -4118,13 +3266,8 @@ app.whenReady().then(() => {
       tracker.fillMachineScratchpads(host)
       workspaceMgr?.onRemoteChanged()
     },
-    onLeft: (host, ids) => {
-      claudeBackend.noticeRemoteExits(host, ids)
-      for (const s of storedSessions()) s.noticeRemoteExits?.(host, ids)
-    },
-    onHooksPulled: (host) => {
-      for (const s of storedSessions()) s.followMirrors?.(host)
-    },
+    onLeft: (host, ids) => sessionBackends.noticeRemoteExits(host, ids),
+    onHooksPulled: (host) => sessionBackends.mirrorPulled(host),
     onShells: (host, shells) => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
@@ -4158,6 +3301,7 @@ app.whenReady().then(() => {
     },
     fetchFailed: (wsPath, stderr) => gitAccounts?.fetchFailed(wsPath, stderr)
   })
+  claudeStore.start()
   workspaceMgr.start()
   freshness.start()
   startedPlugins.github.followSwitch()
@@ -4174,9 +3318,7 @@ app.whenReady().then(() => {
     gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
     worktreeDirExists: (root, name) => hosts.of(root).dirExists(`${worktreeHomeOf(root)}/${name}`),
     worktreeRecorded: (root, name) =>
-      storedSessions().some((s) =>
-        s.worktrees.recorded(`${worktreeHomeOf(realpathSafe(root))}/${name}`)
-      ),
+      sessionBackends.worktreeRecords.recorded(`${worktreeHomeOf(realpathSafe(root))}/${name}`),
     branchExists: (root, branch) => branchExists(hostGitOut, root, branch),
     listRunFolders,
     runLeftovers,
@@ -4200,15 +3342,21 @@ app.whenReady().then(() => {
         : 'undelivered'
     },
     turnUnderWay: (tabId) => {
-      const status = tracker.statusOf(tabId)
+      const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
     },
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) => {
-      const name = tracker.infoOf(tabId)?.pickedAccount
-      return name && findAccount(name, 'custom')?.model ? name : undefined
+      const agent = sessionBackends.ownerOfTab(tabId)
+      const name = agent?.accountItPicked(tabId)
+      if (!agent || !name) return undefined
+      return ACCOUNT_KINDS_OF[agent.id].some(
+        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
+      )
+        ? name
+        : undefined
     },
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
@@ -4302,8 +3450,6 @@ function askQuit(): boolean {
 }
 setQuitAsk(askQuit)
 
-let storedQuitPending = false
-let storedQuitStopped = false
 app.on('before-quit', (e) => {
   const decision = quitDecision(Date.now())
   if (decision === 'wait') {
@@ -4325,41 +3471,31 @@ app.on('before-quit', (e) => {
   }
   quitCommitted = true
   guard?.liftAllBeforeQuitting()
-  if (!storedQuitStopped && storedSessions().some((s) => s.hasProcesses())) {
+  const waitsForAnAgent = sessionBackends.holdsQuitUntilAgentsEnded(
+    () => app.quit(),
+    (backend, error) =>
+      console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error)
+  )
+  if (waitsForAnAgent) {
     e.preventDefault()
-    if (!storedQuitPending) {
-      storedQuitPending = true
-      void Promise.all(
-        storedSessions().map((s) =>
-          s
-            .stopAll()
-            .catch((error) =>
-              console.error(`[koloft] ${BACKEND_LABEL[s.id]} did not stop cleanly:`, error)
-            )
-        )
-      ).finally(() => {
-        storedQuitStopped = true
-        app.quit()
-      })
-    }
     return
   }
-  for (const { leaving } of claudeTabExits.values()) {
-    if (leaving?.claudePid && leaving.treeRoot)
-      finishAfterKoloftQuits(leaving.claudePid, leaving.treeRoot)
-  }
-  claudeTabExits.clear()
+  worktreeExits.koloftQuits()
+  endOneShots()
+  for (const agent of startedAgents) agent.quitting()
+  removeRemoteTabFilesNoLiveTabNeeds()
   stopScheduledTasks()
   discordLink?.stop()
   discordBinding?.flush()
   workspaceMgr?.dispose()
+  claudeStore?.dispose()
   flushLayout()
   flushSettings()
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
   savedUsage.flushSync()
   savedHomeUsage.flushSync()
-  for (const stored of storedSessions()) stored.store.flushSync()
+  sessionBackends.flushSync()
   flushAttention()
   flushInbox()
   freshness?.stop()
@@ -4491,8 +3627,7 @@ function agentTabIds(): string[] {
 
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   anotherLiveKoloftOwns: (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
-  sessionForTab: (tabId) =>
-    claudeBackend.sessionIdOf(tabId) ?? storedOwnerOf(tabId)?.sessionIdOf(tabId) ?? null,
+  sessionForTab: (tabId) => sessionOfTab(tabId)?.sessionId ?? null,
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
     return port !== null && pageForwards.carries(guestId, port)
@@ -4673,7 +3808,7 @@ function handleOpenRequest(obj: OpenDrop, full: string): void {
   }
   const source: RouteSource = tab.util ? 'user' : 'agent'
   const decision = routeFor(p, source)
-  if (decision.dest === 'browser' && loginPtys.has(obj.tabId)) {
+  if (decision.dest === 'browser' && signInsWithoutATab.isOne(obj.tabId)) {
     openUrlExternally(decision.target)
     return
   }
@@ -4721,6 +3856,14 @@ async function isRegularFile(file: string): Promise<boolean> {
   return !!stat?.isFile()
 }
 
+// ADR-0004
+function removeRemoteTabFilesNoLiveTabNeeds(): void {
+  removeTabPackagesNoTabNeeds(
+    app.getPath('userData'),
+    (name) => tabInstancePid(name) === null || anotherLiveInstanceOwns(name, pidAlive)
+  )
+}
+
 function killTabFromMain(tabId: string): void {
   sendToRenderer(CH.tab.killedByMain, tabId)
   void killTabPty(tabId)
@@ -4732,12 +3875,11 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (sleeper) {
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
-    const owner = restarting ? undefined : storedSessions().find((s) => s.id === sleeper.kind)
-    const resource = owner?.store.listResources().find((r) => r.worktreePath === tree)
+    const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
     if (!restarting) cronRunner?.onTabGone({ treeRoot: tree, sessionId: sleeper.sessionId })
-    return (resource ? removeUntouchedWorktree(owner, resource) : Promise.resolve()).then(
-      () => true
-    )
+    return (
+      resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
+    ).then(() => true)
   }
   return stopTabProcess(tabId, restarting)
 }
@@ -4761,7 +3903,7 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 }
 
 function archiveSession(id: string): boolean {
-  const archived = sessionBackends.forSession(id).archive(id)
+  const archived = sessionBackends.archive(id)
   if (archived) {
     koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
@@ -4817,7 +3959,7 @@ async function whatClosingWouldLose(
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   // CODEX§20
   const asked =
-    target.tabId && codexSessions?.questionWentUnanswered(target.tabId)
+    target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
   let left = await leftOnceRemovalsEnd(target, info, waitUntil)
@@ -4839,7 +3981,7 @@ async function leftOnceRemovalsEnd(
   if (!tree) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
-    ...sharing.map((s) => `The session "${s.title}" is still open in ${tree.treeRoot}.`),
+    ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
     ...leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
   ]
 }
@@ -4859,7 +4001,13 @@ async function closeSessionFully(
     await treeRemovals.settled(target.treeRoot)
     const where = info ?? projectInfoFor(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
-    return await (where.worktreeName ? treeRemovals.run(where.treeRoot, close) : close())
+    return await (where.worktreeName
+      ? removingTheWorktree(
+          { preparing: worktreesBeingPrepared, treeRemovals },
+          where.treeRoot,
+          close
+        )
+      : close())
   } finally {
     workspaceMgr?.closingEnded(target.sessionId)
   }
@@ -4882,8 +4030,11 @@ async function endAndRemove(
   const alreadyRemoved =
     !!tree && !tree.branches.length && !(await hosts.of(info.treeRoot).dirExists(info.treeRoot))
   const leftSinceTheCheck =
-    tabId && tree && !alreadyRemoved
-      ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
+    tree && !alreadyRemoved
+      ? [
+          ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
+          ...(tabId ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
+        ]
       : []
   if (leftSinceTheCheck.length) {
     tell(
@@ -4899,7 +4050,7 @@ async function endAndRemove(
     return false
   }
   archiveSession(target.sessionId)
-  for (const stored of storedSessions()) stored.store.removeUnusedResourcesAt(info.treeRoot)
+  sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   // CC§9
   closedSessionsStoppedUntil.set(
     target.sessionId,
@@ -4909,23 +4060,25 @@ async function endAndRemove(
   return true
 }
 
-async function removeUntouchedWorktree(
-  owner: SessionsWithStore | null | undefined,
+function removeUntouchedWorktree(
+  owner: { readonly id: BackendId } | null | undefined,
   resource: WorktreeResource
 ): Promise<void> {
-  const tree = resource.worktreePath
-  if (sleeperTrees().includes(tree) || cronRunner?.tidiesFolder(tree)) return
-  if (sessionBackends.occupantOf(tree) || !(await owner?.worktrees.untouched(resource))) return
-  if (treeRemovals.has(tree)) return
-  const problem = await treeRemovals.run(tree, () =>
-    removeTree(hostGitOut, {
-      root: resource.originalCwd,
-      treeRoot: tree,
-      worktreeName: resource.worktreeName,
-      branches: [`worktree-${resource.worktreeName}`]
-    })
+  return removeUntouchedWorktreeWith(
+    {
+      sleeperTrees,
+      cronRunner,
+      sessionBackends,
+      worktreesOfEveryAgent: { preparing: worktreesBeingPrepared },
+      treeRemovals,
+      removeTree,
+      hostGitOut,
+      dirExists: (dir) => hosts.of(dir).dirExists(dir),
+      toast: (text) => sendToRenderer(CH.toast.show, text)
+    },
+    owner,
+    resource
   )
-  if (problem && (await hosts.of(tree).dirExists(tree))) sendToRenderer(CH.toast.show, problem)
 }
 
 function cronRunTree(root: string, worktree?: string): ProjectInfo {
@@ -4972,7 +4125,7 @@ async function whatClosingTheRunWouldLose(
 }
 
 async function runOrASessionItStartedStillWorks(tabId: string): Promise<boolean> {
-  if (await tracker.stillWorking(tabId)) return true
+  if (await runtime.stillWorking(tabId)) return true
   const runSession = sessionOfTab(tabId)
   if (!runSession?.sessionId) return false
   const started = allSessions().filter(
@@ -4982,7 +4135,7 @@ async function runOrASessionItStartedStillWorks(tabId: string): Promise<boolean>
       !asksTheOwner(s.tabId) &&
       startedSessions.startedBy(s, runSession)
   )
-  const working = await Promise.all(started.map((s) => tracker.stillWorking(s.tabId)))
+  const working = await Promise.all(started.map((s) => runtime.stillWorking(s.tabId)))
   return working.some(Boolean)
 }
 
@@ -5025,7 +4178,7 @@ const STILL_RUNNING_ON_THE_MACHINE = 'still running on the machine'
 async function tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult> {
   const host = parseRemoteKey(root)?.host
   if (host && sessionId) {
-    const after = await claudeBackend.waitRemoteGone(host, sessionId)
+    const after = await sessionBackends.waitGoneFromTheMachine(host, sessionId, machineReach)
     if (after === 'alive') return { removed: false, kept: [STILL_RUNNING_ON_THE_MACHINE] }
     if (after === 'unreachable') return machineUnreachable()
   }
@@ -5033,8 +4186,7 @@ async function tidyRun(root: string, worktree: string, sessionId?: string): Prom
   const result = await treeRemovals.run(info.treeRoot, () =>
     tidyTree(hostGitOut, info, (d) => hosts.of(d).dirExistsOrThrow(d), mergedHeads)
   )
-  if (result.removed)
-    for (const stored of storedSessions()) stored.store.removeUnusedResourcesAt(info.treeRoot)
+  if (result.removed) sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   return result
 }
 
@@ -5106,8 +4258,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       return
     }
-    const ranUnder = savedOpenTabs.tabs.find((t) => t.sessionId === id)?.tabIds
-    if (ranUnder && reopenedTab) carryTabIds(reopenedTab, ranUnder)
+    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
+    if (saved?.tabIds && reopenedTab) carryTabIds(reopenedTab, saved.tabIds, saved.startedUnder)
     if (id === active) pushToSessions.activateTab(resumed.tabId)
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
   }
@@ -5123,8 +4275,7 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
-  const backend = sessionBackends.forSession(row.id)
-  const plan = await backend.resumePlan(row.id)
+  const plan = await sessionBackends.resumePlan(row.id)
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
@@ -5140,7 +4291,7 @@ async function resumeRow(
           : `Could not start “${row.title}” — its folder is gone.`
     }
   }
-  const res = await backend.resume({
+  const res = await sessionBackends.resume({
     sessionId: row.id,
     cwd: plan.action === 'rebuild' ? plan.resumeCwd : plan.cwd,
     mode: plan.action
@@ -5160,14 +4311,14 @@ async function resumeRow(
 }
 
 function showsPromptBeforeBind(tabId: string): boolean {
-  return !!storedOwnerOf(tabId)?.showsPromptBeforeBind?.(tabId)
+  return sessionBackends.showsPromptBeforeBind(tabId)
 }
 
 function boundAndSettled(tabId: string, turnEnded: boolean): boolean {
   return (
     !!sessionOfTab(tabId)?.sessionId &&
-    tracker.statusOf(tabId) !== undefined &&
-    (!turnEnded || tracker.turnOver(tabId))
+    runtime.statusOf(tabId) !== undefined &&
+    (!turnEnded || runtime.turnOver(tabId))
   )
 }
 
@@ -5260,35 +4411,34 @@ function ownerIsWhere(): string {
   return OWNER_IS[presence.where()]
 }
 
-const AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS = 2000
-
 function askUnreadablySoon(tabId: string): void {
   if (!roomOfTab(tabId)) return
-  if (storedOwnerOf(tabId)) return discordRelay?.asksUnreadably(tabId)
-  setTimeout(() => {
-    if (tracker.statusOf(tabId) === 'approval') discordRelay?.asksUnreadably(tabId)
-  }, AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS)
+  if (runtime.statusOf(tabId) === 'approval' || runtime.awaitsInput(tabId))
+    discordRelay?.asksUnreadably(tabId)
 }
 
 const touchedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
-const questionSeen = new Map<string, { asks: string; at: number }>()
+const questionSeen = new Map<string, { askId: string; at: number }>()
 
 function questionSeenAt(tabId: string): number | undefined {
-  const open = storedOwnerOf(tabId)?.openQuestion(tabId)
-  if (!open) return undefined
-  const asks = JSON.stringify(open.questions)
+  if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
+  const open = sessionAsks?.askNow(tabId)
+  if (open?.what.kind !== 'questions') return undefined
   const seen = questionSeen.get(tabId)
-  if (seen?.asks === asks) return seen.at
+  if (seen?.askId === open.id) return seen.at
   const at = Date.now()
-  questionSeen.set(tabId, { asks, at })
+  questionSeen.set(tabId, { askId: open.id, at })
   return at
 }
 
 // CC§14
 function touchesADialog(tabId: string, data: string): boolean {
   if (pressesAKey(data)) return true
-  return clicksTheMouse(data) && backendIdOf(ptyMgr.get(tabId)?.kind) === 'claude'
+  const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
+  return (
+    clicksTheMouse(data) && !!backend && agentManifest(backend).flags.aMouseClickCanAnswerItsDialog
+  )
 }
 
 function ownerTouchedTheScreen(tabId: string): void {
@@ -5462,7 +4612,7 @@ function cronBindDeadlineMs(): number {
 const resumeProbes: ResumeProbes = {
   dirExists: dirExistsSync,
   occupantOf: (dir) => sessionBackends.occupantOf(dir),
-  recorded: (dir) => storedSessions().some((s) => s.worktrees.recorded(dir)),
+  recorded: (dir) => sessionBackends.worktreeRecords.recorded(dir),
   ...gitProbes(localGitOut)
 }
 
@@ -5494,14 +4644,8 @@ const githubOptions: GithubReposOptions = {
 
 const hosts = new Hosts(
   localHost(new GithubRepos(githubOptions), {
-    hookRegDir: () => hookRegDir ?? '',
-    agentPlugin: () => (agentToolsFor('claude', 'local') ? claudeAgentPlugin : undefined),
-    docsPlugin: docsPluginWhileOn,
-    assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    agentHomes: () => ({
-      codexHome: path.dirname(codexSharedConfig())
-    }),
-    pastedPicturesDir
+    moreSkillFoldersEveryAccountReads: (backend) =>
+      agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
   }),
   (machine) =>
     new SshHost(machine, {
@@ -5533,20 +4677,12 @@ const hosts = new Hosts(
         }
       },
       github: githubOptions,
-      claude: {
+      tabs: {
         userData: app.getPath('userData'),
         controlDir: remoteControlDir,
         machinePackage,
         alive: () => remoteSync?.alive(machine) ?? new Set(),
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
-        realPath: (p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
-        settings: loadSettings,
-        pickAccount: (launchKey, resumeSessionId) =>
-          pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
-        noAccountMessage: () => noAccountNow('claude'),
-        agentTools: () => agentToolsFor('claude', 'ssh'),
-        hookSettings: (tabId, dir, allowKoloft) =>
-          machineHookSettings(tabId, dir, loadSettings().statuslineBuiltin, allowKoloft),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve('')
       }
     })
@@ -5555,7 +4691,32 @@ const hosts = new Hosts(
 const claudeBackendDeps: PluginStartDeps['sessions']['claude'] = {
   pty: ptyMgr,
   hosts,
-  workspaces: () => workspaceMgr,
+  showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
+  launchHere: {
+    writeConductorMarker: (tabId, role) => writeConductorMarker(hookRegDir ?? '', tabId, role),
+    handOverOwnerWords: (tabId, words) =>
+      seedHandedOverOwnerWords(saidFile(hookRegDir ?? '', tabId), words),
+    agentPlugin: () => (agentToolsOn() ? agentToolsPlugin : undefined),
+    projectPromptFile,
+    docsPlugin: docsPluginWhileOn,
+    assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
+    pastedPicturesDir
+  },
+  launchOnMachine: {
+    realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
+    settings: loadSettings,
+    pickAccount: (launchKey, resumeSessionId) =>
+      pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
+    noAccountMessage: () => noAccountNow('claude'),
+    agentTools: agentToolsOn,
+    projectPrompt: claudeProjectPrompt,
+    docsWritingOn,
+    hookSettings: (tabId, dir, allowKoloft) =>
+      machineHookSettings(tabId, dir, loadSettings().statuslineBuiltin, allowKoloft)
+  },
+  liveRegistryOn: liveClaudeRegistryOn,
+  remoteTargets: () => workspaceMgr?.remoteTargets() ?? [],
+  sessionRebound: (prevId, nextId, source) => workspaceMgr?.onSessionRebind(prevId, nextId, source),
   remoteSync: () => remoteSync,
   projectRules: rulesOf,
   workspaceInstructions: instructionsOf,
@@ -5567,18 +4728,25 @@ const claudeBackendDeps: PluginStartDeps['sessions']['claude'] = {
     loadSettings().browserControl ? ownersClaudePlaywrightMcp(cwd) : [],
   ptysChanged: () => writeRelayEnv(ptyTabIds()),
   resumeProbes,
+  worktreesBeingPrepared,
   events: (tabId, event) => sessionBackends.observe(tabId, event),
   messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
   error: (message) => sendToRenderer(CH.toast.show, message),
-  machineOfTab,
-  otherTabOnMachine: (machine, tmuxName, launchTab) =>
-    storedSessions()
-      .map((s) => s.tabOnMachine?.(machine, tmuxName, launchTab))
-      .find(Boolean)
+  messages: {
+    get writeLineInTurn() {
+      return writeLineInTurn
+    },
+    remoteControlDir,
+    sessionOfTab,
+    liveClaudeRegistryOn,
+    whenMessagingSocket,
+    whenMessagingSocketOnMachine,
+    noteKoloftSent: (tabId, note) => messaging.noteKoloftSent(tabId, note)
+  }
 }
 
 // ADR-0007
-function shrinkAdoptedClaudePtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs']): void {
+function shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs']): void {
   for (const t of tabs) {
     if (t.kind === 'shell') continue
     const h = ptyMgr.get(t.id)
@@ -5676,8 +4844,10 @@ function registerIpc(): void {
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
-      carryTabIds(newTabId, tabIdsOf(oldTabId))
+      carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
+      carriedAgentStart.delete(oldTabId)
+      markAttached(oldTabId, false)
     }
   })
 
@@ -5693,7 +4863,9 @@ function registerIpc(): void {
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') return { tabs: [], activeTabBeforeReload: null }
     // CC§7
-    const ptys = ptyMgr.list().filter((h) => !loginWatchers.has(h.id) && !sleepers.has(h.id))
+    const ptys = ptyMgr
+      .list()
+      .filter((h) => !signInsWithoutATab.isSigningIn(h.id) && !sleepers.has(h.id))
     const tracked = allSessions()
     const cwdByTab = new Map(tracked.map((s) => [s.tabId, s.cwd]))
     const tabs = adoptableTabs(
@@ -5705,7 +4877,7 @@ function registerIpc(): void {
       tracked
     )
     // ADR-0007
-    shrinkAdoptedClaudePtysOneRowSoFitRepaints(tabs)
+    shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs)
     const asleep = [...sleepers].map(([id, t]): AdoptableTab => ({ id, ...t, asleep: true }))
     return { tabs: [...tabs, ...asleep], activeTabBeforeReload: active }
   })
@@ -5739,32 +4911,24 @@ function registerIpc(): void {
     pushAccounts()
   })
   ipcMain.handle(CH.accounts.probe, () => probeAllForPanel())
-  ipcMain.handle(CH.accounts.startLogin, async (_e, name: string, reauth?: boolean) => {
-    const v = reauth
-      ? findAccount(name, 'oauth')
-        ? 'ok'
-        : 'unknown'
-      : validateNewAccount(name, 'oauth')
-    if (v !== 'ok') return v
-    claudeBackend.forgetAvailability()
-    const installFirst = !(await claudeBackend.availability()).available
-    for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
-    startGuidedLogin(name, installFirst)
-    return 'ok'
-  })
   ipcMain.handle(
-    CH.accounts.signIn,
-    async (_e, kind: unknown, name: string, again?: boolean): Promise<SignInResult> =>
-      isSignInFolderKind(kind)
-        ? signInToHome(kind, name, again === true)
+    CH.accounts.beginSignIn,
+    (_e, kind: unknown, name: unknown, again: unknown): Promise<SignInStart> | SignInStart =>
+      isAccountKind(kind) && typeof name === 'string'
+        ? agentsMain.signIn(kind, name, again === true)
         : { ok: false, error: 'invalid-name' }
   )
-  ipcMain.handle(CH.accounts.signInFailure, () => signInFailure)
-  ipcMain.on(CH.accounts.dismissSignInFailure, () => setSignInFailure(null))
-  ipcMain.handle(CH.accounts.codexUseReset, (_e, name: string) => codexUseReset(name))
-  ipcMain.on(CH.accounts.cancelLogin, () => {
-    for (const id of [...loginWatchers.keys()]) cancelGuidedLogin(id)
+  ipcMain.handle(CH.accounts.signInProgress, () => agentsMain.heldSignInFailure())
+  ipcMain.on(CH.accounts.endSignIn, (_e, kind: unknown, name: unknown) => {
+    if (isAccountKind(kind) && typeof name === 'string') agentsMain.endSignIn(kind, name)
   })
+  ipcMain.handle(
+    CH.accounts.act,
+    (_e, kind: unknown, name: unknown, action: unknown): Promise<string> | string =>
+      isAccountKind(kind) && typeof name === 'string' && typeof action === 'string'
+        ? agentsMain.act(kind, name, action)
+        : NO_SUCH_ACTION
+  )
 
   ipcMain.handle(CH.settings.get, () => loadSettings())
   ipcMain.handle(CH.app.version, () => app.getVersion())
@@ -5900,18 +5064,7 @@ function registerIpc(): void {
     return r
   })
   ipcMain.handle(CH.workspace.removeConfirmed, async (_e, p: string) => {
-    await Promise.all(
-      storedSessions().flatMap((stored) => {
-        const tabs = new Set(
-          stored
-            .rows(p)
-            .filter((r) => r.running || r.pending)
-            .map((r) => (r.pending ? r.id : stored.aliveTabFor(r.id)))
-            .filter((id): id is string => !!id)
-        )
-        return [...tabs].map((id) => stored.stop(id))
-      })
-    )
+    await sessionBackends.beforeWorkspaceRemoved(p)
     const marked = markedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
@@ -5943,14 +5096,10 @@ function registerIpc(): void {
     cacheFile: () => path.join(app.getPath('userData'), 'usage-cache-4.json'),
     listFiles: async () => {
       await workspaceMgr?.firstScan
-      const userData = app.getPath('userData')
-      return listUsageFiles(workspaceMgr?.transcriptFiles() ?? [], [
-        {
-          codexHome: path.dirname(codexSharedConfig()),
-          geminiDir: ownersGemini()
-        },
-        ...(workspaceMgr?.remoteTargets() ?? []).map(({ host }) => machineUsageDirs(userData, host))
-      ])
+      return usageFilesOf(
+        agentsMain.inListOrder(),
+        (workspaceMgr?.remoteTargets() ?? []).map(({ host }) => host)
+      )
     },
     stat: statOf,
     scan: (files, scanned, ended) => {
@@ -5960,13 +5109,7 @@ function registerIpc(): void {
       worker.on('error', (error) => console.error('[koloft] usage read failed', error))
       worker.once('exit', ended)
     },
-    codexWorkspaces: (cwds) => codexSessions?.workspacesFor(cwds) ?? cwds,
-    sessionPlaces: () => {
-      const claude = workspaceMgr?.sessionPlaces()
-      const stored = new Map(storedSessions().map((s) => [s.id, s.sessionPlaces()]))
-      return (backend, id, host) =>
-        backend === 'claude' ? claude?.get(id) : stored.get(backend)?.(id, host)
-    },
+    agents: () => agentsMain.inListOrder(),
     changed: (read) => sendToRenderer(CH.usage.changed, read)
   })
   ipcMain.handle(CH.usage.read, () => usageCache.read())
@@ -6050,28 +5193,9 @@ function registerIpc(): void {
 }
 
 const sessionSearch = new SessionSearch({
-  candidates: () => {
-    const pins = workspaceMgr?.pinnedPathList() ?? []
-    return [
-      ...(workspaceMgr?.searchableRows() ?? []),
-      ...storedSessions().flatMap((s) => s.searchable(pins))
-    ]
-  },
-  backendSnippets: async (term, signal) =>
-    (await Promise.all(storedSessions().map((s) => s.searchSnippets(term, signal)))).flat(),
-  hidden: (id) => sessionBackends.isOverseerSession(id),
-  scan: (files, term, found) => {
-    // PLATFORM§4
-    const worker = createTranscriptSearchWorker({ workerData: { files, term } })
-    worker.on('message', (hit: { id: string; snippet: SearchSnippet }) =>
-      found(hit.id, hit.snippet)
-    )
-    worker.on('error', (error) => console.error('[koloft] session search failed', error))
-    return {
-      done: new Promise((resolve) => worker.once('exit', () => resolve())),
-      stop: () => void worker.terminate()
-    }
-  },
+  agents: () => agentsMain.inListOrder(),
+  workspaces: () => workspaceMgr?.pinnedPathList() ?? [],
+  hidden: (id) => sessionBackends.isKoloftsOwnSession(id),
   send: (found) => pushToSessions.searchHits(found)
 })
 
@@ -6085,8 +5209,7 @@ async function sessionPorts(tabId: string): Promise<ListeningPort[] | null> {
   ]
   const machine = machineOfTab(tabId)
   if (!machine) return parseSessionPorts(await scanPortsHere(tags))
-  const tmuxName =
-    tracker.remoteOf(tabId)?.tmuxName ?? storedOwnerOf(tabId)?.tmuxOfTab?.(tabId) ?? ''
+  const tmuxName = sessionBackends.tmuxOfTab(tabId) ?? ''
   await loginEnvReady()
   return parseSessionPorts(await scanPortsOnMachine(machine, tags, tmuxName, remoteControlDir))
 }
@@ -6097,6 +5220,7 @@ const startedPlugins: PluginsStarted = startPlugins(
   { commands, moments, ipc: pluginIpc },
   {
     sessions: {
+      runtime: runtimeDeps,
       tracker: trackerDeps,
       backendLifecycle,
       backendHooks,
@@ -6119,13 +5243,19 @@ const startedPlugins: PluginsStarted = startPlugins(
         }
       },
       channels: {
-        noteActivity: (tabId) => tracker.noteActivity(tabId),
+        noteActivity: (tabId) => runtime.noteActivity(tabId),
         installed: installedBackends,
         installTool,
         list: allSessions,
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),
+        endOnTheMachine: async (id) => {
+          const host = workspaceMgr?.machineRunningWithNoTab(id)
+          if (!host || !machineReach.connected(host)) return false
+          sessionBackends.endOnTheMachine(host, id)
+          return (await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)) === 'gone'
+        },
         closingLoses: async (id, tabId) => {
           const found = closableInTab(id, tabId)
           if (typeof found === 'string') return [found]
@@ -6162,7 +5292,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           uiActiveTabId = tabId
           lastTabTheOwnerLookedAt = tabId ?? lastTabTheOwnerLookedAt
           guard?.lookedAtChanged()
-          if (tabId) tracker.noteActivity(tabId)
+          if (tabId) runtime.noteActivity(tabId)
           if (tabId && windowFocused()) ownerSees(tabId)
           rememberOpenTabs()
         },
@@ -6190,8 +5320,11 @@ const startedPlugins: PluginsStarted = startPlugins(
           saveEveryWorkspaceVersions(saved.versions)
           return { ok: true }
         },
-        worktrees: async (p) => (await workspaceMgr?.worktrees(p)) ?? [],
-        storedSessions,
+        worktrees: async (p) => {
+          const host = parseRemoteKey(p)?.host
+          if (host) await remoteSync?.gitNow(host)
+          return (await workspaceMgr?.worktrees(p)) ?? []
+        },
         dirExists: (dir) => hosts.of(dir).dirExists(dir)
       }
     },
@@ -6326,7 +5459,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       backendOf: (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind),
       nameOf: (tabId, backend) => sessionOfTab(tabId)?.title || `${BACKEND_LABEL[backend]} session`,
       turns: (key, n) => sessionBackends.turns(key, n),
-      status: (tabId) => tracker.statusOf(tabId),
+      status: (tabId) => runtime.statusOf(tabId),
       asksTheOwner
     },
     todo: todoCommand,
@@ -6370,6 +5503,7 @@ const {
   writeRelayEnv
 } = startedPlugins['browser-control']
 const {
+  runtime,
   tracker,
   sessionBackends,
   claudeBackend,
@@ -6385,44 +5519,39 @@ const {
   buildInstructionAsks,
   buildHandOver,
   buildWorkspaces,
+  buildClaudeStore,
   buildCodexSessions,
-  buildAgySessions,
   sessionCommand,
   pushToSessions,
-  AGY_HOOK_SCRIPT,
-  AGY_TITLE_SCRIPT,
-  agyBackend,
   machineHookSettings,
-  pickMachineAccount,
   codexBackend,
-  trustCodexFolder,
   A_HELPER_HAS_IT,
   writeLineInTurn,
-  claudeDialog,
-  codexDialog,
-  isAskedCall,
-  questionsOf,
+  dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
   everyWorkspaceSavedByTheOwner,
-  CODEX_REPLY_LANGUAGE_SCRIPT,
-  HOOK_SCRIPT,
   forgetAssistMarkers,
   localNotice,
-  markAnswerable,
   markOwnerAsleep,
-  noteOfWhatKoloftSends,
   noteSent,
+  opensAsOnlyKoloftSends,
   noticeFile,
   pruneStale,
-  quotedPrompt,
+  saidFile,
+  seedHandedOverOwnerWords,
   setupHooks,
+  writeConductorMarker,
   writeTabHookSettings,
+  writeClaudeHookScript,
+  writeCodexReplyLanguageScript,
   resolveWorkspace,
+  anotherSessionIn,
   closingTree,
   leftText,
   machineUnreachable,
   removeTree,
+  stillOpenIn,
   tidyTree,
   whatIsLeft,
   envMs,
@@ -6434,7 +5563,8 @@ const {
   waitsOnOtherWork,
   savedFromTheDialog,
   workspaceBlock,
-  scratchRootsAround
+  scratchRootsAround,
+  sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
 const { koloftInbox, flushInbox } = startedPlugins.inbox
@@ -6442,7 +5572,6 @@ const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugin
 const {
   buildAsks: buildSecretAsks,
   writeSudoShims,
-  SUDO_SHIM_FILES,
   SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS
 } = startedPlugins.passwords
 const { buildButler, buildDigest, ownerAsleep } = startedPlugins.butler

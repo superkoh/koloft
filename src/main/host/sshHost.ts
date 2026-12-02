@@ -1,4 +1,4 @@
-import crypto from 'crypto'
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import {
@@ -17,8 +17,6 @@ import {
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { shq } from '@shared/shellQuote'
 import { EDIT_OPEN_MAX_BYTES, EDIT_WRITE_MAX_BYTES } from '@shared/editLimits'
-import { portOffset } from '@shared/worktreeName'
-import { pictureFolderIn } from '@shared/pastedPictures'
 import { contentHitsOf, gitGrepArgs, rankFiles, rgArgs, visibleEntries } from '../fileTree'
 import {
   MAX_READ_BYTES,
@@ -34,37 +32,28 @@ import { GithubRepos, type GithubReposOptions } from '../githubRepos'
 import { GIT_STEP_TIMEOUT_MS, type GitRunResult } from '../gitSteps'
 import { parseLeftRight, type FreshnessRunner, type GitSnapshot } from '../gitFreshness'
 import { FINGERPRINT, remoteAnswerCommand } from '../remote/install'
-import { TRUSTED_JS } from '@agents/claude/main/claudeTrustJs'
 import {
-  claudeTabSpec,
   killSessionCmd,
   renameSessionCmd,
   resizeStandInCmd,
   launchLine,
   MACHINE_PICTURES_DIR,
-  MACHINE_PICTURES_DIR_TAIL,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
   sessionIdOfTmux,
   holdsATabPassCmd,
+  tabPushed,
   tmuxSessionName,
   writeTabPackage,
   type MachinePackage
 } from '../remote/launch'
 import { markStartedBeforeTabPasses } from '../tabPass'
-import { ownerTextOver } from '../launchPrompt'
-import { claudeProjectPrompt } from '../agentPlugin'
-import {
-  mirrorHookDir,
-  mirrorProjectsRoot,
-  REMOTE_HOOK_DIR,
-  remoteMachineDir,
-  tabPackageDir
-} from '../remote/paths'
+import { markAttached } from '../tabIds'
+import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
 import {
+  backgroundOptions,
   ensureControlDir,
   machineOutOfReach,
-  needsSignIn,
   problemOf,
   sshLinkBroke,
   sshOptions,
@@ -76,50 +65,32 @@ import {
   OWNER_ASLEEP_FILE,
   ownerAsleepMarker,
   remoteNoticeFile,
+  textOfNoticeLines,
   remoteSentIdsFile,
   remoteSentWordsFile,
   sentWordsLine,
-  type NoticeFile,
-  type SentNote
-} from '@plugins/sessions/main/hooks'
-import { claudeArgv } from '@agents/claude/main/claudeArgs'
-import { parseAnnotationTitle, type SummaryRow } from '@agents/agy/main/agyStore'
-import {
-  AGY_HELD_ELSEWHERE_EXIT,
-  AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS,
-  agyHeldCmd,
-  agySendCmd,
-  agyTitleCmd,
-  listAgyCmd,
-  parseAgyConfig,
-  readAgyConfigCmd,
-  type AgyMachineLaunch,
-  type AgyMachinePlan,
-  type RemoteAgyConfig
-} from '@agents/agy/main/agyTab'
+  type NoticeFile
+} from '../hookFiles'
+import type { SentNote } from '@core/agent/sessionBackends'
+import { AGENT_IDS, agentManifest, type AgentId } from '@core/agent/registry'
+import { shortProductList } from '@shared/sessionBackend'
 import { listSkills, skillFolders, type SkillFs, type SkillPlaces } from '../skillList'
-import { worktreeNameAround } from '../resumePlan'
 import type { GitOut } from '@core/worktree'
-import type { ClaudeLaunch, ClaudeLaunchPlan, Host, ShellLaunch } from './host'
-import { docsWritingOn } from '@plugins/docs-writing/api'
+import type { Host, ShellLaunch } from './host'
+import type {
+  Machine,
+  OpenedTmux,
+  RequestCallerState,
+  RunOnMachineOptions,
+  TmuxSessionNamedFor
+} from './machine'
 
-export interface MachineAccount {
-  env: Record<string, string>
-  banner: string
-}
-
-export interface MachineClaudeDeps {
+export interface TabsOnMachineDeps {
   userData: string
   controlDir: string
   machinePackage(): MachinePackage
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
-  realPath(p: string): string
-  settings(): { skipPermissions: boolean }
-  agentTools(): boolean
-  pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
-  noAccountMessage(): string
-  hookSettings(tabId: string, machineDir: string, allowKoloft: boolean): Record<string, unknown>
   loginPath(): Promise<string>
 }
 
@@ -134,62 +105,19 @@ export interface SshHostDeps {
   ): void
   unwatch(path: string): void
   github: GithubReposOptions
-  claude: MachineClaudeDeps
+  tabs: TabsOnMachineDeps
 }
-
-function machinePermission(
-  spec: ClaudeLaunch,
-  skipPermissions: boolean
-): ClaudeLaunch['permission'] {
-  if (spec.permission && spec.permission !== 'default') return spec.permission
-  return skipPermissions ? 'bypass' : undefined
-}
-
-const picturesHandedTo = (spec: ClaudeLaunch): string | undefined =>
-  !spec.resumeSessionId && spec.firstPrompt
-    ? pictureFolderIn(spec.firstPrompt, (folder) => folder.endsWith(MACHINE_PICTURES_DIR_TAIL))
-    : undefined
-
-// CC§9
-export function machineClaudeArgs(
-  spec: ClaudeLaunch,
-  sessionId: string,
-  skipPermissions: boolean
-): { ok: true; args: string[]; pictures?: string } | { ok: false; code: 'invalid-args' } {
-  const argv = claudeArgv('claude', {
-    resumeSessionId: spec.resumeSessionId,
-    sessionId: spec.resumeSessionId ? undefined : sessionId,
-    worktree: spec.worktree,
-    model: spec.model,
-    effort: spec.effort,
-    permission: machinePermission(spec, skipPermissions)
-  })
-  if (!argv.ok) return argv
-  const fresh = !spec.resumeSessionId
-  const pictures = picturesHandedTo(spec)
-  return {
-    ok: true,
-    pictures,
-    args: [
-      ...argv.argv.slice(1),
-      ...(fresh && spec.name ? ['--name', spec.name] : []),
-      // CC§18
-      ...(pictures ? ['--add-dir', pictures] : []),
-      ...(fresh && spec.firstPrompt ? ['--', spec.firstPrompt] : [])
-    ]
-  }
-}
-
-const NOT_TRUSTED = 1
-
-const WITH_NODE_IN_REAL_DIR = `cd "$1" 2>/dev/null || exit ${NOT_TRUSTED}
-command -v node >/dev/null 2>&1 || exit ${NOT_TRUSTED}
-node -e "$2" "$HOME/.claude.json" "$(pwd -P)"`
 
 const NETWORK_GIT_TIMEOUT_MS = 20_000
 
-const AGY_WAITS_FOR_ANOTHER_TAB_TO_SIGN_IN =
-  'This machine wants a password or a new host key first, and an Antigravity tab cannot ask for it yet: sign in through a Claude Code or Codex session there first'
+export function signInThroughATabThatCanAskFirst(refused: AgentId): string {
+  const others = shortProductList(
+    AGENT_IDS.filter((id) => id !== refused),
+    'or'
+  )
+  const name = agentManifest(refused).shortProductName
+  return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${others} session there first`
+}
 const WHOLE_FILE_MAX_BYTES = 32 * 1024 * 1024
 const WHOLE_FILE_READ_MS = 120_000
 const WHOLE_FILE_READS_AT_ONCE_UNDER_DEFAULT_SSHD_MAX_SESSIONS = 4
@@ -572,13 +500,39 @@ const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
 cat > "$d/res-$1.json.tmp" && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
-const NOTE_SENT_ID = `mkdir -p "${REMOTE_HOOK_DIR}" && printf '%s\\n' "$2" >> "${remoteSentIdsFile('$1')}"`
-const NOTE_SENT_WORDS = `mkdir -p "${REMOTE_HOOK_DIR}" && cat >> "${remoteSentWordsFile('$1')}"`
-const leaveNoticeOnMachine = (file: string): string => `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
+const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
+  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null`
+const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
+const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
+const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
 IFS= read -r fresh; IFS= read -r merged
-t="$fresh"; k=fresh
-[ -n "$merged" ] && [ -f "${file}" ] && { t="$merged"; k=merged; }
-printf '%s' "$t" > "${file}.part" && mv -f "${file}.part" "${file}" && printf '%s' "$k"`
+u="$1"; shift
+t="$merged"; k=merged; own=""
+[ -n "$merged" ] || k=fresh
+for id in "$@"; do
+  [ -f "${remoteNoticeFile('$id')}" ] || k=fresh
+  [ "$id" = "$u" ] && own=1
+done
+[ "$k" = fresh ] && t="$fresh"
+before=""; g=""
+if [ -n "$u" ] && { [ -z "$own" ] || [ "$k" = fresh ]; }; then
+  g="${remoteNoticeFile('$u')}"
+  mv -f "$g" "$g.$$" 2>/dev/null && before=$(cat "$g.$$")
+fi
+t="$before$t"
+for id in "$@"; do
+  f="${remoteNoticeFile('$id')}"
+  printf '%s' "$t" > "$f.part" && mv -f "$f.part" "$f" || {
+    [ -f "$g.$$" ] && mv -f "$g.$$" "$g"
+    exit 1
+  }
+done
+if [ -n "$g" ]; then
+  rm -f "$g.$$"
+  [ -n "$own" ] || rm -f "$g${NOTICE_THIS_TURN}"
+fi
+printf '%s\\n%s' "$k" "$before"`
+const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile('$id')}"; rm -f "$f" "$f${NOTICE_THIS_TURN}"; done`
 
 const MARK_OWNER_ASLEEP = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
 f="${REMOTE_HOOK_DIR}/${OWNER_ASLEEP_FILE}"
@@ -593,7 +547,6 @@ const RESIZE_SETTLE_MS = 200
 
 const REMOTE_FILE_LIST_FRESH_MS = 30_000
 
-export type AgentCallerState = 'runs' | 'gone' | 'request-gone'
 const REQUEST_TAKEN_BACK_EXIT = 3
 const CALLER_GONE_EXIT = 4
 const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
@@ -601,8 +554,14 @@ const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
 // PLATFORM§35
 const NO_TAB_NAME_IS_ANOTHERS_PREFIX = '-t'
 
-export class SshHost implements Host {
+export class SshHost implements Host, Machine {
   readonly github: GithubRepos
+  readonly tmux: Machine['tmux'] = {
+    open: (named) => this.openTmux(named),
+    end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
+    endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
+    rename: (tabId, from, to) => this.renameTmux(tabId, from, to)
+  }
   private git: GitOps
   private killedSessions = new Set<string>()
   private kills = new Map<string, Promise<unknown>>()
@@ -703,7 +662,11 @@ export class SshHost implements Host {
     return { code: r.code, stdout: r.stdout.toString('utf8'), stderr: r.stderr }
   }
 
-  private bare(p: string): string {
+  get name(): string {
+    return this.machine
+  }
+
+  bare(p: string): string {
     const key = parseRemoteKey(p)
     if (!key || key.host !== this.machine) throw new Error('KOLOFT_READ_FAILED')
     return key.path
@@ -719,7 +682,11 @@ export class SshHost implements Host {
     return out
   }
 
-  private sh(script: string, args: string[], opts?: { timeoutMs?: number; input?: Buffer }) {
+  run(cmd: string, opts?: RunOnMachineOptions): Promise<BytesResult> {
+    return this.deps.run(cmd, opts)
+  }
+
+  sh(script: string, args: string[], opts?: RunOnMachineOptions): Promise<BytesResult> {
     return this.deps.run(remoteAnswerCommand(script, args), opts)
   }
 
@@ -962,7 +929,7 @@ export class SshHost implements Host {
   osOpen(): void {}
 
   // ADR-0044
-  endTmuxSession(tmuxName: string, tabId?: string): Promise<string | undefined> {
+  private endTmux(tmuxName: string, tabId?: string): Promise<string | undefined> {
     const renamingTo = this.renamesOnTheWire.get(tmuxName)
     const namesItMayHave = renamingTo ? [tmuxName, renamingTo] : [tmuxName]
     const killedIds = namesItMayHave.flatMap((name) => sessionIdOfTmux(name) ?? [])
@@ -981,12 +948,12 @@ export class SshHost implements Host {
     return kill
   }
 
-  async endedByKoloft(sessionId: string): Promise<boolean> {
+  private async tmuxEndedByKoloft(sessionId: string): Promise<boolean> {
     await this.kills.get(tmuxSessionName(sessionId))
     return this.killedSessions.has(sessionId)
   }
 
-  async renameTmuxSession(tabId: string, from: string, to: string): Promise<boolean> {
+  private async renameTmux(tabId: string, from: string, to: string): Promise<boolean> {
     this.renamesOnTheWire.set(from, to)
     try {
       return (await this.deps.run(renameSessionCmd(tabId, from, to))).code === 0
@@ -995,12 +962,15 @@ export class SshHost implements Host {
     }
   }
 
-  async answerAgent(requestId: string, reply: string | null): Promise<void> {
+  async answerRequest(requestId: string, reply: string | null): Promise<void> {
     if (reply === null) await this.sh(TAKE_AWAY_AGENT_REQUEST, [requestId])
     else await this.sh(ANSWER_AGENT_REQUEST, [requestId], { input: Buffer.from(reply) })
   }
 
-  async agentCallerWaits(requestId: string, pid: number): Promise<AgentCallerState | undefined> {
+  async requestCallerWaits(
+    requestId: string,
+    pid: number
+  ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
 case "$(ps -o args= -p "$2" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
@@ -1020,11 +990,10 @@ exit ${CALLER_GONE_EXIT}`,
   }
 
   // ADR-0028
-  async noteSent(tabId: string, note: SentNote): Promise<void> {
-    const r =
-      'id' in note
-        ? await this.sh(NOTE_SENT_ID, [tabId, note.id])
-        : await this.sh(NOTE_SENT_WORDS, [tabId], { input: Buffer.from(sentWordsLine(note.words)) })
+  async noteSent(tabIds: string[], note: SentNote): Promise<void> {
+    const [script, line] =
+      'id' in note ? [NOTE_SENT_ID, `${note.id}\n`] : [NOTE_SENT_WORDS, sentWordsLine(note.words)]
+    const r = await this.sh(script, tabIds, { input: Buffer.from(line) })
     if (r.code !== 0) throw new Error(problemOf(r))
   }
 
@@ -1035,33 +1004,61 @@ exit ${CALLER_GONE_EXIT}`,
     return r.code === 0
   }
 
-  notice(tabId: string): NoticeFile {
-    const file = remoteNoticeFile(tabId)
+  notice(tabIds: string[], unreadUnder?: string): NoticeFile {
     return {
       leave: async (fresh, merged) => {
         const both = `${noticeLine(fresh)}\n${merged === undefined ? '' : noticeLine(merged)}\n`
-        const r = await this.sh(leaveNoticeOnMachine(file), [], { input: Buffer.from(both) })
+        const r = await this.sh(LEAVE_NOTICE_UNDER_EVERY_TAB_ID, [unreadUnder ?? '', ...tabIds], {
+          input: Buffer.from(both)
+        })
         if (r.code !== 0) throw new Error(problemOf(r))
-        return r.stdout.toString('utf8') === 'merged' ? 'merged' : 'fresh'
+        const said = r.stdout.toString('utf8')
+        const newline = said.indexOf('\n')
+        const kept = said.slice(0, newline) === 'merged' ? 'merged' : 'fresh'
+        return { kept, unread: textOfNoticeLines(said.slice(newline + 1)) }
       },
       drop: async () => {
-        await this.sh(`rm -f "${file}" "${file}${NOTICE_THIS_TURN}"`, [])
+        await this.sh(
+          DROP_NOTICE_UNDER_EVERY_TAB_ID,
+          unreadUnder ? [...tabIds, unreadUnder] : tabIds
+        )
       }
     }
   }
 
-  // CC§9
-  async trustsFolder(dir: string): Promise<boolean> {
-    return (await this.sh(WITH_NODE_IN_REAL_DIR, [this.bare(dir), TRUSTED_JS])).code !== NOT_TRUSTED
-  }
-
-  private async sshReady(): Promise<void> {
+  async ready(): Promise<void> {
     await this.deps.sshEnvReady?.()
-    ensureControlDir(this.deps.claude.controlDir)
+    ensureControlDir(this.deps.tabs.controlDir)
   }
 
-  private loginPath(): Promise<string> {
-    return this.deps.claude.loginPath().catch(() => '')
+  loginPath(): Promise<string> {
+    return this.deps.tabs.loginPath().catch(() => '')
+  }
+
+  sshArgs(background: boolean): string[] {
+    const { controlDir } = this.deps.tabs
+    ensureControlDir(controlDir)
+    return background ? backgroundOptions(this.machine, controlDir) : sshOptions(controlDir, false)
+  }
+
+  packageName(): string {
+    return this.deps.tabs.machinePackage().name
+  }
+
+  tabFiles(tabId: string): { dir: string; pushedLine(): string } {
+    const tabs = this.deps.tabs
+    const dir = tabPackageDir(tabs.userData, tabId)
+    return {
+      dir,
+      pushedLine: () =>
+        tabPushed({
+          host: this.machine,
+          sshOptions: sshOptions(tabs.controlDir, false),
+          machine: tabs.machinePackage(),
+          tabId,
+          tabDir: dir
+        })
+    }
   }
 
   // ADR-0052
@@ -1072,15 +1069,14 @@ exit ${CALLER_GONE_EXIT}`,
 
   // PLATFORM§35 ADR-0044
   private async attachOrStart(sid: string): Promise<'start' | 'attach'> {
-    await this.deps.claude.firstHeartbeatDone()
-    while (this.kills.size && this.deps.claude.alive().has(sid))
+    await this.deps.tabs.firstHeartbeatDone()
+    while (this.kills.size && this.deps.tabs.alive().has(sid))
       await Promise.all(this.kills.values())
     const mode = launchMode({
-      alive: this.deps.claude.alive(),
+      alive: this.deps.tabs.alive(),
       killed: this.killedSessions,
       sessionId: sid
     })
-    this.killedSessions.delete(sid)
     await this.kills.get(tmuxSessionName(sid))
     return mode
   }
@@ -1093,7 +1089,7 @@ exit ${CALLER_GONE_EXIT}`,
   ): string {
     return launchLine({
       host: this.machine,
-      sshOptions: sshOptions(this.deps.claude.controlDir, false),
+      sshOptions: sshOptions(this.deps.tabs.controlDir, false),
       machine,
       tabDir,
       tabId,
@@ -1117,162 +1113,40 @@ exit ${CALLER_GONE_EXIT}`,
     return listSkills(skillFsOf(files), backend, { workspace, home })
   }
 
-  async readAgyConfig(account: string): Promise<RemoteAgyConfig> {
-    await this.deps.sshEnvReady?.()
-    const r = await this.deps.run(readAgyConfigCmd(account))
-    if (needsSignIn(r)) throw new Error(AGY_WAITS_FOR_ANOTHER_TAB_TO_SIGN_IN)
-    if (sshLinkBroke(r)) throw new Error(problemOf(r))
-    return parseAgyConfig(r.stdout.toString('utf8'))
-  }
-
-  async agyHeldElsewhere(conversationId: string): Promise<boolean> {
-    return (await this.deps.run(agyHeldCmd(conversationId))).code === AGY_HELD_ELSEWHERE_EXIT
-  }
-
-  async agySend(tmuxName: string, conversationId: string, text: string): Promise<boolean> {
-    const r = await this.deps.run(agySendCmd(tmuxName, conversationId), {
-      input: Buffer.from(text),
-      timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
-    })
-    return r.code === 0
-  }
-
-  async agyConversationTitle(conversationId: string): Promise<string | undefined> {
-    const r = await this.deps.run(agyTitleCmd(conversationId))
-    if (r.code !== 0) return undefined
-    const text = r.stdout.toString('utf8').trim()
-    if (!text) return undefined
-    try {
-      const parsed = JSON.parse(text) as { title?: unknown; pbtxt?: unknown }
-      if (typeof parsed.title === 'string' && parsed.title) return parsed.title
-      if (typeof parsed.pbtxt === 'string' && parsed.pbtxt)
-        return parseAnnotationTitle(parsed.pbtxt)
-    } catch {}
-    return undefined
-  }
-
-  async agyConversations(): Promise<SummaryRow[]> {
-    const r = await this.deps.run(listAgyCmd(this.deps.claude.machinePackage().name))
-    if (r.code !== 0) throw new Error(problemOf(r))
-    const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
-    return Array.isArray(rows) ? (rows as SummaryRow[]) : []
-  }
-
-  async launchAgy(spec: AgyMachineLaunch): Promise<AgyMachinePlan> {
-    const d = this.deps.claude
-    await this.sshReady()
+  // PLATFORM§35 ADR-0044 ADR-0052
+  private async openTmux(named: TmuxSessionNamedFor): Promise<OpenedTmux> {
     const asked = this.loginPath()
-    const sid = spec.resumeId
-    const attach = !!sid && (await this.attachOrStart(sid)) === 'attach'
-    const loginPath = attach ? '' : await asked
-    const tmuxName = sid ? tmuxSessionName(sid) : `m-${spec.tabId}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
-    const keyless = attach && (await this.startedBeforeTabPasses(tmuxName))
-    markStartedBeforeTabPasses(spec.tabId, keyless)
-    const pkg = d.machinePackage()
-    const tabDir = tabPackageDir(d.userData, spec.tabId)
-    return {
-      attach,
-      tmuxName,
-      spawnCwd: os.homedir(),
-      shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
-      resized: this.resized,
-      launchCommand: () => {
-        writeTabPackage(tabDir, {
-          tabId: spec.tabId,
-          tmuxName,
-          machineName: pkg.name,
-          cwd: this.bare(spec.cwd),
-          banner: '',
-          env: spec.env,
-          portOffset: spec.portOffset,
-          loginPath,
-          program: attach ? { ...spec.program, files: {} } : spec.program
-        })
-        return this.tabLaunchLine(pkg, tabDir, spec.tabId, attach ? 'attach' : 'start')
-      }
-    }
-  }
-
-  async launch(spec: ClaudeLaunch): Promise<ClaudeLaunchPlan> {
-    const d = this.deps.claude
-    await this.sshReady()
-    await this.reachOrThrow()
-    const settings = d.settings()
-    const agentTools = d.agentTools()
-    const sid = spec.resumeSessionId ?? crypto.randomUUID()
-    const args = machineClaudeArgs(spec, sid, settings.skipPermissions)
-    if (!args.ok) return args
-    const tmuxName = tmuxSessionName(sid)
-    const asked = this.loginPath()
-    const mode = await this.attachOrStart(sid)
+    const sessionKnownBeforeItStarts = 'session' in named
+    const tmuxName = sessionKnownBeforeItStarts
+      ? tmuxSessionName(named.session)
+      : `m-${named.tab}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
+    const mode = sessionKnownBeforeItStarts ? await this.attachOrStart(named.session) : 'start'
     const keyless = mode === 'attach' && (await this.startedBeforeTabPasses(tmuxName))
-    // CC§2
-    const root = d.realPath(this.bare(spec.root))
-    const cwd = spec.cwd ? this.bare(spec.cwd) : root
-    const wsRoot = spec.fallbackCwd ? d.realPath(this.bare(spec.fallbackCwd)) : root
-    const worktree = spec.worktree ?? worktreeNameAround(cwd)
-    const pkg = d.machinePackage()
-    const machineDir = remoteMachineDir(pkg.name)
-    const pickKey = mode === 'start' ? `launch-${sid}` : undefined
-    const account = pickKey ? await d.pickAccount(pickKey, spec.resumeSessionId) : undefined
-    // ADR-0030
-    if (pickKey && !account) throw new Error(d.noAccountMessage())
-    const loginPath = mode === 'start' ? await asked : ''
-    // CC§9
-    const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
-    const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
-    const projectPrompt = spec.projectRules && claudeProjectPrompt(spec.projectRules)
+    const tabs = this.deps.tabs
+    const pkg = tabs.machinePackage()
     return {
-      ok: true,
+      mode,
+      tmuxName,
+      packageName: pkg.name,
+      loginPath: asked,
       spawnCwd: os.homedir(),
-      cwd: spec.root,
-      conductor: !!spec.conductor,
       shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
-      launchCommand: (tabId) => {
-        const tabDir = tabPackageDir(d.userData, tabId)
-        markStartedBeforeTabPasses(tabId, keyless)
-        writeTabPackage(
-          tabDir,
-          claudeTabSpec(
-            {
-              tabId,
-              tmuxName,
-              machineName: pkg.name,
-              cwd,
-              fallbackCwd: wsRoot !== cwd ? wsRoot : undefined,
-              banner: account?.banner ?? '',
-              env: account?.env,
-              portOffset: worktree ? portOffset(worktree) : undefined,
-              ownerWords: spec.ownerWords,
-              loginPath
-            },
-            {
-              settings: d.hookSettings(tabId, machineDir, agentTools),
-              agentPlugin: agentTools,
-              docsPlugin: docsWritingOn(),
-              projectPrompt,
-              ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
-              claudeArgs,
-              trustFolder: spec.trustFolder,
-              pictureFolder: args.pictures
-            }
-          )
-        )
-        return this.tabLaunchLine(pkg, tabDir, tabId, mode)
-      },
       resized: this.resized,
-      machine: {
-        tracking: {
-          host: this.machine,
-          projectsRoot: mirrorProjectsRoot(d.userData, this.machine),
-          tmuxName
-        },
-        cwd,
-        root,
-        hookMirror: mirrorHookDir(d.userData, this.machine),
-        attachTo: mode === 'attach' ? sid : undefined,
-        pickKey,
-        skipsPermissionChecks: machinePermission(spec, settings.skipPermissions) === 'bypass'
+      launchCommand: (tabId, content) => {
+        if (sessionKnownBeforeItStarts && mode === 'start')
+          this.killedSessions.delete(named.session)
+        const dir = tabPackageDir(tabs.userData, tabId)
+        markStartedBeforeTabPasses(tabId, keyless)
+        markAttached(tabId, mode === 'attach')
+        try {
+          writeTabPackage(dir, { ...content, tabId, tmuxName, machineName: pkg.name })
+        } catch (error) {
+          try {
+            fs.rmSync(dir, { recursive: true, force: true })
+          } catch {}
+          throw error
+        }
+        return this.tabLaunchLine(pkg, dir, tabId, mode)
       }
     }
   }

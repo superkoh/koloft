@@ -60,7 +60,7 @@
   border-color: rgba(143, 198, 154, 0.4);
   background: rgba(143, 198, 154, 0.12);
 }
-.acct-badge.nofable {
+.acct-badge.plan-lacks {
   color: var(--fg-faint);
   border-color: var(--line);
   background: none;
@@ -197,7 +197,7 @@
   gap: 8px;
 }
 
-.acct-badge.custom {
+.acct-badge.endpoint {
   color: #c9a7e0;
   border-color: rgba(201, 167, 224, 0.4);
   background: rgba(201, 167, 224, 0.12);

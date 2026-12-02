@@ -152,9 +152,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     it, and is then one prompt together with what was typed after it; fake-codex
     keeps one in its composer the same way.
   - every launch writes one line to `env.claudeCalls` (argv, cwd, session id,
-    injected auth, the terminal width it started at) before any delay — except a `-p` Koloft runs itself (the title
+    injected auth, every account variable as `account`, the terminal width it started at)
+    before any delay — except a `-p` Koloft runs itself (the title
     call, task piped on stdin; the remote launch's first-run warm-up, output sent to
-    /dev/null), which prints `<first line of the task> (titled)` and exits unlogged; a
+    /dev/null), which prints `<first line of the task> (titled)`, logs only its argv and
+    account variables to `<home>/fake-claude-print-calls.jsonl`, and is not in `env.claudeCalls`; a
     `-p` typed in a terminal is logged like any launch. Asked which docs are for the
     reader, it picks every written file whose name does not start with `draft-`, plus
     every absolute `.md`/`.html` path in the reply. While `<home>/fake-claude-assist-reply`
@@ -221,7 +223,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   `~/.gemini` settings trust the folder (`trustInAgy`), logs every launch to
   `<home>/fake-agy-calls.jsonl` (the account probe's `-p /usage` and `--version` too),
   and serves agy's local API. On the fake remote machine `installRemoteAgy`
-  (helpers/remote.ts) puts it at `.local/bin/agy` and trusts the remote folder.
+  (helpers/remote.ts) puts it at `.local/bin/agy` and trusts the remote folder. The real
+  agy needs no account on the Docker lab machine: fixtures/fake-gemini.js
+  (`startFakeGeminiOnTarget`, helpers/docker.ts) answers it there in place of Google.
 
 ### Keys, focus and the hidden window
 
@@ -271,6 +275,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   same way, and `centerTerm` then still finds the old session's terminal, which a click
   keeps waiting on after it hides: switch with `switchToRow` (helpers/p1.ts) before
   typing into the new one.
+
+### Screen compare
+
+- The `*-screens.spec.ts` specs (accounts, welcome, Assist, usage) hold each screen three
+  ways through `expectScreen` (helpers/screenCompare.ts): pixels (a baseline per macOS
+  version; on a version with none the pixel part is reported as not compared), and
+  structure and screen-reader text, which every Mac compares. After a change meant to show,
+  remake them with `npm run build`, then
+  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  changed files before committing them.
 
 ### Selectors
 

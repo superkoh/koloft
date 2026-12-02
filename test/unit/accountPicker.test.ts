@@ -3,18 +3,18 @@ import os from 'os'
 import path from 'path'
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import type { AccountMeta, UsageSnapshot } from '../../src/shared/types'
+import { liveSessionsPerAccount, type LaunchedSession } from '../../src/main/accountPicker'
 import {
   AccountPicker,
   FABLE_EXHAUSTED_LINE,
-  liveSessionsPerAccount,
   PICK_BUDGET_MS,
   PROBE_TIMEOUT_MS,
-  type LaunchedSession,
   type PickDeps,
   type UsageSnapshots
-} from '../../src/main/accountPicker'
+} from '../../src/agents/claude/main/claudeAccountPicker'
+import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SavedUsage, SNAPSHOT_OLDER_THAN_THE_5H_WINDOW_MS } from '../../src/main/savedUsage'
-import type { ProbeResult } from '../../src/main/usageProbe'
+import type { ProbeResult } from '../../src/agents/claude/main/claudeAccountProbe'
 import { meta, NOW_MS, NOW_S, usage } from './helpers/accounts'
 
 const FABLE_GONE = FABLE_EXHAUSTED_LINE
@@ -104,20 +104,27 @@ describe('U4 · selection + banner', () => {
   })
 })
 
-describe('U4 · whether any account can still run fable', () => {
-  it('yes while an account is still unprobed or holds allowance, no once every account was probed and has none or has spent it', async () => {
+describe('U4 · whether a fable task runs on opus at xhigh instead', () => {
+  const ON_OPUS = { model: 'opus', effort: 'xhigh' }
+
+  it('no while an account is still unprobed or holds allowance, yes once every account was probed and has none or has spent it', async () => {
     const h = makeHarness([meta({ name: 'burned' }), meta({ name: 'plain' })])
-    expect(h.picker.fableLeft()).toBe(true)
+    expect(h.picker.standInForTheVeryHardModel()).toBeNull()
     h.setProbe('burned', { ok: true, usage: usage({ uoi: 0.99, soi: 'allowed', hasOi: true }) })
     h.setProbe('plain', { ok: true, usage: usage({ u5: 0.6, u7: 0.8 }) })
     await h.picker.pick()
-    expect(h.picker.fableLeft()).toBe(false)
+    expect(h.picker.standInForTheVeryHardModel()).toEqual(ON_OPUS)
 
     const held = makeHarness([meta({ name: 'burned' }), meta({ name: 'fresh' })])
     held.setProbe('burned', { ok: true, usage: usage({ uoi: 0.99, soi: 'allowed', hasOi: true }) })
     held.setProbe('fresh', { ok: true, usage: usage({ uoi: 0.2, soi: 'allowed', hasOi: true }) })
     await held.picker.pick()
-    expect(held.picker.fableLeft()).toBe(true)
+    expect(held.picker.standInForTheVeryHardModel()).toBeNull()
+  })
+
+  it('no when the pool has no subscription at all, only API keys', () => {
+    const keysOnly = makeHarness([meta({ name: 'key', kind: 'apikey' })])
+    expect(keysOnly.picker.standInForTheVeryHardModel()).toBeNull()
   })
 })
 
@@ -588,7 +595,10 @@ describe('U4 · cache short-circuit and single-flight', () => {
 
   it('a snapshot the last run saved lets the first pick after a restart answer without waiting for the probe', async () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-saved-usage-')), 'u.json')
-    onTestFinished(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }))
+    onTestFinished(async () => {
+      await BackgroundFile.whenAllWritten()
+      fs.rmSync(path.dirname(file), { recursive: true, force: true })
+    })
     const lastRun = new SavedUsage(file, NOW_MS)
     const lastPicker = makeHarness([meta({ name: 'a' }), meta({ name: 'b' })], {
       cache: lastRun
@@ -609,7 +619,10 @@ describe('U4 · cache short-circuit and single-flight', () => {
 
   it('a snapshot saved longer ago than the 5-hour window is not read back, so that first pick waits for the probe as before', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-saved-usage-')), 'u.json')
-    onTestFinished(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }))
+    onTestFinished(async () => {
+      await BackgroundFile.whenAllWritten()
+      fs.rmSync(path.dirname(file), { recursive: true, force: true })
+    })
     const saved = new SavedUsage(file, NOW_MS)
     saved.set('oauth:a', usage({ u5: 0.1 }))
     saved.flushSync()
@@ -620,7 +633,10 @@ describe('U4 · cache short-circuit and single-flight', () => {
 
   it('a probe that says the token expired drops that account’s snapshot, saved one included', async () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-saved-usage-')), 'u.json')
-    onTestFinished(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }))
+    onTestFinished(async () => {
+      await BackgroundFile.whenAllWritten()
+      fs.rmSync(path.dirname(file), { recursive: true, force: true })
+    })
     const saved = new SavedUsage(file, NOW_MS)
     const h = makeHarness([meta({ name: 'a' }), meta({ name: 'b' })], { cache: saved })
     h.picker.cacheUsage('oauth', 'a', usage({ u5: 0.1 }))

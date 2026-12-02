@@ -3,10 +3,12 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  agyHomeAccounts,
   agySignedIn,
   agyTokenFile,
   agyTrustsFolder,
   agyQuotaFrom,
+  endAgyOneShots,
   mergeAgyHooks,
   mergeAgySettings,
   oneShotAgyHome,
@@ -14,6 +16,8 @@ import {
   prepareAgyHome,
   setAgyApiKeyRoute
 } from '../../src/agents/agy/main/agyAccounts'
+import type { AccountMeta } from '../../src/shared/types'
+import type { AgentAccounts } from '../../src/core/agent/agentsMain'
 
 let root: string
 let home: string
@@ -300,6 +304,46 @@ describe('oneShotAgyHome (a throwaway folder for one agy -p run, AGY§6 AGY§20)
     expect(readJson(settingsOf(shot.dir))).toEqual({ modelProvider: 'gemini' })
     shot.done()
   })
+
+  it('removes the folder it made when a later step fails, so no part of a token copy is left', () => {
+    fs.mkdirSync(agyTokenFile(home), { recursive: true })
+    expect(() => oneShotAgyHome(home, tmpRoot(), false)).toThrow()
+    expect(fs.readdirSync(tmpRoot())).toEqual([])
+  })
+
+  it("at quit, removes every folder still in use at once and never writes its copy over the account's token, as agy may be part-way through writing it", () => {
+    fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
+    fs.writeFileSync(agyTokenFile(home), 'old token', { mode: 0o600 })
+    const shot = oneShotAgyHome(home, tmpRoot(), false)
+    fs.writeFileSync(agyTokenFile(shot.dir), 'half a tok')
+    oneShotAgyHome(home, tmpRoot(), true)
+    endAgyOneShots(tmpRoot())
+    expect(fs.existsSync(tmpRoot())).toBe(false)
+    expect(fs.readFileSync(agyTokenFile(home), 'utf8')).toBe('old token')
+  })
+
+  it('a folder that cannot be removed does not stop Koloft starting or quitting', () => {
+    oneShotAgyHome(home, tmpRoot(), true)
+    fs.chmodSync(tmpRoot(), 0o500)
+    try {
+      expect(() => endAgyOneShots(tmpRoot())).not.toThrow()
+      expect(fs.readdirSync(tmpRoot())).toHaveLength(1)
+    } finally {
+      fs.chmodSync(tmpRoot(), 0o700)
+    }
+  })
+
+  it("at start-up, removes every folder a quit or crash left, with its token copy, and leaves the account's own folder alone", () => {
+    fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
+    fs.writeFileSync(agyTokenFile(home), 'fake token', { mode: 0o600 })
+    const left = path.join(tmpRoot(), 'agy-left')
+    fs.mkdirSync(path.dirname(agyTokenFile(left)), { recursive: true })
+    fs.writeFileSync(agyTokenFile(left), 'fake token', { mode: 0o600 })
+    endAgyOneShots(tmpRoot())
+    expect(fs.existsSync(tmpRoot())).toBe(false)
+    expect(fs.readFileSync(agyTokenFile(home), 'utf8')).toBe('fake token')
+    expect(() => endAgyOneShots(tmpRoot())).not.toThrow()
+  })
 })
 
 describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
@@ -385,5 +429,116 @@ describe("ownersPlaywrightMcp (the owner's MCP entries that run Playwright, AGY�
 
   it('names none when the owner has no MCP config', () => {
     expect(ownersPlaywrightMcp(owners)).toEqual([])
+  })
+})
+
+describe('probeAgyAccounts (a probe round of every Antigravity account)', () => {
+  it('probes again on the next call after a round in which one account failed', async () => {
+    const acct: AccountMeta = {
+      name: 'work',
+      kind: 'agy-home',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 0
+    }
+    const blocker = path.join(owners, SHARED_FOLDERS[0])
+    fs.mkdirSync(path.dirname(blocker), { recursive: true })
+    fs.writeFileSync(blocker, '')
+    const keychainRead = vi.fn(async () => null)
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await probeAgyAccounts()
+    expect(keychainRead).not.toHaveBeenCalled()
+    expect(logged).toHaveBeenCalledOnce()
+    logged.mockRestore()
+    fs.rmSync(blocker)
+    await probeAgyAccounts()
+    expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
+  })
+})
+
+describe('an Antigravity account', () => {
+  const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+
+  const accountsTouching = (
+    touched: string[],
+    signInInATab: ReturnType<typeof signInFails>
+  ): AgentAccounts => {
+    const touch = (dep: string) => (): undefined => {
+      touched.push(dep)
+      return undefined
+    }
+    return agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [],
+      allLimitedNotice: touch('allLimitedNotice'),
+      findAccount: touch('findAccount'),
+      foldHomeSignIn: touch('foldHomeSignIn'),
+      listAccounts: () => [],
+      noteHomeAccount: touch('noteHomeAccount'),
+      pushHomeAccount: touch('pushHomeAccount'),
+      savedHomeUsageOf: touch('savedHomeUsageOf'),
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: touch('sessionAccounts'),
+      keychainRead: async () => {
+        touched.push('keychainRead')
+        return null
+      },
+      keychainWrite: async () => {
+        touched.push('keychainWrite')
+        return true
+      },
+      ownersGemini: () => owners,
+      agySessions: () => {
+        touched.push('agySessions')
+        return null
+      },
+      signInInATab
+    }).accounts
+  }
+
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+    const touched: string[] = []
+    const signInInATab = signInFails()
+    const accounts = accountsTouching(touched, signInInATab)
+
+    expect(await accounts.signIn('agy-home', 'work', false)).toEqual({
+      ok: false,
+      error: 'duplicate'
+    })
+    expect(signInInATab).toHaveBeenCalledWith('agy-home', 'work', false, {
+      homeLogin: expect.any(Function),
+      probeHomeAccount: expect.any(Function)
+    })
+    accounts.cancelSignIn('agy-home', 'work')
+    expect(touched).toEqual([])
+  })
+
+  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
+    const touched: string[] = []
+    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
+    expect(touched).toEqual([])
   })
 })

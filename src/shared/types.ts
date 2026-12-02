@@ -2,7 +2,19 @@ import type { SessionRoute } from './sessionRoute'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import { AGENT_PICKED_ON_FIRST_OPEN, type AgentId } from '@core/agent/registry'
+import type { CronEffort } from './efforts'
+import {
+  ACCOUNT_KIND_IDS,
+  AGENT_IDS,
+  AGENT_PICKED_ON_FIRST_OPEN,
+  accountKindFacts,
+  agentManifest,
+  ofEachAgent,
+  type AccountKindId,
+  type AgentId,
+  type AgentSettingValues,
+  type SignInFolderOf
+} from '@core/agent/registry'
 
 export interface ProjectInfo {
   root: string
@@ -10,45 +22,38 @@ export interface ProjectInfo {
   worktreeName?: string
 }
 
-// CC§7 CODEX§15
-export type AccountKind = 'oauth' | 'apikey' | 'custom' | 'codex-home' | 'agy-home'
+export type AccountKind = AccountKindId
 
-export const ACCOUNT_KINDS: readonly AccountKind[] = [
-  'oauth',
-  'apikey',
-  'custom',
-  'codex-home',
-  'agy-home'
-]
+export const ACCOUNT_KINDS: readonly AccountKind[] = ACCOUNT_KIND_IDS
 
-// CODEX§15 AGY§5
-export const SIGN_IN_FOLDER_OF = {
-  codex: 'codex-home',
-  agy: 'agy-home'
-} as const satisfies Partial<Record<BackendId, AccountKind>>
+export const isAccountKind = (kind: unknown): kind is AccountKind =>
+  ACCOUNT_KINDS.some((k) => k === kind)
+
+export const SIGN_IN_FOLDER_OF = Object.fromEntries(
+  AGENT_IDS.flatMap((id) =>
+    agentManifest(id)
+      .accountKinds.filter((kind) => kind.isASignInFolder)
+      .map((kind) => [id, kind.id])
+  )
+) as SignInFolderOf
 
 export type SignInBackend = keyof typeof SIGN_IN_FOLDER_OF
 export type SignInFolderKind = (typeof SIGN_IN_FOLDER_OF)[SignInBackend]
 
 export const SIGN_IN_FOLDER_KINDS: readonly AccountKind[] = Object.values(SIGN_IN_FOLDER_OF)
 
-// CODEX§15 ADR-0001
-const KINDS_WITH_NO_KEYCHAIN_SECRET: readonly AccountKind[] = [SIGN_IN_FOLDER_OF.codex]
-
+// ADR-0001
 export const keepsSecretInKeychain = (kind: AccountKind): boolean =>
-  !KINDS_WITH_NO_KEYCHAIN_SECRET.includes(kind)
+  !accountKindFacts(kind).storesAPastedKeyItself
+
+export const takesAnEndpoint = (kind: AccountKind): boolean =>
+  accountKindFacts(kind).takesAnEndpoint
 
 export const BACKEND_OF_SIGN_IN_FOLDER = Object.fromEntries(
   Object.entries(SIGN_IN_FOLDER_OF).map(([backend, kind]) => [kind, backend])
 ) as Record<SignInFolderKind, SignInBackend>
 
-export const isSignInFolderKind = (kind: unknown): kind is SignInFolderKind =>
-  SIGN_IN_FOLDER_KINDS.some((k) => k === kind)
-
 export type AccountStatus = 'ok' | 'expired' | 'unverified'
-
-// CC§7
-export type FableCapability = 'yes' | 'no' | 'unknown'
 
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
@@ -177,16 +182,15 @@ export interface WorkspaceGitAccount {
 }
 
 export function keychainServiceSuffix(kind: AccountKind): string {
-  if (kind === 'oauth') return '-claude-oauth'
-  if (isSignInFolderKind(kind)) return `-${kind}`
-  return kind === 'apikey' ? '-anthropic-api' : '-custom-endpoint'
+  return accountKindFacts(kind).keychainServiceSuffix
 }
 
 export interface AccountMeta {
   name: string
   kind: AccountKind
   enabled: boolean
-  fable: FableCapability
+  // CC§7
+  fable: 'yes' | 'no' | 'unknown'
   status: AccountStatus
   addedAt: number
   fableCheckedAt?: number
@@ -214,7 +218,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
   for (const a of raw as Partial<AccountMeta>[]) {
     if (!a || typeof a.name !== 'string' || !ACCOUNT_NAME_RE.test(a.name)) continue
     if (!a.kind || !ACCOUNT_KINDS.includes(a.kind)) continue
-    if (a.kind === 'custom' && !isHttpUrl(a.baseUrl)) continue
+    if (takesAnEndpoint(a.kind) && !isHttpUrl(a.baseUrl)) continue
     const key = `${a.kind}:${a.name.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -228,7 +232,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
       ...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)
         ? { fableCheckedAt: a.fableCheckedAt }
         : {}),
-      ...(a.kind === 'custom'
+      ...(takesAnEndpoint(a.kind)
         ? {
             baseUrl: a.baseUrl,
             model:
@@ -264,29 +268,19 @@ export interface UsageSnapshot {
 }
 
 // CODEX§15
-export interface CodexLimitWindow {
+export interface LimitWindow {
   minutes: number
   used: number
   resetsAt: number
 }
 
-export interface CodexLimits {
-  windows: CodexLimitWindow[]
+export interface WindowLimits {
+  windows: LimitWindow[]
   at: number
   reached?: boolean
   credits?: { unlimited: boolean; balance?: number }
   resets?: { available: number; firstExpiresAt?: number }
 }
-
-// CODEX§15
-export const CODEX_RESET_OUTCOMES = [
-  'reset',
-  'nothingToReset',
-  'noCredit',
-  'alreadyRedeemed'
-] as const
-
-export type CodexResetOutcome = (typeof CODEX_RESET_OUTCOMES)[number] | 'failed'
 
 export interface QuotaBucket {
   label: string
@@ -297,22 +291,11 @@ export interface QuotaBucket {
 
 export interface AccountView extends AccountMeta {
   usage?: UsageSnapshot
-  limits?: CodexLimits
+  limits?: WindowLimits
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
   apiKey?: true
-}
-
-export type SignInResult =
-  | { ok: true; tabId: string; cwd: string }
-  | { ok: false; error: 'invalid-name' | 'duplicate' | 'keychain' }
-
-export interface SignInFailure {
-  backend: SignInBackend
-  name: string
-  again: boolean
-  tail: string
 }
 
 export interface LoginProgress {
@@ -322,6 +305,32 @@ export interface LoginProgress {
   tail?: string
   tabId?: string
   cwd?: string
+}
+
+export interface SignInProgress {
+  kind: AccountKind
+  name: string
+  again: boolean
+  phase: 'starting' | 'browser' | 'inATab' | 'saved' | 'failed'
+  url?: string
+  tail?: string
+  tab?: { tabId: string; cwd?: string }
+}
+
+export type SignInStart =
+  | { ok: true; progress: SignInProgress }
+  | { ok: false; error: 'invalid-name' | 'duplicate' | 'unknown' | 'keychain' }
+
+export interface SignInNews {
+  progress: SignInProgress | null
+  heldFailure: SignInProgress | null
+}
+
+export interface SignInCommand {
+  binary?: string
+  env: Record<string, string>
+  envThatWouldSignItInAsAnotherAccount: readonly string[]
+  args?: string[]
 }
 
 export interface AccountAddResult {
@@ -342,7 +351,6 @@ export interface AppSettings {
   sidebarHidden: boolean
   skipPermissions: boolean
   skipPermissionsAgreed: boolean
-  fablePriority: boolean
   accounts: AccountMeta[]
   notifyTurnDone: boolean
   notifyApproval: boolean
@@ -372,7 +380,7 @@ export interface AppSettings {
   everyWorkspaceInstructions: InstructionsVersion[]
 }
 
-export type Settings = AppSettings & PluginSettingValues
+export type Settings = AppSettings & AgentSettingValues & PluginSettingValues
 
 export interface OwnPick {
   model?: string
@@ -447,7 +455,7 @@ export const SIDEBAR_MIN = 240
 export const APP_DEFAULT_SETTINGS: AppSettings = {
   sessionMethods: {
     defaultBackend: AGENT_PICKED_ON_FIRST_OPEN,
-    enabled: { claude: true, codex: true, agy: true }
+    enabled: ofEachAgent(() => true)
   },
   fontFamily:
     '"JetBrainsMono Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", Menlo, Monaco, monospace',
@@ -460,7 +468,6 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   sidebarHidden: false,
   skipPermissions: true,
   skipPermissionsAgreed: false,
-  fablePriority: true,
   accounts: [],
   notifyTurnDone: true,
   notifyApproval: true,
@@ -764,13 +771,9 @@ export interface SessionUsage {
   ctxPct?: number
 }
 
-export const PLACEHOLDER_SESSION_TITLE = 'Claude session'
+export const PLACEHOLDER_TITLES = ofEachAgent((id) => `${agentManifest(id).name} session`)
 
-export const PLACEHOLDER_TITLES: Record<BackendId, string> = {
-  claude: PLACEHOLDER_SESSION_TITLE,
-  codex: 'Codex session',
-  agy: 'Antigravity session'
-}
+export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude
 
 const PLACEHOLDER_TITLE_SET = new Set<string>(Object.values(PLACEHOLDER_TITLES))
 
@@ -797,7 +800,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string
@@ -838,11 +841,6 @@ export interface SessionInfo extends BackendSessionInfo, SessionSource {
 }
 
 export const PLAN_READY = 'Plan ready: implement it?'
-
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
 
 export interface ReleaseNotes {
   version: string
@@ -1209,20 +1207,11 @@ export interface CoreApi {
     remove(name: string, kind: AccountKind): Promise<boolean>
     toggle(name: string, kind: AccountKind, enabled: boolean): Promise<void>
     probe(): Promise<AccountView[]>
-    // CC§7
-    startLogin(
-      name: string,
-      reauth?: boolean
-    ): Promise<'ok' | 'invalid-name' | 'duplicate' | 'unknown'>
-    cancelLogin(): void
-    // CODEX§15
-    signIn(kind: SignInFolderKind, name: string, again?: boolean): Promise<SignInResult>
-    signInFailure(): Promise<SignInFailure | null>
-    dismissSignInFailure(): void
-    onSignInFailure(cb: (f: SignInFailure | null) => void): () => void
-    // CODEX§15
-    codexUseReset(name: string): Promise<CodexResetOutcome>
-    onLoginProgress(cb: (p: LoginProgress) => void): () => void
+    act(kind: AccountKind, name: string, action: string): Promise<string>
+    beginSignIn(kind: AccountKind, name: string, again?: boolean): Promise<SignInStart>
+    heldSignInFailure(): Promise<SignInProgress | null>
+    onSignInProgress(cb: (news: SignInNews) => void): () => void
+    endSignIn(kind: AccountKind, name: string): void
     onUpdate(cb: (accounts: AccountView[]) => void): () => void
   }
   gitAccounts: {
@@ -1309,12 +1298,7 @@ export type Schedule =
   | { kind: 'after'; n: number; unit: 'minutes' | 'hours' }
 
 export type CronPermission = 'same' | 'acceptEdits' | 'skipAll'
-// CC§9
-export const CRON_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-export type CronEffort = (typeof CRON_EFFORTS)[number]
-export function isCronEffort(v: unknown): v is CronEffort {
-  return (CRON_EFFORTS as readonly unknown[]).includes(v)
-}
+export { CRON_EFFORTS, isCronEffort, type CronEffort } from './efforts'
 
 export interface CronJob {
   id: string
@@ -1322,7 +1306,7 @@ export interface CronJob {
   name: string
   task: string
   schedule: Schedule
-  backend?: BackendId
+  backend?: string
   model?: string
   effort?: CronEffort
   permission: CronPermission

@@ -1,27 +1,20 @@
 // ADR-0054
 import fs from 'node:fs'
 import path from 'node:path'
-import { createJiti } from 'jiti'
 import * as prettier from 'prettier'
+import {
+  AGENT_LIST,
+  LISTS_OF_AGENTS,
+  agentFolderOf,
+  byCodeUnit,
+  importAgentList,
+  sourceFilesUnder
+} from './source-imports.mjs'
 
 const ROOT = process.cwd()
 const BASELINE = 'scripts/agent-words-baseline.json'
 const CHECKED_FILE = /\.([cm]?[jt]sx?|css)$/
 const STYLE_FILE = /\.css$/
-const AGENTS_DIR = 'src/agents/'
-const AGENT_LIST = 'src/agents/list.ts'
-const LISTS_THAT_MAY_NAME_AGENTS = new Set([
-  AGENT_LIST,
-  'src/agents/starts.ts',
-  'src/agents/uis.ts'
-])
-const ALIASES = {
-  '@shared': 'src/shared',
-  '@core': 'src/core',
-  '@plugins': 'src/plugins',
-  '@agents': 'src/agents',
-  '@renderer': 'src/renderer/src'
-}
 const MARKER = String.raw`(?:ADR-\d{4}|AGY§\d+|CC§\d+|CODEX§\d+|PLATFORM§\d+)`
 const MARKER_COMMENT = new RegExp(
   String.raw`\{?\s*\/\*\s*${MARKER}(?:\s+${MARKER})*\s*\*\/\s*\}?|\/\/\s*${MARKER}(?:\s+${MARKER})*\s*$`,
@@ -40,30 +33,14 @@ const ACCEPT_NEW = process.argv.includes('--accept-new')
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const lineKey = (text) => text.replace(MARKER_COMMENT, '').trim().replace(/\s+/g, ' ')
-const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 function cannotRun(why) {
   console.error(`check-agent-words: ${why}`)
   process.exit(CANNOT_RUN)
 }
 
-function sourceFiles() {
-  const src = path.join(ROOT, 'src')
-  if (!fs.existsSync(src)) return []
-  return fs
-    .readdirSync(src, { recursive: true, withFileTypes: true })
-    .filter((d) => d.isFile() && CHECKED_FILE.test(d.name))
-    .map((d) => path.relative(ROOT, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
-    .sort(byCodeUnit)
-}
-
 async function agentMatchers() {
-  const alias = Object.fromEntries(
-    Object.entries(ALIASES).map(([name, dir]) => [name, path.join(ROOT, dir)])
-  )
-  const { AGENTS } = await createJiti(import.meta.url, { alias }).import(
-    path.join(ROOT, AGENT_LIST)
-  )
+  const { AGENTS } = await importAgentList(ROOT)
   return AGENTS.map(({ id, wordsThatNameMe: w }) => ({
     id,
     words: [
@@ -78,10 +55,6 @@ async function agentMatchers() {
       }))
     ]
   }))
-}
-
-function folderOf(file) {
-  return file.startsWith(AGENTS_DIR) ? file.slice(AGENTS_DIR.length).split('/')[0] : undefined
 }
 
 function hitsIn(file, text, agents, owner) {
@@ -153,9 +126,9 @@ function compare(baseline, files, agents) {
   const current = {}
   const allowedUsed = new Set()
   for (const file of files) {
-    if (LISTS_THAT_MAY_NAME_AGENTS.has(file) || Object.hasOwn(baseline.awaitingMove, file)) continue
+    if (LISTS_OF_AGENTS.has(file) || Object.hasOwn(baseline.awaitingMove, file)) continue
     const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-    const hits = hitsIn(file, text, agents, folderOf(file)).filter((h) => {
+    const hits = hitsIn(file, text, agents, agentFolderOf(file)).filter((h) => {
       const allow = baseline.allowed.find(
         (a) => !allowedUsed.has(a) && a.file === file && a.text === h.key
       )
@@ -222,8 +195,10 @@ const NEW_HELP = [
   '- If it truly must stay where it is, say why in the PR body, then run',
   '  `npm run check:agent-words -- --accept-new` (it also drops what --prune drops) and',
   '  commit the baseline.',
-  '- A false hit (a word that means something else there) goes under "allowed" in the',
-  '  baseline as { file, text, reason }, text being the whole line; say so in the PR body.'
+  '- Two kinds of line go under "allowed" in the baseline as { file, text, reason }, text',
+  '  being the whole line: a false hit (a word that means something else there), and a line',
+  '  that names an agent for a reason that outlives this check, its reason naming the issue',
+  '  it waits for or the ADR that keeps it. Say so in the PR body.'
 ]
 const GONE_HELP = [
   'These baseline entries are gone. Run `npm run check:agent-words -- --prune` and commit',
@@ -236,7 +211,7 @@ try {
 } catch (e) {
   cannotRun(`cannot load ${AGENT_LIST} (${e.message})`)
 }
-const files = sourceFiles()
+const files = sourceFilesUnder(ROOT, CHECKED_FILE)
 let baseline = readBaseline()
 let result = compare(baseline, files, agents)
 

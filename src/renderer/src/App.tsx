@@ -3,8 +3,16 @@ import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
-import { backendAvailable, BACKEND_LABEL, byBackend, launchMenus } from '@shared/sessionBackend'
-import { hasWorkbench, isSessionKind, launchErrorMessage, type SessionBackend } from './agentUi'
+import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
+import { hasAnAccountOf } from '@shared/accountUsage'
+import { ofEachAgent } from '@core/agent/registry'
+import {
+  coversTerminalWhileResuming,
+  hasWorkbench,
+  isSessionKind,
+  launchErrorMessage,
+  type SessionBackend
+} from './agentUi'
 import {
   useCallback,
   useEffect,
@@ -123,6 +131,7 @@ import {
 import { UnsavedDialog } from './components/UnsavedDialog'
 import { ResumeDialog } from './components/ResumeDialog'
 import { basename } from '@shared/preview'
+import { relocatedNotice } from './relocatedNotice'
 import { NOTES_TAB, notesOwner } from '@shared/cwdKey'
 import { saveTab } from './editRegistry'
 import { commandTarget } from '@shared/shortcutDispatch'
@@ -143,7 +152,11 @@ import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
 import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './components/workbenchTabs'
 import { SettingsModal } from './components/settings/SettingsModal'
-import { loginClearDelay, savedClearDue } from './components/settings/loginFlow'
+import {
+  loginClearDelay,
+  progressOfTheOpenBox,
+  savedClearDue
+} from './components/settings/loginFlow'
 import { TopbarUsage } from './components/TopbarUsage'
 import { WorldClock } from './components/WorldClock'
 import { UpdateModal } from './components/UpdateModal'
@@ -173,10 +186,6 @@ const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch ar
 
 const NO_WORKSPACE_NOTICE = 'No workspace yet — add one first (⇧⌘O)'
 const NO_GIT_NOTICE = 'no git repository among your workspaces — no worktrees here'
-
-function relocatedNotice(dir: string): string {
-  return `Workbench followed Claude to ${basename(dir)}`
-}
 
 function caretInShell(): boolean {
   return !!document.activeElement?.closest('.xterm')
@@ -390,10 +399,10 @@ export default function App(): JSX.Element {
     let alive = true
     void window.api.sessions.backends().then(
       (list) => {
-        if (alive) setProbed(byBackend((b) => backendAvailable(list, b)))
+        if (alive) setProbed(ofEachAgent((b) => backendAvailable(list, b)))
       },
       () => {
-        if (alive) setProbed(byBackend(() => false))
+        if (alive) setProbed(ofEachAgent(() => false))
       }
     )
     return () => {
@@ -401,9 +410,11 @@ export default function App(): JSX.Element {
     }
   }, [toolsChanged])
   const sessionMethods = useStore((s) => s.settings.sessionMethods)
+  const accounts = useStore((s) => s.accounts)
   const launchable = useMemo(
-    () => launchMenus(sessionMethods, probed && ((b) => probed[b])),
-    [probed, sessionMethods]
+    () =>
+      launchMenus(sessionMethods, probed && ((b) => probed[b]), (b) => hasAnAccountOf(accounts, b)),
+    [probed, sessionMethods, accounts]
   )
 
   const startSession = useCallback(
@@ -882,9 +893,10 @@ export default function App(): JSX.Element {
   )
 
   useEffect(() => {
-    return window.api.accounts.onLoginProgress((p) => {
+    return window.api.accounts.onSignInProgress((news) => {
       const st = useStore.getState()
-      if (!st.accountLogin) return
+      const p = progressOfTheOpenBox(st.accountLogin, news.progress)
+      if (!p) return
       st.setLoginProgress(p)
       const delay = loginClearDelay(p)
       if (delay !== null) {
@@ -945,7 +957,7 @@ export default function App(): JSX.Element {
     () =>
       window.api.sessions.onRelocated((e) => {
         const st = useStore.getState()
-        if (st.activeTabId === e.tabId) st.showToast(relocatedNotice(e.dir))
+        if (st.activeTabId === e.tabId) st.showToast(relocatedNotice(e.backendId, e.dir))
       }),
     []
   )
@@ -1774,8 +1786,7 @@ export default function App(): JSX.Element {
                           t.ghost && !t.wakeOverdue ? () => noteWakingOutput(t.id) : undefined
                         }
                       />
-                      {/* CODEX§9 AGY§5 */}
-                      {t.resuming && (t.kind === 'claude' || t.kind === 'agy') && (
+                      {t.resuming && coversTerminalWhileResuming(t.kind) && (
                         <ResumingMask title={t.title} />
                       )}
                       {overTerminal?.(t.id === shown.id)}

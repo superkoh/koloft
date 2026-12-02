@@ -3,28 +3,30 @@ import {
   ANSWERED_ON_THE_COMPUTER,
   AskButtons,
   answeredWith,
-  NO_LONGER_OPEN,
   ONLY_THE_OWNER_ANSWERS,
   SESSION_CLOSED,
   type ButtonDeps
 } from '../../../../src/plugins/discord/main/buttons'
 import { privately, type DiscordInteraction } from '../../../../src/plugins/discord/main/link'
 import { ANSWER_NOT_TAKEN, YES_OR_NO } from '../../../../src/plugins/sessions/main/dialog'
-import { ANSWER_ON_ITS_WAY } from '../../../../src/plugins/sessions/main/sessionAsks'
+import {
+  ANSWER_ON_ITS_WAY,
+  NO_LONGER_OPEN
+} from '../../../../src/plugins/sessions/main/sessionAsks'
 import { DISCORD_TURNED_OFF } from '../../../../src/plugins/discord/main/switchOn'
 
 const OWNER = '555'
 const PLACED = { channelId: '333', messageId: '900' }
 
 function setup(over: Partial<ButtonDeps> = {}) {
-  let open: string | undefined = 'Bash asks to run:\nnpm test'
+  let open: string | undefined = 'ask-1'
   const answers: { tab: string; reply: string }[] = []
   const responses: unknown[] = []
   const followUps: string[] = []
   const edits: { messageId: string; footer?: string; buttons: number }[] = []
   const buttons = new AskButtons({
     owner: () => OWNER,
-    dialogText: async () => open,
+    openAskId: () => open,
     answer: async (tab, reply) => {
       answers.push({ tab, reply })
       return undefined
@@ -41,6 +43,7 @@ function setup(over: Partial<ButtonDeps> = {}) {
   })
   const card = buttons.attach(
     'tab-1',
+    'ask-1',
     { text: 'Bash asks to run:\nnpm test', choices: YES_OR_NO },
     { accent: 1, header: '❓ **fix-login** is waiting for you.', body: 'npm test' }
   )
@@ -66,8 +69,8 @@ function setup(over: Partial<ButtonDeps> = {}) {
     close: () => {
       open = undefined
     },
-    change: (text: string) => {
-      open = text
+    askAnother: (askId: string) => {
+      open = askId
     }
   }
 }
@@ -91,12 +94,12 @@ describe('answering a question with a button in Discord', () => {
     expect(s.edits).toEqual([{ messageId: '900', footer: '-# ✅ No', buttons: 0 }])
   })
 
-  it('a press after the question was answered at the Mac, or replaced by another, answers nothing and says so only to the presser', async () => {
+  it('a press after the question was answered at the Mac, or replaced by another (even one with the same text), answers nothing and says so only to the presser', async () => {
     const closed = setup()
     closed.close()
     await closed.buttons.press(closed.press(0))
     const replaced = setup()
-    replaced.change('Bash asks to run:\nrm -rf /tmp/x')
+    replaced.askAnother('ask-2')
     await replaced.buttons.press(replaced.press(0))
     for (const s of [closed, replaced]) {
       expect(s.answers).toEqual([])
@@ -206,7 +209,7 @@ describe('a question answered some other way loses its buttons too', () => {
     await atMac.buttons.check('tab-1')
     const replaced = setup()
     replaced.buttons.placed(replaced.card, PLACED)
-    replaced.buttons.attach('tab-1', { text: 'next?', choices: YES_OR_NO }, replaced.card)
+    replaced.buttons.attach('tab-1', 'ask-2', { text: 'next?', choices: YES_OR_NO }, replaced.card)
     for (const s of [atMac, replaced])
       expect(footers(s)).toEqual([`-# ${ANSWERED_ON_THE_COMPUTER}`])
   })
@@ -219,7 +222,12 @@ describe('a question answered some other way loses its buttons too', () => {
     const answeredFirst = setup()
     answeredFirst.buttons.placed(answeredFirst.card, PLACED)
     answeredFirst.buttons.answered('tab-1', 'yes')
-    answeredFirst.buttons.attach('tab-1', { text: 'next?', choices: YES_OR_NO }, answeredFirst.card)
+    answeredFirst.buttons.attach(
+      'tab-1',
+      'ask-2',
+      { text: 'next?', choices: YES_OR_NO },
+      answeredFirst.card
+    )
     expect(footers(answeredFirst)).toEqual([`-# ${answeredWith('yes')}`])
   })
 

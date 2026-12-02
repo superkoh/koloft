@@ -6,6 +6,7 @@ import { spawnSync } from 'child_process'
 import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote/sync'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
+import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
 
 let runs: string[]
 let rsyncs: string[]
@@ -16,6 +17,7 @@ let changes: string[]
 let lefts: string[]
 let answerWhenQueueEmpty: (() => Promise<RunResult>) | undefined
 let rsyncAnswer: RunResult
+let rsyncGate: Promise<void>
 let target: RemoteTarget
 let sync: RemoteSync
 interface Bell {
@@ -42,7 +44,7 @@ function make(): RemoteSync {
     rsync: (host, remoteDir, localDir, extra) => {
       rsyncs.push(`${host} ${remoteDir}`)
       rsyncFlags.push(extra)
-      return Promise.resolve(rsyncAnswer)
+      return rsyncGate.then(() => rsyncAnswer)
     },
     listen: (_host, _cmd, onLine, onEnd) => {
       const bell: Bell = {
@@ -77,12 +79,13 @@ beforeEach(() => {
   answers = []
   answerWhenQueueEmpty = undefined
   rsyncAnswer = ok('')
+  rsyncGate = Promise.resolve()
   changes = []
   lefts = []
   bells = []
   target = {
     host: 'devbox',
-    mirrorProjectsRoot: '/ud/remote/devbox/projects',
+    byWorkspace: [claudeRecordsFolder('/ud/remote/devbox')],
     mirrorHookDir: '/ud/remote/devbox/hook-sessions',
     paths: ['/home/koh/api'],
     hasTabs: true,
@@ -146,6 +149,92 @@ it("keeps the machine's git answer (asked every 20s, kept while out of touch) an
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
   await tick(20_000)
   expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
+})
+
+it('asked for its git answer now, a machine answers in a round at once, not after the 20s nor after that round copies a changed folder, and copies no unchanged folder again; one out of touch answers at once from what it kept', async () => {
+  target = { ...target, busy: false, hasTabs: false }
+  const asked = (cmd: string): boolean => scriptSent(cmd).includes('/home/koh/api')
+  let wt = ['/home/koh/api']
+  let transcripts = '1 10'
+  let down = false
+  answerWhenQueueEmpty = () => {
+    if (down) return Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
+    const cmd = runsFull[runsFull.length - 1]
+    const git = asked(cmd)
+      ? '== /home/koh/api\ngit\n' + wt.map((d) => `worktree ${d}\n\n`).join('')
+      : ''
+    return Promise.resolve(ok(`transcripts ${transcripts}\nhooks 7 70\nk-aaa\n` + git))
+  }
+  sync.start()
+  await tick(1)
+  wt = ['/home/koh/api', '/home/koh/api--wt']
+  transcripts = '2 11'
+  let copyEnds = (): void => {}
+  rsyncGate = new Promise((done) => (copyEnds = done))
+  const copied = rsyncs.length
+
+  let answered = false
+  void sync.gitNow('devbox').then(() => (answered = true))
+  await tick(1)
+  expect(answered).toBe(true)
+  expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+  copyEnds()
+  await tick(1)
+
+  down = true
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(sync.connected('devbox')).toBe(false)
+  const ran = runs.length
+  await sync.gitNow('devbox')
+  expect(runs.length).toBe(ran)
+  expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
+})
+
+it('a wait for the git answer asked while a round still copies folders ends within a few seconds, answered from what Koloft kept', async () => {
+  sync.start()
+  await tick(1)
+  answerWhenQueueEmpty = () => Promise.resolve(ok('transcripts 9 99\nhooks 7 70\nk-aaa\n'))
+  rsyncGate = new Promise(() => {})
+  await tick(2000)
+  let answered = false
+  void sync.gitNow('devbox').then(() => (answered = true))
+  await tick(2000)
+  expect(answered).toBe(false)
+  await tick(1000)
+  expect(answered).toBe(true)
+})
+
+it('a wait for the git answer ends when the machine is no longer pinned, or when the sync stops in the middle of a round', async () => {
+  let pinned = [target]
+  sync.stop()
+  sync = new RemoteSync({
+    run: () => Promise.resolve(ok('k-aaa\n')),
+    rsync: () => Promise.resolve(ok('')),
+    listen: () => () => {},
+    targets: () => pinned,
+    onChange: () => {}
+  })
+  sync.start()
+  await tick(1)
+  pinned = []
+  let unpinnedAnswered = false
+  void sync.gitNow('devbox').then(() => (unpinnedAnswered = true))
+  await tick(3000)
+  expect(unpinnedAnswered).toBe(true)
+
+  sync.stop()
+  sync = make()
+  sync.start()
+  await tick(1)
+  answers.push(() => new Promise<RunResult>(() => {}))
+  await tick(2000)
+  let stoppedAnswered = false
+  void sync.gitNow('devbox').then(() => (stoppedAnswered = true))
+  sync.stop()
+  await tick(1)
+  expect(stoppedAnswered).toBe(true)
 })
 
 // CC§8

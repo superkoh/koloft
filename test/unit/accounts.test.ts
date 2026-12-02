@@ -43,9 +43,9 @@ import {
   setAccountEnabled,
   validateNewAccount,
   recordProbeOutcome,
-  recordFableCapability,
   resetProbeOutcomeState
 } from '../../src/main/accounts'
+import { recordFableCapability } from '../../src/agents/claude/main/claudeAccounts'
 import {
   gitKeychainService,
   keychainNamespace,
@@ -84,7 +84,8 @@ beforeEach(async () => {
   process.env.KOLOFT_KEYCHAIN_FILE = fixtureFile
 })
 
-afterAll(() => {
+afterAll(async () => {
+  await BackgroundFile.whenAllWritten()
   for (const k of ENV_KEYS) {
     if (savedEnv[k] === undefined) delete process.env[k]
     else process.env[k] = savedEnv[k]

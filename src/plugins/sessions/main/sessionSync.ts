@@ -1,8 +1,8 @@
 import path from 'path'
 import { barePath } from '@shared/remoteKey'
 import type { PreviewItem } from '@shared/types'
-import { FROM_KOLOFT } from './messageOpenings'
-import type { NoticeFile } from './hooks'
+import { FROM_KOLOFT } from '../shared/messageOpenings'
+import type { NoticeFile } from '../../../main/hookFiles'
 
 const NAMED_AT_MOST = 10
 
@@ -35,6 +35,7 @@ interface SameFiles {
 }
 
 interface Notice {
+  unread?: string
   move?: { defRef: string; from: string; to: string; subjects: string[]; yours: Set<string> }
   sameFiles: Map<string, SameFiles>
 }
@@ -71,6 +72,7 @@ function short(sha: string): string {
 
 function copyOf(n: Notice): Notice {
   return {
+    unread: n.unread,
     move: n.move,
     sameFiles: new Map([...n.sameFiles].map(([tab, o]) => [tab, { ...o, files: new Set(o.files) }]))
   }
@@ -95,7 +97,7 @@ function noticeText(n: Notice): string {
         : 'It works in another worktree of this repository, so your two branches may conflict when both reach main.'
     )
   }
-  return `${FROM_KOLOFT}${parts.join(' ')}`
+  return `${n.unread ?? ''}${FROM_KOLOFT}${parts.join(' ')}`
 }
 
 export class SessionSync {
@@ -196,11 +198,12 @@ export class SessionSync {
       if (!file) return
       const fresh: Notice = { sameFiles: new Map() }
       add(fresh)
-      const unread = this.notices.get(tabId)
-      const merged = unread && copyOf(unread)
+      const remembered = this.notices.get(tabId)
+      const merged = remembered && copyOf(remembered)
       if (merged) add(merged)
-      const kept = await file.leave(noticeText(fresh), merged && noticeText(merged))
-      this.notices.set(tabId, kept === 'merged' && merged ? merged : fresh)
+      const { kept, unread } = await file.leave(noticeText(fresh), merged && noticeText(merged))
+      const now = kept === 'merged' && merged ? merged : fresh
+      this.notices.set(tabId, { ...now, unread: `${unread}${now.unread ?? ''}` })
     })
   }
 

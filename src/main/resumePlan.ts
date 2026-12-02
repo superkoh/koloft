@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isPlaceholderSessionTitle } from '@shared/types'
+import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
@@ -8,6 +9,8 @@ import type {
   ResumePlan,
   SessionResumeRequest
 } from '@shared/types'
+
+export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
 
 export class ResumeRefused extends Error {
   constructor(
@@ -58,14 +61,19 @@ export function worktreeHomeRoot(worktreePath: string): string | null {
   if (!path.isAbsolute(worktreePath)) return null
   const home = path.dirname(worktreePath)
   const root = path.dirname(path.dirname(home))
-  return path.join(root, '.claude', 'worktrees') === home ? root : null
+  return path.join(root, SESSION_WORKTREES_FOLDER) === home ? root : null
+}
+
+export function worktreeFolderAround(dir: string): string | undefined {
+  for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
+    if (worktreeHomeRoot(d)) return d
+  }
+  return undefined
 }
 
 export function worktreeNameAround(dir: string): string | undefined {
-  for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
-    if (worktreeHomeRoot(d)) return path.basename(d)
-  }
-  return undefined
+  const tree = worktreeFolderAround(dir)
+  return tree && path.basename(tree)
 }
 
 const RENAME_SUFFIX_CAP = 100

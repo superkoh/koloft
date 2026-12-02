@@ -19,6 +19,7 @@ import {
 import { TEXT } from './prompts/text'
 import { TEXT as SKILL_TEXT } from './skill/text'
 import { ASSIST_JOBS } from './shared/assistJobs'
+import { SESSIONS_HOOK_RULES } from './shared/hookRules'
 import { CHANNELS } from './shared/ipc'
 
 export const plugin: PluginManifest = {
@@ -35,7 +36,23 @@ export const plugin: PluginManifest = {
     { verb: 'instructions' }
   ],
   text: [...TEXT, ...SKILL_TEXT],
+  slotsEachAgentFills: [
+    'session-helper-rules',
+    'session-questions',
+    'session-send-left-to-its-own-tool',
+    'session-started-reached-by-its-own-tool'
+  ],
+  slotsAnyAgentAddsTo: [
+    'koloft-help-session-new-examples',
+    'koloft-help-own-message-tool',
+    'koloft-help-send-but-own-message-tool',
+    'koloft-help-new-conversation-also',
+    'koloft-help-command-arguments-example',
+    'koloft-help-git-at-the-main-checkout-refused-by'
+  ],
+  skills: [{ name: 'koloft', group: 'koloft' }],
   assistJobs: ASSIST_JOBS,
+  hookMomentRules: SESSIONS_HOOK_RULES,
   channels: Object.values(CHANNELS),
   moments: {
     announces: [

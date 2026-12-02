@@ -1,0 +1,46 @@
+import path from 'path'
+import { encodeCwd } from '@shared/cwdKey'
+import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
+import { remoteBase } from '../../../main/remote/paths'
+
+export const REMOTE_CLAUDE_PROJECTS = '.claude/projects'
+const PROJECTS_MIRROR = 'projects'
+
+// CC§2 ADR-0044
+export const END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH = `for f in "$HOME/${REMOTE_CLAUDE_PROJECTS}"/*/"$1.jsonl"; do [ -e "$f" ] && exit 0; done
+tmux -L koloft kill-session -t "$2" 2>/dev/null
+exit 0`
+
+export function mirrorProjectsRoot(userData: string, host: string): string {
+  return path.join(remoteBase(userData, host), PROJECTS_MIRROR)
+}
+
+// CC§2 CC§4 PLATFORM§34
+function projectFlags(slugs: string[]): string[] {
+  return [
+    '--inplace',
+    '-m',
+    '--delete',
+    ...slugs.flatMap((slug) => {
+      const project = `/${slug}*`
+      return [
+        `--include=${project}/`,
+        `--include=${project}/*.jsonl`,
+        `--include=${project}/*.title`,
+        `--include=${project}/*/`,
+        `--include=${project}/*/**`
+      ]
+    }),
+    '--exclude=*'
+  ]
+}
+
+export function claudeRecordsFolder(landing: string): FolderSplitByWorkspace {
+  return {
+    from: REMOTE_CLAUDE_PROJECTS,
+    to: path.join(landing, PROJECTS_MIRROR),
+    holds: 'records',
+    subfolderOf: encodeCwd,
+    flagsFor: projectFlags
+  }
+}

@@ -12,8 +12,10 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { registeredByTabRoot, setupShim } from '../../src/main/shim'
-import { MIN_CLAUDE_VERSION } from '../../src/main/cliMinimums'
+import { setupShim } from '../../src/main/shim'
+import { everyAgentsShimScripts } from './helpers/agentShims'
+import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
+import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
 
 let shimDir: string
@@ -30,7 +32,8 @@ beforeAll(() => {
   gitAuthDir = path.join(os.tmpdir(), `koloft-shim-git-${process.pid}`)
   ;({ shimDir, regDir, pickDir, gitHelper, ghWrapper } = setupShim(
     gitAuthDir,
-    '/nonexistent-butler-folder'
+    '/nonexistent-butler-folder',
+    everyAgentsShimScripts()
   ))
   base = path.dirname(shimDir)
   realBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-realbin-'))
@@ -923,11 +926,12 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     expect(r.realArgs).toBeNull()
   })
 
-  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported', async () => {
+  // AGY§6
+  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials', async () => {
     const r = await runShimPick(
       ['--model', 'x', '-p', 'say hi'],
       { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
-      { ...UTIL, GEMINI_API_KEY: 'from-a-profile' },
+      { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
       'agy'
     )
     expect(r.status).toBe(0)
@@ -940,6 +944,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     ])
     expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
     expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
+    expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('agy -p on a key account gets the key from this build’s Keychain, never on stdio', async () => {
@@ -1228,6 +1233,117 @@ describe('claude shim (nested Koloft instances)', () => {
   }, 30_000)
 })
 
+describe('codex and agy guards (nested Koloft instances)', () => {
+  const GUARD_THAT_SKIPS_ONLY_ITS_OWN_FOLDER = (bin: string): string => `#!/bin/sh
+if [ "$KOLOFT_UTIL" = "1" ]; then
+  :
+fi
+self=$(cd "$(dirname "$0")" && pwd)
+IFS=:
+set -f
+for d in $PATH; do
+  [ "$d" = "$self" ] && continue
+  [ -x "$d/${bin}" ] && exec "$d/${bin}" "$@"
+done
+echo "${bin}: not found" >&2
+exit 127
+`
+
+  function withPeerFolder(bin: string, text: string, run: (peer: string) => void): void {
+    const peer = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-peer-shim-'))
+    try {
+      fs.writeFileSync(path.join(peer, bin), text, { mode: 0o755 })
+      fs.chmodSync(path.join(peer, bin), 0o755)
+      run(peer)
+    } finally {
+      fs.rmSync(peer, { recursive: true, force: true })
+    }
+  }
+
+  const runFrom = (dir: string, bin: 'codex' | 'agy', PATH: string): ShimRun => {
+    const cwd = os.tmpdir()
+    const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
+    const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
+    const res = spawnSync(path.join(dir, bin), ['--version'], {
+      cwd,
+      env: pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, { PATH }),
+      encoding: 'utf8',
+      timeout: 10_000
+    })
+    return collect(cwd, argsOut, envOut, res.status ?? -1, res.stderr ?? '')
+  }
+
+  it.each(['codex', 'agy'] as const)(
+    "%s skips another Koloft's guard on PATH, one like it or one that skips only its own folder, whichever comes first, and runs the real program instead of the two guards exec'ing each other forever",
+    (bin) => {
+      for (const peerText of [
+        fs.readFileSync(path.join(shimDir, bin), 'utf8'),
+        GUARD_THAT_SKIPS_ONLY_ITS_OWN_FOLDER(bin)
+      ]) {
+        withPeerFolder(bin, peerText, (peer) => {
+          for (const [first, second] of [
+            [shimDir, peer],
+            [peer, shimDir]
+          ]) {
+            const r = runFrom(first, bin, `${first}:${second}:${realBin}:/usr/bin:/bin`)
+            expect(r.status).toBe(0)
+            expect(r.realArgs).toEqual(['--version'])
+          }
+        })
+      }
+    },
+    60_000
+  )
+
+  it.each(['codex', 'agy'] as const)(
+    '%s with two Koloft guards on PATH and no real program says it is not found and ends at once',
+    (bin) => {
+      withPeerFolder(bin, fs.readFileSync(path.join(shimDir, bin), 'utf8'), (peer) => {
+        const r = runFrom(shimDir, bin, `${shimDir}:${peer}:/usr/bin:/bin`)
+        expect(r.status).toBe(127)
+        expect(r.stderr).toBe(`${bin}: not found\n`)
+      })
+    },
+    30_000
+  )
+})
+
+describe('every program the shim folder stands in for, with a folder of the same name ahead of the real one on PATH', () => {
+  it.each(['claude', 'codex', 'agy', 'sudo', 'open', 'gh'] as const)(
+    '%s passes the folder by and runs the real program after it',
+    (bin) => {
+      const decoys = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-decoy-folders-'))
+      const real = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-real-after-'))
+      try {
+        fs.mkdirSync(path.join(decoys, bin))
+        fs.copyFileSync(path.join(realBin, 'claude'), path.join(real, bin))
+        fs.chmodSync(path.join(real, bin), 0o755)
+        const cwd = os.tmpdir()
+        const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
+        const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
+        const res = spawnSync(path.join(shimDir, bin), ['--version'], {
+          cwd,
+          env: pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+            ...ACCOUNT_MAIN_ALREADY_PICKED,
+            SUDO_ASKPASS: '/nonexistent-askpass',
+            PATH: `${shimDir}:${decoys}:${real}:/usr/bin:/bin`
+          }),
+          encoding: 'utf8',
+          timeout: 15_000
+        })
+        const r = collect(cwd, argsOut, envOut, res.status ?? -1, res.stderr ?? '')
+        expect(r.stderr).toBe('')
+        expect(r.status).toBe(0)
+        expect(r.realArgs).toEqual(['--version'])
+      } finally {
+        fs.rmSync(decoys, { recursive: true, force: true })
+        fs.rmSync(real, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
+})
+
 describe('git credential helper and gh wrapper', () => {
   it("are written next to the claude shim, so the shim dir puts Koloft's gh first on a session's PATH, and both reach Koloft through this launch's git request dir", () => {
     expect(ghWrapper).toBe(path.join(shimDir, 'gh'))
@@ -1286,7 +1402,7 @@ describe('claude shim (Koloft browser endpoint)', () => {
   it('removes a retired muse guard left in the shim folder from an earlier Koloft', () => {
     const retired = path.join(shimDir, 'muse')
     fs.writeFileSync(retired, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    setupShim(gitAuthDir, '/nonexistent-butler-folder')
+    setupShim(gitAuthDir, '/nonexistent-butler-folder', everyAgentsShimScripts())
     expect(fs.existsSync(retired)).toBe(false)
   })
 })

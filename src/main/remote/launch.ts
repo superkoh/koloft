@@ -1,8 +1,8 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import type { AccountKind } from '@shared/types'
 import { shq } from '@shared/shellQuote'
+import { AGENT_MANIFESTS } from '@core/agent/registry'
 import {
   PYTHON3_HAS_PTY,
   REMOTE_ENV_LINES,
@@ -15,66 +15,29 @@ import {
   TAB_PASS_FILE_SUFFIX,
   tmuxHoldsATabPass
 } from './install'
-import { remotePtsFile } from './paths'
+import {
+  REMOTE_HOOK_DIR,
+  remotePtsFile,
+  remoteTabPath,
+  REMOTE_TABS_DIR,
+  SESSION_BIN_DIR,
+  tabPackagesBase
+} from './paths'
 import { passOf, TAB_PASS_ENV } from '../tabPass'
 import { OWNING_TAB_ENV } from '../owningTabEnv'
 import { SSH_LINK_BROKE_EXIT } from './ssh'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../agentLift'
-import { AGENT_PROMPT_FILE, KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir } from '../agentPlugin'
+import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir } from '../agentPlugin'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { saidFile, seedHandedOverOwnerWords, STATUS_LOG_SUFFIX } from '@plugins/sessions/main/hooks'
+import { saidFile, seedHandedOverOwnerWords, STATUS_LOG_SUFFIX } from '../hookFiles'
 import { STATUS_RELAY_FILE } from './statusRelay'
-import { TRUST_CWD_JS } from '@agents/claude/main/claudeTrustJs'
-
-export const CLAUDE_AUTH_ENV_VARS = [
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN'
-]
-
-// CC§7
-export function claudeCodeGuessesWindowOf(model: string): boolean {
-  return !/claude/i.test(model) && !/\[1m\]$/i.test(model)
-}
-
-export function accountEnv(
-  kind: AccountKind,
-  name: string,
-  secret: string,
-  endpoint?: { baseUrl?: string; model?: string }
-): Record<string, string> {
-  const env: Record<string, string> = { ANT_ACCOUNT: name }
-  if (kind === 'apikey') env.ANTHROPIC_API_KEY = secret
-  else if (kind === 'custom') {
-    env.ANTHROPIC_AUTH_TOKEN = secret
-    if (endpoint?.baseUrl) env.ANTHROPIC_BASE_URL = endpoint.baseUrl
-    // CC§7
-    if (endpoint?.model) {
-      for (const k of [
-        'ANTHROPIC_MODEL',
-        'ANTHROPIC_DEFAULT_OPUS_MODEL',
-        'ANTHROPIC_DEFAULT_SONNET_MODEL',
-        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-        'ANTHROPIC_DEFAULT_FABLE_MODEL',
-        'CLAUDE_CODE_SUBAGENT_MODEL'
-      ]) {
-        env[k] = endpoint.model
-      }
-      env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE = '1'
-      if (claudeCodeGuessesWindowOf(endpoint.model)) env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1'
-    }
-  } else env.CLAUDE_CODE_OAUTH_TOKEN = secret
-  return env
-}
+import type { TabContent } from '../host/machine'
 
 export interface MachinePackage {
   dir: string
   name: string
 }
 
-export const UTIL_BIN_DIR = 'util-bin/'
-export const SESSION_BIN_DIR = 'bin/'
-export const CLAUDE_BIN_DIR = 'claude-bin/'
 export const AGENT_PLUGIN_DIR = 'agent-plugin/'
 export const DOCS_PLUGIN_DIR = 'docs-plugin/'
 
@@ -98,6 +61,8 @@ export function skillsFromMachineLine(
   ].join('; ')
 }
 
+const IN_A_TOP_FOLDER_WHOSE_NAME_ENDS_IN_BIN = /^[^/]*bin\//
+
 export function buildMachinePackage(
   base: string,
   files: Record<string, string | Buffer>
@@ -116,9 +81,7 @@ export function buildMachinePackage(
     for (const [rel, content] of Object.entries(files)) {
       const full = path.join(dir, rel)
       fs.mkdirSync(path.dirname(full), { recursive: true })
-      const executable =
-        rel.endsWith('.sh') ||
-        [UTIL_BIN_DIR, SESSION_BIN_DIR, CLAUDE_BIN_DIR].some((bin) => rel.startsWith(bin))
+      const executable = rel.endsWith('.sh') || IN_A_TOP_FOLDER_WHOSE_NAME_ENDS_IN_BIN.test(rel)
       fs.writeFileSync(full, content, { mode: executable ? 0o755 : 0o644 })
     }
     fs.writeFileSync(path.join(dir, '.complete'), '')
@@ -126,7 +89,8 @@ export function buildMachinePackage(
   return { dir, name }
 }
 
-const NEEDS_NO_QUOTING_RE = /^[A-Za-z0-9._=-]+$/
+const A_CHARACTER_NEEDING_NO_QUOTING = '[A-Za-z0-9._=-]'
+const NEEDS_NO_QUOTING_RE = new RegExp(`^${A_CHARACTER_NEEDING_NO_QUOTING}+$`)
 
 export function tmuxSessionName(sessionId: string): string {
   return `k-${sessionId}`
@@ -136,37 +100,10 @@ export function sessionIdOfTmux(name: string): string | null {
   return name.startsWith('k-') ? name.slice(2) : null
 }
 
-export interface TabSpec {
+export interface TabSpec extends TabContent {
   tabId: string
   tmuxName: string
   machineName: string
-  cwd: string
-  fallbackCwd?: string
-  banner: string
-  env?: Record<string, string>
-  portOffset?: number
-  ownerWords?: string
-  loginPath?: string
-  program: TabProgram
-}
-
-export interface TabProgram {
-  run: string
-  beforeEnsure: string
-  ensureTool?: 'agy'
-  beforeTmux: string
-  files: Record<string, string>
-}
-
-export interface ClaudeTab {
-  settings: Record<string, unknown>
-  agentPlugin?: boolean
-  docsPlugin?: boolean
-  projectPrompt?: string
-  ownerText?: string
-  claudeArgs: string[]
-  trustFolder?: boolean
-  pictureFolder?: string
 }
 
 export const MACHINE_PICTURES_DIR_TAIL = '/.koloft/element-picks'
@@ -180,55 +117,12 @@ const SETTINGS_ON_A_TMUX_ALREADY_RUNNING = `tmux -L koloft ${[
   .map((option) => `set -gq ${option}`)
   .join(' \\; ')} 2>/dev/null; `
 
-export const claudeTabSpec = (tab: Omit<TabSpec, 'program'>, c: ClaudeTab): TabSpec => ({
-  ...tab,
-  program: {
-    run: claudeRun(tab.tabId, c),
-    beforeEnsure: '',
-    beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${claudeFirstRun(tab)}`,
-    files: {
-      [`${tab.tabId}.json`]: JSON.stringify(c.settings),
-      [`${tab.tabId}.tmux`]: tab.tmuxName,
-      ...(c.agentPlugin &&
-        c.projectPrompt && { [`${tab.tabId}${PROJECT_PROMPT_SUFFIX}`]: c.projectPrompt }),
-      ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText })
-    }
-  }
-})
-
-export const machineToolProgram = (
-  name: 'agy',
-  run: string,
-  files: Record<string, string>
-): TabProgram => ({
-  run,
-  beforeEnsure: `trap 'rm -f "$T.auth.json"' EXIT\n`,
-  ensureTool: name,
-  beforeTmux: '',
-  files
-})
-
 export const POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE = '/bin/zsh'
 
-const tabPath = (tabId: string): string => `$HOME/.koloft/tabs/${tabId}`
+export const ACCOUNT_ENV_HELD_IN_MEMORY = 'account_env'
 
 export const TAB_TMUX_NAME_SH = `cat "$HOME/.koloft/tabs/$1.tmux" 2>/dev/null
 exit 0`
-
-const PROJECT_PROMPT_SUFFIX = '.prompt.md'
-const OWNER_TEXT_SUFFIX = '.owner.md'
-
-// CC§12 CC§13
-function claudeRun(tabId: string, c: ClaudeTab): string {
-  const T = tabPath(tabId)
-  const prompt = c.projectPrompt
-    ? `${T}${PROJECT_PROMPT_SUFFIX}`
-    : `$M/${AGENT_PLUGIN_DIR}${AGENT_PROMPT_FILE}`
-  const ownerText = c.ownerText ? ` --append-system-prompt "$(cat "${T}${OWNER_TEXT_SUFFIX}")"` : ''
-  return `  PATH="$M/${CLAUDE_BIN_DIR}:$PATH"; export PATH
-  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file "${prompt}"` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
-  ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
-}
 
 // PLATFORM§35
 export const EXEC_ARGS_THROUGH_THE_STATUS_RELAY = [
@@ -237,41 +131,34 @@ export const EXEC_ARGS_THROUGH_THE_STATUS_RELAY = [
   'exec "$@"'
 ]
 
-// CC§9 CC§18 ADR-0026
-const trustOnTheMachine = (folder: string): string =>
-  `( cd ${shq(folder)} 2>/dev/null && node -e ${shq(TRUST_CWD_JS)} "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1\n`
-
-function claudeFirstRun(spec: Omit<TabSpec, 'program'>): string {
-  const T = tabPath(spec.tabId)
-  return `${spec.ownerWords ? `mkdir -p "$HOME/.koloft/hook-sessions" && mv -f "${T}".said* "$HOME/.koloft/hook-sessions/"\n` : ''}# CC§10
-CJ="$HOME/.claude.json"
-if [ -f "${T}.env" ]; then
-  if [ ! -f "$CJ" ]; then printf '{"hasCompletedOnboarding":true}\\n' > "$CJ"
-  elif ! grep -q hasCompletedOnboarding "$CJ" && [ "$(head -n1 "$CJ")" = "{" ]; then
-    sed -i.koloft-bak '1s/^{/{"hasCompletedOnboarding":true,/' "$CJ" && rm -f "$CJ.koloft-bak"
-  fi
-  # CC§10
-  if ! grep -q cachedGrowthBookFeatures "$CJ"; then
-    echo '[Koloft] first run on this machine: fetching Claude settings (a few seconds)'
-    ( set -a; . "${T}.env"; set +a
-      if command -v timeout >/dev/null 2>&1; then timeout 60 claude -p ok --max-turns 1; else claude -p ok --max-turns 1; fi ) >/dev/null 2>&1
-  fi
-fi
-`
-}
-
+const TAB_SCRIPT_DIR_RE = REMOTE_TABS_DIR.replace(/^\$HOME/, '').replace(
+  /[\\^$.*+?()[\]{}|]/g,
+  '\\$&'
+)
+const ENDING_READ = 'ending-read'
+const ENDING_READ_GIVES_UP_CONNECTING_AFTER_S = 10
 const AGENT_EXIT_255_PASSED_AS = SSH_LINK_BROKE_EXIT - 1
+const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
+
+const tabThatStartedTheSession = (name: string): string =>
+  `tmux -L koloft list-panes -s -t "=${name}:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*${TAB_SCRIPT_DIR_RE}/\\(${A_CHARACTER_NEEDING_NO_QUOTING}*\\)\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
+
+const anotherTabsSession = (name: string, tab: string): string =>
+  `{ s=$(${tabThatStartedTheSession(name)}); [ -n "$s" ] && [ "$s" != ${tab} ] && [ "$s" != "$b" ]; }`
 
 export function tabScript(spec: TabSpec): string {
-  assertSafeNames(spec.tabId, spec.tmuxName, spec.machineName)
-  const T = tabPath(spec.tabId)
-  const H = `$HOME/.koloft/hook-sessions/${spec.tabId}`
   const program = spec.program
+  const pastedUnquoted = [spec.tabId, spec.tmuxName, spec.machineName, program.ensureTool]
+  assertSafeNames(...pastedUnquoted.filter((name) => name !== undefined))
+  const T = remoteTabPath(spec.tabId)
+  const H = `$HOME/.koloft/hook-sessions/${spec.tabId}`
   // PLATFORM§35
   const attachTo = `"$(cat "${T}.tmux" 2>/dev/null || echo '${spec.tmuxName}')"`
+  // ADR-0044 PLATFORM§35
+  const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; [ -n "$b" ] && for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n=${attachTo}; [ -n "$b" ] && ${anotherTabsSession('$n', spec.tabId)} && n=""; }`
   // PLATFORM§33 CC§3 AGY§25
   const loginPathToo = spec.loginPath ? `  PATH="$PATH":${shq(spec.loginPath)}\n` : ''
-  // PLATFORM§35
+  // PLATFORM§35 PLATFORM§75
   return `#!/bin/sh
 M="$HOME/.koloft/${spec.machineName}"
 T="${T}"
@@ -279,34 +166,45 @@ ${REMOTE_ENV_LINES}
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
 ${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="$M/${SESSION_BIN_DIR}:$PATH"; export KOLOFT_TAB_ID PATH
-  unset ${CLAUDE_AUTH_ENV_VARS.join(' ')} ${TAB_PASS_ENV}
+  unset ${[...program.envThatWouldSignItInAsAnotherAccount, TAB_PASS_ENV].join(' ')}
   ${sourceOnceThenRemove(`${T}.env`)}
   ${sourceTabPass(spec.tabId)}
   ${tabPassIntoTmux(T, spec.tmuxName, spec.tabId)}
 ${spec.portOffset ? `  KOLOFT_PORT_OFFSET=${spec.portOffset}; export KOLOFT_PORT_OFFSET\n` : ''}  trap : INT QUIT
-  (
+${program.whenItEnds ? `  trap ${shq(`${program.whenItEnds}; exit ${EXIT_OF_A_SHELL_HUNG_UP_ON}`)} HUP\n` : ''}  (
 ${program.run}  )
   c=$?
-  [ $c = 0 ] || tmux -L koloft capture-pane -p -t "$TMUX_PANE" > "${T}.screen" 2>/dev/null
+${program.whenItEnds ? `  ${program.whenItEnds}\n` : ''}  [ $c = 0 ] || tmux -L koloft capture-pane -p -t "$TMUX_PANE" > "${T}.screen" 2>/dev/null
   echo $c > "${T}.exit"
   exit
 fi
+[ "$1" = ${ENDING_READ} ] && { E="${T}"; [ -s "${T}.exit" ] || { [ -s "${T}.started-by" ] && E="${REMOTE_TABS_DIR}/$(cat "${T}.started-by")"; }; [ -s "$E.exit" ] && rm -f "$E.exit" "$E.screen"; exit 0; }
 trap 'rm -f "${T}${TAB_PASS_FILE_SUFFIX}"' EXIT
 ${sourceTabPass(spec.tabId)}
 ${onATerminalEvenWhenSshGaveNone('$2', '$3', spec.tabId, `sh '${T}.sh' $1`)}
+E="${T}"
+endsUnderTheTabThatStarted() {
+  s=$(${tabThatStartedTheSession('$1')})
+  [ -n "$s" ] && printf %s "$s" > "${T}.started-by"
+  [ -s "${T}.started-by" ] && E="${REMOTE_TABS_DIR}/$(cat "${T}.started-by")"
+}
 exited() {
-  c=$?; [ -s "${T}.exit" ] && c=$(cat "${T}.exit")
+  c=$?; [ -s "${T}.exit" ] && E="${T}"
+  [ -s "$E.exit" ] && c=$(cat "$E.exit")
   [ "$c" = ${SSH_LINK_BROKE_EXIT} ] && c=${AGENT_EXIT_255_PASSED_AS}
-  [ -f "${T}.screen" ] && awk 'NF { if (seen) for (; n; n--) print ""; seen = 1; n = 0; print; next } { n++ }' "${T}.screen"
+  [ -f "$E.screen" ] && awk 'NF { if (seen) for (; n; n--) print ""; seen = 1; n = 0; print; next } { n++ }' "$E.screen"
   rm -f "${T}.env"; exit $c
 }
-[ "$1" = attach ] && { n=${attachTo}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
-${program.beforeEnsure}sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
+[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
+unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
+sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 echo ${shq(spec.banner)}
-rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux"
+rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${T}.started-by"
 ${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
+[ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
+endsUnderTheTabThatStarted '${spec.tmuxName}'
 ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u -f "$M/tmux.conf" new-session -A -D -s '${spec.tmuxName}' 'sh "${T}.sh" run'
 exited
 `
@@ -323,6 +221,27 @@ export function writeTabPackage(dir: string, spec: TabSpec): void {
     fs.writeFileSync(path.join(dir, `${spec.tabId}.env`), lines.join('\n') + '\n', { mode: 0o600 })
   }
   writeTabPassFile(dir, spec.tabId)
+}
+
+export function removeTabPackagesNoTabNeeds(
+  userData: string,
+  aTabStillNeeds: (name: string) => boolean
+): void {
+  const base = tabPackagesBase(userData)
+  let names: string[]
+  try {
+    names = fs.readdirSync(base)
+  } catch {
+    return
+  }
+  for (const tabId of names) {
+    if (aTabStillNeeds(tabId)) continue
+    try {
+      fs.rmSync(path.join(base, tabId), { recursive: true, force: true })
+    } catch (err) {
+      console.error('[koloft] could not remove the files of a remote tab that has ended:', err)
+    }
+  }
 }
 
 export function writeTabPassFile(dir: string, tabId: string): void {
@@ -385,14 +304,49 @@ const COULD_NOT_CONNECT = `echo '[Koloft] could not connect or push files — se
 const TAB_IN = 'koloft-tab-in'
 const PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN = 1
 
+const SECRET_FILES_NO_TAB_READS_AFTER_MIN = 60
+const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
+
+const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
+const removeTheTabsFiles = readLaterByAnAgent.length
+  ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
+  : `rm -f "$tab".*`
+
+// PLATFORM§75 PLATFORM§76
+const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
+  `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
+running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)
+[ -n "$running" ] || exit 0
+running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')
+for f in *.env *.auth.json; do
+  [ -f "$f" ] && [ -n "$(find "$f" -mmin +${SECRET_FILES_NO_TAB_READS_AFTER_MIN} 2>/dev/null)" ] || continue
+  case "$f" in *.env) tab=\${f%.env} ;; *) tab=\${f%.auth.json} ;; esac
+  case "$running" in *"/.koloft/tabs/$tab.sh"*) continue ;; esac
+  rm -f "$f"
+done
+fresh=$(find . -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null) || exit 0
+fresh="$fresh
+$(find "${REMOTE_HOOK_DIR}" -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)"
+for f in *.sh; do
+  [ -f "$f" ] || continue
+  tab=\${f%.sh}
+  case "$running$fresh" in *"/$tab."*) continue ;; esac
+  s=$(cat "$tab.started-by" 2>/dev/null)
+  [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
+  ${removeTheTabsFiles}
+  rm -f "${REMOTE_HOOK_DIR}/$tab".*
+done
+exit 0`
+)
+
 // PLATFORM§3
 function pushTabDirBesideMachine(s: MachineTarget & { tabDir: string }): string {
-  return (
-    `COPYFILE_DISABLE=1 tar cf - --no-xattrs -C ${shq(s.tabDir)} . | ssh ${s.sshOptions.join(' ')} ${shq(s.host)} ` +
-    `'umask 077; find "$HOME/.koloft/tabs" -name \\*${TAB_PASS_FILE_SUFFIX} -mmin +${PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN} -delete 2>/dev/null; ` +
+  const onTheMachine =
+    `umask 077; find "$HOME/.koloft/tabs" -name \\*${TAB_PASS_FILE_SUFFIX} -mmin +${PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN} -delete 2>/dev/null; ` +
+    `${SWEEP_FILES_NO_RUNNING_TAB_READS}; ` +
     `test -d "$HOME/.koloft/${s.machine.name}" && mkdir -p "$HOME/.koloft/tabs" ` +
-    `&& tar xmf - -C "$HOME/.koloft/tabs" && echo ${TAB_IN}'`
-  )
+    `&& tar xmf - -C "$HOME/.koloft/tabs" && echo ${TAB_IN}`
+  return `COPYFILE_DISABLE=1 tar cf - --no-xattrs -C ${shq(s.tabDir)} . | ssh ${s.sshOptions.join(' ')} ${shq(s.host)} ${shq(onTheMachine)}`
 }
 
 export function tabPushed(s: MachineTarget & { tabDir: string }): string {
@@ -403,14 +357,15 @@ export function tabPushed(s: MachineTarget & { tabDir: string }): string {
   )
 }
 
-// PLATFORM§33
+// PLATFORM§33 PLATFORM§77
 export function launchLine(s: LaunchLineSpec): string {
   const opts = s.sshOptions.join(' ')
   const host = shq(s.host)
   const run = `ssh -tt ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" $a $COLUMNS $LINES"`
+  const endingRead = `nohup ssh -n -o BatchMode=yes -o ConnectTimeout=${ENDING_READ_GIVES_UP_CONNECTING_AFTER_S} ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" ${ENDING_READ}" >/dev/null 2>&1`
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
-    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; exit "$c"; }; ` +
+    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
     `a=attach; ${TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
   )
@@ -462,8 +417,13 @@ export function killSessionCmd(
   )
   if (tabWhoseNameFileToTryLast)
     tries.push(
-      `n="$(cat "${tabPath('$1')}.tmux" 2>/dev/null)"`,
-      `case "$n" in k-?*) tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; } ;; esac`
+      `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
+      `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
+      `n="$(cat "$f.tmux" 2>/dev/null)"`,
+      `case "$n" in k-?*) ;; *) continue ;; esac`,
+      `${anotherTabsSession('$n', '"$1"')} && continue`,
+      `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
+      'done'
     )
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),
@@ -474,6 +434,6 @@ export function killSessionCmd(
 export function renameSessionCmd(tabId: string, from: string, to: string): string {
   assertSafeNames(tabId, from, to)
   return remoteShCommand(
-    `tmux -L koloft rename-session -t ${from} ${to} && printf %s ${to} > "${tabPath(tabId)}.tmux"`
+    `tmux -L koloft rename-session -t ${from} ${to} && printf %s ${to} > "${remoteTabPath(tabId)}.tmux"`
   )
 }

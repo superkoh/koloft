@@ -12,12 +12,16 @@ import {
   type LiveRun,
   type Schedule
 } from '@shared/types'
-import { BACKEND_LABEL, backendIdOf, SESSION_BACKENDS } from '@shared/sessionBackend'
+import {
+  agentSessionId,
+  BACKEND_LABEL,
+  backendIdOf,
+  SESSION_BACKENDS
+} from '@shared/sessionBackend'
 import { cronBackend, CRON_PERMISSIONS, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { effortNotTaken } from '@shared/cronModels'
 import { describeSchedule, DOW, localIso } from '@shared/schedule'
 import {
-  agentSessionId,
   histIso,
   histText,
   lastRunOf,
@@ -38,6 +42,7 @@ import {
   type Parsed
 } from '@core/command'
 import type { Commands } from '@core/commands'
+import { AGENT_NO_LONGER_SUPPORTED_NOTE } from './cronStore'
 
 const SUBS = ['list', 'show', 'add', 'edit', 'rm', 'on', 'off', 'run'] as const
 type Sub = (typeof SUBS)[number]
@@ -216,6 +221,7 @@ export function newJobInput(
 }
 
 export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
+  const own: Partial<CronJob> = cronBackend(job) ? job : {}
   return {
     id: job.id,
     workspacePath: job.workspacePath,
@@ -223,8 +229,8 @@ export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
     task: patch.task ?? job.task,
     schedule: patch.schedule ?? job.schedule,
     backend: patch.backend ?? cronBackend(job),
-    model: patch.model ?? job.model,
-    effort: patch.effort ?? job.effort,
+    model: patch.model ?? own.model,
+    effort: patch.effort ?? own.effort,
     permission: patch.permission ?? job.permission,
     ...((patch.autoClose ?? job.autoClose) ? { autoClose: true } : {}),
     enabled: job.enabled
@@ -232,7 +238,8 @@ export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
 }
 
 export function effortRefusal(input: CronSaveInput, patch: CronPatch): string | null {
-  return effortNotTaken(cronBackend(input), input.model, patch.effort)
+  const backend = cronBackend(input)
+  return backend ? effortNotTaken(backend, input.model, patch.effort) : null
 }
 
 export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
@@ -283,12 +290,13 @@ export function formatShow(job: CronJob, number: number, live: LiveRun[], now: D
     ...(run ? [runLine(localIso(run.dueAt), run.sessionId, liveWords(job, run))] : []),
     ...job.history.map((h) => runLine(histIso(h), h.sessionId, histText(h)))
   ]
+  const backend = cronBackend(job)
   return [
     `${number}. ${job.name}`,
     `Id: ${job.id}`,
     `When: ${describeSchedule(job.schedule)}`,
     `On: ${job.enabled ? 'yes' : 'no'} · ${nextText(job, live, now)}`,
-    `Runs as: ${BACKEND_LABEL[cronBackend(job)]}`,
+    backend ? `Runs as: ${BACKEND_LABEL[backend]}` : AGENT_NO_LONGER_SUPPORTED_NOTE,
     `Model: ${job.model ?? 'default'}`,
     `Effort: ${job.effort ?? 'default'}`,
     `Permission: ${job.permission}`,
@@ -388,6 +396,8 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
       return refused(
         `koloft cron: ${job.name} runs once and its time has passed. Give it a new time: koloft cron edit ${jobs.indexOf(job) + 1} --once <date>@<time>`
       )
+    if (sub === 'on' && !cronBackend(job))
+      return refused(`koloft cron: ${AGENT_NO_LONGER_SUPPORTED_NOTE}`)
     if (sub === 'on' || sub === 'off') {
       runner.setEnabled(job.id, sub === 'on')
       tell(`turned ${sub}`, job.name)

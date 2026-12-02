@@ -89,7 +89,14 @@ only downloaded the public release.
 - Each new conversation makes two calls: `gemini-3.1-flash-lite-preview` gets the
   first prompt with no tools, and its answer becomes the title (§8);
   `gemini-3.1-pro-preview` does the turn with 13 tools (§13), a `systemInstruction`
-  and `thinkingBudget:1024`. `-p` runs do the same.
+  and `thinkingBudget:1024`. `-p` runs did the same on 1.3.6.
+- **On 1.5.16 a `-p` run makes only the turn call.** The TUI still makes both (the
+  title call with no tools, then the turn call, which now carries 15 tools); `agy -p
+  "<text>"` sent `gemini-3.1-pro-preview` one request and no title request, also in
+  the 3 s after it exited 0 (3 of 3 runs, each in a new `--gemini_dir` folder).
+  2026-11-24, agy 1.5.16 linux-arm64 from the manifest (sha512 checked), in the e2e SSH
+  lab image (Docker, Debian 12.15, plain user), API-key route on a fake Gemini server on
+  that machine that logged each request's model and tool count.
 - The user's words arrive wrapped:
   `<USER_REQUEST>\n…\n</USER_REQUEST>\n<ADDITIONAL_METADATA>…local time…</ADDITIONAL_METADATA>`.
   The first turn also carries a `<USER_SETTINGS_CHANGE>` block.
@@ -107,7 +114,19 @@ only downloaded the public release.
   binary to `~/.local/bin/agy` (or `--dir`), then runs `agy install`. It installs the
   current release (1.4.0 when run on macOS). If `~/.local/bin/agy` already exists it
   exits 0 and does nothing.
-- The binary is one 207 MB file, no launcher script (Linux 1.3.6).
+- The binary is one 207 MB file, no launcher script (Linux 1.3.6). On 1.5.16 the
+  arm64 tarball, `…/linux-arm/cli_linux_arm64.tar.gz`, is 93 MB (92,724,848 bytes) and
+  holds one file, `antigravity`, of 258 MB (257,774,256 bytes). The Linux manifests are
+  `linux_arm64.json` and `linux_amd64.json` (its tarball is `…/linux-x64/cli_linux_x64.tar.gz`);
+  `linux_x64.json` is a 404 (read 2026-11-24 from a Docker container).
+- **The e2e SSH lab image takes the installer once curl is there.** The image
+  (`test/e2e/fixtures/sshd.Dockerfile`: Debian 12.15 on `node:22-bookworm-slim`, tmux
+  3.3a, python3 3.11) has no curl, wget or sudo, and the installer stops without curl
+  or wget; it also uses `tar` and `sha512sum`, which the image has. With curl added by
+  apt, the installer run by a plain user with a `.bashrc` and a `.profile` took 6 s,
+  exited 0, put 1.5.16 at `~/.local/bin/agy` and appended its `PATH` line to both
+  files; `agy --version` then printed `1.5.16` (2026-11-24, Docker on an arm64 Mac,
+  network on, one run).
 - `agy install` (flags `--dir`, `--skip-path`, `--skip-aliases`) appends
   `# Added by Antigravity CLI installer` and `export PATH="$HOME/.local/bin:$PATH"`
   only to shell start-up files that already exist: `.bashrc` and `.profile` for a bash
@@ -121,7 +140,11 @@ only downloaded the public release.
 - Every launch spawns a background updater ("Spawned background update process")
   unless the last check was under 15 minutes ago, kept in
   `<appDataDir>/last_check.timestamp`, so a new data folder checks again on its first
-  launch.
+  launch. On 1.5.16 it is a process of its own, seen in `ps` beside the TUI as
+  `<path>/agy --bg-updater --app_data_dir=antigravity-cli --gemini_dir=<dir>`: it
+  carries the TUI's `--gemini_dir` but not its `--csrf_token` (2026-11-24, linux-arm64
+  just put in by the installer, a Koloft remote tab on the e2e SSH lab machine, one
+  sighting a few seconds after launch; how long it lives was not measured).
 - An update replaces the binary in place at the path that was run, as a new file; the
   old one stays beside it as `<name>.<unixnanos>.old` (still there after the next
   start). `<appDataDir>/updater/update_status.json` says
@@ -262,7 +285,17 @@ only downloaded the public release.
   asks "Do you trust the contents of this project?" just as in an unrelated folder, and
   `trustedWorkspaces` is unchanged after. None of the flags in §1 trusts a folder for one
   run. (1.4.12 Linux arm64 from the manifest, sha512 checked, Docker, tmux, API-key route
-  with `onboarding.json`, 2026-11-03.)
+  with `onboarding.json`, 2026-11-03.) The same on 1.5.16, in a Koloft remote tab on the
+  e2e SSH lab machine (2026-11-24, linux-arm64 from the installer, tmux 3.3a, API-key
+  route): with only the project in the account folder's `trustedWorkspaces`, agy started
+  in `<project>/.claude/worktrees/<name>` stopped on "Accessing workspace: <that folder>
+  / Do you trust the contents of this project?"; with that folder listed too it opened on
+  the prompt (one run each). 1.5.20 draws the same question: "Accessing workspace:", the
+  folder, "Do you trust the contents of this project?", "Antigravity CLI requires
+  permission to read, edit, and execute files here.", "> Yes, I trust this folder / No,
+  exit" (2026-11-29, linux-arm64 from the manifest, sha512 checked, Docker with no
+  network, tmux 120×40, API-key route with `onboarding.json`, a fresh one-commit repo,
+  one run).
 - **Resuming behind a first-run screen** (1.4.7, Linux arm64, Docker, tmux, fake
   Gemini server, 2026-10-24): `--conversation=<id>` with the folder missing from
   `trustedWorkspaces` shows the same trust screen, but the title script already runs
@@ -352,6 +385,19 @@ only downloaded the public release.
 - `AGY_ADC_AUTH=1` uses `GOOGLE_APPLICATION_CREDENTIALS`; a missing or bad file only
   logs `adcAuth: failed …`, then `-p` says `authentication required` (exit 1). A
   working ADC: not probed.
+- **`AGY_ADC_AUTH=1` replaces every other sign-in, the API-key route too.** Measured
+  2026-11-29 on 1.5.10 (linux-arm64, Docker, scratch `HOME`, `modelProvider: "gemini"`,
+  a made-up `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` at a local stand-in): without it
+  `-p` and the TUI both reached the stand-in and answered; with `AGY_ADC_AUTH=1`, alone
+  or with a bad `GOOGLE_APPLICATION_CREDENTIALS`, `-p` exited 1 (`Error: authentication
+  required. Run 'agy' to log in.`) and the TUI opened on "You are currently not signed
+  in. No authentication methods available. ADC authentication failed … 3. Or unset
+  AGY_ADC_AUTH env var to use other sign in methods.", and neither sent a request.
+  `GOOGLE_APPLICATION_CREDENTIALS` alone changed nothing, and neither did Gemini CLI's
+  switches, each set beside the key on `-p`: `GOOGLE_API_KEY`,
+  `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+  `GOOGLE_GENAI_USE_GCA=true` and `GEMINI_MODEL` all left the request on the same
+  model, path and `x-goog-api-key`. None of this was probed on macOS.
 - `GEMINI_API_KEY` and every other launch variable are visible to hooks (§12) and to
   commands the model runs (§25).
 
@@ -453,6 +499,20 @@ only downloaded the public release.
   - The user's words are `USER_INPUT.content`, still wrapped as in §2; the reply is
     `PLANNER_RESPONSE.content`; tool results are `GENERIC.content`. Tokens are on
     `PLANNER_RESPONSE` lines.
+  - An apostrophe in `content` is written as the plain character, never as its
+    six-character JSON escape (backslash, `u0027`). Read 2026-11-25 from real
+    `transcript_full.jsonl` files on the Mac (agy 1.5.17 installed then; the version
+    that wrote them, 2026-11-18 and 11-22, not recorded): a `USER_INPUT` line holding
+    `<USER_REQUEST>\nDo two things. … from this repository's .agents/skills`, and a
+    tool result holding `"(From the butler, Koloft's AI, for your owner."`. Koloft
+    dependent: the hook's list of openings that are not the owner's words (§12) matches
+    the butler's opening, `Koloft's` included, by its raw text.
+  - Characters past ASCII are written as raw UTF-8 too, never as `\u` escapes: agy
+    1.5.10 (Linux arm64 in Docker, `--network none`, `agy -p` with a prompt holding
+    `«先把侧栏修好»`, `中文` and `’`; the model call failed, the `USER_INPUT` line was
+    written before it, 2026-11-29) wrote all three as typed in `transcript.jsonl` and
+    `transcript_full.jsonl`. Koloft dependent: the hook finds the owner's words an English
+    handover holds by the raw `«` `»` around them (§12).
   - What the token fields hold (2026-10-19, agy 1.3.6, `agy -p` against a fake model
     server, two calls checked against what it sent): `input_tokens =
     promptTokenCount − cachedContentTokenCount` (cached already taken out, unlike
@@ -1150,6 +1210,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Tool execution was canceled` (in `output` on 1.3.6), followed by a system notice that
   "All your subagents and background tasks have been stopped due to server restart". A
   canceled command never ran.
+- **A mouse click on an option does not answer a question, and a question left alone
+  does not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
+  Docker `--network none`, the API-key route with onboarding and trust seeded, a fake
+  Gemini server answering with `ask_question {questions:[{question, options:["Apple",
+  "Banana"], is_multi_select:false}]}`, the TUI in a python pty with pyte at 120×40
+  answering its terminal queries, 2026-11-25; one run each. In the default inline mode
+  agy turned on no mouse mode, so a terminal sends it no click; in `altScreenMode:
+  "always"` it turned on `?1003h` and `?1006h` (1.4.2 turned on 1002 and 1006, §27). In
+  both, an SGR click (`ESC[<0;7;19M` then `…m`) on the row `2. Banana` left the box as it
+  was and sent the model nothing; `2` then sent `A1: Banana`. In the inline mode the box
+  left alone for 150 s stayed on screen, 7501 stayed `blocked:kind=question`, and no
+  request reached the model.
 
 ## §15 Typing into it
 
@@ -1317,6 +1389,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   ended). Text typed into the
   input box and not yet sent ("owner half typed") stayed there, untouched and unsent,
   through both turns.
+- **A message sent during a turn is stored as its own turn's words, unchanged.** agy
+  1.5.10 (Linux arm64, Docker, `--network none`, tmux, fake Gemini server whose answer
+  took 12 s, API-key route, 2026-12-01): a first prompt typed in, then, while it ran,
+  `SendUserCascadeMessage` with the last `userConfig` and a text of three lines (the
+  butler's opening, a line with two leading spaces, `«中文»` and `it's`, a blank line,
+  a last line) → `200 {}`. `transcript.jsonl` then held `USER_INPUT` (first prompt),
+  `PLANNER_RESPONSE`, and a second `USER_INPUT` whose `<USER_REQUEST>` body, trimmed,
+  equalled the sent text byte for byte; the second model call came after the first
+  answer. Koloft dependent: the butler's owed reply from an Antigravity tab is paid only
+  by a turn whose words hold the text it sent.
+- **Renaming over ssh works the same way.** The same lookup, then
+  `UpdateConversationAnnotations` with the title, sent from the Mac through one
+  `ssh host node …` call after the first turn ended, on the agy Google's installer put on
+  the Docker lab's Linux machine (agy 1.5.18, 2026-11-25, fake Gemini server, API-key
+  route, tmux 3.3a, 2 runs): the conversation's `annotations/*.pbtxt` held the new title at once and
+  `conversation_summaries.db` within 30 s (until then only its `-wal` had it); the title
+  the model gave was in neither by then. Koloft's listing of that machine then read the new
+  title, and kept it after Koloft's tab closed and after Koloft started again.
 
 ## §17 Compaction
 
@@ -1466,6 +1556,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `structured_output`.
 - A trivial run takes about 100–200 ms against a fast fake with the updater off; the
   first launch in a fresh folder about 760 ms.
+- **SIGTERM during a `-p` turn.** agy 1.5.10 (Linux arm64, Docker with no network, a
+  temp HOME, the API-key route against a fake server that never answers), 2026-11-25,
+  3 runs: `/proc/<pid>/status` shows SIGTERM caught; a SIGTERM while the model request
+  hangs ends it in 26–48 ms with `error: interrupted` on stderr, exit 1. Each run was
+  one process (no `--bg-updater` beside it), and a `--gemini_dir` removed 1 s after the
+  exit was not made again. The macOS build: not probed.
 
 ## §21 Models and effort
 
@@ -1573,7 +1669,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   API-key route); `/model` a picker with an effort slider; `/help` the version, the
   sign-in kind ("Gemini API key"), workspace, project config path, log path,
   conversation id. Esc closes `/usage` quietly and prints "⎿ Exited /<cmd> command"
-  for `/model`, `/help`, `/config`; 7501 does not change.
+  for `/model`, `/help`, `/config`; 7501 does not change. Rechecked 2026-12-01 on agy
+  1.5.21 (the manifest's Linux arm64 build, sha512 checked, Docker with no network, tmux
+  120×40, the API-key route against a stand-in Gemini server; `/help` typed, Esc, Enter
+  in a conversation that had one turn): its card (version, sign-in kind, workspace,
+  project config, log file, conversation id, "Quick Reference") was on screen, and its
+  phrases "Quick Reference" and "understands your codebase" were in no file under
+  `conversations/`, `brain/` or `log/` of the `--gemini_dir` folder (only in agy's own
+  `builtin/skills/agy-customizations/SKILL.md`), while an MCP tool's reply from the same
+  conversations was in `conversations/<id>.db` and the `brain/<id>/` transcripts.
 - `-p` runs these without a model call or a conversation (output as text, or as
   `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 33 keys:
   agentMode, allowNonWorkspaceAccess, altScreenMode, artifactReviewPolicy,
@@ -1908,6 +2012,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   with the folder, a `title` command) and `cache/onboarding.json`, with
   `GEMINI_API_KEY` from a sourced env file, opens straight on the prompt. agy rewrites
   `settings.json` in its own form and keeps the `title` block.
+- **1.5.16 started by Koloft itself on a machine that had no agy.** A Koloft remote
+  tab (OpenSSH through a jump host into the e2e SSH lab container, Koloft's own tab
+  script, `ensure.sh`, tmux 3.3a and status relay; curl added to the machine first):
+  the installer ran inside the tab and agy opened straight on the prompt with no Google
+  account. `GEMINI_API_KEY` came from the tab's sourced env file; `GOOGLE_GEMINI_BASE_URL`
+  came from `/etc/environment`, which sshd's `pam_env` gives every login and which
+  reached agy through tmux, and pointed at a fake Gemini server on that machine. One
+  typed prompt made the two calls of §2, both with the key in `x-goog-api-key`; the
+  model's title reached the title script; the text of Koloft's SessionStart hook and of
+  its per-prompt hook landed in the transcript as a `SYSTEM_MESSAGE` and an
+  `EPHEMERAL_MESSAGE` step before the `PLANNER_RESPONSE`. With the tab's tmux session
+  killed, the agy that carried `--csrf_token` and its relay were gone (the updater of
+  §3 was not looked at), and the key was in no file under `~/.koloft` or `~/.gemini`. 2026-11-24, agy 1.5.16 linux-arm64, Docker on an arm64 Mac, network on;
+  it is the case E-SSH-A6 of `test/e2e/agy-ssh-lab.spec.ts`.
 - Inside that tab `SSH_CONNECTION`, `SSH_TTY` and `SSH_CLIENT` reach agy; its log says
   "Using file-based token storage because SSH session detected". A non-tty `ssh host
   cmd` gives "no D-Bus session bus detected" instead — a token file either way.
@@ -2013,8 +2131,25 @@ fake Gemini server with MCP servers that logged their start.
   agy was started with, `PLAYWRIGHT_MCP_CDP_ENDPOINT`, `KOLOFT_TAB_ID` and
   `GEMINI_API_KEY` among them, with nothing in the entry's `env`; the same after
   `/clear`, in `--dangerously-skip-permissions`, and on the macOS build in the tart VM.
+- **A stdio MCP server lives on through `/clear` and `/new`.** 2026-12-01, agy 1.5.21 (the
+  manifest's Linux arm64 build, sha512 checked), the e2e SSH lab image in Docker with no
+  network, a non-root user, tmux 120×40, `--gemini_dir`, the API-key route against a
+  stand-in Gemini server that answers the prompt `callping` with `call_mcp_tool
+  {ServerName: "probe", ToolName: "ping", Arguments: {}}`; `config/mcp_config.json` naming
+  one stdio server `probe` (a small Node script that logs its pid, every JSON-RPC line,
+  stdin end, each signal and its exit, and on its first `tools/call` opens a TCP
+  connection to a local listener that takes one client and refuses a second, as Koloft's
+  browser relay does), `"permissions":{"allow":["mcp(probe/*)"]}` in the folder's
+  `antigravity-cli/settings.json`. The server started with agy (before any prompt) and
+  answered `server/discover`, `initialize`, `tools/list`. Two rounds in one agy — the
+  prompt, `/clear`, the prompt; then the prompt, `/new`, the prompt — with the process
+  list read every 10 s for 90 s after each: one `probe` process all along, it answered all four calls (same pid, its one
+  connection to the listener still open), it got no signal and no stdin end, and no
+  second one started — while `conversations/` gained a new `<id>.db` at each `/clear` and
+  `/new` (a new presence lock was seen after `/clear`; after `/new` only the db was
+  looked at). macOS: not probed.
 
-Koloft dependents: `koloft todo`'s list of MCP servers (`src/main/mcpServers.ts`); the
+Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
 rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`).
 
@@ -2214,3 +2349,21 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, which reaches agy through its
 tab's environment (`src/main/ptyManager.ts`).
+
+## §35 Leaving a git worktree it runs in
+
+- **agy never removes the worktree it runs in.** Started inside a linked worktree
+  (`<repo>/.claude/worktrees/wt` on branch `worktree-wt`), `/exit` printed what §1 says
+  (or nothing, before the first message) and exited 0, and the folder, its registration
+  in `git worktree list` and the branch were all still there, in each of three runs: an
+  unchanged worktree with no message, one with an untracked file after one message (the
+  file kept), and an unchanged one after one message. It asked nothing and printed no line
+  about the worktree. `agy --help` names no worktree flag.
+- Measured 2026-11-25: agy 1.5.17, the Linux arm64 build from the manifest (sha512
+  checked), Docker `--network none` on the e2e SSH lab image, tmux 3.3a 120×40, keys by
+  `tmux send-keys`, the API-key route against `test/e2e/fixtures/fake-gemini.js`, the
+  folder trusted and onboarding seeded (§5). Not probed: the macOS build, Ctrl+C and
+  Ctrl+D.
+
+Koloft dependents: `removesItsWorktreeAsItExits` in `src/agents/agy/agent.ts` and `worktreeExitWatch`
+in `src/agents/agy/main/backend.ts`.

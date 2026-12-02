@@ -4,8 +4,6 @@ import {
   aggregateSessions,
   extractJsonlMeta,
   extractJsonlTail,
-  filterOwned,
-  hasHistory,
   planRescan,
   resolvePending,
   TITLE_MAX,
@@ -13,11 +11,10 @@ import {
   type Bucket,
   type SessionMeta,
   type RescanState
-} from '../../src/main/sessionAggregate'
-import {
-  handoverInOwnersLanguage,
-  withHandover
-} from '../../src/plugins/sessions/main/handoverPreamble'
+} from '../../src/agents/claude/main/sessionAggregate'
+import { filterOwned, hasHistory } from '../../src/core/agent/sessionRows'
+import { handoverInOwnersLanguage } from '../../src/plugins/sessions/main/handoverPreamble'
+import { withHandover } from '../../src/core/handOver'
 import { PENDING_SESSION_TITLE, PLACEHOLDER_SESSION_TITLE, type SessionRow } from '@shared/types'
 
 const WS = '/Users/dev/proj'

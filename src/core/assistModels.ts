@@ -1,4 +1,5 @@
 import type { AssistRowId, BackendId, CronEffort } from '@shared/types'
+import { agentManifest, ofEachAgent } from './agent/registry'
 
 export interface ModelAndEffort {
   model?: string
@@ -12,20 +13,13 @@ export interface AssistJob<Id extends AssistRowId = AssistRowId> {
   signal?: AbortSignal
 }
 
+export const withSystemFirst = (job: AssistJob): string => `${job.system}\n\n${job.prompt}`
+
 export type Assist<Id extends AssistRowId = AssistRowId> = (
   job: AssistJob<Id>
 ) => Promise<string | null>
 
-// CC§9 CODEX§15
-export const EVERY_ACCOUNT_TAKES: Record<BackendId, ModelAndEffort> = {
-  claude: { model: 'haiku' },
-  codex: { model: 'gpt-6-luna' },
-  agy: {}
-}
-
-// CC§9 CODEX§15 AGY§21
-export const SMALL_AND_QUICK: Record<BackendId, ModelAndEffort> = {
-  claude: EVERY_ACCOUNT_TAKES.claude,
-  codex: { ...EVERY_ACCOUNT_TAKES.codex, effort: 'low' },
-  agy: { model: 'gemini-3.8-flash', effort: 'low' }
-}
+export const EVERY_ACCOUNT_TAKES: Record<BackendId, ModelAndEffort> = ofEachAgent((id) => {
+  const model = agentManifest(id).modelEveryAccountTakes
+  return model ? { model } : {}
+})

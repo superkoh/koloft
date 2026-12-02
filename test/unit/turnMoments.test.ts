@@ -8,7 +8,6 @@ import {
   TURN_STARTED
 } from '../../src/core/moment'
 import { knowPluginStates } from '../../src/core/switches'
-import type { AskPayload } from '../../src/shared/sessionEvent'
 import type { Turn } from '../../src/shared/turns'
 import { PLUGINS } from '../../src/plugins/list'
 import { followEachTurn } from '../../src/plugins/sessions/main/sessionHooks'
@@ -19,7 +18,6 @@ import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHoo
 import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
 
 const turn = { reply: 'done', said: [] } as unknown as Turn
-const ask = {} as AskPayload
 
 function wired(o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean } = {}): {
   moments: Moments
@@ -45,7 +43,7 @@ function wired(o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean 
         return !!o.handsOff
       }
     },
-    asks: () => (o.asksMade === false ? null : { onAsk: (tabId) => say('asks.onAsk')(tabId) }),
+    asks: () => (o.asksMade === false ? null : {}),
     askBeforeAsksAreMade: say('row shows the ask')
   })
   butlerFollowsEachTurn(moments, {
@@ -82,7 +80,7 @@ function wired(o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean 
     relay: () => ({
       turnEnded: (tabId) => say('relay.turnEnded')(tabId),
       stoppedAsking: () => {},
-      codexAsked: () => {}
+      askedAtItsState: () => {}
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => ({
@@ -154,14 +152,14 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     expect(calls).toEqual(['judge.prompted t1', 'digest.prompted t1'])
   })
 
-  it('a question goes to the session’s asks and the Inbox; before the asks exist it shows on its row', () => {
-    for (const [asksMade, first] of [
-      [true, 'asks.onAsk t1'],
-      [false, 'row shows the ask t1']
+  it('a question reaches the Inbox; before the asks exist it also shows on its row', () => {
+    for (const [asksMade, heard] of [
+      [true, ['inbox.asked t1']],
+      [false, ['row shows the ask t1', 'inbox.asked t1']]
     ] as const) {
       const { moments, calls } = wired({ asksMade })
-      void moments.announce(QUESTION_ASKED, { tabId: 't1', ask })
-      expect(calls).toEqual([first, 'inbox.asked t1'])
+      void moments.announce(QUESTION_ASKED, { tabId: 't1', id: '1' })
+      expect(calls).toEqual(heard)
     }
   })
 

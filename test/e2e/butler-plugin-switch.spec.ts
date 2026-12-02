@@ -32,7 +32,7 @@ const TOLD_TODO_IS_OFF = 'TheownerchangedSettings▸Pluginsafterthisconversation
 const TOLD_DISCORD_IS_ON = 'afterthisconversationbegan:Discordisnowon.'
 const TOLD_GITHUB_SENTENCE =
   'Yourinstructionsnowalsosay:Yourfolderholdsnorepository,sogivekoloftgh--repo'
-const TOLD_DISCORD_SENTENCE = "Koloftaddedtoyourinstructions:Theowner'sDiscordmessagesreachyou"
+const TOLD_DISCORD_SENTENCE = "Koloftaddedtoyourinstructions:Theowner'sDiscordmessages"
 const OWNER = { id: '555', username: 'owner' }
 const BUTLER_WOULD_HAVE_HEARD_WITHIN_MS = 4000
 const KNOWN_BY_NEWER_KOLOFT = GUIDE_MOVED_NEWS.knownBy

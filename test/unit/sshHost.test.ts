@@ -2,21 +2,20 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFileSync, spawn, spawnSync } from 'child_process'
-import { machineClaudeArgs, SshHost, type MachineClaudeDeps } from '../../src/main/host/sshHost'
-import { killSessionCmd, machineToolProgram, renameSessionCmd } from '../../src/main/remote/launch'
+import { execFileSync, spawnSync } from 'child_process'
+import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
+import { killSessionCmd, renameSessionCmd } from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
 import { GithubRepos } from '../../src/main/githubRepos'
-import { utilTerminalGuard } from '../../src/main/shim'
-import { answerOf, type BytesResult } from '../../src/main/remote/ssh'
-import { AccountPicker, type LaunchedSession } from '../../src/main/accountPicker'
-import { meta, NOW_MS, NOW_S, usage } from './helpers/accounts'
-import { NO_USABLE_ACCOUNT } from '../../src/shared/accountUsage'
+import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
+import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
+import type { BytesResult } from '../../src/main/remote/ssh'
+import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
+import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
-import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 
 const MACHINE = 'devbox'
 let home: string
@@ -24,45 +23,26 @@ let repo: string
 
 let loginShell = '/bin/sh'
 
-function runOnMachine(cmd: string, opts?: { input?: Buffer }): Promise<BytesResult> {
-  return new Promise((resolve) => {
-    const c = spawn(loginShell, ['-c', cmd], {
-      env: { HOME: home, PATH: '/usr/bin:/bin' },
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
-    const out: Buffer[] = []
-    let err = ''
-    c.stdout.on('data', (d: Buffer) => out.push(d))
-    c.stderr.on('data', (d: Buffer) => (err += String(d)))
-    c.on('close', (code) =>
-      resolve({ code, stdout: answerOf(cmd, Buffer.concat(out)), stderr: err })
-    )
-    c.stdin.on('error', () => {})
-    c.stdin.end(opts?.input)
-  })
-}
+const runOnMachine = shellOnThisMacAsTheMachine(
+  () => home,
+  () => loginShell
+)
 
-const machine = (run = runOnMachine, claude: Partial<MachineClaudeDeps> = {}): SshHost =>
+const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): SshHost =>
   new SshHost(MACHINE, {
     run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
     unwatch: () => {},
     github: {},
-    claude: {
+    tabs: {
       userData: home,
       controlDir: home,
       machinePackage: () => ({ dir: home, name: 'm-0000000000000000' }),
       alive: () => new Set(),
       firstHeartbeatDone: async () => {},
-      realPath: (p) => p,
-      settings: () => ({ skipPermissions: false }),
-      agentTools: () => true,
-      pickAccount: async () => ({ env: {}, banner: '' }),
-      noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
-      hookSettings: () => ({}),
       loginPath: async () => '',
-      ...claude
+      ...tabs
     }
   })
 
@@ -70,23 +50,6 @@ const keyed = (p: string): string => `ssh://${MACHINE}${p}`
 
 const git = (...args: string[]): string =>
   execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
-
-const onAMachineWithNoNodeOnItsPath = (
-  cmd: string,
-  opts?: { input?: Buffer }
-): Promise<BytesResult> => {
-  const at = cmd.lastIndexOf(' ') + 1
-  const body = Buffer.from(cmd.slice(at), 'base64').toString('utf8')
-  expect(body).toContain(REMOTE_ENV_LINES)
-  const noNode = body.replace(REMOTE_ENV_LINES, `${REMOTE_ENV_LINES}\nexport PATH=/usr/bin:/bin`)
-  return runOnMachine(cmd.slice(0, at) + Buffer.from(noNode).toString('base64'), opts)
-}
-
-const putNodeOnMachine = (): void => {
-  const node = path.join(home, '.koloft', 'node', 'bin')
-  fs.mkdirSync(node, { recursive: true })
-  fs.symlinkSync(process.execPath, path.join(node, 'node'))
-}
 
 beforeEach(() => {
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sshhost-')))
@@ -317,70 +280,6 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       )
     })
 
-    // CC§9
-    it("reads a folder in the machine's .claude.json, and one under it, as trusted", async () => {
-      putNodeOnMachine()
-      const claudeJson = path.join(home, '.claude.json')
-      fs.writeFileSync(claudeJson, '{"numStartups":3}\n')
-      expect(await machine().trustsFolder(keyed(repo))).toBe(false)
-      fs.writeFileSync(
-        claudeJson,
-        JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } }, null, 2)
-      )
-      expect(await machine().trustsFolder(keyed(path.join(repo, 'sub')))).toBe(true)
-    })
-
-    // CC§9
-    it('on a machine with no node, where Koloft cannot read the trust, a folder reads as not trusted, so a scheduled run is never let through on a guess', async () => {
-      fs.writeFileSync(
-        path.join(home, '.claude.json'),
-        JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } })
-      )
-      expect(await machine(onAMachineWithNoNodeOnItsPath).trustsFolder(keyed(repo))).toBe(false)
-    })
-
-    // CC§9
-    it("stops looking up at the top of the machine's git repo: a repo in a trusted folder is not trusted, a worktree of a trusted repo is", async () => {
-      putNodeOnMachine()
-      fs.mkdirSync(path.join(home, 'plain'))
-      const claudeJson = path.join(home, '.claude.json')
-      fs.writeFileSync(
-        claudeJson,
-        JSON.stringify({ projects: { [home]: { hasTrustDialogAccepted: true } } })
-      )
-
-      expect(await machine().trustsFolder(keyed(path.join(home, 'plain')))).toBe(true)
-      expect(await machine().trustsFolder(keyed(path.join(repo, 'sub')))).toBe(false)
-
-      fs.writeFileSync(
-        claudeJson,
-        JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } })
-      )
-      git('worktree', 'add', '-q', '-b', 'worktree-w', path.join(repo, '.claude', 'worktrees', 'w'))
-      expect(
-        await machine().trustsFolder(keyed(path.join(repo, '.claude', 'worktrees', 'w')))
-      ).toBe(true)
-    })
-
-    // CC§9
-    it('on the machine too, a submodule or a worktree whose main repo is gone, under a trusted repo, is not trusted: a .git file with no readable commondir is its own top', async () => {
-      putNodeOnMachine()
-      const submodule = path.join(repo, 'sub')
-      fs.mkdirSync(path.join(repo, '.git', 'modules', 'sub'), { recursive: true })
-      fs.mkdirSync(submodule, { recursive: true })
-      fs.writeFileSync(path.join(submodule, '.git'), 'gitdir: ../.git/modules/sub\n')
-      const orphan = path.join(repo, 'orphan')
-      fs.mkdirSync(orphan)
-      fs.writeFileSync(path.join(orphan, '.git'), `gitdir: ${path.join(home, 'gone', '.git')}\n`)
-      fs.writeFileSync(
-        path.join(home, '.claude.json'),
-        JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } })
-      )
-
-      expect(await machine().trustsFolder(keyed(submodule))).toBe(false)
-      expect(await machine().trustsFolder(keyed(orphan))).toBe(false)
-    })
-
     it("offers the machine's skills to a scheduled task: the workspace's, then the machine home's (BB-M16)", async () => {
       const put = (file: string, text: string): void => {
         fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -425,12 +324,94 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       fs.writeFileSync(path.join(hookDir, 'req-r3.json'), '{}')
       const reply = '{"exit":0,"text":"it\'s \\"done\\""}'
 
-      await machine().answerAgent('r1', reply)
-      await machine().answerAgent('r2', reply)
-      await machine().answerAgent('r3', null)
+      await machine().answerRequest('r1', reply)
+      await machine().answerRequest('r2', reply)
+      await machine().answerRequest('r3', null)
 
       expect(fs.readdirSync(hookDir)).toEqual(['res-r1.json'])
       expect(fs.readFileSync(path.join(hookDir, 'res-r1.json'), 'utf8')).toBe(reply)
+    })
+
+    it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const copy = (id: string): string => path.join(hookDir, `${id}.notice`)
+      const notice = machine().notice(['pty-now', 'pty-started'])
+
+      expect((await notice.leave('first', 'first and second')).kept).toBe('fresh')
+      expect((await notice.leave('second', 'first and second')).kept).toBe('merged')
+      expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('first and second\\n\\n')
+      expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe('first and second\\n\\n')
+
+      fs.rmSync(copy('pty-started'))
+      expect((await notice.leave('third', 'first, second and third')).kept).toBe('fresh')
+      expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('third\\n\\n')
+      expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe('third\\n\\n')
+
+      fs.writeFileSync(`${copy('pty-started')}.turn`, 'third\\n\\n')
+      await notice.drop()
+      expect(fs.readdirSync(hookDir)).toEqual([])
+    })
+
+    describe("Koloft's first notice for a tab after a Koloft restart", () => {
+      const hookDir = (): string => path.join(home, '.koloft', 'hook-sessions')
+      const copy = (id: string): string => path.join(hookDir(), `${id}.notice`)
+      const leftBefore = (id: string, text: string): void => {
+        fs.mkdirSync(hookDir(), { recursive: true })
+        fs.writeFileSync(copy(id), `${text}\\n\\n`)
+      }
+
+      it('keeps what the agent kept running there has not read yet in front of it, and says what it kept', async () => {
+        leftBefore('pty-started', 'main moved once')
+        const left = await machine()
+          .notice(['pty-started'], 'pty-started')
+          .leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: 'main moved once\n\n' })
+        expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again\\n\\n'
+        )
+      })
+
+      it('never tells again a copy left under an id the agent does not read, after it read its own', async () => {
+        leftBefore('pty-not-read-there', 'main moved once')
+        const left = await machine()
+          .notice(['pty-started'], 'pty-started')
+          .leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: '' })
+        expect(fs.readFileSync(copy('pty-started'), 'utf8')).toBe('main moved again\\n\\n')
+      })
+
+      it('moves what the agent before never read to the id its new agent reads, even when a notice already waits there', async () => {
+        leftBefore('pty-before', 'main moved once')
+        leftBefore('pty-now', 'main moved again')
+        const left = await machine()
+          .notice(['pty-now'], 'pty-before')
+          .leave('a file changed', 'main moved again, and a file changed')
+        expect(left).toEqual({ kept: 'merged', unread: 'main moved once\n\n' })
+        expect(fs.readdirSync(hookDir())).toEqual(['pty-now.notice'])
+        expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again, and a file changed\\n\\n'
+        )
+      })
+
+      it('puts back what the agent before never read when the new notice cannot be written', async () => {
+        leftBefore('pty-before', 'main moved once')
+        fs.mkdirSync(`${copy('pty-now')}.part`)
+        await expect(
+          machine().notice(['pty-now'], 'pty-before').leave('main moved again')
+        ).rejects.toThrow()
+        expect(fs.readFileSync(copy('pty-before'), 'utf8')).toBe('main moved once\\n\\n')
+      })
+
+      it('moves what the agent started there before never read to the id its new agent reads', async () => {
+        leftBefore('pty-before', 'main moved once')
+        fs.writeFileSync(`${copy('pty-before')}.turn`, 'main moved once\\n\\n')
+        const left = await machine().notice(['pty-now'], 'pty-before').leave('main moved again')
+        expect(left).toEqual({ kept: 'fresh', unread: 'main moved once\n\n' })
+        expect(fs.readdirSync(hookDir())).toEqual(['pty-now.notice'])
+        expect(fs.readFileSync(copy('pty-now'), 'utf8')).toBe(
+          'main moved once\\n\\nmain moved again\\n\\n'
+        )
+      })
     })
 
     it("saves a picked element's picture on the machine and answers with its absolute path there, deleting anything older than a day left in its folder", async () => {
@@ -569,12 +550,6 @@ const sshFails = (code: number | null, stderr: string) => async (): Promise<Byte
 })
 const unreachable = sshFails(255, 'ssh: connect to host devbox port 22: Operation timed out')
 
-describe("Claude's folder trust on the machine", () => {
-  it('does not call a folder untrusted when the machine cannot be reached', async () => {
-    expect(await machine(unreachable).trustsFolder(keyed(repo))).toBe(true)
-  })
-})
-
 describe('a remote Workbench while the ssh link is down', () => {
   it('Changes and diff fail when ssh cannot connect, instead of answering "empty, not a repo" or "folder gone"', async () => {
     let linkDown = false
@@ -688,293 +663,57 @@ describe('each remote Workbench step is one ssh round trip', () => {
   })
 })
 
-describe('what a remote launch hands claude', () => {
-  const root = keyed('/w')
-
-  // CC§9
-  it('carries the model, effort, permission, name and first prompt a local launch carries', () => {
-    expect(
-      machineClaudeArgs(
-        {
-          root,
-          worktree: 'nightly-1',
-          model: 'sonnet',
-          effort: 'high',
-          permission: 'acceptEdits',
-          name: 'Nightly report',
-          firstPrompt: '/daily-report'
-        },
-        'sid1',
-        true
-      )
-    ).toEqual({
-      ok: true,
-      args: [
-        '--session-id',
-        'sid1',
-        '-w',
-        'nightly-1',
-        '--model',
-        'sonnet',
-        '--effort',
-        'high',
-        '--permission-mode',
-        'acceptEdits',
-        '--name',
-        'Nightly report',
-        '--',
-        '/daily-report'
-      ]
-    })
+describe('the basic actions an agent builds its own launch from', () => {
+  it("the line that sends a tab's files copies the tab's own folder on this Mac to the machine, names the machine package to push first when it is missing there, and removes the folder on this Mac afterwards", () => {
+    const { dir, pushedLine } = machine().tabFiles('pty-9')
+    expect(dir).toBe(tabPackageDir(home, 'pty-9'))
+    const line = pushedLine()
+    expect(line).toContain(`-C '${dir}' .`)
+    expect(line).toContain('test -d m-0000000000000000 || mv m.tmp.pty-9 m-0000000000000000')
+    expect(line.endsWith(`rm -rf '${dir}'; `)).toBe(true)
   })
 
-  // CC§18
-  it('a first prompt whose picture sits in any other folder than Koloft’s own on the machine hands claude no --add-dir, as claude would stop on its question about that folder', () => {
-    const firstPrompt =
-      'fix it\n\nPicture: /Users/me/Library/Application Support/Koloft/palette-pictures/a.png'
-    expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
-      ok: true,
-      args: ['--session-id', 'sid1', '--', firstPrompt]
-    })
+  it('ssh arguments for work in the background never stop to ask for a password, the ones for a tab the owner watches may, and asking for either makes the folder the shared connection lives in', () => {
+    const controlDir = path.join(home, 'control')
+    const host = machine(runOnMachine, { controlDir })
+    expect(host.sshArgs(true)).toContain('BatchMode=yes')
+    expect(fs.statSync(controlDir).isDirectory()).toBe(true)
+    expect(host.sshArgs(false)).not.toContain('BatchMode=yes')
+    expect(host.sshArgs(false)).toContain(`ControlPath=${controlDir}/%C`)
   })
-
-  it('a first prompt that names a pasted picture also hands claude the picture’s folder on the machine with --add-dir, just before the prompt', () => {
-    const firstPrompt = 'fix it\n\nPicture: /home/me/.koloft/element-picks/a.png'
-    expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
-      ok: true,
-      pictures: '/home/me/.koloft/element-picks',
-      args: [
-        '--session-id',
-        'sid1',
-        '--add-dir',
-        '/home/me/.koloft/element-picks',
-        '--',
-        firstPrompt
-      ]
-    })
-  })
-
-  it('asks as a session you start does when the job keeps the usual permission, and a resume carries no name or prompt', () => {
-    expect(machineClaudeArgs({ root, permission: 'default' }, 'sid1', true)).toEqual({
-      ok: true,
-      args: ['--session-id', 'sid1', '--dangerously-skip-permissions']
-    })
-    expect(machineClaudeArgs({ root, permission: 'default' }, 'sid1', false)).toEqual({
-      ok: true,
-      args: ['--session-id', 'sid1']
-    })
-    expect(
-      machineClaudeArgs(
-        { root, resumeSessionId: 'old1', name: 'n', firstPrompt: 'x' },
-        'sid1',
-        false
-      )
-    ).toEqual({ ok: true, args: ['--resume', 'old1'] })
-  })
-})
-
-describe('accounts for remote launches started together', () => {
-  it('two remote launches started at once land on two accounts, as two local ones do', async () => {
-    const accounts = ['a', 'b'].map((name) => meta({ name }))
-    const sessions: LaunchedSession[] = []
-    const picker = new AccountPicker({
-      listAccounts: () => accounts,
-      fablePriority: () => false,
-      readSecret: async () => null,
-      probe: async () => ({ ok: false, error: 'network' }),
-      onProbeOutcome: () => {},
-      launchedSessions: () => sessions,
-      recordPick: (tabId, account) => sessions.push({ tabId, account }),
-      now: () => NOW_MS
-    })
-    accounts.forEach((a, i) =>
-      picker.cacheUsage(
-        'oauth',
-        a.name,
-        usage({ u5: 0.3, u7: 0.4, r5: NOW_S + 36_000, r7: NOW_S + (i + 1) * 86_400 })
-      )
-    )
-    const handed: string[] = []
-    const host = new SshHost(MACHINE, {
-      run: runOnMachine,
-      shell: () => ({ spawnCwd: '/' }),
-      watch: () => {},
-      unwatch: () => {},
-      github: {},
-      claude: {
-        userData: home,
-        controlDir: home,
-        machinePackage: () => ({ dir: home, name: 'm-0000000000000000' }),
-        alive: () => new Set(),
-        firstHeartbeatDone: async () => {},
-        realPath: (p) => p,
-        settings: () => ({ skipPermissions: false }),
-        agentTools: () => true,
-        pickAccount: async (launchKey) => {
-          const res = await picker.pick(launchKey)
-          if (!res.account) return undefined
-          handed.push(res.account)
-          return { env: {}, banner: '' }
-        },
-        noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
-        hookSettings: () => ({}),
-        loginPath: async () => ''
-      }
-    })
-    await Promise.all([host.launch({ root: keyed('/w') }), host.launch({ root: keyed('/w') })])
-    expect(handed.sort()).toEqual(['a', 'b'])
-  })
-
-  it('a --model asked of a remote launch yields to a custom endpoint account that pins its own model, and stays on any other account', async () => {
-    const tabScript = async (env: Record<string, string>, tabId: string): Promise<string> => {
-      const plan = await machine(runOnMachine, {
-        pickAccount: async () => ({ env, banner: '' })
-      }).launch({ root: keyed('/w'), model: 'opus' })
-      if (!plan.ok) throw new Error('launch refused')
-      plan.launchCommand(tabId)
-      return fs.readFileSync(path.join(tabPackageDir(home, tabId), `${tabId}.sh`), 'utf8')
-    }
-    expect(await tabScript({ ANTHROPIC_MODEL: 'glm-5.2' }, 'tab-pinned')).not.toContain('--model')
-    expect(await tabScript({}, 'tab-plain')).toMatch(/'--model' 'opus'|--model opus/)
-  })
-
-  // PLATFORM§33
-  it("writes the machine's login-shell PATH into the script of a Claude Code or Antigravity tab it starts there, and none into the script of one that re-attaches to a session still running there", async () => {
-    const live = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
-    const host = machine(runOnMachine, {
-      loginPath: async () => '/opt/rc-only/bin',
-      alive: () => new Set([live])
-    })
-    const scriptOf = (tabId: string): string =>
-      fs.readFileSync(path.join(tabPackageDir(home, tabId), `${tabId}.sh`), 'utf8')
-    const program = machineToolProgram('agy', '  exec agy\n', {})
-    const scripts = async (resume?: string): Promise<string[]> => {
-      const tag = resume ? 'again' : 'new'
-      const claude = await host.launch({ root: keyed('/w'), resumeSessionId: resume })
-      if (!claude.ok) throw new Error('launch refused')
-      claude.launchCommand(`claude-${tag}`)
-      const agy = { tabId: `agy-${tag}`, cwd: keyed('/w'), env: {}, program, resumeId: resume }
-      ;(await host.launchAgy(agy)).launchCommand()
-      return ['claude', 'agy'].map((kind) => scriptOf(`${kind}-${tag}`))
-    }
-    const handed = `PATH="$PATH":'/opt/rc-only/bin'`
-    for (const started of await scripts()) expect(started).toContain(handed)
-    for (const reattached of await scripts(live)) expect(reattached).not.toContain(handed)
-  })
-
-  it('a remote launch says whether its claude skips permission checks, from the launch’s own permission or else Settings, so a message the owner sends it can claim its real class (ADR-0028)', async () => {
-    const skips = async (skipPermissions: boolean, permission?: 'bypass' | 'default') => {
-      const plan = await machine(runOnMachine, {
-        settings: () => ({ skipPermissions })
-      }).launch({ root: keyed('/w'), permission })
-      if (!plan.ok) throw new Error('launch refused')
-      return plan.machine?.skipsPermissionChecks
-    }
-    expect(await skips(true)).toBe(true)
-    expect(await skips(true, 'default')).toBe(true)
-    expect(await skips(false)).toBe(false)
-    expect(await skips(false, 'bypass')).toBe(true)
-  })
-
-  it('a remote session resumed after its tmux ended is picked with its own id, so it can stay on the account it ran on', async () => {
-    const ended = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-    const pickAccount = vi.fn(async () => ({ env: {}, banner: '' }))
-    await machine(runOnMachine, { pickAccount }).launch({
-      root: keyed('/w'),
-      resumeSessionId: ended
-    })
-    expect(pickAccount).toHaveBeenCalledWith(`launch-${ended}`, ended)
-  })
-
-  // ADR-0030
-  it("refuses a remote launch with no usable account, naming what is wrong with the accounts, instead of using the machine's own login, but re-attaching a live session needs none", async () => {
-    const pickAccount = vi.fn(async () => undefined)
-    const why = '"me" is not signed in — sign in again in Settings ▸ Accounts.'
-    const live = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-    const host = new SshHost(MACHINE, {
-      run: runOnMachine,
-      shell: () => ({ spawnCwd: '/' }),
-      watch: () => {},
-      unwatch: () => {},
-      github: {},
-      claude: {
-        userData: home,
-        controlDir: home,
-        machinePackage: () => ({ dir: home, name: 'm-0000000000000000' }),
-        alive: () => new Set([live]),
-        firstHeartbeatDone: async () => {},
-        realPath: (p) => p,
-        settings: () => ({ skipPermissions: false }),
-        agentTools: () => true,
-        pickAccount,
-        noAccountMessage: () => why,
-        hookSettings: () => ({}),
-        loginPath: async () => ''
-      }
-    })
-    await expect(host.launch({ root: keyed('/w') })).rejects.toThrow(why)
-    pickAccount.mockClear()
-    expect((await host.launch({ root: keyed('/w'), resumeSessionId: live })).ok).toBe(true)
-    expect(pickAccount).not.toHaveBeenCalled()
-  })
-})
-
-it("a launch decided before the machine's first heartbeat this run waits for it, so a session still running there is attached, not started again", async () => {
-  const live = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
-  let askForHeartbeat!: (answer: () => void) => void
-  const heartbeatAsked = new Promise<() => void>((asked) => (askForHeartbeat = asked))
-  const alive = new Set<string>()
-  const host = machine(runOnMachine, {
-    alive: () => alive,
-    firstHeartbeatDone: () => new Promise((done) => askForHeartbeat(done))
-  })
-  const launching = host.launch({ root: keyed('/w'), resumeSessionId: live })
-  const answer = await Promise.race([heartbeatAsked, launching.then(() => undefined)])
-  if (!answer) throw new Error('launch finished without asking for the first heartbeat')
-  alive.add(live)
-  answer()
-  const plan = await launching
-  if (!plan.ok) throw new Error('launch refused')
-  expect(plan.machine?.attachTo).toBe(live)
 })
 
 describe('ending a session that runs on the machine', () => {
   const live = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const tmux = `k-${live}`
-  const killAnswering = (code: number | null, stderr = '') => {
-    const pickAccount = vi.fn(async () => ({ env: {}, banner: '' }))
-    const host = machine(
+  const killAnswering = (code: number | null, stderr = ''): { host: SshHost } => ({
+    host: machine(
       (cmd, opts) =>
         cmd === killSessionCmd(tmux)
           ? Promise.resolve({ code, stdout: Buffer.alloc(0), stderr })
           : runOnMachine(cmd, opts),
-      { alive: () => new Set([live]), pickAccount }
+      { alive: () => new Set([live]) }
     )
-    return { host, pickAccount }
-  }
+  })
+  const openedNext = async (host: SshHost, sessionId: string): Promise<'start' | 'attach'> =>
+    (await host.tmux.open({ session: sessionId })).mode
 
-  it('a kill ssh could not deliver says why, and the next launch attaches to the session still running there', async () => {
-    const { host, pickAccount } = killAnswering(
-      255,
-      'ssh: connect to host devbox: Connection refused\n'
-    )
-    expect(await host.endTmuxSession(tmux)).toBe('ssh: connect to host devbox: Connection refused')
-    await host.launch({ root: keyed('/w'), resumeSessionId: live })
-    expect(pickAccount).not.toHaveBeenCalled()
+  it('a kill ssh could not deliver says why, and the session, opened next, is attached to: it is still running there', async () => {
+    const { host } = killAnswering(255, 'ssh: connect to host devbox: Connection refused\n')
+    expect(await host.tmux.end(tmux)).toBe('ssh: connect to host devbox: Connection refused')
+    expect(await openedNext(host, live)).toBe('attach')
   })
 
-  it('a kill that timed out says so, and the next launch attaches', async () => {
-    const { host, pickAccount } = killAnswering(null)
-    expect(await host.endTmuxSession(tmux)).toBe('ssh timed out')
-    await host.launch({ root: keyed('/w'), resumeSessionId: live })
-    expect(pickAccount).not.toHaveBeenCalled()
+  it('a kill that timed out says so, and the session opened next is attached to', async () => {
+    const { host } = killAnswering(null)
+    expect(await host.tmux.end(tmux)).toBe('ssh timed out')
+    expect(await openedNext(host, live)).toBe('attach')
   })
 
-  it('a kill of a session already gone (tmux exits 1) is no failure, and the next launch starts afresh', async () => {
-    const { host, pickAccount } = killAnswering(1, "can't find session: " + tmux + '\n')
-    expect(await host.endTmuxSession(tmux)).toBeUndefined()
-    await host.launch({ root: keyed('/w'), resumeSessionId: live })
-    expect(pickAccount).toHaveBeenCalled()
+  it('a kill of a session already gone (tmux exits 1) is no failure, and the session opened next starts afresh', async () => {
+    const { host } = killAnswering(1, "can't find session: " + tmux + '\n')
+    expect(await host.tmux.end(tmux)).toBeUndefined()
+    expect(await openedNext(host, live)).toBe('start')
   })
 
   const tmuxWhoseOnlySessionIs = (name: string): string => {
@@ -1002,24 +741,22 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
   describe("while a /clear's rename by the hook on the machine has not yet come back to Koloft", () => {
     const cleared = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
-    it("a kill under the name before the /clear ends the session under the name in the tab's name file, and a launch of the cleared conversation sent right after starts afresh", async () => {
+    it("a kill under the name before the /clear ends the session under the name in the tab's name file, and the cleared conversation, opened right after, starts afresh", async () => {
       const killed = tmuxWhoseOnlySessionIs(`k-${cleared}`)
       tabNameFile('pty-1', `k-${cleared}`)
-      const pickAccount = vi.fn(async () => ({ env: {}, banner: '' }))
-      const host = machine(runOnMachine, { alive: () => new Set([cleared]), pickAccount })
+      const host = machine(runOnMachine, { alive: () => new Set([cleared]) })
 
-      const kill = host.endTmuxSession(tmux, 'pty-1')
-      await host.launch({ root: keyed('/w'), resumeSessionId: cleared })
+      const kill = host.tmux.end(tmux, 'pty-1')
+      expect(await openedNext(host, cleared)).toBe('start')
       expect(await kill).toBeUndefined()
       expect(fs.readFileSync(killed, 'utf8')).toBe(`k-${cleared}\n`)
-      expect(pickAccount).toHaveBeenCalled()
     })
 
     it("an empty name file, caught mid-write, never sends tmux a kill with no name, which would end a session tmux picks: another tab's", async () => {
       const killed = tmuxWhoseOnlySessionIs(`k-${cleared}`)
       tabNameFile('pty-1', '')
 
-      expect(await machine().endTmuxSession(tmux, 'pty-1')).toBeUndefined()
+      expect(await machine().tmux.end(tmux, 'pty-1')).toBeUndefined()
       expect(fs.existsSync(killed)).toBe(false)
     })
   })
@@ -1033,22 +770,20 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
       ['has not reached the machine yet', tmux],
       ['has already renamed the session there', renamed]
     ])(
-      'a kill under the old name, sent when the rename %s, ends the session, and the next launch of the moved conversation starts afresh',
+      'a kill under the old name, sent when the rename %s, ends the session, and the moved conversation opened next starts afresh',
       async (_when, nameOnTheMachine) => {
         const killed = tmuxWhoseOnlySessionIs(nameOnTheMachine)
-        const pickAccount = vi.fn(async () => ({ env: {}, banner: '' }))
         const neverBack = new Promise<BytesResult>(() => {})
         const host = machine(
           (cmd, opts) =>
             cmd === renameSessionCmd('pty-1', tmux, renamed) ? neverBack : runOnMachine(cmd, opts),
-          { alive: () => new Set([moved]), pickAccount }
+          { alive: () => new Set([moved]) }
         )
-        void host.renameTmuxSession('pty-1', tmux, renamed)
+        void host.tmux.rename('pty-1', tmux, renamed)
 
-        expect(await host.endTmuxSession(tmux)).toBeUndefined()
+        expect(await host.tmux.end(tmux)).toBeUndefined()
         expect(fs.readFileSync(killed, 'utf8')).toBe(`${nameOnTheMachine}\n`)
-        await host.launch({ root: keyed('/w'), resumeSessionId: moved })
-        expect(pickAccount).toHaveBeenCalled()
+        expect(await openedNext(host, moved)).toBe('start')
       }
     )
   })
@@ -1087,7 +822,11 @@ describe('the utility terminal on the machine', () => {
     const realDir = path.join(home, 'real-bin')
     fs.mkdirSync(guardDir)
     fs.mkdirSync(realDir)
-    fs.writeFileSync(path.join(guardDir, 'claude'), utilTerminalGuard('claude'), { mode: 0o755 })
+    fs.writeFileSync(
+      path.join(guardDir, 'claude'),
+      utilTerminalGuard('claude', CLAUDE_UTIL_TERMINAL_REFUSAL),
+      { mode: 0o755 }
+    )
     const realLog = path.join(home, 'real.log')
     fs.writeFileSync(
       path.join(realDir, 'claude'),
@@ -1127,4 +866,73 @@ it('a worktree git cannot delete on the machine is reported in git’s words, wi
   fs.chmodSync(readOnly, 0o755)
   expect(problem).toContain(`failed to delete '${tree}': Permission denied`)
   expect(problem).toContain(`run on ${MACHINE}: chmod -R u+w '${tree}' && rm -rf '${tree}'`)
+})
+
+describe('the skills a scheduled task is offered, read where its workspace is (BB-M16)', () => {
+  const put = (file: string, text = '---\ndescription: d\n---'): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text)
+  }
+
+  it.each(['claude', 'codex', 'agy'] as const)(
+    'on a machine, the script that gathers the skill files of %s names its own folders, the same byte for byte',
+    async (backend) => {
+      const onMachine = machine()
+      const scripts: string[] = []
+      onMachine.sh = async (script) => {
+        scripts.push(script)
+        return { code: 1, stdout: Buffer.alloc(0), stderr: '' }
+      }
+      expect(await onMachine.listSkills(keyed(repo), backend)).toEqual([])
+      expect(scripts).toHaveLength(1)
+      await expect(scripts[0]).toMatchFileSnapshot(`remote-skill-script/${backend}.sh`)
+    }
+  )
+
+  it("on this Mac, each agent's folders in the workspace and in this Mac's home, Codex's own home among them", async () => {
+    const codexHome = path.join(home, 'codex-home')
+    put(path.join(repo, '.claude', 'skills', 'cc-project', 'SKILL.md'))
+    put(path.join(repo, '.claude', 'commands', 'cc-command.md'), '# cc')
+    put(path.join(home, '.claude', 'skills', 'cc-home', 'SKILL.md'))
+    put(path.join(home, '.claude', 'commands', 'cc-home-command.md'), '# cc')
+    put(path.join(repo, '.agents', 'skills', 'agents-project', 'SKILL.md'))
+    put(path.join(repo, '.codex', 'skills', 'codex-project', 'SKILL.md'))
+    put(
+      path.join(repo, '.agent', 'skills', 'agent-project', 'SKILL.md'),
+      '---\nname: agent-named\n---'
+    )
+    put(path.join(repo, '_agents', 'skills', 'underscore', 'SKILL.md'), '---\nname: under\n---')
+    put(path.join(codexHome, 'skills', 'codex-home', 'SKILL.md'))
+    put(path.join(home, '.agents', 'skills', 'agents-home', 'SKILL.md'))
+    put(path.join(home, '.gemini', 'config', 'skills', 'gemini', 'SKILL.md'), '---\nname: g\n---')
+    const agents = agentsWithTheirCatalogs({
+      codexConfig: path.join(codexHome, 'config.toml'),
+      ownersGemini: path.join(home, '.gemini')
+    })
+    const here = localHost(new GithubRepos({}), {
+      moreSkillFoldersEveryAccountReads: (backend) =>
+        agents.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
+    })
+    const homeBefore = process.env.HOME
+    process.env.HOME = home
+    try {
+      const names = async (backend: 'claude' | 'codex' | 'agy'): Promise<string[]> =>
+        (await here.listSkills(repo, backend)).map((s) => `${s.name} ${s.source}`)
+      expect(await names('claude')).toEqual([
+        '/cc-project project',
+        '/cc-command project',
+        '/cc-home home',
+        '/cc-home-command home'
+      ])
+      expect(await names('codex')).toEqual([
+        '$agents-project project',
+        '$codex-project project',
+        '$agents-home home',
+        '$codex-home home'
+      ])
+      expect(await names('agy')).toEqual(['/agent-named project', '/under project'])
+    } finally {
+      process.env.HOME = homeBefore
+    }
+  })
 })
