@@ -223,14 +223,14 @@ export function oldestAt(views: AccountView[]): number | null {
 
 export type LaunchUsageProbe = 'everyAccount' | 'signInFoldersOnly' | null
 
-const ALLOWANCES_A_SIGN_IN_FOLDER_READ_MISSES: AccountKind[] =
+const KINDS_WITH_AN_ALLOWANCE_OUTSIDE_A_SIGN_IN_FOLDER: AccountKind[] =
   KINDS_WITH_AN_ALLOWANCE_THAT_RESETS.filter((kind) => !SIGN_IN_FOLDER_KINDS.includes(kind))
 
 export function launchUsageProbe(
   accounts: readonly Pick<AccountMeta, 'kind' | 'enabled'>[]
 ): LaunchUsageProbe {
   const enabled = accounts.filter((a) => a.enabled)
-  if (enabled.some((a) => ALLOWANCES_A_SIGN_IN_FOLDER_READ_MISSES.includes(a.kind)))
+  if (enabled.some((a) => KINDS_WITH_AN_ALLOWANCE_OUTSIDE_A_SIGN_IN_FOLDER.includes(a.kind)))
     return 'everyAccount'
   return enabled.some((a) => SIGN_IN_FOLDER_KINDS.includes(a.kind)) ? 'signInFoldersOnly' : null
 }

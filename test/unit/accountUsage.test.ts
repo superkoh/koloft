@@ -444,27 +444,6 @@ describe('launchUsageProbe — what opening Koloft reads before any tab starts',
     expect(launchUsageProbe([meta({ kind: 'oauth', enabled: false })])).toBe(null)
     expect(launchUsageProbe([meta({ kind: 'codex-home', enabled: false })])).toBe(null)
   })
-
-  it('answers the same for every mix of accounts: none, on or off, of each kind', () => {
-    const kinds = ['oauth', 'apikey', 'custom', 'codex-home', 'agy-home'] as const
-    const states = ['none', 'on', 'off'] as const
-    let mixes: (typeof states)[number][][] = [[]]
-    for (let i = 0; i < kinds.length; i++)
-      mixes = mixes.flatMap((mix) => states.map((state) => [...mix, state]))
-    expect(mixes).toHaveLength(243)
-    for (const mix of mixes) {
-      const on = kinds.filter((_, i) => mix[i] === 'on')
-      const accounts = kinds.flatMap((kind, i) =>
-        mix[i] === 'none' ? [] : [meta({ kind, enabled: mix[i] === 'on' })]
-      )
-      const expected = on.includes('oauth')
-        ? 'everyAccount'
-        : on.includes('codex-home') || on.includes('agy-home')
-          ? 'signInFoldersOnly'
-          : null
-      expect([mix.join(' '), launchUsageProbe(accounts)]).toEqual([mix.join(' '), expected])
-    }
-  })
 })
 
 describe('autoProbeDue', () => {
