@@ -131,12 +131,10 @@ function account(a: AccountView, nowMs: number): UsageAccount {
 }
 
 function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled)
-  const subscriptions = rows.filter((a) => !a.apiKey)
+  const subscriptions = accounts.filter((a) => a.enabled && !a.apiKey)
   const p = codexPoolSnapshot(subscriptions, nowMs)
   return {
     columns: p.windows.map((w) => ({ id: windowLabel(w.minutes), label: windowLabel(w.minutes) })),
-    rows,
     total: {
       measured: p.measured,
       usable: p.usable,

@@ -1,5 +1,5 @@
 == the pill
-<button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled; 12 Codex accounts, 3 walled; 6 Antigravity accounts, 1 walled" aria-expanded="true">
+<button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled; 12 Codex accounts, 3 walled; 9 Antigravity accounts, 1 walled" aria-expanded="true">
 <span class="tbu-group">
 <span class="tbu-bar total stale">
 <i class="tbu-fill warn" style="height: 79%;">
@@ -133,6 +133,14 @@
 </span>
 <span class="tbu-bar">
 <i class="tbu-fill" style="height: 42%;">
+</i>
+</span>
+<span class="tbu-bar">
+</span>
+<span class="tbu-bar">
+</span>
+<span class="tbu-bar">
+<i class="tbu-fill cold" style="height: 100%;">
 </i>
 </span>
 <span class="tbu-bar">
@@ -981,7 +989,8 @@
 <div class="tbu-row-head">
 <span class="acct-name" title="empty">⟨empty⟩</span>
 </div>
-<div class="acct-meters">
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="tbu-row">
@@ -1007,6 +1016,31 @@
 </span>
 <span class="acct-note">⟨Gemini Models · 7d⟩⟨ resets ⟩⟨3-9 09:30⟩</span>
 <span class="acct-note">⟨Probe failed: network⟩</span>
+</div>
+</div>
+<div class="tbu-row">
+<div class="tbu-row-head">
+<span class="acct-name" title="offline">⟨offline⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Probe failed: network⟩</span>
+</div>
+</div>
+<div class="tbu-row">
+<div class="tbu-row-head">
+<span class="acct-name" title="new">⟨new⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not probed yet⟩</span>
+</div>
+</div>
+<div class="tbu-row dim">
+<div class="tbu-row-head">
+<span class="acct-name" title="logged-off">⟨logged-off⟩</span>
+<span class="acct-status expired">⟨EXPIRED⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not signed in — sign in again from Settings⟩</span>
 </div>
 </div>
 <div class="tbu-row dim">

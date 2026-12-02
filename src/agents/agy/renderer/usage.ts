@@ -38,7 +38,12 @@ function topBarOf(a: AccountView, nowMs: number): UsageBody {
   if (a.status !== 'ok')
     return { instead: ['Not signed in — sign in again from Settings'], after: [] }
   if (a.apiKey) return { instead: [METERED_NOTE], after: [] }
-  return { instead: null, after: firstResets(a.quota ?? [], nowMs) }
+  if (!a.quota?.length)
+    return {
+      instead: [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet'],
+      after: []
+    }
+  return { instead: null, after: firstResets(a.quota, nowMs) }
 }
 
 // AGY§23
@@ -65,11 +70,9 @@ function account(a: AccountView, nowMs: number): UsageAccount {
 }
 
 function group(accounts: readonly AccountView[]): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled && (a.quota || a.apiKey))
-  const measured = rows.filter((a) => !a.apiKey)
+  const measured = accounts.filter((a) => a.enabled && !a.apiKey)
   return {
     columns: [],
-    rows,
     total: null,
     spoken: pillSpoken(
       measured.length,

@@ -42,11 +42,9 @@ export function usageOf(a: AccountView, nowMs: number): UsageAccount {
 
 export function shownGroups(accounts: readonly AccountView[], nowMs: number): ShownGroup[] {
   return AGENT_UIS.map((ui) => {
-    const group = ui.usage.group(
-      accounts.filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind)),
-      nowMs
-    )
-    const rows = group.rows.map((a) => ({ a, u: ui.usage.account(a, nowMs) }))
+    const mine = accounts.filter((a) => ACCOUNT_KINDS_OF[ui.id].includes(a.kind))
+    const group = ui.usage.group(mine, nowMs)
+    const rows = mine.filter((a) => a.enabled).map((a) => ({ a, u: ui.usage.account(a, nowMs) }))
     return {
       id: ui.id,
       title: agentManifest(ui.id).name,

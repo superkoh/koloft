@@ -78,7 +78,6 @@ export interface UsageTotal extends PillLayers {
 
 export interface UsageGroup {
   columns: UsageColumn[]
-  rows: readonly AccountView[]
   total: UsageTotal | null
   spoken: string
   fallbackBarLit: boolean
