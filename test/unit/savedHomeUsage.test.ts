@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AccountView, CodexLimits, QuotaBucket, SignInFolderKind } from '@shared/types'
+import type { AccountView, WindowLimits, QuotaBucket, SignInFolderKind } from '@shared/types'
 import { launchLine } from '@shared/accountUsage'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
@@ -27,7 +27,7 @@ function account(name: string, kind: SignInFolderKind): AccountView {
   return { name, kind, enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
 }
 
-function weekLimits(used: number, at: number): CodexLimits {
+function weekLimits(used: number, at: number): WindowLimits {
   return {
     windows: [{ minutes: WEEK_MINUTES, used, resetsAt: Math.floor(at / 1000) + 3 * 24 * 3600 }],
     at,
