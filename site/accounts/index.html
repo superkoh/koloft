@@ -301,7 +301,8 @@
           <code>Metered — used only when every subscription is rate-limited</code>. A new session
           uses it only when that agent has no sign-in Koloft can use, or when Koloft has read every
           sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first. A
-          key gets no bar at the bottom of the sidebar.
+          key gets no bar of its own at the bottom of the sidebar. When every sign-in there is at
+          its limit and a key takes over, one more full bar can light up beside them.
         </p>
 
         <h2 id="usage">What your sessions cost</h2>
@@ -341,9 +342,9 @@
           </li>
           <li>
             Below the bars, a list by <code>Day</code>, <code>Session</code>,
-            <code>Workspace</code> or <code>Model</code>. A Codex or Antigravity row wears a
-            <code>CODEX</code> or <code>ANTIGRAVITY</code> badge (Session and Model lists). A row
-            from another machine wears <code>SSH</code> (Session and Workspace lists).
+            <code>Workspace</code> or <code>Model</code>. A row wears a badge for each agent in it:
+            <code>CLAUDE</code>, <code>CODEX</code> or <code>ANTIGRAVITY</code> (Session and Model
+            lists). A row from another machine wears <code>SSH</code> (Session and Workspace lists).
           </li>
           <li>
             It counts Claude Code, Codex and Antigravity sessions, on this Mac and in your
