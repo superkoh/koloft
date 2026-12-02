@@ -1,22 +1,14 @@
 import type { AccountView, WindowLimits } from '@shared/types'
 import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
-import { heaviestOf, homeWalled, oldestAt, usableAccounts } from '@shared/accountUsage'
+import { heaviestOf, homeWalled, limitsFull, oldestAt, usableAccounts } from '@shared/accountUsage'
 
 export function codexHeaviest(limits: WindowLimits): number {
   return heaviestOf(limits.windows)
 }
 
-// CODEX§15
-export function codexWalled(limits: WindowLimits): boolean {
-  return limits.reached === true || codexHeaviest(limits) >= 1
-}
-
 export function codexResetOffered(a: AccountView): boolean {
   return (
-    a.status === 'ok' &&
-    !!a.limits &&
-    codexWalled(a.limits) &&
-    (a.limits.resets?.available ?? 0) > 0
+    a.status === 'ok' && !!a.limits && limitsFull(a.limits) && (a.limits.resets?.available ?? 0) > 0
   )
 }
 

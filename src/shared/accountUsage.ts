@@ -1,4 +1,11 @@
-import type { AccountKind, AccountMeta, AccountView, BackendId, UsageSnapshot } from './types'
+import type {
+  AccountKind,
+  AccountMeta,
+  AccountView,
+  BackendId,
+  UsageSnapshot,
+  WindowLimits
+} from './types'
 import { ACCOUNT_KINDS, SIGN_IN_FOLDER_KINDS } from './types'
 import { BACKEND_LABEL } from './sessionBackend'
 import { accountKindFacts, agentManifest, ofEachAgent } from '@core/agent/registry'
@@ -154,6 +161,11 @@ export function heaviestOf(windows: UsedWindow[]): number {
   return Math.max(0, ...windows.map((w) => w.used))
 }
 
+// CODEX§15
+export function limitsFull(limits: WindowLimits): boolean {
+  return limits.reached === true || heaviestOf(limits.windows) >= 1
+}
+
 function backAtOf(windows: UsedWindow[]): number {
   const full = windows.filter((w) => w.used >= 1)
   return Math.max(0, ...(full.length ? full : windows).map((w) => w.resetsAt ?? 0))
@@ -167,7 +179,7 @@ export interface HomeRoom {
   fiveHourStoppedUntil?: number
 }
 
-// AGY§23 CODEX§15
+// AGY§23
 export function homeRoom(
   a: Pick<AccountView, 'limits' | 'quota'>,
   nowSec: number
@@ -175,7 +187,7 @@ export function homeRoom(
   if (!a.limits && !a.quota?.length) return undefined
   const windows: UsedWindow[] = a.limits?.windows ?? a.quota ?? []
   const backAt = backAtOf(windows)
-  const full = a.limits?.reached === true || heaviestOf(windows) >= 1
+  const full = a.limits ? limitsFull(a.limits) : heaviestOf(windows) >= 1
   const walled = full && !resetElapsed(backAt, nowSec)
   const stopped = windows.filter(
     (w) => w.minutes === FIVE_HOUR_MINUTES && windowStopped(w.used, w.resetsAt ?? 0, nowSec)
