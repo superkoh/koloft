@@ -94,17 +94,17 @@
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "agy: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "claude: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "codex: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/types.ts",
@@ -159,9 +159,8 @@
       "() => codexSessions,",
       "() => path.dirname(codexSharedConfig()),",
       ".then((codex) => {",
-      "? 'Installing Claude Code failed'",
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
-      "accounts: claudeAccounts,",
+      "accounts: claudeAccounts",
       "accounts: claudeAccounts,",
       "accounts: codexAccounts.accounts,",
       "async function liveClaudeRegistryOn(host: string): Promise<string> {",
@@ -177,7 +176,6 @@
       "claudeBackend.watchRemoteHookMirrors()",
       "claudeBackend.watchShimRegistrations(regDir)",
       "claudeBackend: {",
-      "claudeDialogs.data(d.id, d.data)",
       "claudeProjectPrompt,",
       "claudeStore = buildClaudeStore({",
       "claudeStore.start()",
@@ -209,7 +207,6 @@
       "id: 'claude',",
       "id: 'codex',",
       "if (!codex.available) return",
-      "if (!exited?.alive) claudeDialogs.forget(e.id)",
       "if (!picked || !codexSessions || !(await codexSessions.availability()).available) return null",
       "if (before && s.backendId === 'codex')",
       "if (codexSessions) {",
@@ -246,16 +243,16 @@
       "projectsRoot: path.join(os.homedir(), '.claude', 'projects'),",
       "queueDrained: (tabId) => codexSessions?.queueDrained(tabId) ?? true,",
       "replyLanguageScript: hookPaths.codexReplyLanguage,",
-      "return backendIdOf(pty?.kind) === 'claude' ? pty : undefined",
       "return codexConfigFile(codexSessions?.defaultEnv)",
       "return codexSessions!.refreshHistory()",
       "return name && codexHomeOf(userData, name)",
-      "return name && findAccount(name, 'custom')?.model ? name : undefined",
       "return { defaults, familyEfforts: familyEfforts('agy', listed) }",
       "search: claudeSearch(",
-      "search: codexSearch(() => codexSessions)",
+      "search: codexSearch(() => codexSessions),",
       "showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),",
       "startupErrors.codex = `Codex session data could not be loaded; the original file is preserved. ${String(error)}`",
+      "terminalEnded: (tabId) => claudeDialogs.forget(tabId)",
+      "terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),",
       "tools: claudeTools,",
       "tools: codexTools,",
       "trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)",
@@ -307,7 +304,6 @@
     ],
     "src/shared/accountUsage.ts": [
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
-    ],
-    "src/shared/sessionBackend.ts": ["agy: {", "claude: {", "codex: {"]
+    ]
   }
 }

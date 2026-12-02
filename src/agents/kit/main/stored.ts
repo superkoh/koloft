@@ -97,6 +97,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     ...rowsKeptInMemory(sessions),
     // ADR-0028
     permissionClass: (tabId) => (sessions.launchedBypassingChecks(tabId) ? 'bypass' : 'prompting'),
+    ownerWordsItQuotes: () => null,
+    accountItPicked: (tabId) => sessions.accountPickedFor(tabId),
     ...own
   }
 }

@@ -20,6 +20,7 @@ import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localH
 import { GithubRepos } from '../../../../src/main/githubRepos'
 import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
+import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHooks'
 import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent/sessionBackends'
 import { lifecycle } from '../../helpers/sessionBackendStub'
@@ -169,6 +170,29 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     ])
     await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
     expect(m.binds).toEqual([['pty-a', 'sid-new']])
+  })
+})
+
+// ADR-0031
+describe('ClaudeBackend: the owner’s words its hooks quote', () => {
+  it('quotes them from the hook folder for a tab on this Mac and from the machine’s mirror for a remote one, and still answers, with no words, for a tab that has none or no tab at all, so nobody looks further', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-quotes-'))
+    const regDir = path.join(root, 'hook-sessions')
+    fs.mkdirSync(regDir)
+    const backend = new ClaudeBackend({
+      tracker: { ...fakeTracker(), remoteOf: (id: string) => MACHINE_TABS[id] },
+      userData: () => root
+    } as unknown as ClaudeBackendDeps)
+    backend.watchLocalHooks(regDir)
+    const mirrorDir = mirrorHookDir(root, 'devbox')
+    fs.mkdirSync(mirrorDir, { recursive: true })
+    seedOwnerWords(saidFile(regDir, 'pty-here'), '先把侧栏修好')
+    seedOwnerWords(saidFile(mirrorDir, 'pty-a'), '再改一下')
+
+    expect(backend.ownerWordsItQuotes('pty-here')).toEqual({ words: '先把侧栏修好' })
+    expect(backend.ownerWordsItQuotes('pty-a')).toEqual({ words: '再改一下' })
+    expect(backend.ownerWordsItQuotes('pty-quiet')).toEqual({ words: undefined })
+    expect(backend.ownerWordsItQuotes(undefined)).toEqual({ words: undefined })
   })
 })
 

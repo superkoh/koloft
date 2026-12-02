@@ -13,5 +13,6 @@ export const accountsThatAreNeverAsked: AgentAccounts = {
   signIn: asked,
   cancelSignIn: asked,
   act: asked,
+  takeWhyAStartFoundNoAccount: asked,
   standInForTheVeryHardModel: asked
 }

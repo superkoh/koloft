@@ -47,6 +47,16 @@ export interface HomeAccountsDeps {
   ): Promise<SignInStart>
 }
 
+export interface SignInWithoutATab {
+  said(data: string): void
+  endedBeforeItWasDone(): void
+}
+
+export interface OpensSignInsWithoutATab {
+  opened(tabId: string, signIn: SignInWithoutATab): void
+  done(tabId: string): void
+}
+
 export interface KoloftForAgents {
   userData: string
   homeAccounts: HomeAccountsDeps

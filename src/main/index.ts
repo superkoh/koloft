@@ -28,6 +28,7 @@ import { AGENT_STARTS } from '@agents/starts'
 import { sessionsOfEach, type KoloftSessions, type StartedAgent } from './agentServices'
 import { watchHistoryOf } from './historyWatch'
 import { terminalSignInsOf } from './terminalSignIn'
+import { SignInsWithoutATab } from './signInsWithoutATab'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { askWiring } from './askWiring'
 import {
@@ -1265,15 +1266,11 @@ function notifyExpired(name: string, label = 'Claude'): void {
 }
 
 const savedUsage = new SavedUsage(path.join(app.getPath('userData'), 'usage-snapshots.json'))
+const signInsWithoutATab = new SignInsWithoutATab()
 const {
   pickForLaunch,
   pickedAccountEnv,
-  shimAccountRefusals,
-  accounts: claudeAccounts,
-  loginWatchers,
-  loginPtys,
-  feedLoginWatcher,
-  failLogin
+  accounts: claudeAccounts
 } = claudeAccountsOf({
   ptyMgr,
   usageViews,
@@ -1298,7 +1295,8 @@ const {
   setupLine,
   PLAIN_KOLOFT_SHIM,
   installThen,
-  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) }
+  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
+  signInsWithoutATab
 })
 
 const savedHomeUsage = new SavedUsage<HomeUsage>(
@@ -1523,7 +1521,9 @@ agentsMain.register({
         stop: () => void worker.terminate()
       }
     }
-  )
+  ),
+  terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),
+  terminalEnded: (tabId) => claudeDialogs.forget(tabId)
 })
 agentsMain.register({
   id: 'codex',
@@ -1544,7 +1544,9 @@ agentsMain.register({
     () => path.dirname(codexSharedConfig()),
     () => app.getPath('userData')
   ),
-  search: codexSearch(() => codexSessions)
+  search: codexSearch(() => codexSessions),
+  terminalSaid: () => {},
+  terminalEnded: () => {}
 })
 const assist = koloftAssist({
   picks: loadSettings,
@@ -1823,11 +1825,7 @@ const sessionDeps: SessionVerbDeps = {
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
-  quotedPrompt: (tabId) => {
-    const host = tracker.remoteOf(tabId)?.host
-    const dir = host ? mirrorHookDir(app.getPath('userData'), host) : hookRegDir
-    return dir ? quotedPrompt(dir, tabId) : undefined
-  },
+  ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
   resume: async (row) => {
     const resumed = await resumeRow(row, { rebuildGoneWorktree: true })
     if (!resumed.ok) throw new Error(resumed.error)
@@ -1931,10 +1929,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
 }
 
 const claudeDialogs = new ClaudeDialogWatch({
-  watchedProcess: (tabId) => {
-    const pty = ptyMgr.get(tabId)
-    return backendIdOf(pty?.kind) === 'claude' ? pty : undefined
-  },
+  watchedProcess: (tabId) => ptyMgr.get(tabId),
   reply: (tabId, text) => ptyMgr.write(tabId, text),
   dialogShown: (tabId, onScreen) => runtime.showDialog(tabId, onScreen),
   closed: (tabId, stateAfter) => {
@@ -2631,8 +2626,9 @@ app.whenReady().then(() => {
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
     if (sleepers.has(d.id)) return
-    claudeDialogs.data(d.id, d.data)
-    if (loginWatchers.size) feedLoginWatcher(d.id, d.data)
+    const kind = ptyMgr.get(d.id)?.kind
+    if (kind && kind !== 'shell') agentsMain.terminalSaid(kind, d.id, d.data)
+    signInsWithoutATab.said(d.id, d.data)
     if (signInPtys.size) signInPtys.get(d.id)?.output.feed(d.data)
     worktreeExits.watchForWorktreeRemoval(d.id, d.data)
     terminalOutput.push(d.id, d.data)
@@ -2650,7 +2646,7 @@ app.whenReady().then(() => {
   })
   ptyMgr.on('exit', (e) => {
     const exited = ptyMgr.get(e.id)
-    if (!exited?.alive) claudeDialogs.forget(e.id)
+    if (!exited?.alive) agentsMain.terminalEnded(e.id)
     // CC§12 CODEX§5 AGY§1
     const unexpected =
       !e.endedByKoloft &&
@@ -2686,7 +2682,8 @@ app.whenReady().then(() => {
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
-    const signInNobodyOpened = loginPtys.delete(e.id) && !terminalOutput.isAttached(e.id)
+    const signInNobodyOpened =
+      signInsWithoutATab.terminalEnded(e.id) && !terminalOutput.isAttached(e.id)
     if (toolInstallPtys.delete(e.id)) {
       sessionBackends.forgetAvailability()
       pushToSessions.toolsChanged()
@@ -2700,20 +2697,13 @@ app.whenReady().then(() => {
       terminalOutput.end(e.id, false)
       return
     }
-    if (loginWatchers.has(e.id))
-      failLogin(
-        e.id,
-        loginWatchers.get(e.id)?.installing
-          ? 'Installing Claude Code failed'
-          : 'setup-token exited without printing a token'
-      )
+    signInsWithoutATab.endedBeforeItWasDone(e.id)
     worktreeExits.tabExited(e)
     // PLATFORM§21
     terminalOutput.end(e.id, !sleepers.has(e.id) && !signInNobodyOpened)
     tabLifecycle.emit('teardown', exit)
     const sent: TerminalExit = { id: e.id, exitCode: e.exitCode, signal: e.signal }
-    const accountIssue = shimAccountRefusals.get(e.id)
-    shimAccountRefusals.delete(e.id)
+    const accountIssue = agentsMain.takeWhyAStartFoundNoAccount(e.id)
     // ADR-0030
     if (accountIssue && !e.signal && e.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
       sent.accountIssue = accountIssue
@@ -3359,8 +3349,14 @@ app.whenReady().then(() => {
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) => {
-      const name = tracker.infoOf(tabId)?.pickedAccount
-      return name && findAccount(name, 'custom')?.model ? name : undefined
+      const agent = sessionBackends.ownerOfTab(tabId)
+      const name = agent?.accountItPicked(tabId)
+      if (!agent || !name) return undefined
+      return ACCOUNT_KINDS_OF[agent.id].some(
+        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
+      )
+        ? name
+        : undefined
     },
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
@@ -3812,7 +3808,7 @@ function handleOpenRequest(obj: OpenDrop, full: string): void {
   }
   const source: RouteSource = tab.util ? 'user' : 'agent'
   const decision = routeFor(p, source)
-  if (decision.dest === 'browser' && loginPtys.has(obj.tabId)) {
+  if (decision.dest === 'browser' && signInsWithoutATab.isOne(obj.tabId)) {
     openUrlExternally(decision.target)
     return
   }
@@ -4867,7 +4863,9 @@ function registerIpc(): void {
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') return { tabs: [], activeTabBeforeReload: null }
     // CC§7
-    const ptys = ptyMgr.list().filter((h) => !loginWatchers.has(h.id) && !sleepers.has(h.id))
+    const ptys = ptyMgr
+      .list()
+      .filter((h) => !signInsWithoutATab.isSigningIn(h.id) && !sleepers.has(h.id))
     const tracked = allSessions()
     const cwdByTab = new Map(tracked.map((s) => [s.tabId, s.cwd]))
     const tabs = adoptableTabs(
@@ -5540,7 +5538,6 @@ const {
   opensAsOnlyKoloftSends,
   noticeFile,
   pruneStale,
-  quotedPrompt,
   saidFile,
   seedHandedOverOwnerWords,
   setupHooks,

@@ -232,7 +232,10 @@ function harness(
       return (conducting.turns?.[key] ?? []).slice(-n)
     },
     transcriptPlaces: (key) => conducting.transcripts?.[key],
-    quotedPrompt: (tabId) => conducting.quotedPrompts?.[tabId],
+    ownerWordsItQuotes: (backend, tabId) =>
+      backend === 'claude'
+        ? { words: tabId ? conducting.quotedPrompts?.[tabId] : undefined }
+        : null,
     resume: async (r) => {
       resumed.push(r.id)
       return `${r.id}-tab`

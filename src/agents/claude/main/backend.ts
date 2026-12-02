@@ -29,6 +29,7 @@ import type {
   HandOverLaunch,
   MessageToSend,
   ModeClass,
+  QuotedOwnerWords,
   SendOutcome,
   SessionBackend,
   SessionMessages,
@@ -89,7 +90,7 @@ import {
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
-import { STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
+import { quotedPrompt, STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
@@ -602,6 +603,18 @@ export class ClaudeBackend implements SessionBackend {
   permissionClass(tabId: string): ModeClass {
     const injected = this.pickedSkipFlag.has(tabId) && !!this.d.tracker.infoOf(tabId)?.account
     return injected || this.launchedBypassing.has(tabId) ? 'bypass' : 'prompting'
+  }
+
+  // ADR-0031 CC§13
+  ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords {
+    if (!tabId) return { words: undefined }
+    const host = this.d.tracker.remoteOf(tabId)?.host
+    const dir = host ? mirrorHookDir(this.d.userData(), host) : this.hookRegDir
+    return { words: dir ? quotedPrompt(dir, tabId) : undefined }
+  }
+
+  accountItPicked(tabId: string): string | undefined {
+    return this.d.tracker.infoOf(tabId)?.pickedAccount
   }
 
   stop(tabId: string): void {

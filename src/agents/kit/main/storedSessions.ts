@@ -408,6 +408,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   hasTab(tabId: string): boolean {
     return this.runs.has(tabId)
   }
+  accountPickedFor(tabId: string): string | undefined {
+    const run = this.runs.get(tabId)
+    return run && this.runDetails(run).pickedAccount
+  }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId
   }

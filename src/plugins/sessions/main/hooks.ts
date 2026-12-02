@@ -7,7 +7,6 @@ import { writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import {
   OWNER_ASLEEP_FILE,
   ownerAsleepMarker,
-  saidFile,
   sentIdsFile,
   sentWordsFile,
   sentWordsLine
@@ -83,21 +82,6 @@ export function markOwnerAsleep(regDir: string, awakeTabs: string[] | null): voi
   const file = path.join(regDir, OWNER_ASLEEP_FILE)
   if (awakeTabs) writeWholeBeforeVisible(file, ownerAsleepMarker(awakeTabs))
   else fs.rmSync(file, { force: true })
-}
-
-// ADR-0031
-export function quotedPrompt(regDir: string, tabId: string): string | undefined {
-  let escaped: string
-  try {
-    escaped = fs.readFileSync(saidFile(regDir, tabId), 'utf8').trimEnd()
-  } catch {
-    return undefined
-  }
-  try {
-    return JSON.parse(`"${escaped}"`) || undefined
-  } catch {
-    return undefined
-  }
 }
 
 export function forgetAssistMarkers(regDir: string, tabId: string): void {
