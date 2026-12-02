@@ -28,7 +28,7 @@ import {
   plainTerminalTail
 } from '../../../main/signInOutput'
 import type { PtyManager } from '../../../main/ptyManager'
-import type { OpensSignInsWithoutATab } from '../../../main/signInsWithoutATab'
+import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {

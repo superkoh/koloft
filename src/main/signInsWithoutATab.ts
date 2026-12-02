@@ -1,12 +1,4 @@
-export interface SignInWithoutATab {
-  said(data: string): void
-  endedBeforeItWasDone(): void
-}
-
-export interface OpensSignInsWithoutATab {
-  opened(tabId: string, signIn: SignInWithoutATab): void
-  done(tabId: string): void
-}
+import type { OpensSignInsWithoutATab, SignInWithoutATab } from './agentServices'
 
 export class SignInsWithoutATab implements OpensSignInsWithoutATab {
   private terminals = new Set<string>()
