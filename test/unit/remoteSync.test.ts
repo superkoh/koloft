@@ -269,13 +269,13 @@ it('keeps the lines each agent asked the heartbeat for, never as a tmux session,
     targets: () => pinned,
     heartbeatPieces: () => [
       { id: 'claude', shell: 'echo "tmp /x"', linesStartWith: ['tmp '] },
-      { id: 'codex', shell: '', linesStartWith: [] }
+      { id: 'codex', shell: 'echo "home /h"', linesStartWith: ['home '] }
     ],
     onChange: () => {},
     listen: () => () => {}
   })
   answers.push(
-    () => Promise.resolve(ok('tmp /x\nk-aaa\n')),
+    () => Promise.resolve(ok('tmp /x\nhome /h\nk-aaa\n')),
     () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }),
     () => Promise.resolve(ok('k-aaa\n'))
   )
@@ -283,7 +283,8 @@ it('keeps the lines each agent asked the heartbeat for, never as a tmux session,
   sync.start()
   await tick(1)
   expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
-  expect(sync.heartbeatSaid('devbox', 'codex')).toEqual([])
+  expect(sync.heartbeatSaid('devbox', 'codex')).toEqual(['home /h'])
+  expect(sync.heartbeatSaid('devbox', 'agy')).toEqual([])
   expect([...sync.alive('devbox')]).toEqual(['aaa'])
   await tick(2000)
   expect(sync.connected('devbox')).toBe(false)

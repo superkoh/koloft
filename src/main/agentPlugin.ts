@@ -102,6 +102,7 @@ function koloftSkillFiles(): Files {
   }
 }
 
+// CC§13
 function packageFiles(agents: AgentsMain, pkg: SkillPackage, skill: Files): Files {
   const files: Files = {}
   for (const [rel, text] of Object.entries(skill))
