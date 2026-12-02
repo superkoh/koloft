@@ -89,7 +89,7 @@ div.acct-section
         span.acct-name
           {display: block; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 13.5px; font-weight: 700}
           "garden"
-        span.acct-badge.nofable
+        span.acct-badge.plan-lacks
           {display: flex; color: rgb(144, 139, 132); align-items: center; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; font-weight: 700; text-decoration-line: line-through; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.1); border-radius: 5px; padding: 1px 7px 1px 7px}
           "FABLE"
         button.acct-x [title="Delete account"]
@@ -159,7 +159,7 @@ div.acct-section
         span.acct-name
           {display: block; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 13.5px; font-weight: 700}
           "gateway"
-        span.acct-badge.custom
+        span.acct-badge.endpoint
           {display: flex; color: rgb(201, 167, 224); background-color: rgba(201, 167, 224, 0.12); align-items: center; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; font-weight: 700; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(201, 167, 224, 0.4); border-radius: 5px; padding: 1px 7px 1px 7px}
           "ENDPOINT"
         button.acct-x [title="Delete account"]

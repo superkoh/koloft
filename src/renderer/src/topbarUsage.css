@@ -35,7 +35,7 @@
   margin-left: 4px;
 }
 .tbu-bar.total .tbu-fill,
-.tbu-bar.total .tbu-fable {
+.tbu-bar.total .tbu-second {
   border-radius: 3px;
 }
 .tbu:hover .tbu-bar {
@@ -62,7 +62,7 @@
 .tbu-fill.acc {
   background: var(--accent);
 }
-.tbu-fable {
+.tbu-second {
   position: absolute;
   bottom: 0;
   left: 0;
@@ -78,6 +78,6 @@
   background: var(--bg-4);
 }
 .tbu-bar.stale .tbu-fill,
-.tbu-bar.stale .tbu-fable {
+.tbu-bar.stale .tbu-second {
   opacity: 0.5;
 }

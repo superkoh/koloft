@@ -59,7 +59,7 @@ function pill(accounts: AccountView[]): DrawnBar[] {
   const { container } = render(<ShapePill groups={shownGroups(accounts, NOW_MS)} now={NOW_MS} />)
   return [...container.querySelectorAll('.tbu-bar')].map((bar) => {
     const fill = bar.querySelector<HTMLElement>('.tbu-fill')
-    const second = bar.querySelector<HTMLElement>('.tbu-fable')
+    const second = bar.querySelector<HTMLElement>('.tbu-second')
     return {
       total: bar.classList.contains('total'),
       stale: bar.classList.contains('stale'),
