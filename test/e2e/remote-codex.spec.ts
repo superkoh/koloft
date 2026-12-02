@@ -451,7 +451,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .poll(() => handedFromKoloft(env), { timeout: 60_000 })
         .toContainEqual(
           expect.stringMatching(
-            /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```$/
+            /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```\n/
           )
         )
     } finally {
