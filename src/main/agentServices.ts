@@ -21,7 +21,6 @@ import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import type { PtyManager } from './ptyManager'
 import type { Hosts } from './host/hosts'
 import type { Host } from './host/host'
-import type { RunResult } from './remote/ssh'
 import type { TreeIo } from './sessionWorktrees'
 import type { RealFilesOnMachine } from './realFiles'
 import type { ResumeProbes } from './resumePlan'
@@ -138,7 +137,6 @@ export interface KoloftMachines {
   realPath(host: string, pathOnMachine: string): string
   tmp(host: string): { tmpRoot: string; uid: number } | undefined
   controlDir: string
-  answer(host: string, script: string): Promise<RunResult>
 }
 
 export interface KoloftSessions {
@@ -172,7 +170,7 @@ export interface KoloftSessions {
     ghWrapper: string
   }
   projectPrompt(agent: BackendId, rules: string): string
-  projectPromptFile(agent: BackendId, userData: string, rules: string): string | undefined
+  projectPromptFile(agent: BackendId, folder: string, rules: string): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined

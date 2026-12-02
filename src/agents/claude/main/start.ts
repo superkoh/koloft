@@ -134,7 +134,12 @@ export const start: StartAgent = (koloft) => {
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = k.machines.tmp
       tracker.realFilesOn = k.stored.realFilesOn
-      writeHookSettings = (tabId, allowKoloft, conductor, playwrightServers) => {
+      const hookSettings = (
+        tabId: string,
+        allowKoloft: boolean,
+        conductor: boolean,
+        playwrightServers?: string[]
+      ): string => {
         const statusline = k.builtInStatusLine()
         return writeTabHookSettings(
           { hookScript, settingsDir, regDir },
@@ -145,14 +150,15 @@ export const start: StartAgent = (koloft) => {
           playwrightServers
         )
       }
+      writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
-        const r = await k.machines.answer(host, LIVE_REGISTRY_ON_A_MACHINE_SH)
+        const r = await k.machines.machine(host).sh(LIVE_REGISTRY_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
-        return r.stdout
+        return r.stdout.toString('utf8')
       }
       backend = new ClaudeBackend({
-        pty: k.stored.pty,
+        pty,
         tracker,
         hosts: k.hosts,
         store: () => store,
@@ -169,7 +175,7 @@ export const start: StartAgent = (koloft) => {
         },
         launchOnMachine: {
           realPath: k.machines.realPath,
-          settings: loadSettings,
+          settings: () => ({ skipPermissions: k.skipPermissions() }),
           pickAccount: (launchKey, resumeSessionId) =>
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
@@ -177,7 +183,7 @@ export const start: StartAgent = (koloft) => {
           projectPrompt: (rules) => k.projectPrompt(agent.id, rules),
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
-            machineHookSettings(tabId, dir, loadSettings().statuslineBuiltin, allowKoloft)
+            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,
@@ -187,8 +193,7 @@ export const start: StartAgent = (koloft) => {
         workspaceInstructions: k.stored.workspaceInstructions,
         userData: () => userData,
         setupLine: k.machines.setupLine,
-        hookSettings: (tabId, allowKoloft, conductor, playwrightServers) =>
-          writeHookSettings?.(tabId, allowKoloft, conductor, playwrightServers),
+        hookSettings,
         playwrightMcp: async (cwd) =>
           loadSettings().browserControl ? ownersClaudePlaywrightMcp(cwd) : [],
         ptysChanged: k.ptysChanged,
@@ -207,9 +212,8 @@ export const start: StartAgent = (koloft) => {
           noteKoloftSent: k.noteKoloftSent
         }
       })
-      const built = backend
       return {
-        backend: built,
+        backend,
         registered: () => {
           tracker.on('turn-ended', ({ tabId, turn }) =>
             k.stored.events(tabId, { type: 'turn-ended', turn })
@@ -218,8 +222,8 @@ export const start: StartAgent = (koloft) => {
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
-          built.watchShimRegistrations(shimRegDir)
-          built.watchLocalHooks(regDir)
+          backend.watchShimRegistrations(shimRegDir)
+          backend.watchLocalHooks(regDir)
         }
       }
     },
@@ -244,7 +248,7 @@ export const start: StartAgent = (koloft) => {
       })
       store.start()
     },
-    workspacesRescanned: () => backend.watchRemoteHookMirrors(),
+    workspacesRescanned: () => backend?.watchRemoteHookMirrors(),
     quitting: () => {
       store?.dispose()
       savedUsage.flushSync()

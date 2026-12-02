@@ -77,8 +77,7 @@ import {
   runMasterCommand,
   runSsh,
   runSshBytes,
-  sshOptions,
-  type RunResult
+  sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
 import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
@@ -1460,20 +1459,6 @@ function logWhyButlerIsNotOn(
   )
 }
 
-async function answerOnMachine(
-  host: string,
-  script: string,
-  args: string[] = [],
-  opts: { timeoutMs?: number; input?: string } = {}
-): Promise<RunResult> {
-  await loginEnvReady()
-  return runSsh(host, remoteAnswerCommand(script, args), {
-    controlDir: remoteControlDir,
-    timeoutMs: opts.timeoutMs,
-    ...(opts.input !== undefined && { input: Buffer.from(opts.input) })
-  })
-}
-
 const messaging = sessionMessaging({
   get hosts() {
     return hosts
@@ -2422,7 +2407,14 @@ app.whenReady().then(() => {
       startedPlugins.github.sweepNow()
       workspaceMgr?.restampLive()
     },
-    runOnMachine: answerOnMachine
+    runOnMachine: async (machine, script, args = [], opts = {}) => {
+      await loginEnvReady()
+      return runSsh(machine, remoteAnswerCommand(script, args), {
+        controlDir: remoteControlDir,
+        timeoutMs: opts.timeoutMs,
+        ...(opts.input !== undefined && { input: Buffer.from(opts.input) })
+      })
+    }
   })
   // ADR-0033
   Object.assign(process.env, gitAccounts.configEnv(process.env))
@@ -2592,8 +2584,7 @@ app.whenReady().then(() => {
       targets: () => workspaceMgr?.remoteTargets() ?? [],
       realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
       tmp: (host) => remoteSync?.machineTmp(host),
-      controlDir: remoteControlDir,
-      answer: (host, script) => answerOnMachine(host, script)
+      controlDir: remoteControlDir
     },
     hosts,
     resumeProbes,

@@ -134,12 +134,12 @@ export const projectPrompt = (agent: BackendId, rules: string): string =>
 
 export function projectPromptFile(
   agent: BackendId,
-  userData: string,
+  folder: string,
   rules: string
 ): string | undefined {
   const text = projectPrompt(agent, rules)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
-  const file = path.join(userData, 'agent-prompts', `${name}.md`)
+  const file = path.join(folder, 'agent-prompts', `${name}.md`)
   try {
     if (!fs.existsSync(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
