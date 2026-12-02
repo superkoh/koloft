@@ -1316,9 +1316,24 @@ the removal if Koloft quits first.
   started, 3 of 3 runs. With `rm -f` of both files run right after the window's claude
   exited, it crashed, 3 of 3: `bg settled <id> (crashed): exit 1 before init — Error:
   Settings file not found: <tabs>/T.json` in `~/.claude/daemon.log`. Not measured:
-  whether a settled or stopped background job is ever started again from that path, and
   which account kinds Anthropic's own address lets into the background (above: an OAuth
   token is let in, an API key or auth token may be refused).
+- **A stopped background job is started again from the same `--settings` path, and a
+  running one need not name that path in any process.** 2026-12-02 UTC, CC 2.1.333
+  linux-arm64, same lab image (`--network none`, user `node`), stand-in Messages API and
+  pre-approved made-up `ANTHROPIC_API_KEY` as above, `claude --settings <tabs>/T.json` in a
+  tmux pane, one prompt then `/background`; 4 runs, each in a fresh container.
+  `claude stop <id>` logs `bg settled <id> (killed)`; `claude attach <id>` then logs
+  `bg claimed-spare <id> (fleet)` and runs the job again from `T.json`. With `T.json`
+  removed between the two it crashed, 2 of 2: `bg settled <id> (crashed): exit 1 before
+  init — Error: Settings file not found: <tabs>/T.json`, and `claude agents` showed
+  `"state": "failed"`; with it kept the job came back `"state": "working"`, 1 of 1. When
+  the daemon gave the job to a ready spare (`bg claimed-spare <id> (slash)`, 3 of 4), no
+  process named `T.json` — not in any command line, open file or environment; when it
+  spawned one (`bg spawned <id> (slash)`, 1 of 4) the command line held `--settings
+  <tabs>/T.json`. `~/.claude/jobs/<id>/state.json` held the path in both runs grepped.
+  `claude respawn <id>` was refused here ("Not restarted: this session runs through an
+  LLM gateway…"), so whether it reads the path is not measured.
 - **A running claude reads its `--settings` file and its `--append-system-prompt-file`
   once, at start.** Same day, binary and lab: changing both files' content, or deleting
   both, after the first turn changed nothing — every hook kept its first command
@@ -1335,8 +1350,8 @@ the removal if Koloft quits first.
   changelog's "fork subagents … on by default in `claude -p`". Koloft's `-p` calls pass
   `--tools ''`, so no Agent tool exists there to fork.
 
-Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the two
-background-move bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
+Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
+background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
