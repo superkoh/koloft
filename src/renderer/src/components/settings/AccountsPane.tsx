@@ -219,10 +219,15 @@ export function AccountsPane(): JSX.Element {
         <div className="set-lab">
           <b>Skip permission prompts</b>
           <small>
-            Adds <code>--dangerously-skip-permissions</code> to Claude and Antigravity when Koloft
-            injects an account, and starts new Codex sessions with{' '}
-            <code>-a never -s danger-full-access</code> — never overrides permission flags you pass
-            yourself.
+            Starts each new session with its agent’s own flag for this:{' '}
+            {AGENT_IDS.map((id, i) => (
+              <Fragment key={id}>
+                {i > 0 && ', '}
+                {agentManifest(id).shortProductName}{' '}
+                <code>{agentManifest(id).flagsThatSkipItsPermissionPrompts.join(' ')}</code>
+              </Fragment>
+            ))}
+            . Never overrides permission flags you pass yourself.
           </small>
         </div>
         <Switch

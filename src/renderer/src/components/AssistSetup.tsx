@@ -162,7 +162,7 @@ export function AssistSetup({
             <button className="choice" onClick={() => update({ skipPermissionsAgreed: true })}>
               <span className="choice-t">Yes, don’t ask</span>
               <span className="choice-d">
-                Koloft remembers your answer. Your own Claude settings stay as they are.
+                Koloft remembers your answer. Your own agent settings stay as they are.
               </span>
             </button>
             <button className="choice" onClick={() => update({ skipPermissions: false })}>
