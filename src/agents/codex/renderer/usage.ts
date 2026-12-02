@@ -7,6 +7,7 @@ import {
   codexResetOffered,
   codexWalled,
   meterLevel,
+  usableAccounts,
   windowLabel,
   type Subline
 } from '@shared/accountUsage'
@@ -19,7 +20,7 @@ import type {
   UsageGroup,
   UsageText
 } from '@core/agent/usageShape'
-import { API_KEY_BADGE, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
+import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 
@@ -125,18 +126,16 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     }),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: null,
+    failureBesideBars: l && a.probeError ? probeErrorLabel(a.probeError) : null,
     action: resetAction(a)
   }
 }
 
 function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled)
-  const subscriptions = rows.filter((a) => !a.apiKey)
+  const subscriptions = accounts.filter((a) => a.enabled && !a.apiKey)
   const p = codexPoolSnapshot(subscriptions, nowMs)
   return {
     columns: p.windows.map((w) => ({ id: windowLabel(w.minutes), label: windowLabel(w.minutes) })),
-    rows,
     total: {
       measured: p.measured,
       usable: p.usable,
@@ -152,9 +151,8 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       agent.name,
       subscriptions.filter((a) => a.status === 'ok' && a.limits && codexWalled(a.limits)).length
     ),
-    fallbackBarLit: false,
-    pillBarsGrouped: true
+    fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['codex-home']), Math.floor(nowMs / 1000))
   }
 }
 
-export const usage: AgentUsageUi = { account, group, costBadge: 'CODEX' }
+export const usage: AgentUsageUi = { account, group }

@@ -31,6 +31,9 @@
 <span class="acct-badge api">⟨API KEY⟩</span>
 </div>
 <div class="tbu-grid two">
+<div class="tbu-cell span">
+<span class="tbu-cell-sub">⟨Probe failed: network⟩</span>
+</div>
 </div>
 <div class="tbu-row-note">
 <span class="acct-note">⟨40 credits⟩</span>

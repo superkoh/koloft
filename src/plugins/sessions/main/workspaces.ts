@@ -238,6 +238,11 @@ export class WorkspaceManager {
     return this.layout.workspaces.map((ws) => ws.path)
   }
 
+  listedPathList(): string[] {
+    const claimed = this.deps.claimedFolder
+    return claimed ? [...this.pinnedPathList(), claimed.path] : this.pinnedPathList()
+  }
+
   // PLATFORM§69
   pinnedPathsCheckedOffTheMainThread(): Promise<{ path: string; missing: boolean }[]> {
     return Promise.all(
