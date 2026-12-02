@@ -475,7 +475,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : { ok: false, error: started }
     },
     cancelSignIn: () => cancelLogins(),
-    act: async () => NO_SUCH_ACTION
+    act: async () => NO_SUCH_ACTION,
+    standInForTheVeryHardModel: () => picker.standInForTheVeryHardModel()
   }
 
   return {

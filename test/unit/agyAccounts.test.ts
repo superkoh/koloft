@@ -479,7 +479,7 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
 })
 
 describe('signing in to an Antigravity account', () => {
-  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it; its very hard model is never swapped for a stand-in', async () => {
     const touched: string[] = []
     const signInInATab = vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
     const touch = (dep: string) => (): undefined => {
@@ -524,6 +524,7 @@ describe('signing in to an Antigravity account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('agy-home', 'work')
+    expect(accounts.standInForTheVeryHardModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

@@ -16,6 +16,7 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
+import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 
@@ -83,6 +84,7 @@ export interface AgentAccounts {
   signIn(kind: AccountKindId, name: string, again: boolean): Promise<SignInStart>
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
+  standInForTheVeryHardModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -157,6 +159,10 @@ export class AgentsMain {
   async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<object> {
     const agent = id && this.built.get(id)
     return agent ? agent.accounts.pickForThisStart(ask) : {}
+  }
+
+  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
+    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
   }
 
   async probeAllAccounts(): Promise<void> {
