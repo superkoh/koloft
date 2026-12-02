@@ -416,7 +416,7 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   `tengu_scratch || isArtifactToolEligible()`); with it off, claude names and makes none,
   which is why an idle, logged-out session showed only the empty per-user folder. The
   remote heartbeat asks the machine for this base and its uid (Koloft dependent:
-  `src/main/remote/install.ts`); through the docker ssh lab a real Linux claude's
+  `src/agents/claude/main/machineTmp.ts`); through the docker ssh lab a real Linux claude's
   scratchpad, with and without `TMPDIR` from pam_env, was the folder Koloft's Browse
   listed. Koloft does not follow `CLAUDE_CODE_TMPDIR` on this Mac.
 - **A live session can move to another checkout, and the transcript moves with it.** The

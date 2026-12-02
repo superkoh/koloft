@@ -206,6 +206,7 @@ import {
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { pidAlive } from './leftovers'
+import { startToolShim } from './toolShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
@@ -2316,13 +2317,13 @@ app.whenReady().then(() => {
   ptyMgr.shimDir = shimDir
   ptyMgr.regDir = regDir
   try {
-    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'))
+    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'), agentsMain)
   } catch (err) {
     console.error('[koloft] the koloft-docs plugin could not be written:', err)
   }
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
-    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
+    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
@@ -2340,7 +2341,7 @@ app.whenReady().then(() => {
     startedPlugins.github.followSwitch()
     try {
       writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
+      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
     }
@@ -2577,6 +2578,7 @@ app.whenReady().then(() => {
   }
   const koloftSessions: KoloftSessions = {
     stored: storedDeps,
+    startToolShim,
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
@@ -2586,7 +2588,7 @@ app.whenReady().then(() => {
       saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
       targets: () => workspaceMgr?.remoteTargets() ?? [],
       realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
-      tmp: (host) => remoteSync?.machineTmp(host),
+      heartbeatSaid: (host, agent) => remoteSync?.heartbeatSaid(host, agent) ?? [],
       controlDir: remoteControlDir
     },
     hosts,
@@ -3031,6 +3033,7 @@ app.whenReady().then(() => {
         shellTabs: shellTabsOn.get(t.host)
       }))
     },
+    heartbeatPieces: () => agentsMain.heartbeatPieces(),
     onChange: (host) => {
       agentsMain.machineChanged(host)
       workspaceMgr?.onRemoteChanged()

@@ -148,21 +148,11 @@
     }
   ],
   "lines": {
-    "src/main/agentPlugin.ts": [
-      "[AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\\n`",
-      "const files: Files = { '.claude-plugin/plugin.json': JSON.stringify({ name, description }) }"
-    ],
     "src/main/index.ts": [
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
       "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
       "loadSettings().sessionMethods.enabled.agy",
       "return { defaults, familyEfforts: familyEfforts('agy', listed) }"
-    ],
-    "src/main/remote/install.ts": [
-      "'else b=\"${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}\"; fi'",
-      "'if [ \"$(uname)\" = Darwin ]; then b=\"${CLAUDE_CODE_TMPDIR:-/tmp}\"; ' +",
-      "`echo \"${UID_LINE}$(id -u)\"; ${CLAUDE_TMP_BASE}; echo \"${TMP_LINE}$(cd \"$b\" && pwd -P)\"; ` +",
-      "const CLAUDE_TMP_BASE ="
     ],
     "src/renderer/src/components/SessionDefaultsDialog.tsx": [
       "(b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)"

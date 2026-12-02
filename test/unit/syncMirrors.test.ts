@@ -76,6 +76,7 @@ import {
   recordingSsh
 } from './helpers/agentTabs'
 import { lifecycle } from './helpers/sessionBackendStub'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const PINNED = './sync-mirrors'
 const MACHINE = 'box'
@@ -289,6 +290,7 @@ async function rounds(
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces(),
     onChange: () => {}
   })
   sync.start()

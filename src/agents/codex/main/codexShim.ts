@@ -86,5 +86,6 @@ export const codexTools: AgentTools = {
       agent.command,
       CODEX_UTIL_TERMINAL_REFUSAL,
       utilTerminalAccountPick('codex', CODEX_UTIL_TERMINAL_ACCOUNT)
-    )
+    ),
+  filesBesideTheSkills: () => ({})
 }

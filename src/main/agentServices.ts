@@ -135,12 +135,32 @@ export interface KoloftMachines {
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string
-  tmp(host: string): { tmpRoot: string; uid: number } | undefined
+  heartbeatSaid(host: string, agent: BackendId): readonly string[]
   controlDir: string
+}
+
+export interface ToolShimFolders {
+  openShimRoot: string
+  playwrightBin: string
+  gitBin?: string
+  ghWrapper: string
+}
+
+export interface ToolShimAsk {
+  backend: BackendId
+  cannotWriteTheRequest: string
+  userZdotdir: string | undefined
+  open(target: string): void
+  agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  rules: string | undefined
 }
 
 export interface KoloftSessions {
   stored: KoloftStoredSessions
+  startToolShim(
+    folders: ToolShimFolders,
+    ask: ToolShimAsk
+  ): { shim: { shimDir: string; zdotDir: string }; release(): void }
   machines: KoloftMachines
   hosts: Hosts<Host & Machine>
   resumeProbes: ResumeProbes

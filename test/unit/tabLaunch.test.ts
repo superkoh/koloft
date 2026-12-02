@@ -52,6 +52,7 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { projectPrompt, projectPromptFile } from '../../src/main/agentPlugin'
+import { startToolShim } from '../../src/main/toolShim'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
 import type { CreateTabOptions } from '@shared/types'
@@ -264,6 +265,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     browserEndpoint: () => '',
     openShimRoot: path.join(home, 'codex-open'),
     playwrightBin: path.join(home, 'commands', 'bin'),
+    startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
     agent: { enabled: () => true, answer: () => {}, skillsFolder: () => undefined },
     gitAccounts: {

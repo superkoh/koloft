@@ -30,7 +30,10 @@ const catalogOf = (id: AgentId): AgentCatalog => ({
   oneShot: EVERY_AGENTS_ONE_SHOT[id]
 })
 
-const toolsOf = (id: AgentId): AgentTools => ({ shimScript: () => `the ${id} shim` })
+const toolsOf = (id: AgentId): AgentTools => ({
+  shimScript: () => `the ${id} shim`,
+  filesBesideTheSkills: () => ({})
+})
 
 const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts => ({
   pickForThisStart: async (ask) => ({ account: `${id}'s`, tabId: ask.tabId }),

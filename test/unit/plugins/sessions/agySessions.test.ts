@@ -31,6 +31,7 @@ import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import { NO_USABLE_ACCOUNT } from '../../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
+import { startToolShim } from '../../../../src/main/toolShim'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
@@ -318,6 +319,7 @@ beforeEach(() => {
     pickHome: () => picked,
     apiKeyOf: async () => apiKey,
     playwrightBin: tools,
+    startToolShim,
     browserEndpoint: () => browserEndpoint,
     builtInStatusLine: () => undefined,
     skipPermissions: () => skipPermissions,

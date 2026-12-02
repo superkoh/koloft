@@ -41,8 +41,15 @@ export interface AgentCatalog {
   oneShot: AgentOneShot
 }
 
+export interface SkillPackage {
+  name: string
+  description: string
+  koloftPromptFor: ((agent: AgentId) => string) | null
+}
+
 export interface AgentTools {
   shimScript(): string
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string>
 }
 
 export interface AgentShimScript {
@@ -60,6 +67,17 @@ export interface EnsureOnTheMachine {
 export interface AgentMachinePackage {
   filesForTheMachinePackage(): Record<string, string>
   ensureOnTheMachine: EnsureOnTheMachine | null
+}
+
+export interface AgentHeartbeat {
+  shell: string
+  linesStartWith: readonly string[]
+}
+
+export const ASKS_NOTHING_IN_THE_HEARTBEAT: AgentHeartbeat = { shell: '', linesStartWith: [] }
+
+export interface HeartbeatPiece extends AgentHeartbeat {
+  id: AgentId
 }
 
 export const NO_SUCH_ACTION = 'noSuchAction'
@@ -95,6 +113,7 @@ export interface AgentMain {
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
+  heartbeat: AgentHeartbeat
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
@@ -170,10 +189,21 @@ export class AgentsMain {
     }))
   }
 
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string> {
+    return Object.assign(
+      {},
+      ...this.inListOrder().map((agent) => agent.tools.filesBesideTheSkills(pkg))
+    )
+  }
+
   filesForTheMachinePackage(): [string, string][] {
     return this.inListOrder().flatMap((agent) =>
       Object.entries(agent.machinePackage.filesForTheMachinePackage())
     )
+  }
+
+  heartbeatPieces(): HeartbeatPiece[] {
+    return this.inListOrder().map((agent) => ({ id: agent.id, ...agent.heartbeat }))
   }
 
   ensuresOnTheMachine(): EnsureOnTheMachine[] {

@@ -61,6 +61,7 @@ function make(): RemoteSync {
       }
     },
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host),
     onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`)
   })
@@ -214,6 +215,7 @@ it('a wait for the git answer ends when the machine is no longer pinned, or when
     rsync: () => Promise.resolve(ok('')),
     listen: () => () => {},
     targets: () => pinned,
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   sync.start()
@@ -244,6 +246,7 @@ it("hands on the claude tool calls in flight the machine's heartbeat lists, and 
     run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
     rsync: () => Promise.resolve(rsyncAnswer),
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: () => {},
     onToolShells: (_host, outputs) => said.push(outputs),
     listen: () => () => {}
@@ -364,6 +367,7 @@ it('a machine that answers but whose sessions fail to copy says so, with the dot
     rsync: () =>
       Promise.resolve({ code: 1, stdout: '', stderr: 'rsync(1): error: unexpected tag 103\n' }),
     targets: () => [target],
+    heartbeatPieces: () => [],
     listen: () => () => {},
     onChange: (host) => changes.push(host)
   })
@@ -572,6 +576,7 @@ it('a quiet extra folder (usage history) that fails to copy, as a big first copy
       ),
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host)
   })
   target.extraPulls = [
@@ -631,6 +636,7 @@ it('copies the extra folders two at a time beside the transcripts, the hooks onl
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: () => {},
     onHooksPulled: (host) => followed.push(host)
   })
@@ -703,6 +709,7 @@ it('once a copy is refused by a full ssh master, that machine copies one folder 
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   target.extraPulls = [
@@ -751,6 +758,7 @@ it('stops polling a machine that is no longer pinned', async () => {
     rsync: () => Promise.resolve(ok('')),
     listen: () => () => {},
     targets: () => pinned,
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   sync.start()

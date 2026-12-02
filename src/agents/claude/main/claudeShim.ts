@@ -6,6 +6,7 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
 import { ADVISOR_OFF_ON_FABLE_FN } from './advisorOnFable'
 import type { AgentTools } from '@core/agent/agentsMain'
+import { claudePluginFiles } from './claudePlugin'
 
 // CC§9
 const CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE = [
@@ -264,5 +265,6 @@ export function registeredByTabRoot(regPid: unknown, rootPid: number | undefined
 }
 
 export const claudeTools: AgentTools = {
-  shimScript: () => SHIM_SCRIPT
+  shimScript: () => SHIM_SCRIPT,
+  filesBesideTheSkills: claudePluginFiles
 }

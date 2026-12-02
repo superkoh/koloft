@@ -10,6 +10,9 @@ import {
 } from '../../src/main/agentPlugin'
 import { knowPluginStates } from '../../src/core/switches'
 import { PLUGINS } from '../../src/plugins/list'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+
+const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
 
 const roots: string[] = []
 afterEach(() => {
@@ -21,14 +24,14 @@ describe('the koloft-docs plugin Koloft writes for Claude Code', () => {
   it('is a plugin named koloft-docs holding the koloft-docs skill with its reference files, and a rewrite leaves nothing of an older copy behind', () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-docs-plugin-'))
     roots.push(userData)
-    const dir = writeDocsPlugin(userData)
+    const dir = writeDocsPlugin(userData, EVERY_AGENT)
     const read = (rel: string): string => fs.readFileSync(path.join(dir, rel), 'utf8')
     expect(JSON.parse(read('.claude-plugin/plugin.json')).name).toBe('koloft-docs')
     expect(read('skills/koloft-docs/SKILL.md')).toMatch(/^---\nname: koloft-docs\n/)
     expect(read('skills/koloft-docs/references/core.md')).not.toBe('')
     const leftOver = path.join(dir, 'skills', 'koloft-docs', 'references', 'old.md')
     fs.writeFileSync(leftOver, 'old')
-    expect(writeDocsPlugin(userData)).toBe(dir)
+    expect(writeDocsPlugin(userData, EVERY_AGENT)).toBe(dir)
     expect(fs.existsSync(leftOver)).toBe(false)
     expect(read('skills/koloft-docs/references/core.md')).not.toBe('')
   })
@@ -37,7 +40,7 @@ describe('the koloft-docs plugin Koloft writes for Claude Code', () => {
 describe('the skills the plugins list in their manifests', () => {
   it('are the skills Koloft writes for an agent: each in a folder of its name, inside a package named by its group', () => {
     const listed = PLUGINS.flatMap((p) => p.skills ?? [])
-    const packages = [agentPluginFiles(), docsPluginFiles()]
+    const packages = [agentPluginFiles(EVERY_AGENT), docsPluginFiles(EVERY_AGENT)]
     expect(listed).toHaveLength(packages.length)
     for (const { name, group } of listed) {
       const itsPackage = packages.find((files) => `skills/${name}/SKILL.md` in files)

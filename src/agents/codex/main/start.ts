@@ -1,4 +1,5 @@
 import path from 'path'
+import { ASKS_NOTHING_IN_THE_HEARTBEAT } from '@core/agent/agentsMain'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import { codexMachineInstance, codexMachinePackage } from './codexMachine'
@@ -39,6 +40,7 @@ export const start: StartAgent = (koloft) => {
       catalog: codexCatalog(sharedConfig, accounts.listedModels),
       tools: codexTools,
       machinePackage: codexMachinePackage,
+      heartbeat: ASKS_NOTHING_IN_THE_HEARTBEAT,
       accounts: accounts.accounts,
       usage: codexUsage(
         () => sessions,
@@ -79,6 +81,7 @@ export const start: StartAgent = (koloft) => {
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),
         playwrightBin: k.playwrightBin,
+        startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         docsSkillsFolder: k.docsSkillsFolder,
