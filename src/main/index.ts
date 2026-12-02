@@ -2567,7 +2567,7 @@ app.whenReady().then(() => {
   // PLATFORM§2
   linkOrUnlink(path.join(shimDir, 'git'), gitFirstBin && path.join(gitFirstBin, 'git'))
   removeStaleLoginDirs(app.getPath('userData'))
-  for (const agent of startedAgents) agent.appReady()
+  for (const agent of startedAgents) agent.appReady({ hookDir: hookDirs.hookDir })
   removeRemoteTabFilesNoLiveTabNeeds()
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
@@ -2865,12 +2865,19 @@ app.whenReady().then(() => {
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
     browserEndpoint: relayEndpoint,
+    noteKoloftSent: messaging.noteKoloftSent,
+    screenLines,
     playwrightBin,
     fallbackBin,
     gitBin: gitFirstBin,
+    docsSkillsFolder: () => {
+      const docs = docsPluginWhileOn()
+      return docs && pluginSkills(docs)
+    },
     agentTools: {
       enabled: agentToolsOn,
-      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw)
+      answer: (tabId, dir, name, raw) => void agentRequests.answerFor(tabId, dir, name, raw),
+      skillsFolder: () => agentToolsPlugin && pluginSkills(agentToolsPlugin)
     },
     gitAccounts: {
       configEnv: (env) => gitAccounts!.configEnv(env),

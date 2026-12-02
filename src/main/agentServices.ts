@@ -10,7 +10,7 @@ import type {
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentMain } from '@core/agent/agentsMain'
-import type { SessionBackend } from '@core/agent/sessionBackends'
+import type { SentNote, SessionBackend } from '@core/agent/sessionBackends'
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import type { PtyManager } from './ptyManager'
@@ -105,12 +105,16 @@ export interface KoloftSessions {
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   browserEndpoint(tabId: string): string
+  noteKoloftSent(tabId: string, note: SentNote): Promise<void>
+  screenLines(tabId: string): Promise<string[] | undefined>
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined
+  docsSkillsFolder(): string | undefined
   agentTools: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
+    skillsFolder(): string | undefined
   }
   gitAccounts: {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
@@ -123,9 +127,13 @@ export interface AgentSessions {
   registered(): void
 }
 
+export interface KoloftAppReady {
+  hookDir: string
+}
+
 export interface StartedAgent {
   main: AgentMain
-  appReady(): void
+  appReady(ready: KoloftAppReady): void
   sessions(koloft: KoloftSessions): AgentSessions
   quitting(): void
 }
