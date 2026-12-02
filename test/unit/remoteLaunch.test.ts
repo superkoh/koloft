@@ -14,6 +14,7 @@ import {
   buildMachinePackage,
   killSessionCmd,
   launchLine,
+  renameSessionCmd,
   skillsFromMachineLine,
   tabScript,
   utilShellLine,
@@ -619,6 +620,8 @@ describe('the Workbench shell of a remote session', () => {
   })
 })
 
+const SESSIONS_THERE = 'sessions-there'
+
 interface Box {
   home: string
   tabs: string
@@ -668,10 +671,18 @@ function box(
     `#!/bin/sh
 printf '%s\\n' "$@" >> ${JSON.stringify(path.join(logs, 'tmux'))}
 printf 'tmux %s\\n' "$*" >> ${JSON.stringify(path.join(logs, 'order'))}
-conf=""; prev=""; last=""
-for a in "$@"; do [ "$prev" = -f ] && conf="$a"; last="$a"; prev="$a"; done
+conf=""; prev=""; last=""; before=""
+for a in "$@"; do [ "$prev" = -f ] && conf="$a"; before="$last"; last="$a"; prev="$a"; done
 case " $* " in *" capture-pane "*) printf 'the last screen\\n\\n\\n'; exit 0;; esac
 case " $* " in *" list-panes "*) cat ${JSON.stringify(path.join(logs, 'pane-start-command'))} 2>/dev/null; exit $?;; esac
+there=${JSON.stringify(path.join(logs, SESSIONS_THERE))}
+if [ -f "$there" ]; then
+  case " $* " in
+    *" has-session "*) grep -qxF -- "\${last#=}" "$there"; exit $?;;
+    *" kill-session "*) grep -qxF -- "$last" "$there" || exit 1; grep -vxF -- "$last" "$there" > "$there.new"; mv "$there.new" "$there"; exit 0;;
+    *" rename-session "*) grep -qxF -- "$before" "$there" || exit 1; { grep -vxF -- "$before" "$there"; printf '%s\\n' "$last"; } > "$there.new"; mv "$there.new" "$there"; exit 0;;
+  esac
+fi
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
 case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
@@ -1292,6 +1303,60 @@ cat "$p" >> "$L/prompt"
     expect(reconnected.stdout).toMatch(/the last screen\n$/)
   })
 
+  const liveThere = (b: Box, ...names: string[]): void =>
+    fs.writeFileSync(path.join(b.logs, SESSIONS_THERE), names.map((n) => `${n}\n`).join(''))
+  const agentRenames = (b: Box, to: string): void => {
+    fs.writeFileSync(path.join(b.tabs, 'OLD.tmux'), to)
+    liveThere(b, to)
+  }
+  const onTheMachine = (b: Box, cmd: string): number | null =>
+    spawnSync('/bin/sh', ['-c', cmd], { env: { HOME: b.home, PATH: '/usr/bin:/bin' } }).status
+  const RENAMES = {
+    '/clear': (b: Box, _from: string, to: string) => agentRenames(b, to),
+    '/background move': (b: Box, from: string, to: string) =>
+      expect(onTheMachine(b, renameSessionCmd('NEW', from, to))).toBe(0)
+  }
+  const ORDERS: (keyof typeof RENAMES)[][] = [
+    ['/clear'],
+    ['/background move'],
+    ['/clear', '/background move'],
+    ['/background move', '/clear']
+  ]
+  // PLATFORM§35 ADR-0044
+  for (const renames of ORDERS)
+    it(`a tab taken back after a Koloft restart reconnects, after ${renames.join(' then ')}, to the tmux session its agent runs in, whichever tab's name file the last rename wrote`, () => {
+      const b = box(spec({ tabId: 'OLD' }))
+      startedByOld(b)
+      liveThere(b, 'k-sess1')
+      expect(b.runTab('NEW', 'attach').status).toBe(0)
+      renames.forEach((rename, i) => RENAMES[rename](b, `k-sess${i + 1}`, `k-sess${i + 2}`))
+      b.runTab('NEW', 'attach')
+      expect(b.tmux().slice(-1)).toEqual([`k-sess${renames.length + 1}`])
+    })
+
+  // PLATFORM§35 ADR-0044 AGY§11
+  it('an Antigravity tab taken back after a Koloft restart, whose agent then moved to a new conversation, reconnects to the tmux session its agent runs in', () => {
+    const agyTabOf = (tabId: string, tmuxName: string): TabSpec => {
+      const program = agyTab({
+        tabId,
+        account: 'a',
+        args: [],
+        settings: '{}',
+        hooks: '{}',
+        koloftSkill: false
+      })
+      return spec({ tabId, tmuxName, program: { ...program, files: {} } })
+    }
+    const b = box(agyTabOf('OLD', 'k-conv1'))
+    fs.writeFileSync(path.join(b.logs, 'pane-start-command'), PANES_OF_A_SESSION_TAB_OLD_STARTED)
+    writeTabPackage(b.tabs, agyTabOf('NEW', 'k-conv1'))
+    liveThere(b, 'k-conv1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    agentRenames(b, 'k-conv2')
+    b.runTab('NEW', 'attach')
+    expect(b.tmux().slice(-1)).toEqual(['k-conv2'])
+  })
+
   // PLATFORM§35 PLATFORM§75
   it('a tab taken back after a Koloft restart whose link drops while its agent ends still ends, once it reconnects, with that agent’s code and screen, though its tmux session is gone by then', () => {
     const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
@@ -1347,6 +1412,7 @@ cat "$p" >> "$L/prompt"
     const res = b.run('attach')
     expect(res.status).toBe(0)
     expect(b.tmux()).toEqual([
+      ...['-L', 'koloft', 'has-session', '-t', '=k-sess1'],
       ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
       ...['-L', 'koloft', 'show-environment', '-t', 'k-sess1', 'KOLOFT_TAB_PASS'],
       ...['-L', 'koloft', 'set', '-gq', 'set-titles', 'on', ';'],

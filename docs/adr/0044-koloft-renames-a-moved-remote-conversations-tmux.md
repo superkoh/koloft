@@ -41,6 +41,12 @@ killed under the tracker's name alone: a `/clear` writes the new id's transcript
 (CC§2), so a session its rename moved has one and is kept. A first prompt sent in the
 moment before agy's hook runs or Claude Code writes its transcript is cut with the
 session; that moment is accepted.
+A tab taken back after a Koloft restart has two such files: its own, which Koloft's rename
+writes, and the one of the tab that started its session, which the agent's hook or title
+script writes, since that tab's id is the one baked into the running agent. Either one can be
+the stale one, whichever rename came last, so a reconnect does not trust either: it takes the
+first of the two names, then the name the tab was sent with, that tmux has as a session under
+exactly that name.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft
