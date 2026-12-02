@@ -15,6 +15,7 @@ import type {
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
+  barePath,
   formatRemoteKey,
   hostOf,
   isAbsoluteOnHost,
@@ -50,6 +51,7 @@ import {
   KEEPS_NO_WORKTREE_RECORDS
 } from '@core/agent/worktreeRecords'
 import { projectInfoFor } from '../../../main/projectInfo'
+import { realThroughItsParent } from '../../../main/treeRemovals'
 import {
   A_PASS_WITH_NO_ROWS,
   type RowsPass,
@@ -137,6 +139,8 @@ import {
   occupantName,
   planResume,
   rebuildsTheWorktree,
+  THE_SESSION_FOLDER_IS_MISSING,
+  worktreeFolderAround,
   worktreeHomeRoot,
   type ResumeProbes
 } from '../../../main/resumePlan'
@@ -439,7 +443,8 @@ export class ClaudeBackend implements SessionBackend {
     const target = path.resolve(dir)
     for (const s of this.d.tracker.list()) {
       if (!s.alive || s.remote) continue
-      if (s.treeRoot && path.resolve(s.treeRoot) === target) return occupantName(s)
+      const places = [s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p && path.resolve(p) === target)) return occupantName(s)
       // CC§4
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
@@ -1075,6 +1080,7 @@ export class ClaudeBackend implements SessionBackend {
     const asked = typeof opts.cwd === 'string' ? opts.cwd : ''
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
+    else if (!opts.resumeSessionId) await this.refuseAWorktreeFolderThatIsGone(root)
     return this.createTab({
       tabId: opts.tabId,
       root,
@@ -1190,6 +1196,14 @@ export class ClaudeBackend implements SessionBackend {
       throw new Error(A_FOLDER_BEING_PREPARED)
   }
 
+  private async refuseAWorktreeFolderThatIsGone(folder: string): Promise<void> {
+    if (!worktreeFolderAround(barePath(folder))) return
+    const host = this.d.hosts.of(folder)
+    await whenNobodyPrepares(this.d.worktreesBeingPrepared, preparedKeyOf(folder))
+    if (!(await host.dirExistsOrThrow(host.keyed(folder))))
+      throw new Error(THE_SESSION_FOLDER_IS_MISSING)
+  }
+
   private async mainCheckoutOn(where: string): Promise<string> {
     const host = this.d.hosts.of(where)
     const listed = await host.gitOut(where, ['worktree', 'list', '--porcelain'])
@@ -1211,7 +1225,12 @@ export class ClaudeBackend implements SessionBackend {
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
     const store = this.d.store()
-    return planResume(store?.findRow(sessionId), this.d.resumeProbes, store?.bucketDirOf(sessionId))
+    const probes = this.d.resumeProbes
+    return planResume(
+      store?.findRow(sessionId),
+      { ...probes, recorded: (dir) => !!probes.recorded?.(realThroughItsParent(dir)) },
+      store?.bucketDirOf(sessionId)
+    )
   }
 
   private async machineResumePlan(host: Host, sessionId: string): Promise<ResumePlan> {
@@ -1223,6 +1242,7 @@ export class ClaudeBackend implements SessionBackend {
       {
         dirExists: (p) => host.dirExists(host.keyed(p)),
         occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
+        recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))
       },
       this.d.store()?.bucketDirOf(sessionId)
@@ -1233,7 +1253,8 @@ export class ClaudeBackend implements SessionBackend {
     for (const s of this.d.tracker.list()) {
       if (!s.alive || !s.remote) continue
       const onMachine = (p: string): string => formatRemoteKey(s.remote!.host, p)
-      if (onMachine(s.cwd) === dir || onMachine(s.treeRoot) === dir) return occupantName(s)
+      const places = [s.cwd, s.treeRoot, worktreeFolderAround(s.cwd)]
+      if (places.some((p) => p !== undefined && onMachine(p) === dir)) return occupantName(s)
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
