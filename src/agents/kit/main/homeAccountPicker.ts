@@ -8,6 +8,7 @@ import {
 } from '../../../main/accountPicker'
 import { leximaxFinalists, weekUse } from '../../../main/usageProbe'
 import { withSavedHomeUsage, type SavedHomeUsageOf } from '../../../main/savedHomeUsage'
+import { keyTakesOver } from '../shared/usage'
 
 function bindingWeek(room: HomeRoom, nowSec: number): { use: number; resetsAt: number } {
   return room.longWindows.reduce(
@@ -38,8 +39,7 @@ export class HomeAccountPicker {
     const all = usable.map((a) => ({ a, room: homeRoom(a, nowSec) }))
     const subscriptions = all.filter(({ a }) => !a.apiKey)
     const keys = all.filter(({ a }) => a.apiKey)
-    const everySubscriptionFull = subscriptions.every(({ room }) => room?.walled)
-    const rooms = keys.length > 0 && everySubscriptionFull ? keys : subscriptions
+    const rooms = keyTakesOver(usable, nowSec) ? keys : subscriptions
     const same = rooms.find(({ a }) => a.name === resumedOn)
     if (same && (!same.room || same.room.keepsResumedSession)) return same.a
     const live = liveSessionsPerAccount(launched, undefined)

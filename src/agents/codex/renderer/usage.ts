@@ -7,6 +7,7 @@ import {
   codexResetOffered,
   codexWalled,
   meterLevel,
+  usableAccounts,
   windowLabel,
   type Subline
 } from '@shared/accountUsage'
@@ -19,7 +20,7 @@ import type {
   UsageGroup,
   UsageText
 } from '@core/agent/usageShape'
-import { API_KEY_BADGE, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
+import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 
@@ -150,7 +151,7 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       agent.name,
       subscriptions.filter((a) => a.status === 'ok' && a.limits && codexWalled(a.limits)).length
     ),
-    fallbackBarLit: false
+    fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['codex-home']), Math.floor(nowMs / 1000))
   }
 }
 

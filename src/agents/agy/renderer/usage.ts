@@ -1,5 +1,5 @@
 import type { AccountView, QuotaBucket } from '@shared/types'
-import { METERED_NOTE, meterLevel } from '@shared/accountUsage'
+import { METERED_NOTE, meterLevel, usableAccounts } from '@shared/accountUsage'
 import { probeErrorLabel, resetLabel } from '@shared/usageWords'
 import type {
   AgentUsageUi,
@@ -8,7 +8,7 @@ import type {
   UsageGroup,
   UsageText
 } from '@core/agent/usageShape'
-import { API_KEY_BADGE, NO_LINE, pillSpoken } from '@agents/kit/shared/usage'
+import { API_KEY_BADGE, NO_LINE, keyTakesOver, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 
 function heaviest(quota: readonly QuotaBucket[]): number {
@@ -69,7 +69,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
   }
 }
 
-function group(accounts: readonly AccountView[]): UsageGroup {
+function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
   const measured = accounts.filter((a) => a.enabled && !a.apiKey)
   return {
     columns: [],
@@ -79,7 +79,7 @@ function group(accounts: readonly AccountView[]): UsageGroup {
       agent.name,
       measured.filter((a) => a.status === 'ok' && a.quota?.length && heaviest(a.quota) >= 1).length
     ),
-    fallbackBarLit: false
+    fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['agy-home']), Math.floor(nowMs / 1000))
   }
 }
 
