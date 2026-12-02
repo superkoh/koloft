@@ -14,12 +14,12 @@ export {
   noteSent,
   opensAsOnlyKoloftSends,
   pruneStale,
-  quotedPrompt,
   setupHooks
 } from './hooks'
 export {
   localNotice,
   noticeFile,
+  quotedPrompt,
   saidFile,
   seedHandedOverOwnerWords
 } from '../../../main/hookFiles'
