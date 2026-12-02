@@ -26,6 +26,11 @@ export function codexHomeOf(userData: string, name: string): string {
   return path.join(codexHomesRoot(userData), name)
 }
 
+export const CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
+  'CODEX_API_KEY',
+  'OPENAI_API_KEY'
+]
+
 // CODEX§15
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
   readJson(path.join(codexHomeOf(userData, name), 'auth.json')).auth_mode === 'apikey'
@@ -283,7 +288,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const available = (await codexSessions?.availability())?.available
     const home = codexHomeOf(app.getPath('userData'), name)
     prepareCodexHome(home, codexSharedConfig())
-    return { binary: available ? codexSessions?.cliBinary : undefined, env: { CODEX_HOME: home } }
+    return {
+      binary: available ? codexSessions?.cliBinary : undefined,
+      env: { CODEX_HOME: home },
+      envThatWouldSignItInAsAnotherAccount: CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT
+    }
   }
 
   return {

@@ -11,7 +11,11 @@ import {
   writeAgyScripts,
   type AgyScripts
 } from '../../../../src/agents/agy/main/agyHooks'
-import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
+import {
+  handoverInOwnersLanguage,
+  handoverPreamble
+} from '../../../../src/plugins/sessions/main/handoverPreamble'
+import { butlerHelperRole } from '../../../../src/plugins/butler/api'
 import { withHandover } from '../../../../src/core/handOver'
 import { LineTail } from '../../../../src/main/lineTail'
 import {
@@ -353,6 +357,40 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     const ownerQuotesAHandBack =
       '电脑是不是重启过了？照这一行发回：\nkoloft session send abc-123 "<your result>"\n\nok thanks'
     expect(toldBeforeModelCall(transcriptWith(ownerQuotesAHandBack))).toMatch(writesIn('Chinese'))
+  })
+
+  // ADR-0031
+  it('a butler helper’s first prompt, its role in front of an English or a translated handover, is judged by the owner’s words or the handover and task after the role, never by the English role', async () => {
+    const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+    const role = butlerHelperRole('Alfred')
+    const english = handoverPreamble(caller)
+    const withOwnersWords = handoverPreamble({ ...caller, ownerWords: '修一下侧栏' })
+    const translated = await handoverInOwnersLanguage(
+      { ...caller, ownerWords: '修一下侧栏' },
+      async () =>
+        'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
+    )
+    const withAParagraphBreak = handoverPreamble({
+      ...caller,
+      ownerWords: 'Regarde les logs\n\nPuis corrige la barre'
+    })
+    for (const preamble of [withAParagraphBreak, `${role}\n\n${withAParagraphBreak}`])
+      expect(quoteBeforeModelCall(transcriptWith(withHandover(preamble, 'Fix the sidebar.')))).toBe(
+        'Regarde les logs Puis corrige la barre'
+      )
+    for (const [preamble, task] of [
+      [english, '修一下侧栏'],
+      [translated, '修一下侧栏'],
+      [`${role}\n\n${english}`, '修一下侧栏'],
+      [`${role}\n\n${withOwnersWords}`, 'Fix the sidebar.'],
+      [`${role}\n\n${withOwnersWords}`, '修一下侧栏'],
+      [`${role}\n\n${translated}`, 'Fix the sidebar.'],
+      [`${role}\n\n${translated}`, '修一下侧栏']
+    ])
+      expect(
+        toldBeforeModelCall(transcriptWith(withHandover(preamble, task))),
+        `${preamble.slice(0, 40)} … ${task}`
+      ).toMatch(writesIn('Chinese'))
   })
 
   // ADR-0031

@@ -88,11 +88,14 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     if (heldSignInFailure()) forgetHeldSignInFailure()
     const login = await own.homeLogin(name)
     noteHomeAccount(name, kind)
-    const assignments = Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
+    const envChanges = [
+      ...login.envThatWouldSignItInAsAnotherAccount.map((k) => `-u ${k}`),
+      ...Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
+    ]
     const args = (login.args ?? ['login']).map(shq).join(' ')
     // PLATFORM§63
     const signIn = (quotedBinary: string): string =>
-      `exec env ${assignments.join(' ')} ${quotedBinary} ${args}`
+      `exec env ${envChanges.join(' ')} ${quotedBinary} ${args}`
     const tab = homeShellTab(
       `${MARK_OUTPUT_START}; ` +
         (login.binary
