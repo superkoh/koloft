@@ -3702,7 +3702,7 @@ below was one run.
   parameter `answers` type is expected as `record` but provided as `string`. The tool
   input from the model was valid; the hook's rewrite of it was not." (`Denied by
   PermissionRequest hook`), asked once more, was denied again and gave up. So
-  `claudeAsks.ts`'s answer survives, and a malformed one no longer slips through.
+  `src/agents/claude/main/claudeAsks.ts`'s answer survives, and a malformed one no longer slips through.
 - **The transcript's `tool_use` input and the hook's `tool_input` hold the same values
   in a different key order.** One `AskUserQuestion`, 2026-10-06, CC 2.1.291: the hook
   had `question, header, options, multiSelect`, the transcript `question, header,

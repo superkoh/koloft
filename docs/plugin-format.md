@@ -1005,8 +1005,7 @@ export const start: PluginStart<
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls. Sessions core's gives back `tookTheTurn`, which the butler's and the Inbox's deps read
-  when a turn ends. It gives back two parts it builds first, as the app loads, because
-  they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
+  when a turn ends. It gives back two parts it builds first, as the app loads: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`.
   The deps hand in the backends' `backendLifecycle`, and the functions set on the run
   state (`runtime`) and on
