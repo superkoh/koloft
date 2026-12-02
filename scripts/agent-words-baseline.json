@@ -12,6 +12,11 @@
       "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
     },
     {
+      "file": "src/main/layoutMigrate.ts",
+      "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
+      "reason": "'claude' is the tab kind the first layout file format itself wrote, which reading an old file must match whichever agents exist today (issue #2410)"
+    },
+    {
       "file": "src/main/leftoverProcesses.ts",
       "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
       "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
@@ -113,12 +118,6 @@
     }
   ],
   "lines": {
-    "src/agents/kit/main/sessionStore.ts": [
-      "(backend: 'codex' | 'agy', label: string) =>",
-      "export const agySessionKey = sessionKeyOn('agy', 'Antigravity')",
-      "export const codexSessionKey = sessionKeyOn('codex', 'Codex')",
-      "private keyOf: KeyOf = codexSessionKey"
-    ],
     "src/main/agentPlugin.ts": [
       "[AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\\n`",
       "const files: Files = { '.claude-plugin/plugin.json': JSON.stringify({ name, description }) }",
@@ -306,11 +305,6 @@
       "} from '@agents/claude/main/claudeSessionRegistry'",
       "} from '@agents/codex/main/codexAccounts'"
     ],
-    "src/main/layoutMigrate.ts": [
-      "function claudeKeysBecomeMembers(v4: LayoutV4): LayoutV5 {",
-      "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
-      "return claudeKeysBecomeMembers(toV4(raw, deps))"
-    ],
     "src/main/remote/install.ts": [
       "'else b=\"${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}\"; fi'",
       "'if [ \"$(uname)\" = Darwin ]; then b=\"${CLAUDE_CODE_TMPDIR:-/tmp}\"; ' +",
@@ -365,7 +359,6 @@
     "src/shared/types.ts": [
       "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
       "? { fableCheckedAt: a.fableCheckedAt }",
-      "export interface ClaudeSessionInfo extends BackendSessionInfo {",
       "export type FableCapability = 'yes' | 'no' | 'unknown'",
       "fable: FableCapability",
       "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",

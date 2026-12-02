@@ -78,16 +78,6 @@
       }
     }
   },
-  "optionalMethods": {
-    "src/agents/kit/main/storedSessions.ts": {
-      "StoredSessionDeps.leftWorktree": "D1",
-      "StoredSessionDeps.projectRules": "D1",
-      "StoredSessionDeps.remoteDirExists": "D1",
-      "StoredSessionDeps.remoteTreeIo": "D1",
-      "StoredSessionDeps.replaced": "D1",
-      "StoredSessionDeps.skipPermissions": "D1",
-      "StoredSessionDeps.workspaceInstructions": "D1"
-    }
-  },
+  "optionalMethods": {},
   "messagingOf": {}
 }

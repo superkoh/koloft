@@ -5,7 +5,8 @@ import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
+import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -13,6 +14,8 @@ import {
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
+
+const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
 const MACHINE = 'lab'
 
@@ -68,7 +71,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
   git('add', 'file.txt')
   git('commit', '-m', 'Initial')
-  store = new SessionStore(path.join(directory, 'sessions.json'))
+  store = new SessionStore(path.join(directory, 'sessions.json'), storeKey)
   worktrees = new SessionWorktrees(store, alone())
 })
 
@@ -203,7 +206,7 @@ describe.each(SIDES)(
       [...store.listResources(), ...otherStore.listResources()].map((r) => r.state)
 
     beforeEach(() => {
-      otherStore = new SessionStore(path.join(directory, 'other-sessions.json'))
+      otherStore = new SessionStore(path.join(directory, 'other-sessions.json'), storeKey)
       everyAgent = {
         recorded: (dir: string) =>
           [store, otherStore].some((s) => s.listResources().some((r) => r.worktreePath === dir)),
@@ -242,7 +245,7 @@ const LONG_ENOUGH_TO_ADOPT_A_FOLDER_MS = 1000
 
 describe('while one agent is still making a worktree folder over ssh, after its git worktree add', () => {
   async function caughtAfterAdd(addThenFails = false) {
-    const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'))
+    const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'), storeKey)
     const everyAgent: WorktreesOfEveryAgent = { recorded: () => true, preparing: new Map() }
     const at = formatRemoteKey(MACHINE, repo)
     const theirs = await new SessionWorktrees(
@@ -323,7 +326,7 @@ it('one agent asked twice at once to rebuild the same record builds it once and 
 })
 
 it('an agent that found the folder missing just before another agent finished rebuilding it takes the folder, and no record is marked failed', async () => {
-  const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'))
+  const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'), storeKey)
   const everyAgent: WorktreesOfEveryAgent = {
     recorded: () => true,
     preparing: new Map<string, Promise<unknown>>()

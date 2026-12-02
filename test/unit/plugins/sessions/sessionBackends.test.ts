@@ -79,6 +79,55 @@ describe('session backend boundary', () => {
     ])
   })
 
+  it('lists sessions, finds the folder occupant and the tab owner, forgets availability, adopts rows and reads history in the order of the list of agents, whatever order they were registered in', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const walked: string[] = []
+    for (const id of [...SESSION_BACKENDS].reverse())
+      registry.register({
+        ...stubBackend(id, async () => {
+          throw new Error(`${id} history unreadable`)
+        }, [
+          {
+            tabId: `${id}-tab`,
+            sessionId: `${id}-tab`,
+            title: id,
+            cwd: '/repo',
+            treeRoot: '/repo',
+            alive: true,
+            updatedAt: 1
+          }
+        ]),
+        occupantOf: () => `${id}-session`,
+        hasTab: () => true,
+        forgetAvailability: () => walked.push(`forget ${id}`),
+        adopt: () => walked.push(`adopt ${id}`)
+      })
+    expect(registry.list().map((s) => s.backendId)).toEqual(SESSION_BACKENDS)
+    expect(registry.occupantOf('/repo')).toBe(`${SESSION_BACKENDS[0]}-session`)
+    expect(registry.ownerOfTab('any-tab')?.id).toBe(SESSION_BACKENDS[0])
+    registry.forgetAvailability()
+    registry.adopt([])
+    expect(walked).toEqual([
+      ...SESSION_BACKENDS.map((id) => `forget ${id}`),
+      ...SESSION_BACKENDS.map((id) => `adopt ${id}`)
+    ])
+    await expect(registry.historyRows('/repo', () => {})).rejects.toThrow(
+      `${SESSION_BACKENDS[0]} history unreadable`
+    )
+
+    const lastReadable = new SessionBackends(lifecycle())
+    for (const id of [...SESSION_BACKENDS].reverse())
+      lastReadable.register(
+        stubBackend(id, async () => {
+          if (id !== SESSION_BACKENDS[0]) throw new Error('unreadable')
+          return [row(`${id}-row`, 1)]
+        })
+      )
+    const unread: BackendId[] = []
+    await lastReadable.historyRows('/repo', (id) => unread.push(id))
+    expect(unread).toEqual(SESSION_BACKENDS.slice(1))
+  })
+
   it('marks the butler’s session, by its tab or its session id, and never offers the butler’s session from history', async () => {
     const registry = new SessionBackends(lifecycle())
     registry.isKoloftsOwnSession = (id) => id === 'conductor-tab' || id === 'old-conductor-session'
