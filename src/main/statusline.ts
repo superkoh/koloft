@@ -5,17 +5,12 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
-import {
-  bundlePath,
-  compileCacheIn,
-  EXEC_MARKER,
-  type StatusLineSetting,
-  type StatuslinePaths
-} from './statuslineParts'
+import { bundlePath, compileCacheIn, EXEC_MARKER, type StatuslinePaths } from './statuslineParts'
 
 export {
   bundlePath,
   EXEC_MARKER,
+  statusLineSetting,
   unpackedModulePath,
   type StatusLineSetting,
   type StatuslinePaths
@@ -192,9 +187,4 @@ export function setupStatusline(): StatuslinePaths {
   pruneDeadWrappers(dir, name)
 
   return { wrapper, config }
-}
-
-// CC§6
-export function statusLineSetting(paths: StatuslinePaths): StatusLineSetting {
-  return { type: 'command', command: shq(paths.wrapper), padding: 0 }
 }

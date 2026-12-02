@@ -21,7 +21,7 @@ import { localHost } from '../../../src/main/host/localHost'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
-import { claudeProjectPrompt, keepSkillsIn, projectPromptFile } from '../../../src/main/agentPlugin'
+import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
@@ -290,7 +290,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
       agentPlugin: () =>
         c.withPlugin === false ? undefined : path.join(world.home, 'koloft', 'agent-plugin'),
-      projectPromptFile,
+      projectPromptFile: (folder: string, rules: string) =>
+        projectPromptFile('claude', folder, rules),
       docsPlugin: () => path.join(world.home, 'koloft', 'docs-plugin'),
       assistOf: () => undefined,
       pastedPicturesDir: () => path.join(world.userData, 'palette-pictures')
@@ -299,7 +300,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
       agentTools: () => c.machine.agentTools ?? true,
-      projectPrompt: claudeProjectPrompt,
+      projectPrompt: (rules: string) => projectPrompt('claude', rules),
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
@@ -307,7 +308,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     store: () =>
       c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null,
-    remoteSync: () => null,
+    machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,

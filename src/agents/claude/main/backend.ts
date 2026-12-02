@@ -66,7 +66,7 @@ import type { ClaudeSessionStore } from './claudeSessionStore'
 import type { Hosts } from '../../../main/host/hosts'
 import type { Host, RemoteTab } from '../../../main/host/host'
 import type { Machine } from '../../../main/host/machine'
-import type { RemoteSync } from '../../../main/remote/sync'
+import type { KoloftMachines } from '../../../main/agentServices'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
@@ -171,7 +171,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  remoteSync(): RemoteSync | null
+  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow'>
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -457,7 +457,7 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.tracker.list().flatMap(({ tabId, sessionId: bound, alive }) => {
       const remote = this.d.tracker.remoteOf(tabId)
       const sessionId = remote && sessionIdOfTmux(remote.tmuxName)
-      if (!sessionId || !alive || !this.d.remoteSync()?.connected(remote.host)) return []
+      if (!sessionId || !alive || !this.d.machines.connected(remote.host)) return []
       return this.d.tracker.transcriptExists(bound) ? [] : [{ ...remote, sessionId }]
     })
   }
@@ -505,7 +505,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   goneFromTheMachine(host: string, sessionId: string): boolean {
-    return !this.d.remoteSync()?.alive(host).has(sessionId)
+    return !this.d.machines.alive(host).has(sessionId)
   }
 
   hasTab(tabId: string): boolean {
@@ -654,7 +654,7 @@ export class ClaudeBackend implements SessionBackend {
             `Could not stop ${which} on ${machine}: ${problem}. It is still running there.`
           )
         }
-        this.d.remoteSync()?.pokeNow(machine)
+        this.d.machines.pokeNow(machine)
       })
   }
 
@@ -1028,7 +1028,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private remoteSessionGone(host: string, sessionId: string): boolean {
-    return !!this.d.remoteSync()?.connected(host) && this.goneFromTheMachine(host, sessionId)
+    return this.d.machines.connected(host) && this.goneFromTheMachine(host, sessionId)
   }
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
@@ -1060,7 +1060,7 @@ export class ClaudeBackend implements SessionBackend {
     sid?: string,
     title?: string
   ): Promise<void> {
-    this.d.remoteSync()?.pokeNow(host)
+    this.d.machines.pokeNow(host)
     const hit = sid ? await this.remoteExitReport(mirrorDir, sid) : undefined
     if (hit && EVICTING_END_REASONS.has(hit.raw.reason ?? '')) {
       const stillBound = !!sid && this.d.tracker.list().some((t) => t.alive && t.sessionId === sid)
@@ -1431,7 +1431,7 @@ export class ClaudeBackend implements SessionBackend {
           sessionIdOfTmux(machine.tracking.tmuxName) ?? undefined
         )
       }
-      this.d.remoteSync()?.pokeNow(machine.tracking.host)
+      this.d.machines.pokeNow(machine.tracking.host)
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
