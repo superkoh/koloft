@@ -301,7 +301,6 @@
     ],
     "src/shared/accountUsage.ts": [
       "'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'",
-      "const rows = usableAccounts(views, ['oauth', ...SIGN_IN_FOLDER_KINDS])",
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
     ],
     "src/shared/butlerStart.ts": [
@@ -337,14 +336,10 @@
       "codex?: { observation: 'live' | 'degraded' }",
       "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
       "export interface ClaudeSessionInfo extends BackendSessionInfo {",
-      "export interface CodexLimitWindow {",
-      "export interface CodexLimits {",
       "export type FableCapability = 'yes' | 'no' | 'unknown'",
       "fable: FableCapability",
       "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
-      "fableCheckedAt?: number",
-      "limits?: CodexLimits",
-      "windows: CodexLimitWindow[]"
+      "fableCheckedAt?: number"
     ],
     "src/shared/worktreeName.ts": ["export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'"]
   }

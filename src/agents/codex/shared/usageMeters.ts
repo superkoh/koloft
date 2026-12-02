@@ -1,13 +1,13 @@
-import type { AccountView, CodexLimits } from '@shared/types'
+import type { AccountView, WindowLimits } from '@shared/types'
 import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
 import { heaviestOf, homeWalled, oldestAt, usableAccounts } from '@shared/accountUsage'
 
-export function codexHeaviest(limits: CodexLimits): number {
+export function codexHeaviest(limits: WindowLimits): number {
   return heaviestOf(limits.windows)
 }
 
 // CODEX§15
-export function codexWalled(limits: CodexLimits): boolean {
+export function codexWalled(limits: WindowLimits): boolean {
   return limits.reached === true || codexHeaviest(limits) >= 1
 }
 
@@ -35,7 +35,7 @@ export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexP
   const nowSec = Math.floor(nowMs / 1000)
   const live = usableAccounts(members, SIGN_IN_FOLDER_KINDS)
   const M = live.filter((a) => a.limits !== undefined)
-  const limitsOf = (a: AccountView): CodexLimits => a.limits as CodexLimits
+  const limitsOf = (a: AccountView): WindowLimits => a.limits as WindowLimits
   const walledRows = M.filter((a) => homeWalled(a, nowSec))
   const mean = (xs: number[]): number => xs.reduce((s, x) => s + x, 0) / xs.length
   const minutes = [...new Set(M.flatMap((a) => limitsOf(a).windows.map((w) => w.minutes)))].sort(

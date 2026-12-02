@@ -1,4 +1,4 @@
-import type { AccountView, CodexLimitWindow, CodexLimits } from '@shared/types'
+import type { AccountView, LimitWindow, WindowLimits } from '@shared/types'
 import {
   FIVE_HOUR_MINUTES,
   METERED_NOTE,
@@ -24,7 +24,7 @@ import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets
 import { codexHeaviest, codexPoolSnapshot, codexResetOffered } from '../shared/usageMeters'
 
 // CODEX§15
-function balanceLabel(l: CodexLimits, nowMs: number): string {
+function balanceLabel(l: WindowLimits, nowMs: number): string {
   const parts: string[] = []
   if (l.credits?.unlimited) parts.push('unlimited credits')
   else if (l.credits?.balance !== undefined)
@@ -43,7 +43,7 @@ function balanceLabel(l: CodexLimits, nowMs: number): string {
   return parts.join(' · ')
 }
 
-function sublineOf(w: CodexLimitWindow, nowMs: number): Subline {
+function sublineOf(w: LimitWindow, nowMs: number): Subline {
   if (w.resetsAt <= 0) return { kind: 'none', epoch: 0, tone: 'faint' }
   if (w.used < 1) return { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
   return resetElapsed(w.resetsAt, Math.floor(nowMs / 1000))

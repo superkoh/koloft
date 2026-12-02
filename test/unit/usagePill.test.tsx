@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
-import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import { CAP, STALE_MS } from '../../src/shared/accountUsage'
 import { FABLE_STOP } from '../../src/agents/claude/shared/usageMeters'
 import {
@@ -76,7 +76,7 @@ const totalOf = (accounts: AccountView[]): DrawnBar | undefined =>
 
 // CODEX§15
 describe('a Codex account in the pill', () => {
-  const codex = (limits: Partial<CodexLimits>, p: Partial<AccountView> = {}): AccountView =>
+  const codex = (limits: Partial<WindowLimits>, p: Partial<AccountView> = {}): AccountView =>
     view({ kind: 'codex-home', limits: { windows: [], at: NOW_MS, ...limits }, ...p })
   const week = (used: number) => [{ minutes: 10080, used, resetsAt: 0 }]
 
@@ -99,7 +99,7 @@ describe('a Codex account in the pill', () => {
 
 // CODEX§15
 describe('the Codex pool in the pill', () => {
-  const codex = (name: string, limits?: Partial<CodexLimits>): AccountView =>
+  const codex = (name: string, limits?: Partial<WindowLimits>): AccountView =>
     view({
       name,
       kind: 'codex-home',

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import {
   hardLimited,
   meterLevel,
@@ -351,7 +351,7 @@ describe('launchLine — the account line a Codex or Antigravity tab prints befo
 
 // CODEX§15
 describe('a saved reset of a Codex account', () => {
-  const codex = (limits: Partial<CodexLimits>, p: Partial<AccountView> = {}): AccountView =>
+  const codex = (limits: Partial<WindowLimits>, p: Partial<AccountView> = {}): AccountView =>
     view({ kind: 'codex-home', limits: { windows: [], at: NOW_MS, ...limits }, ...p })
   const week = (used: number) => [{ minutes: 10080, used, resetsAt: 0 }]
 
@@ -818,7 +818,7 @@ describe('poolSnapshot — an equal-weight mean over the live rows that have a r
 
 // CODEX§15
 describe('codexPoolSnapshot — the Codex pool reads like the Claude one', () => {
-  const codex = (name: string, limits?: Partial<CodexLimits>, p: Partial<AccountView> = {}) =>
+  const codex = (name: string, limits?: Partial<WindowLimits>, p: Partial<AccountView> = {}) =>
     view({
       name,
       kind: 'codex-home',

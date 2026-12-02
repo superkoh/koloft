@@ -12,6 +12,10 @@ const KINDS_WITH_A_BROWSER_SIGN_IN: AccountKind[] = ACCOUNT_KINDS.filter(
   (kind) => accountKindFacts(kind).signsInThroughABrowser
 )
 
+const KINDS_WITH_AN_ALLOWANCE_THAT_RESETS: AccountKind[] = ACCOUNT_KINDS.filter(
+  (kind) => accountKindFacts(kind).canHaveAnAllowanceThatFillsAndResets
+)
+
 export function usableAccounts<A extends Pick<AccountMeta, 'kind' | 'enabled' | 'status'>>(
   accounts: readonly A[],
   kinds: readonly AccountKind[]
@@ -224,7 +228,7 @@ export function autoProbeDue(
 ): boolean {
   if (lastAttempt !== null && nowMs >= lastAttempt && nowMs - lastAttempt <= AUTO_PROBE_MS)
     return false
-  const rows = usableAccounts(views, ['oauth', ...SIGN_IN_FOLDER_KINDS])
+  const rows = usableAccounts(views, KINDS_WITH_AN_ALLOWANCE_THAT_RESETS)
   if (rows.length === 0) return false
   let oldest = Infinity
   for (const a of rows) {
