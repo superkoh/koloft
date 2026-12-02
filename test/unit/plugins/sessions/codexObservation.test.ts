@@ -400,6 +400,86 @@ describe('CodexObservation', () => {
     expect(f.status()).toBe('approval')
   })
 
+  // CODEX§26
+  it('reads an MCP tool approval as one question with the choices Codex draws for it, and its first three parameters as Codex shows them', () => {
+    const f = fixture()
+    f.bind()
+    const approval = (persist: unknown, params: { name: string; value: unknown }[]) => ({
+      serverName: 'probe',
+      mode: 'form',
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        ...(persist === undefined ? {} : { persist }),
+        tool_name: 'ping',
+        tool_params_display: params.map((p) => ({ ...p, display_name: p.name }))
+      },
+      message: 'Allow the probe MCP server to run tool "ping"?',
+      requestedSchema: { type: 'object', properties: {} }
+    })
+    const allow = { label: 'Allow', description: 'Run the tool and continue' }
+    const cancel = { label: 'Cancel', description: 'Cancel this tool call' }
+
+    f.server(
+      'mcpServer/elicitation/request',
+      approval(
+        ['session', 'always'],
+        [
+          { name: 'a_long', value: `start-${'a'.repeat(200)}` },
+          { name: 'b_nested', value: { deep: [1, { x: 'y' }] } },
+          { name: 'c_note', value: 'line one\nline two' },
+          { name: 'd_host', value: 'example.com' }
+        ]
+      ),
+      0
+    )
+    expect(f.observer.openQuestion()).toEqual({
+      id: 0,
+      questions: [
+        {
+          question: [
+            'Allow the probe MCP server to run tool "ping"?',
+            '',
+            `a_long: start-${'a'.repeat(51)}...`,
+            'b_nested: {"deep": [1, {"x": "y"}]}',
+            'c_note: line one line two'
+          ].join('\n'),
+          options: [
+            allow,
+            {
+              label: 'Allow for this session',
+              description: 'Run the tool and remember this choice for this session'
+            },
+            {
+              label: 'Always allow',
+              description: 'Run the tool and remember this choice for future tool calls'
+            },
+            cancel
+          ],
+          takesOwnWords: false,
+          picksSeveral: false
+        }
+      ]
+    })
+    f.observer.receive('client', { id: 0, result: { action: 'cancel', content: null } })
+
+    f.server('mcpServer/elicitation/request', approval(undefined, []), 1)
+    expect(f.observer.openQuestion()).toEqual({
+      id: 1,
+      questions: [
+        {
+          question: 'Allow the probe MCP server to run tool "ping"?',
+          options: [allow, cancel],
+          takesOwnWords: false,
+          picksSeveral: false
+        }
+      ]
+    })
+    f.observer.receive('client', { id: 1, result: { action: 'accept', content: null } })
+
+    f.server('mcpServer/elicitation/request', approval(['session'], []), 2)
+    expect(f.observer.openQuestion()).toBeUndefined()
+  })
+
   it('notifies once per live turn that ends, interrupted or completed, and never for a replayed completion', () => {
     const f = fixture()
     f.bind()
