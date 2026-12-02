@@ -3638,7 +3638,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     })
   })
 
-  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves it running to attach to again", async () => {
+  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves a tab with a conversation running to attach to again, and ends one with none under its launch name alone", async () => {
     const first = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stop(first.id)
@@ -3649,9 +3649,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const third = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     await sessions.stop(third.id)
     expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`])
-    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const talking = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(talking.id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    const untouched = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    machine.tmuxThere = `k-${B}`
     await sessions.stopAll()
-    expect(machine.ended).toHaveLength(3)
+    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`, `m-${untouched.id}-t`])
   })
 
   it('a tab whose tmux session left the machine closes once the machine still lacks it a moment later', async () => {
