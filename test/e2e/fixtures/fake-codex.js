@@ -113,6 +113,10 @@ if (argv[0] === 'login' && argv[1] === '--with-api-key') {
 
 if (argv[0] === 'login') {
   const usedPercent = Number(read('fake-codex-login-used')) || 30
+  fs.writeFileSync(
+    path.join(codexHome, 'fake-codex-login-keys-seen.json'),
+    JSON.stringify(['CODEX_API_KEY', 'OPENAI_API_KEY'].filter((k) => k in process.env))
+  )
   fs.writeFileSync(path.join(codexHome, 'auth.json'), JSON.stringify({ usedPercent }))
   console.log('Successfully logged in')
   process.exit(0)

@@ -93,6 +93,7 @@ interface Lab {
   lab: SshLab
   quitKoloft: () => Promise<void>
   openKoloftAgain: () => Promise<Page>
+  koloftNow: () => ElectronApplication
 }
 
 async function withLab(
@@ -125,7 +126,8 @@ async function withLab(
       ...(await open()),
       lab,
       quitKoloft,
-      openKoloftAgain: async () => (await open()).page
+      openKoloftAgain: async () => (await open()).page,
+      koloftNow: () => app!
     })
   } finally {
     await quitKoloft()
@@ -477,12 +479,12 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
-  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, and so does a ⌘P search for its title; it is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
     env
   }) => {
     await withLab(
       env,
-      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain, koloftNow }) => {
         await addMachine(firstWindow, 'kt-key', 'kuser')
         const firstTab = await agyTabAtItsPromptOn(firstWindow, 'kt-key')
         await promptShowsWorkingThenDone(
@@ -501,6 +503,20 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           timeout: AGY_DRAWS_ITS_PROMPT_MS
         })
         expect(await termIds(page)).toEqual([])
+        const title = (await wsRows(page, 'kt-key').locator('.ws-tab-title').textContent())!
+        await sendShortcut(koloftNow(), 'shortcut:command-palette')
+        const palette = page.locator('.modal.palette')
+        const askBox = palette.getByRole('textbox', { name: 'Ask or jump' })
+        await expect(askBox).toBeFocused()
+        await askBox.fill(title)
+        await askBox.press('Alt+Enter')
+        await expect(palette.locator('.pal-count')).toHaveText('1 conversation', {
+          timeout: 30_000
+        })
+        await expect(palette.locator('.restore-row .restore-meta')).toContainText('running')
+        await askBox.press('Escape')
+        await askBox.press('Escape')
+        await expect(palette).toHaveCount(0)
         await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
         await nothingOfTheTabRunsOn(lab, 'kuser')
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])

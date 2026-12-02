@@ -14,7 +14,14 @@ import {
   ON_THE_MACHINE,
   type World
 } from './agentTabs'
-import { AskSurfaces, holdAsksOf, runAskHook, SESSION_TITLE, writeHookScript } from './askSurfaces'
+import {
+  AskSurfaces,
+  CHANNEL,
+  holdAsksOf,
+  runAskHook,
+  SESSION_TITLE,
+  writeHookScript
+} from './askSurfaces'
 import { codexBackend } from '../../../src/agents/codex/main/backend'
 import { agyBackend } from '../../../src/agents/agy/main/backend'
 import type { ResumeProbes } from '../../../src/main/resumePlan'
@@ -958,12 +965,17 @@ async function pressFirstButton(
 
 async function byDiscordMessage(
   raised: Raised,
-  reply: string
+  reply: string,
+  files: string[] = []
 ): Promise<{ text: string; taken: boolean }> {
   const reachedBefore = (await raised.reached()).length
   const saidBefore = surfaces.said.length
   const handedBefore = surfaces.handedOver.length
-  surfaces.message(reply)
+  const downloadedBefore = surfaces.downloaded.length
+  surfaces.message(
+    reply,
+    files.map((filename) => ({ filename, size: 1, url: `https://cdn.test/${filename}` }))
+  )
   await vi.waitFor(
     async () => {
       const said = surfaces.said.slice(saidBefore)
@@ -979,13 +991,17 @@ async function byDiscordMessage(
   const reached = (await raised.reached()).slice(reachedBefore)
   const said = surfaces.said.slice(saidBefore)
   const handed = surfaces.handedOver.slice(handedBefore)
+  const withFiles = files.length ? `, with the files ${files.join(', ')}` : ''
   return {
     taken: reached.length > 0 || handed.length > 0,
     text: [
-      `--- replied ${JSON.stringify(reply)} in the session's Discord room ---`,
+      `--- replied ${JSON.stringify(reply)}${withFiles} in the session's Discord room ---`,
       field('Discord said', said.join('\n')),
       field('handed to the session as a message', handed.join('\n')),
-      field('what reached the agent', reached.join('\n'))
+      field('what reached the agent', reached.join('\n')),
+      ...(files.length
+        ? [field('files downloaded', surfaces.downloaded.slice(downloadedBefore).join('\n'))]
+        : [])
     ].join('\n')
   }
 }
@@ -1132,6 +1148,14 @@ export async function pinWhenAMessageAnswers(): Promise<void> {
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
     raised = await raiseWithoutACard(kind)
     parts.push(field('cards posted', String(surfaces.cards.length)))
+    parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
+    raised = await raiseWithoutACard(kind)
+    surfaces.askChannel = CHANNEL
+    surfaces.ownerAway = false
+    parts.push(field('cards posted', String(surfaces.cards.length)))
+    parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes', ['log.txt'])).text))
+    await sleep(SETTLES_MS)
+    parts.push(field('cards posted after the files were refused', String(surfaces.cards.length)))
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
   }
   await expect(parts.join('\n') + '\n').toMatchFileSnapshot(
