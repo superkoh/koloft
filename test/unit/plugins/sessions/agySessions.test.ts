@@ -3961,7 +3961,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   // AGY§29
-  it('a conversation the machine lists whose tmux session still runs there is not offered to restore, as its row already shows it running', async () => {
+  it('a conversation the machine lists whose tmux session still runs there is not offered to restore, and ⌘P finds it running, as its row already shows it', async () => {
     machine.rows = [
       {
         conversation_id: B,
@@ -3977,8 +3977,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect((await sessions.historyRows(REMOTE_WS)).map((r) => r.id)).toEqual([
       agySessionKey(B, 'devbox')
     ])
+    const runningInPalette = (): (boolean | undefined)[] =>
+      sessions.searchable([REMOTE_WS]).map((c) => c.row.running)
+    expect(runningInPalette()).toEqual([false])
     machine.alive.add(B)
     expect(await sessions.historyRows(REMOTE_WS)).toEqual([])
+    expect(runningInPalette()).toEqual([true])
   })
 
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {

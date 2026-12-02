@@ -550,7 +550,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const home = agyHomeFor(name)
     const apiKey = await agyApiKeyOf(name)
     setAgyApiKeyRoute(home, !!apiKey)
-    return { binary, env: agyAccountEnv(apiKey), args: [`--gemini_dir=${home}`] }
+    return {
+      binary,
+      env: agyAccountEnv(apiKey),
+      envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
+      args: [`--gemini_dir=${home}`]
+    }
   }
 
   return {

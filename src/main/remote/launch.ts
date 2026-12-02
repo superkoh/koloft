@@ -29,7 +29,7 @@ import { SSH_LINK_BROKE_EXIT } from './ssh'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../agentLift'
 import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir } from '../agentPlugin'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { NOTICE_SUFFIX, saidFile, seedHandedOverOwnerWords, STATUS_LOG_SUFFIX } from '../hookFiles'
+import { saidFile, seedHandedOverOwnerWords, STATUS_LOG_SUFFIX } from '../hookFiles'
 import { STATUS_RELAY_FILE } from './statusRelay'
 import type { TabContent } from '../host/machine'
 
@@ -334,7 +334,7 @@ for f in *.sh; do
   s=$(cat "$tab.started-by" 2>/dev/null)
   [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
   ${removeTheTabsFiles}
-  rm -f "${REMOTE_HOOK_DIR}/$tab"${NOTICE_SUFFIX}*
+  rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
 exit 0`
 )

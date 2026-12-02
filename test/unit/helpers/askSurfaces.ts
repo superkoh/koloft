@@ -27,7 +27,11 @@ import { HOOK_SCRIPT } from '../../../src/agents/claude/main/claudeHooks'
 import { DiscordRelay, type Destination } from '../../../src/plugins/discord/main/relay'
 import { AskButtons } from '../../../src/plugins/discord/main/buttons'
 import type { Card } from '../../../src/plugins/discord/main/cards'
-import type { DiscordInteraction, DiscordMessage } from '../../../src/plugins/discord/main/link'
+import type {
+  DiscordAttachment,
+  DiscordInteraction,
+  DiscordMessage
+} from '../../../src/plugins/discord/main/link'
 import { discordFollowsEachTurn } from '../../../src/plugins/discord/main/sessionHooks'
 import { start as startInbox } from '../../../src/plugins/inbox/main/start'
 import { CHANNELS as INBOX_CHANNELS } from '../../../src/plugins/inbox/shared/ipc'
@@ -117,9 +121,11 @@ export class AskSurfaces {
   readonly edits: Card[] = []
   readonly said: string[] = []
   readonly handedOver: string[] = []
+  readonly downloaded: string[] = []
   readonly timeline: string[] = []
   marks: AttentionEvent[] = []
   ownerTouchedTheTerminal = false
+  ownerAway = true
   askChannel: string | undefined = CHANNEL
   respondsStarted = 0
   private responsesHeld: Promise<void> | undefined
@@ -227,9 +233,12 @@ export class AskSurfaces {
           return [`card-${this.cards.length}`]
         }
       } as never,
-      download: async () => Buffer.from(''),
+      download: async (url) => {
+        this.downloaded.push(url)
+        return Buffer.from('')
+      },
       owner: () => OWNER,
-      ownerAway: () => true,
+      ownerAway: () => this.ownerAway,
       ownerWrote: () => {},
       butlerName: () => 'Alfred',
       destinationOf: (channelId) => (channelId === CHANNEL ? destination : undefined),
@@ -365,14 +374,14 @@ export class AskSurfaces {
     this.ipcListeners.get(INBOX_CHANNELS.press)?.(card.id, action, answers)
   }
 
-  message(content: string): DiscordMessage {
+  message(content: string, attachments: DiscordAttachment[] = []): DiscordMessage {
     const m: DiscordMessage = {
       id: `owner-message-${++this.messages}`,
       channelId: CHANNEL,
       authorId: OWNER,
       bot: false,
       content,
-      attachments: []
+      attachments
     }
     this.relay.onMessage(m)
     return m

@@ -1,7 +1,13 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  expectNoToastAtAnyMomentOfAWindow,
+  launchApp,
+  quitAndClose
+} from './helpers/app'
 import {
   E2E_AGY_ACCOUNT,
   E2E_AGY_ACCOUNT_KEY,
@@ -20,6 +26,7 @@ import {
   addWorkspace,
   centerTerm,
   chooseBackend,
+  forceCloseItsOneRowWithNoTab,
   machineAndItsOneRowShown,
   newSessionInWith,
   ONE_SESSION_WILL_BE_CLOSED,
@@ -86,6 +93,7 @@ interface Lab {
   lab: SshLab
   quitKoloft: () => Promise<void>
   openKoloftAgain: () => Promise<Page>
+  koloftNow: () => ElectronApplication
 }
 
 async function withLab(
@@ -118,7 +126,8 @@ async function withLab(
       ...(await open()),
       lab,
       quitKoloft,
-      openKoloftAgain: async () => (await open()).page
+      openKoloftAgain: async () => (await open()).page,
+      koloftNow: () => app!
     })
   } finally {
     await quitKoloft()
@@ -470,7 +479,56 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
-  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+  test('E-SSH-A13: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, shows its row as running, not cold, and so does a ⌘P search for its title; it is counted when its workspace is removed and, once that is confirmed, ended there with every process of it, and the account’s key in no file there', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain, koloftNow }) => {
+        await addMachine(firstWindow, 'kt-key', 'kuser')
+        const firstTab = await agyTabAtItsPromptOn(firstWindow, 'kt-key')
+        await promptShowsWorkingThenDone(
+          firstWindow,
+          rowOfTab(firstWindow, firstTab),
+          'before the quit'
+        )
+        const { id } = await boundAgyOn(firstWindow, 'kt-key')
+        await quitKoloft()
+        expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${id}`])
+
+        koloftOpensAgainWithNoTabToTakeBack(env)
+        const page = await openKoloftAgain()
+        await machineAndItsOneRowShown(page, 'kt-key')
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bst-(idle|waiting|working)\b/, {
+          timeout: AGY_DRAWS_ITS_PROMPT_MS
+        })
+        expect(await termIds(page)).toEqual([])
+        const title = (await wsRows(page, 'kt-key').locator('.ws-tab-title').textContent())!
+        await sendShortcut(koloftNow(), 'shortcut:command-palette')
+        const palette = page.locator('.modal.palette')
+        const askBox = palette.getByRole('textbox', { name: 'Ask or jump' })
+        await expect(askBox).toBeFocused()
+        await askBox.fill(title)
+        await askBox.press('Alt+Enter')
+        await expect(palette.locator('.pal-count')).toHaveText('1 conversation', {
+          timeout: 30_000
+        })
+        await expect(palette.locator('.restore-row .restore-meta')).toContainText('running')
+        await askBox.press('Escape')
+        await askBox.press('Escape')
+        await expect(palette).toHaveCount(0)
+        await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+        expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        turnsTakeLongerThanAMirrorPull(lab, 'kuser')
+      }
+    )
+  })
+
+  test('E-SSH-A15: an Antigravity session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is ended there with every process of it by Close and Force Close on its row, which then goes cold with no failure toast, and the account’s key in no file there', async ({
     env
   }) => {
     await withLab(
@@ -493,9 +551,11 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         await expect(wsRows(page, 'kt-key')).toHaveClass(/\bst-(idle|waiting|working)\b/, {
           timeout: AGY_DRAWS_ITS_PROMPT_MS
         })
-        expect(await termIds(page)).toEqual([])
-        await removeWorkspaceConfirming(page, 'kt-key', ONE_SESSION_WILL_BE_CLOSED)
+        await forceCloseItsOneRowWithNoTab(page, 'kt-key')
         await nothingOfTheTabRunsOn(lab, 'kuser')
+        await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        await expectNoToastAtAnyMomentOfAWindow(page)
+        expect(await termIds(page)).toEqual([])
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
       },
       (lab) => {

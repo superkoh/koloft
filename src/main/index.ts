@@ -5349,6 +5349,12 @@ const startedPlugins: PluginsStarted = startPlugins(
         archive: archiveSession,
         setResident: (id, on) => workspaceMgr?.setResident(id, on),
         killTab: (tabId) => killTabPty(tabId),
+        endOnTheMachine: async (id) => {
+          const host = workspaceMgr?.machineRunningWithNoTab(id)
+          if (!host || !machineReach.connected(host)) return false
+          sessionBackends.endOnTheMachine(host, id)
+          return (await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)) === 'gone'
+        },
         closingLoses: async (id, tabId) => {
           const found = closableInTab(id, tabId)
           if (typeof found === 'string') return [found]

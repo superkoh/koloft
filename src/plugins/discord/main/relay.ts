@@ -36,6 +36,8 @@ export const unreadableInRoom = (butler: string, lobby: string | undefined): str
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
   `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+const filesAreNoAnswer = (name: string): string =>
+  `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
 const QUEUED = '⏳'
 const DELIVERED = '✅'
@@ -231,7 +233,8 @@ export class DiscordRelay {
       dest.seen(m.id)
       return
     }
-    const answering = command === undefined && tab ? this.answerDialog(tab, m) : undefined
+    const answering =
+      command === undefined && tab ? this.answerDialog(tab, m, dest.name) : undefined
     if (tab && answering) {
       void answering.catch(errorText).then((error) => {
         if (!error || error === ANSWER_NOT_TAKEN) this.answersDiscord(tab, 'turn')
@@ -445,11 +448,20 @@ export class DiscordRelay {
     if (this.seenAsAsked.get(tab) !== ask.id) this.postAsked(tab, ask)
   }
 
-  private answerDialog(tab: string, m: DiscordMessage): Promise<string | undefined> | undefined {
+  private answerDialog(
+    tab: string,
+    m: DiscordMessage,
+    name: string
+  ): Promise<string | undefined> | undefined {
     const posted = this.posted.get(tab)
     const open = this.d.asks.askNow(tab)
     if (open?.id !== posted) this.posted.delete(tab)
     if (!this.d.asks.takesAReplyNow(tab)) return undefined
+    if (m.attachments.length) {
+      this.answersDiscord(tab, 'turn')
+      this.postOpenAsk(tab)
+      return Promise.resolve(filesAreNoAnswer(name))
+    }
     return this.d.asks.answerSession(tab, m.content, { toItsCard: open?.id === posted })
   }
 

@@ -711,11 +711,19 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   searchable(workspaces: string[]): SearchCandidate[] {
-    return workspaces.flatMap((workspacePath) =>
-      this.rows(workspacePath)
+    return workspaces.flatMap((workspacePath) => {
+      const onTheMachine = new Set(this.sessionsRunningOnTheMachine(workspacePath))
+      return this.rows(workspacePath)
         .filter((row) => !row.pending && !this.archivedIds.has(row.id))
-        .map((row) => ({ row: { ...row, ...sourceOf(this.id, workspacePath) }, workspacePath }))
-    )
+        .map((row) => ({
+          row: {
+            ...row,
+            running: row.running || onTheMachine.has(row.id),
+            ...sourceOf(this.id, workspacePath)
+          },
+          workspacePath
+        }))
+    })
   }
 
   async historyRows(workspace: string): Promise<BackendSessionRow[]> {
