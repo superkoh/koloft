@@ -87,7 +87,7 @@ export interface RelayDeps {
   lobbyLink(): string | undefined
   helperTitle(tabId: string): string | undefined
   inRoom(tabId: string): boolean
-  withButtons(tabId: string, view: DialogView, card: Card): Card
+  withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
   attachmentsDir: string
@@ -344,14 +344,15 @@ export class DiscordRelay {
     return helper === undefined ? butler : this.d.inRoom(tab) ? helper : helperOf(helper, butler)
   }
 
-  private askCard(tab: string, view: DialogView, how: string): Card {
+  private askCard(tab: string, ask: PendingAsk): Card {
+    const view = dialogView(ask, this.d.asks.whoAsks(tab))
     const card: Card = {
       accent: CONDUCTOR_ACCENT,
       header: butlerAsks(this.askerName(tab)),
       body: view.text,
-      footer: `-# ${how}`
+      footer: `-# ${askHow(ask)}`
     }
-    return view.choices.length ? this.d.withButtons(tab, view, card) : card
+    return view.choices.length ? this.d.withButtons(tab, ask.id, view, card) : card
   }
 
   asksUnreadably(tab: string): void {
@@ -440,13 +441,7 @@ export class DiscordRelay {
     const channelId = this.d.askChannelOf(tab)
     if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
     this.posted.set(tab, ask.id)
-    const view = dialogView(ask, this.d.asks.whoAsks(tab))
-    this.postAsk(
-      tab,
-      channelId,
-      this.askCard(tab, view, askHow(ask)),
-      this.d.asks.stillAsks(tab, ask.id)
-    )
+    this.postAsk(tab, channelId, this.askCard(tab, ask), this.d.asks.stillAsks(tab, ask.id))
   }
 
   askedAtItsState(tab: string, ask: PendingAsk): void {

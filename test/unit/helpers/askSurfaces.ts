@@ -127,6 +127,8 @@ export class AskSurfaces {
   ownerTouchedTheTerminal = false
   ownerAway = true
   askChannel: string | undefined = CHANNEL
+  respondsStarted = 0
+  private responsesHeld: Promise<void> | undefined
   private ipcHandlers = new Map<string, (...args: unknown[]) => unknown>()
   private ipcListeners = new Map<string, (...args: unknown[]) => void>()
   private messages = 0
@@ -185,9 +187,11 @@ export class AskSurfaces {
     })
     this.buttons = new AskButtons({
       owner: () => OWNER,
-      dialogText: async (tabId) => (await this.wiring.dialogOf(tabId))?.text,
-      answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+      openAskId: (tabId) => this.asks.askNow(tabId)?.id,
+      answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
       respond: async (_i, body) => {
+        this.respondsStarted++
+        await this.responsesHeld
         const text = (body as { data?: { content?: string } }).data?.content
         if (text) this.said.push(`privately, under the button: ${text}`)
       },
@@ -244,7 +248,7 @@ export class AskSurfaces {
       lobbyLink: () => undefined,
       helperTitle: () => SESSION_TITLE,
       inRoom: () => true,
-      withButtons: (tabId, view, card) => this.buttons.attach(tabId, view, card),
+      withButtons: (tabId, askId, view, card) => this.buttons.attach(tabId, askId, view, card),
       askPlaced: (card, at) => this.buttons.placed(card, at),
       handOver: {
         hand: (_dest, handing) => {
@@ -298,7 +302,7 @@ export class AskSurfaces {
               : undefined
           },
           pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
           butlerSide: () => false,
           watching: () => null
         },
@@ -355,6 +359,15 @@ export class AskSurfaces {
       customId
     } satisfies DiscordInteraction
     await this.buttons.press(i)
+  }
+
+  holdDiscordResponses(): () => void {
+    let release!: () => void
+    this.responsesHeld = new Promise<void>((r) => (release = r))
+    return () => {
+      this.responsesHeld = undefined
+      release()
+    }
   }
 
   pressInbox(card: InboxCard, action: string, answers: InboxAnswers = {}): void {

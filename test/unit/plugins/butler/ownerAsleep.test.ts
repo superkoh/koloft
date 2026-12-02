@@ -11,7 +11,7 @@ import {
   type AskedOwner,
   type OwnerAsleepDeps
 } from '../../../../src/plugins/butler/main/ownerAsleep'
-import { ANSWER_NOT_TAKEN } from '../../../../src/plugins/sessions/api'
+import { ANSWER_NOT_TAKEN, NO_LONGER_OPEN } from '../../../../src/plugins/sessions/api'
 import { OwnerPresence } from '../../../../src/core/presence'
 
 const HOUR_MS = 60 * 60_000
@@ -19,8 +19,20 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-asleep-'))
 let setups = 0
 afterAll(() => fs.rmSync(userData, { recursive: true, force: true }))
 
-const question = (text: string, questions = 1): AskedOwner => ({ question: true, questions, text })
-const approval = (text: string): AskedOwner => ({ question: false, questions: 0, text })
+type Showing = AskedOwner & { id: string }
+let asksMade = 0
+const question = (text: string, questions = 1): Showing => ({
+  id: `ask-${++asksMade}`,
+  question: true,
+  questions,
+  text
+})
+const approval = (text: string): Showing => ({
+  id: `ask-${++asksMade}`,
+  question: false,
+  questions: 0,
+  text
+})
 
 const presenceAsleepSince = (asleepSince: number | null): OwnerPresence =>
   new OwnerPresence({
@@ -33,7 +45,7 @@ const presenceAsleepSince = (asleepSince: number | null): OwnerPresence =>
 function setup(over: Partial<OwnerAsleepDeps> = {}) {
   let now = 0
   const presence = presenceAsleepSince(null)
-  const asks = new Map<string, AskedOwner>()
+  const asks = new Map<string, Showing>()
   const refuses = new Map<string, string[]>()
   const replies: [string, string][] = []
   const marks = new Map<string, string[] | null>()
@@ -206,6 +218,55 @@ describe('owner asleep', () => {
       await first
       expect(t.replies).toEqual([['a', OWNER_ASLEEP_ANSWER]])
     }
+  })
+
+  it('the same question asked again right after Koloft answered it is answered again, as a new question', async () => {
+    const t = setup()
+    let answered: (() => void) | undefined
+    t.d.answer = async (tabId, reply) => {
+      t.replies.push([tabId, reply])
+      t.asks.delete(tabId)
+      if (t.replies.length === 1) await new Promise<void>((r) => (answered = r))
+      return undefined
+    }
+    await t.fallAsleep()
+    t.asks.set('a', question('Blue or red?'))
+    const first = t.asleep.asks('a')
+    await t.settle()
+    t.asks.set('a', question('Blue or red?'))
+    await t.asleep.asks('a')
+    answered?.()
+    await first
+    expect(t.replies).toEqual([
+      ['a', OWNER_ASLEEP_ANSWER],
+      ['a', OWNER_ASLEEP_ANSWER]
+    ])
+  })
+
+  it('an answer refused because its question went away meanwhile is not reported, and the question in its place is answered', async () => {
+    const t = setup()
+    const gone = question('Blue or red?')
+    t.d.answer = async (tabId, reply, askId) => {
+      t.replies.push([tabId, reply])
+      if (askId === gone.id) {
+        t.asks.set(tabId, question('Blue or red?'))
+        void t.asleep.asks(tabId)
+        return NO_LONGER_OPEN
+      }
+      t.asks.delete(tabId)
+      return undefined
+    }
+    await t.fallAsleep()
+    t.asks.set('a', gone)
+    await t.asleep.asks('a')
+    await t.settle()
+    await t.wakeAfter(HOUR_MS)
+    expect(t.replies).toEqual([
+      ['a', OWNER_ASLEEP_ANSWER],
+      ['a', OWNER_ASLEEP_ANSWER]
+    ])
+    expect(t.reports[0]).toContain('1. "Session a" asked the owner "Blue or red?"')
+    expect(t.reports[0]).not.toContain('2. ')
   })
 
   it('a question that shows while Koloft is still looking for one on that tab is answered too', async () => {

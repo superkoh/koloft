@@ -32,7 +32,7 @@ export const start: PluginStart<
       now: d.cards.now,
       sendToSession: (ref, text, toItsOwnSession) =>
         d.cards.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
-      answerSession: (ref, given) => koloftInbox.answer(ref, given),
+      answerSession: (ref, given, cardKey) => koloftInbox.answer(ref, given, cardKey),
       startSession: d.cards.startSession,
       footer: (card, action) => inboxFooter(card, action.lets),
       changed: () => {
@@ -54,7 +54,7 @@ export const start: PluginStart<
     inbox,
     askOf: async (tabId) => {
       const ask = await pendingAskOf(tabId)
-      return ask && askFrom(ask)
+      return ask && { ...askFrom(ask), id: ask.id }
     }
   })
 

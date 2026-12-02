@@ -96,7 +96,7 @@ Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
 the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to read: /elsewhere/outside.txt"
-this ask's id: the ids it had, in turn: hook:<when it was read> → t9:2
+this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
 Discord said: (nothing)

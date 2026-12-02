@@ -156,7 +156,7 @@ Inbox card: questions:
 Inbox card: text: (nothing)
 Inbox card: buttons: Send answers
 the butler's owner-asleep report, the part that says what was asked: asked the owner "Which colour do you prefer? 1. Red 2. Green Which size? 1. Small 2. Large"
-this ask's id: the ids it had, in turn: hook:<when it was read> → t9:2
+this ask's id: the ids it had, in turn: hook:<when it was read>
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
