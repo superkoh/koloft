@@ -43,7 +43,7 @@ export const DOCS_PLUGIN_DIR = 'docs-plugin/'
 export function skillsFromMachineLine(
   skillsDir: string,
   machineDir: string,
-  on: { docs: boolean; koloft: boolean }
+  skillsOn: { docs: boolean; koloft: boolean }
 ): string {
   const keep = (pluginDir: string, skill: string): string => {
     const from = `"${machineDir}/${pluginDir}${pluginSkillDir(skill)}"`
@@ -55,8 +55,8 @@ export function skillsFromMachineLine(
     on ? keep(pluginDir, skill) : `rm -rf "${skillsDir}/${skill}"`
   return [
     `mkdir -p "${skillsDir}"`,
-    keepWhile(on.docs, DOCS_PLUGIN_DIR, KOLOFT_DOCS_SKILL),
-    keepWhile(on.koloft, AGENT_PLUGIN_DIR, KOLOFT_SKILL)
+    keepWhile(skillsOn.docs, DOCS_PLUGIN_DIR, KOLOFT_DOCS_SKILL),
+    keepWhile(skillsOn.koloft, AGENT_PLUGIN_DIR, KOLOFT_SKILL)
   ].join('; ')
 }
 

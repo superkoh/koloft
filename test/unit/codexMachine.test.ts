@@ -101,7 +101,7 @@ describe('the tab script of a Codex session on a machine', () => {
       config: [],
       hookTrust: [],
       agentTools,
-      docsWriting: true,
+      docsSkill: true,
       loginPath
     })
 

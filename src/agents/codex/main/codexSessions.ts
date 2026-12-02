@@ -1143,7 +1143,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
-                docsWriting: this.deps.docsWritingOn(),
+                docsSkill: this.deps.docsWritingOn(),
                 loginPath
               })
             ]

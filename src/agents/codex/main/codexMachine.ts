@@ -118,7 +118,7 @@ export interface CodexTabSpec {
   hookTrust: { key: string; hash: string }[]
   ownerWords?: string
   agentTools: boolean
-  docsWriting: boolean
+  docsSkill: boolean
   loginPath: string
 }
 
@@ -203,7 +203,7 @@ export function codexTabScript(s: CodexTabSpec): string {
   ].join(' ')
   const serve = `codex app-server --listen "unix://$S.sock" ${config}`
   const ownerWords = s.ownerWords ? ownerWordsLines(s.ownerWords) : ''
-  const skill = `${skillsFromMachineLine('$H/skills', '$M', { docs: s.docsWriting, koloft: s.agentTools })}\n`
+  const skill = `${skillsFromMachineLine('$H/skills', '$M', { docs: s.docsSkill, koloft: s.agentTools })}\n`
   // CODEX§16 PLATFORM§33
   const loginPathToo = s.loginPath
     ? `PATH="$PATH":${shq(s.loginPath)}`
