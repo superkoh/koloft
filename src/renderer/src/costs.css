@@ -179,13 +179,7 @@
 .costs-row .acct-meter .m-fill {
   background: var(--accent);
 }
-.acct-badge.codex {
-  color: var(--violet);
-  border-color: var(--violet-line);
-  background: var(--violet-soft);
-}
-.acct-badge.ssh,
-.acct-badge.agy {
+.acct-badge.ssh {
   color: var(--fg-dim);
   border-color: var(--line-2);
   background: var(--bg-3);

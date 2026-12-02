@@ -146,8 +146,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
 }
 
 function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled)
-  const subscriptions = rows.filter((a) => a.kind === 'oauth')
+  const subscriptions = accounts.filter((a) => a.enabled && a.kind === 'oauth')
   const p = poolSnapshot(subscriptions, nowMs)
   const fiveHour = p.measured === 0 || p.t5 !== null
   const columns: UsageColumn[] = [
@@ -157,7 +156,6 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
   ]
   return {
     columns,
-    rows,
     total: {
       measured: p.measured,
       usable: p.usable,
@@ -173,9 +171,8 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       oldestAt: p.oldestAt
     },
     spoken: capsuleAria(subscriptions, nowMs),
-    fallbackBarLit: meteredArmed([...accounts], Math.floor(nowMs / 1000)),
-    pillBarsGrouped: false
+    fallbackBarLit: meteredArmed([...accounts], Math.floor(nowMs / 1000))
   }
 }
 
-export const usage: AgentUsageUi = { account, group, costBadge: null }
+export const usage: AgentUsageUi = { account, group }

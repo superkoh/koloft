@@ -490,7 +490,6 @@
       "endpoint: 'custom',",
       "planLacks: 'nofable'"
     ],
-    "src/renderer/src/costs.css": [".acct-badge.agy {", ".acct-badge.codex {"],
     "src/renderer/src/topbarUsage.css": [
       ".tbu-bar.stale .tbu-fable {",
       ".tbu-bar.total .tbu-fable {",

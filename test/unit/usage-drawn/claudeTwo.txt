@@ -1,5 +1,6 @@
 == the pill
 <button class="tbu" aria-label="2 accounts, pool 47%, highest 63%, 2 usable" aria-expanded="true">
+<span class="tbu-group">
 <span class="tbu-bar total">
 <i class="tbu-fill" style="height: 47%;">
 </i>
@@ -11,6 +12,7 @@
 <span class="tbu-bar">
 <i class="tbu-fill" style="height: 31%;">
 </i>
+</span>
 </span>
 </button>
 == its panel
