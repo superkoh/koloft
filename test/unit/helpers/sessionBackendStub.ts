@@ -51,6 +51,7 @@ export function stubBackend(
     transcriptPlaces: () => undefined,
     permissionClass: () => 'prompting' as const,
     ownerWordsItQuotes: () => null,
+    accountItPicked: () => undefined,
     peerNames: () => async () => null,
     runningElsewhere: () => false,
     workStillRunning: async () => false,

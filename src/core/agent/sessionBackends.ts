@@ -93,6 +93,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
   ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
+  accountItPicked(tabId: string): string | undefined
   peerNames(): (key: string) => Promise<string | null>
   runningElsewhere(key: string): boolean | Promise<boolean>
   workStillRunning(tabId: string): Promise<boolean>

@@ -613,6 +613,10 @@ export class ClaudeBackend implements SessionBackend {
     return { words: dir ? quotedPrompt(dir, tabId) : undefined }
   }
 
+  accountItPicked(tabId: string): string | undefined {
+    return this.d.tracker.infoOf(tabId)?.pickedAccount
+  }
+
   stop(tabId: string): void {
     const sessionId = this.sessionIdOf(tabId)
     const remote = this.d.tracker.remoteOf(tabId)

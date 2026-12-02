@@ -3350,8 +3350,14 @@ app.whenReady().then(() => {
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) => {
-      const name = tracker.infoOf(tabId)?.pickedAccount
-      return name && findAccount(name, 'custom')?.model ? name : undefined
+      const agent = backendIdOf(ptyMgr.get(tabId)?.kind)
+      const name = agent && sessionBackends.get(agent).accountItPicked(tabId)
+      if (!name) return undefined
+      return ACCOUNT_KINDS_OF[agent].some(
+        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
+      )
+        ? name
+        : undefined
     },
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),

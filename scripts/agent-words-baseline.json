@@ -219,7 +219,6 @@
       "return codexConfigFile(codexSessions?.defaultEnv)",
       "return codexSessions!.refreshHistory()",
       "return name && codexHomeOf(userData, name)",
-      "return name && findAccount(name, 'custom')?.model ? name : undefined",
       "return { defaults, familyEfforts: familyEfforts('agy', listed) }",
       "search: claudeSearch(",
       "search: codexSearch(() => codexSessions),",

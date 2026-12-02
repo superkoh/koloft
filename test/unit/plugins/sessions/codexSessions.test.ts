@@ -718,6 +718,15 @@ describe('CodexSessions', () => {
     await closing
   })
 
+  it('a Codex tab says which account it was launched on, and none once it is gone', async () => {
+    vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
+    const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+
+    expect(sessions.accountPickedFor(id)).toBe('work')
+    await sessions.stop(id)
+    expect(sessions.accountPickedFor(id)).toBeUndefined()
+  })
+
   // CODEX§15
   it('lists history from the default home every account home shares, tells a thread has a transcript from the file its listing named without asking Codex, and reads a thread whose listed file is not written yet on that same app-server', async () => {
     const written = path.join(directory, 'rollout-a.jsonl')
