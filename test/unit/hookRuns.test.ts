@@ -15,7 +15,8 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-import { markAnswerable, noteSent } from '../../src/plugins/sessions/main/hooks'
+import { noteSent } from '../../src/plugins/sessions/main/hooks'
+import { markAnswerable } from '../../src/agents/claude/main/claudeAsks'
 import { localNotice, noticeFile } from '../../src/main/hookFiles'
 import { setupHookScripts } from './helpers/hookScripts'
 import { sessionStartOutput, writeAgyScripts } from '../../src/agents/agy/main/agyHooks'

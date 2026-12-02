@@ -385,7 +385,8 @@ import {
   type AgentTools,
   type OneShotTarget
 } from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA } from '@core/agent/registry'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import type { ToolCall } from '@core/moment'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -416,7 +417,6 @@ type Recipient = Parameters<ReturnType<SessionsStarted['buildHandOver']>['tell']
 type MergedHeads = NonNullable<Parameters<SessionsStarted['whatIsLeft']>[2]>
 type NoticeFile = ReturnType<SessionsStarted['localNotice']>
 type SyncSession = Parameters<SessionsStarted['sessionSync']['observe']>[0][number]
-type ToolCall = Parameters<SessionsStarted['isAskedCall']>[1]
 
 const pluginIpc: MainIpc = {
   handle: (channel, handler) =>
@@ -483,22 +483,10 @@ const terminalOutput = new TerminalOutput({
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
-const {
-  claudeAsked,
-  forgetClaudeAsk,
-  claudeAskOf,
-  openAsk,
-  endsTheAsk: claudeToolEndsTheAsk,
-  askingOf,
-  pendingAskOf,
-  ownerAsleepAsked,
-  dialogOf
-} = askWiring({
+const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked, dialogOf } = askWiring({
   runtime: () => runtime,
-  storedOwnerOf,
-  sessionAsks: () => sessionAsks,
-  readers: () => ({ claudeDialog, codexDialog, questionsOf, isAskedCall }),
-  questionAsked: (asked) => announceNow(QUESTION_ASKED, asked)
+  agents: () => sessionBackends,
+  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
 })
 let codexSessions: ReturnType<typeof buildCodexSessions> | null = null
 let agySessions: ReturnType<typeof buildAgySessions> | null = null
@@ -506,9 +494,6 @@ const startupErrors: Partial<Record<BackendId, string>> = {}
 
 function storedSessions(): SessionsWithStore[] {
   return [codexSessions, agySessions].filter((s): s is NonNullable<typeof s> => !!s)
-}
-function storedOwnerOf(tabId: string): SessionsWithStore | undefined {
-  return storedSessions().find((s) => s.hasTab(tabId))
 }
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -524,12 +509,10 @@ const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn) => announceNow(TURN_ENDED, { tabId, turn }),
   prompted: (tabId) => {
-    forgetClaudeAsk(tabId)
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
   bound: (tabId, key, idleCompaction) => {
-    forgetClaudeAsk(tabId)
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
@@ -542,7 +525,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
-  asked: claudeAsked,
+  asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
   clearAttention: (tabId) => attention.clear(tabId),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -1193,7 +1176,6 @@ type OwnerAsk = Parameters<SecretAsks['ask']>[0]
 type SecretAnswer = Awaited<ReturnType<SecretAsks['ask']>>
 let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
-const answerable = new Set<string>()
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
 let writeHookSettings:
@@ -1274,13 +1256,10 @@ function syncAnswerable(): void {
   const binding = discordBinding
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
-    if (!s.alive || capabilitiesFor(s.backendId, s.host).askHookWaitsForDiscord !== true) continue
+    if (!s.alive) continue
     const on =
       ownerAsleep.answersFor(s.tabId) || (discordConnected() && !!binding.channelOfTab(s.tabId))
-    if (on === answerable.has(s.tabId)) continue
-    if (on) answerable.add(s.tabId)
-    else answerable.delete(s.tabId)
-    markAnswerable(hookRegDir, s.tabId, on)
+    sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
 
@@ -1998,8 +1977,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     const s = liveSessionOf(ref)
     return s && { tabId: s.tabId, backend: s.backendId }
   },
-  claudeAskOf: openAsk,
-  pendingAskOf,
+  pendingAskOf: shownAskOf,
   answer: answerSession,
   butlerSide,
   watching: () => attention.watching()
@@ -2013,15 +1991,14 @@ const claudeDialogs = new ClaudeDialogWatch({
   reply: (tabId, text) => ptyMgr.write(tabId, text),
   dialogShown: (tabId, onScreen) => runtime.showDialog(tabId, onScreen),
   closed: (tabId, stateAfter) => {
-    claudeAskEnded(tabId)
+    askEnded(tabId)
     announceNow(DIALOG_CLOSED, tabId)
     if (stateAfter === 'working') tracker.dialogAnswered(tabId)
   }
 })
 trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)
 
-function claudeAskEnded(tabId: string): void {
-  forgetClaudeAsk(tabId)
+function askEnded(tabId: string): void {
   questionSeen.delete(tabId)
 }
 
@@ -2784,7 +2761,6 @@ app.whenReady().then(() => {
     }
     ownerTouchedAt.delete(e.id)
     questionSeen.delete(e.id)
-    if (answerable.delete(e.id) && hookRegDir) markAnswerable(hookRegDir, e.id, false)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
@@ -2812,7 +2788,6 @@ app.whenReady().then(() => {
     worktreeExits.tabExited(e)
     // PLATFORM§21
     terminalOutput.end(e.id, !sleepers.has(e.id) && !signInNobodyOpened)
-    forgetClaudeAsk(e.id)
     tabLifecycle.emit('teardown', exit)
     const sent: TerminalExit = { id: e.id, exitCode: e.exitCode, signal: e.signal }
     const accountIssue = shimAccountRefusals.get(e.id)
@@ -2834,8 +2809,10 @@ app.whenReady().then(() => {
   })
   runtime.on('auto-close', ({ tabId }: { tabId: string }) => sleepTab(tabId))
   tracker.on('tool-done', ({ tabId, ...call }: ToolCall & { tabId: string }) => {
-    const endsTheAsk = claudeToolEndsTheAsk(tabId, call)
-    if (endsTheAsk) claudeAskEnded(tabId)
+    const endsTheAsk = sessionBackends
+      .everyAgent()
+      .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
+    if (endsTheAsk) askEnded(tabId)
     announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
   })
   tracker.on('command-output', ({ tabId, ...output }: CommandOutput & { tabId: string }) =>
@@ -2849,7 +2826,7 @@ app.whenReady().then(() => {
     if (workspace) freshness?.fetchSoon(workspace)
   })
   runtime.on('status', (t: StateChanged) => {
-    if (t.prev === 'approval') claudeAskEnded(t.tabId)
+    if (t.prev === 'approval') askEnded(t.tabId)
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
   })
@@ -3154,9 +3131,7 @@ app.whenReady().then(() => {
     status: (tabId: string) => runtime.statusOf(tabId),
     awaitsInput: (tabId: string) => runtime.awaitsInput(tabId),
     type: (tabId: string, keys: string[], stillWanted?: () => boolean) =>
-      ptyMgr.type(tabId, keys, stillWanted),
-    pendingApproval: (tabId: string) => storedOwnerOf(tabId)?.openApproval(tabId),
-    pendingQuestion: (tabId: string) => storedOwnerOf(tabId)?.openQuestion(tabId)
+      ptyMgr.type(tabId, keys, stillWanted)
   }
   const asks = buildSessionAsks({
     ...tabState,
@@ -3168,14 +3143,7 @@ app.whenReady().then(() => {
       return asked !== undefined && ownerTouchedSince(tabId, asked)
     },
     ownerTouchedSince,
-    answerable: async (tabId) => {
-      await storedOwnerOf(tabId)?.answerable?.(tabId)
-    },
-    answerInPlace: async (tabId, reply) => {
-      return storedOwnerOf(tabId)?.answer(tabId, reply) ?? false
-    },
-    showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
-    regDir: hookPaths.regDir
+    agents: sessionBackends
   })
   sessionAsks = asks
   asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
@@ -4089,7 +4057,7 @@ async function whatClosingWouldLose(
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   // CODEX§20
   const asked =
-    target.tabId && codexSessions?.questionWentUnanswered(target.tabId)
+    target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
   let left = await leftOnceRemovalsEnd(target, info, waitUntil)
@@ -4541,14 +4509,10 @@ function ownerIsWhere(): string {
   return OWNER_IS[presence.where()]
 }
 
-const AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS = 2000
-
 function askUnreadablySoon(tabId: string): void {
   if (!roomOfTab(tabId)) return
-  if (storedOwnerOf(tabId)) return discordRelay?.asksUnreadably(tabId)
-  setTimeout(() => {
-    if (runtime.statusOf(tabId) === 'approval') discordRelay?.asksUnreadably(tabId)
-  }, AN_ASK_KOLOFT_READS_SHOWS_WITHIN_MS)
+  if (runtime.statusOf(tabId) === 'approval' || runtime.awaitsInput(tabId))
+    discordRelay?.asksUnreadably(tabId)
 }
 
 const touchedAt = new Map<string, number>()
@@ -4556,8 +4520,9 @@ const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { asks: string; at: number }>()
 
 function questionSeenAt(tabId: string): number | undefined {
-  const open = storedOwnerOf(tabId)?.openQuestion(tabId)
-  if (!open) return undefined
+  if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
+  const open = sessionAsks?.askNow(tabId)?.what
+  if (open?.kind !== 'questions') return undefined
   const asks = JSON.stringify(open.questions)
   const seen = questionSeen.get(tabId)
   if (seen?.asks === asks) return seen.at
@@ -4569,7 +4534,10 @@ function questionSeenAt(tabId: string): number | undefined {
 // CC§14
 function touchesADialog(tabId: string, data: string): boolean {
   if (pressesAKey(data)) return true
-  return clicksTheMouse(data) && backendIdOf(ptyMgr.get(tabId)?.kind) === 'claude'
+  const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
+  return (
+    clicksTheMouse(data) && !!backend && agentManifest(backend).flags.aMouseClickCanAnswerItsDialog
+  )
 }
 
 function ownerTouchedTheScreen(tabId: string): void {
@@ -4822,6 +4790,7 @@ const hosts = new Hosts(
 const claudeBackendDeps: PluginStartDeps['sessions']['claude'] = {
   pty: ptyMgr,
   hosts,
+  showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),
   launchHere: {
     writeConductorMarker: (tabId, role) => writeConductorMarker(hookRegDir ?? '', tabId, role),
     handOverOwnerWords: (tabId, words) =>
@@ -5361,8 +5330,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       attention: attentionDeps,
       session: sessionDeps,
       eachTurn: {
-        askBeforeAsksAreMade: showAskOnItsRow,
-        askAsItsAgentGaveIt: claudeAskOf
+        askBeforeAsksAreMade: showAskOnItsRow
       },
       commands: sessionsCommands,
       eachState: {
@@ -5652,16 +5620,12 @@ const {
   codexBackend,
   A_HELPER_HAS_IT,
   writeLineInTurn,
-  claudeDialog,
-  codexDialog,
-  isAskedCall,
-  questionsOf,
+  dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
   everyWorkspaceSavedByTheOwner,
   forgetAssistMarkers,
   localNotice,
-  markAnswerable,
   markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,

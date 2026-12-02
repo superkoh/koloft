@@ -100,12 +100,6 @@ export function quotedPrompt(regDir: string, tabId: string): string | undefined 
   }
 }
 
-export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
-  const file = path.join(regDir, `${tabId}.answerable`)
-  if (on) fs.writeFileSync(file, '')
-  else fs.rmSync(file, { force: true })
-}
-
 export function forgetAssistMarkers(regDir: string, tabId: string): void {
   for (const file of [
     sentIdsFile(regDir, tabId),

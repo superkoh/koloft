@@ -1,5 +1,5 @@
 import type { AttentionEvent, BackendId } from '@shared/types'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
   type InboxAction,
@@ -9,15 +9,11 @@ import {
   type InboxCardInput,
   type InboxQuestion
 } from '@shared/inbox'
-import type { AskPayload } from '@shared/sessionEvent'
+import type { PendingAsk } from '@core/agent/ask'
 import type { AnswerResult, Inbox, InboxCaller } from './inbox'
 import {
-  claudeToolAsk,
-  planOf,
-  questionsOf,
-  type CodexApproval,
-  type CodexQuestion,
   ANSWER_NOT_TAKEN,
+  PLAN_IS_IN_ITS_SESSION,
   type Question,
   type ReplyChoices,
   type Verdict,
@@ -63,19 +59,19 @@ export interface KoloftInboxDeps {
   watching(): string | null
 }
 
-export function askFromClaude(p: AskPayload): KoloftAsk {
-  if (p.tool_name === 'AskUserQuestion') return { kind: 'question', questions: questionsOf(p) }
-  const plan = planOf(p)
-  if (plan !== undefined) return { kind: 'approval', plan }
-  return { kind: 'approval', ...claudeToolAsk(p) }
-}
-
-export function askFromCodex(a: CodexApproval | CodexQuestion): KoloftAsk {
-  if ('questions' in a) return { kind: 'question', questions: a.questions }
-  if (a.plan) return { kind: 'approval', plan: a.reason ?? 'Open the session to read the plan.' }
-  if (a.file) return { kind: 'approval', file: a.file, read: !!a.read }
-  if (a.command) return { kind: 'approval', command: a.command }
-  return { kind: 'approval', said: a.reason }
+export function askFrom({ what }: PendingAsk): KoloftAsk {
+  if (what.kind === 'questions') return { kind: 'question', questions: what.questions }
+  if (what.kind === 'plan') return { kind: 'approval', plan: what.plan ?? PLAN_IS_IN_ITS_SESSION }
+  if (what.file)
+    return {
+      kind: 'approval',
+      file: what.file.path,
+      read: what.file.reads,
+      ...(what.input !== undefined && { input: what.input })
+    }
+  if (what.command) return { kind: 'approval', command: what.command }
+  if (what.tool) return { kind: 'approval', tool: what.tool.name, input: what.input ?? '' }
+  return { kind: 'approval', said: what.reason }
 }
 
 function approvalShown(a: Approval): { asks: string; who: string; text?: string } {
@@ -147,12 +143,12 @@ export function where(s: AskedSession): Record<string, string> {
   }
 }
 
-function asQuestions(qs: Question[], backend: BackendId): InboxQuestion[] {
+function asQuestions(qs: Question[]): InboxQuestion[] {
   return qs.map((q, i) => ({
     id: `q${i}`,
     text: q.question,
-    multi: !!q.multiSelect,
-    ownAnswer: backend === 'claude' || !!q.ownWords,
+    multi: q.picksSeveral,
+    ownAnswer: q.takesOwnWords,
     options: q.options.map((o, j) => ({
       id: `o${j}`,
       label: o.label,
@@ -231,7 +227,7 @@ export function askCard(
     links: [{ label: 'Open session', to: { type: 'session' as const, session: s.sessionId } }]
   }
   if (ask?.kind === 'question' && ask.questions.length) {
-    const questions = asQuestions(ask.questions, s.backend)
+    const questions = asQuestions(ask.questions)
     const one = questions.length === 1 && !questions[0].multi
     return {
       ...base,
@@ -464,7 +460,8 @@ export class KoloftInbox {
   private agentStoppedWithKoloft(c: InboxCard): boolean {
     if (!c.where.machine) return true
     if (this.d.marks().some((m) => m.sessionId === c.session && m.stoppedByRestart)) return true
-    return !!c.session && this.d.liveTabOf(c.session)?.backend === 'codex'
+    const live = c.session ? this.d.liveTabOf(c.session) : undefined
+    return !!live && runsItsProgramOnThisMac(live.backend, 'ssh')
   }
 
   // CC§3 CODEX§34 AGY§14
@@ -585,7 +582,7 @@ export class KoloftInbox {
     if (reply === undefined) {
       const ask = await this.d.askOf(live.tabId)
       if (ask?.kind !== 'question') return ANSWERED_ELSEWHERE
-      reply = replyFor(asQuestions(ask.questions, live.backend), given.answers)
+      reply = replyFor(asQuestions(ask.questions), given.answers)
       if (reply === undefined) return { ok: false, why: 'Some question has no answer yet' }
     }
     const error = await this.d.answer(live.tabId, reply)

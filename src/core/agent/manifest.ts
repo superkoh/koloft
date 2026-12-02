@@ -53,6 +53,7 @@ export interface AgentFlags {
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
+  aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
 }
 

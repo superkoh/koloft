@@ -34,11 +34,17 @@ function host(sent: [string, string][] = []): InboxHost {
 const twoQuestions: KoloftAsk = {
   kind: 'question',
   questions: [
-    { question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] },
+    {
+      question: 'Which colour?',
+      options: [{ label: 'Red' }, { label: 'Blue' }],
+      takesOwnWords: true,
+      picksSeveral: false
+    },
     {
       question: 'Which sizes?',
-      multiSelect: true,
-      options: [{ label: 'S' }, { label: 'M' }, { label: 'L' }]
+      options: [{ label: 'S' }, { label: 'M' }, { label: 'L' }],
+      takesOwnWords: true,
+      picksSeveral: true
     }
   ]
 }

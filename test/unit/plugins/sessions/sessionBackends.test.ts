@@ -229,12 +229,12 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
   })
 
   // CC§14
-  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle with its whole question', () => {
+  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle', () => {
     const sink = lifecycle()
     const registry = new SessionBackends(sink)
     const ask = { tool_name: 'Bash', tool_input: { command: 'make' } }
     registry.observe('tab', sessionEventFromHook('ask', undefined, undefined, ask)!)
-    expect(sink.asked).toHaveBeenCalledWith('tab', ask, expect.any(String))
+    expect(sink.asked).toHaveBeenCalledWith('tab', expect.any(String))
     expect(sessionEventFromHook('ask', undefined, undefined, undefined)).toBeNull()
   })
 
@@ -244,7 +244,7 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     const ask = { tool_name: 'Bash', tool_input: { command: 'make' } }
     for (const tab of ['tab', 'tab', 'other', 'tab'])
       registry.observe(tab, { type: 'asked', ask: { ...ask } })
-    const ids = sink.asked.mock.calls.map((call): unknown => call[2])
+    const ids = sink.asked.mock.calls.map((call): unknown => call[1])
     expect(ids).toHaveLength(4)
     expect(new Set(ids).size).toBe(4)
     expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true)
@@ -257,11 +257,6 @@ describe('capabilitiesFor (what one session can do, from its method and the mach
   })
 
   const ROWS_ONLY_SOME_TABS_HAVE: [string, keyof Capabilities, string[]][] = [
-    [
-      "Koloft's ask hook holds a question until Discord answers it only in a Claude Code tab on this Mac; on a machine the hook only records it and a Discord button presses the key, and other agents have no such hook",
-      'askHookWaitsForDiscord',
-      ['claude/local']
-    ],
     [
       'every tab on this Mac drives the Workbench browser, and on a machine only Claude Code does, through a tunnel on its ssh connection and the playwright-cli Koloft installs there; the other agents there are not probed yet',
       'browserControl',
@@ -276,7 +271,7 @@ describe('capabilitiesFor (what one session can do, from its method and the mach
     )
   })
 
-  // CC§11 CC§14
+  // CC§11
   it.each(ROWS_ONLY_SOME_TABS_HAVE)('%s', (_rule, row, on) => {
     const tabsWithIt = SESSION_BACKENDS.flatMap((backend) =>
       HOSTS.filter((host) => capabilitiesFor(backend, host)[row] === true).map(

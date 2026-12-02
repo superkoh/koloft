@@ -1,12 +1,5 @@
 {
   "imports": {
-    "agent-into-plugin": {
-      "src/agents/agy/main/agyApi.ts": { "src/plugins/sessions/main/dialog.ts": "C1" },
-      "src/agents/agy/main/agySessions.ts": { "src/plugins/sessions/main/dialog.ts": "C1" },
-      "src/agents/codex/main/codexObservation.ts": { "src/plugins/sessions/main/dialog.ts": "C1" },
-      "src/agents/codex/main/codexSessions.ts": { "src/plugins/sessions/main/dialog.ts": "C1" },
-      "src/agents/kit/main/storedSessions.ts": { "src/plugins/sessions/main/dialog.ts": "C1" }
-    },
     "agent-main-into-mixed-main": {
       "src/agents/agy/main/agySessions.ts": {
         "src/main/remote/launch.ts": "C10",
@@ -56,8 +49,7 @@
         "src/agents/codex/main/codexShim.ts": "D1",
         "src/agents/codex/main/codexTrust.ts": "D1",
         "src/agents/codex/main/codexUsage.ts": "D1"
-      },
-      "src/main/rowActivity.ts": { "src/agents/claude/main/claudeTouchedFiles.ts": "C1" }
+      }
     },
     "outside-into-kit": {
       "src/main/index.ts": { "src/agents/kit/main/storedSessions.ts": "C6" },
@@ -71,9 +63,6 @@
         "src/agents/claude/main/crossSessionMessage.ts": "C2",
         "src/agents/codex/main/backend.ts": "D1",
         "src/agents/codex/main/codexHooks.ts": "D1"
-      },
-      "src/plugins/sessions/main/dialog.ts": {
-        "src/agents/claude/main/claudeTouchedFiles.ts": "C1"
       },
       "src/plugins/sessions/main/start.ts": {
         "src/agents/agy/main/agySessions.ts": "D1",
@@ -91,7 +80,6 @@
   },
   "optionalMethods": {
     "src/agents/kit/main/storedSessions.ts": {
-      "SessionsWithStore.answerable": "C1",
       "StoredSessionDeps.leftWorktree": "D1",
       "StoredSessionDeps.projectRules": "D1",
       "StoredSessionDeps.remoteDirExists": "D1",

@@ -126,6 +126,8 @@ export const agent = {
     refusesATypedSkillMarkedNotUserInvocable: false,
     // CODEX§14
     listsTheModelsAnAccountCanRun: true,
+    // CODEX§20
+    aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true
   },

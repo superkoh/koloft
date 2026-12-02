@@ -2,6 +2,7 @@ import type { ResumePlan } from '@shared/types'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
+import type { AgentAsks } from '@core/agent/ask'
 import type { HistoryEntry, StoredRun, StoredSessions } from './storedSessions'
 import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
 import { errorText } from '@core/errorText'
@@ -22,7 +23,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'mightNotTakeAMessageNow'
     | 'handOverLaunch'
     | 'showsAPanel'
-  >,
+  > &
+    AgentAsks,
   machineProbes?: (cwd: string) => ResumeProbes
 ): SessionBackend {
   return {

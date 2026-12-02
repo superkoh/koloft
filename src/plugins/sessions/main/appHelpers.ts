@@ -3,7 +3,7 @@ export { machineHookSettings } from '@agents/claude/main/backend'
 export { codexBackend } from '@agents/codex/main/backend'
 export { A_HELPER_HAS_IT } from '../shared/messageOpenings'
 export { writeLineInTurn } from '@agents/claude/main/crossSessionMessage'
-export { claudeDialog, codexDialog, isAskedCall, questionsOf } from './dialog'
+export { dialogView } from './dialog'
 export {
   everyWorkspaceBlock,
   ownerPartsOf,
@@ -11,7 +11,6 @@ export {
 } from './everyWorkspaceInstructions'
 export {
   forgetAssistMarkers,
-  markAnswerable,
   markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,

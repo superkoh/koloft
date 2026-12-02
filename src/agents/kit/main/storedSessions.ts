@@ -24,7 +24,6 @@ import type { SearchCandidate } from '@core/agent/search'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import type { SessionPlace, UsagePlaces } from '@core/agent/usage'
 import { placedByOwnRowThenFolder } from './storedUsage'
-import type { CodexApproval, CodexQuestion, SentAnswer } from '@plugins/sessions/main/dialog'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { SessionStore, hostOfPath, type KeyOf } from './sessionStore'
@@ -173,10 +172,6 @@ export interface SessionsWithStore {
   members(): Set<string>
   runningBindings(): Map<string, string>
   hasTab(tabId: string): boolean
-  openApproval(tabId: string): CodexApproval | undefined
-  openQuestion(tabId: string): CodexQuestion | undefined
-  answerable?(tabId: string): Promise<void>
-  answer(tabId: string, reply: string): Promise<SentAnswer | false>
   deliver(tabId: string, text: string): Promise<boolean>
 }
 
@@ -343,7 +338,6 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
   abstract endOnTheMachine(host: string, key: string): void
   abstract goneFromTheMachine(host: string, key: string): boolean
-  abstract answer(tabId: string, reply: string): Promise<SentAnswer | false>
   abstract deliver(tabId: string, text: string): Promise<boolean>
 
   protected get label(): string {

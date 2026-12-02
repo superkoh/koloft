@@ -318,6 +318,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     error: () => {},
     projectRules: async () => c.projectRules,
     liveRegistryOn: c.liveRegistryOn,
+    showsDialogsClosing: () => false,
     messages: c.messages
   } as unknown as ClaudeBackendDeps)
 }

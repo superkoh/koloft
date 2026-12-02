@@ -6,6 +6,8 @@ import type { ResumeProbes } from '../../../main/resumePlan'
 import { storedBackend } from '@agents/kit/main/stored'
 import { codexShowsAPanelOnItsScreen } from '../shared/inputBox'
 import { codexMessages, type CodexMessageDeps } from './codexMessages'
+import { storedAgentAsks } from '@agents/kit/main/keyAnswers'
+import { CODEX_ANSWER_KEYS } from './codexAsk'
 
 export function codexBackend(
   sessions: CodexSessions,
@@ -28,6 +30,13 @@ export function codexBackend(
       // CODEX§6
       worktreeExitWatch: () => undefined,
       showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
+      ...storedAgentAsks({
+        openAsk: (tabId) => sessions.openAsk(tabId),
+        keys: CODEX_ANSWER_KEYS,
+        answerInPlace: async () => false,
+        // CODEX§20
+        askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId)
+      }),
       ...codexMessages({
         queue: (tabId, text, clientId) => sessions.queueMessage(tabId, text, clientId),
         noteKoloftSent

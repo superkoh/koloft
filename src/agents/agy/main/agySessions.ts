@@ -115,16 +115,13 @@ import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
 import { noteWrite, shellWrittenFiles, wroteEvent, type FileAcc } from '../../../main/touchedFiles'
 import { agySessionKey } from '@agents/kit/main/sessionStore'
-import {
-  codexKeyFor,
-  labelsOf,
-  questionAnswers,
-  REPLY_YES_OR_NO,
-  type CodexApproval,
-  type CodexQuestion,
-  type Question,
-  type SentAnswer
-} from '@plugins/sessions/main/dialog'
+import { labelsOf, questionAnswers, yesOrNo, type Question } from '@core/agent/ask'
+import type {
+  AnsweredInPlace,
+  StoredApproval,
+  StoredAsk,
+  StoredQuestion
+} from '@agents/kit/main/keyAnswers'
 import { pathWithDirFirst } from '../../../main/toolInstall'
 import { record } from '@core/unknownValue'
 import { agyToolDid } from './agyToolDid'
@@ -192,8 +189,8 @@ interface AgyLaunch {
 }
 
 interface AgyAsk {
-  approval?: CodexApproval
-  question?: CodexQuestion
+  approval?: StoredApproval
+  question?: StoredQuestion
   pending?: PendingInteraction
   plan?: string
   noKey?: string
@@ -430,12 +427,7 @@ function agyArgs(
 // AGY§14
 function agyQuestion(question: string, raw: unknown, multiSelect: boolean): Question {
   const options = labelsOf(raw)
-  return {
-    question,
-    options,
-    ...(options.length > 0 && { ownWords: true as const }),
-    ...(multiSelect && { multiSelect: true as const })
-  }
+  return { question, options, takesOwnWords: options.length > 0, picksSeveral: multiSelect }
 }
 
 // AGY§8
@@ -3099,22 +3091,26 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.changedSoon()
   }
 
-  openApproval(tabId: string): CodexApproval | undefined {
+  openApproval(tabId: string): StoredApproval | undefined {
     return this.runs.get(tabId)?.waiting?.approval
   }
 
-  openQuestion(tabId: string): CodexQuestion | undefined {
+  openQuestion(tabId: string): StoredQuestion | undefined {
     return this.runs.get(tabId)?.waiting?.question
   }
 
+  openAsk(tabId: string): StoredAsk | undefined {
+    return this.openApproval(tabId) ?? this.openQuestion(tabId)
+  }
+
   // AGY§14 AGY§16 AGY§19
-  async answer(tabId: string, reply: string): Promise<SentAnswer | false> {
+  async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
     const run = this.runs.get(tabId)
     const ask = run?.waiting
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
-      const answers = questionAnswers(ask.question, reply)
+      const answers = questionAnswers(ask.question.questions, reply)
       const viaApi =
         answers && ask.pending
           ? await run.api?.answer(id, ask.pending, answers).then(
@@ -3124,16 +3120,16 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           : false
       if (!viaApi) return false
       run.waiting = undefined
-      return {}
+      return { taken: 'now' }
     }
     if (!ask.approval) return false
-    const key = codexKeyFor(reply)
-    if (!key) return { error: REPLY_YES_OR_NO }
-    const yes = key === 'y'
+    const said = yesOrNo(reply)
+    if (!said) return { refused: 'needs-yes-or-no' }
+    const yes = said === 'yes'
     run.waiting = undefined
     if (ask.plan) {
       await this.deliverText(run, `[${yes ? 'Approved' : 'Rejected'}] ${ask.plan}`)
-      return {}
+      return { taken: 'now' }
     }
     const viaApi = ask.pending
       ? await run.api?.allow(id, ask.pending, yes).then(
@@ -3141,9 +3137,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           () => false
         )
       : false
-    if (viaApi) return {}
+    if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
-    return { watch: true }
+    return { taken: 'watch' }
   }
 
   // AGY§15 AGY§16

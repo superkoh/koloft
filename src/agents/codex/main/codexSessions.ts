@@ -117,7 +117,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
-import type { CodexApproval, CodexQuestion } from '@plugins/sessions/main/dialog'
+import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import {
   StoredSessions,
   hostOfKey,
@@ -619,10 +619,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return true
   }
 
-  async answer(): Promise<false> {
-    return false
-  }
-
   async deliver(): Promise<false> {
     return false
   }
@@ -850,12 +846,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return found.includes(true)
   }
 
-  openApproval(tabId: string): CodexApproval | undefined {
+  openApproval(tabId: string): StoredApproval | undefined {
     return this.runs.get(tabId)?.observer.openApproval()
   }
 
-  openQuestion(tabId: string): CodexQuestion | undefined {
+  openQuestion(tabId: string): StoredQuestion | undefined {
     return this.runs.get(tabId)?.observer.openQuestion()
+  }
+
+  openAsk(tabId: string): StoredAsk | undefined {
+    return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
   questionWentUnanswered(tabId: string): boolean {

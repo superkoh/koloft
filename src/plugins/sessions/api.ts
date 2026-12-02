@@ -19,15 +19,8 @@ export {
   type SlashResult
 } from './main/slashCommands'
 export { RepliesOwed, type ReplyListener } from './main/repliesOwed'
-export {
-  ANSWER_NOT_TAKEN,
-  claudeToolAsk,
-  planOf,
-  questionsOf,
-  type CodexApproval,
-  type CodexQuestion,
-  type Question
-} from './main/dialog'
+export { ANSWER_NOT_TAKEN, PLAN_IS_IN_ITS_SESSION } from './main/dialog'
+export type { Question } from '@core/agent/ask'
 export type { ReplyChoices, Verdict } from './main/turnNews'
 export { SHOWS_NO_DIALOG } from './main/sessionAsks'
 export { HandOver, type HandOverDeps, type HandingMarks, type Recipient } from './main/handOver'

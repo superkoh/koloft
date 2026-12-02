@@ -152,40 +152,32 @@ export type Capability = true | { pending: true }
 
 export interface Capabilities {
   browserControl: Capability
-  askHookWaitsForDiscord: Capability
 }
 
 const PENDING = { pending: true } as const
 
 const EVERYTHING: Capabilities = {
-  browserControl: true,
-  askHookWaitsForDiscord: true
-}
-
-const OUTSIDE_LOCAL_CLAUDE: Capabilities = {
-  ...EVERYTHING,
-  askHookWaitsForDiscord: PENDING
+  browserControl: true
 }
 
 const ON_A_MACHINE: Capabilities = {
-  ...OUTSIDE_LOCAL_CLAUDE,
   browserControl: PENDING
 }
 
 const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
-  // CC§11 CC§14
+  // CC§11
   claude: {
     local: EVERYTHING,
     // PLATFORM§33
-    ssh: { ...ON_A_MACHINE, browserControl: true }
+    ssh: EVERYTHING
   },
   codex: {
-    local: OUTSIDE_LOCAL_CLAUDE,
+    local: EVERYTHING,
     // CODEX§16
     ssh: ON_A_MACHINE
   },
   agy: {
-    local: OUTSIDE_LOCAL_CLAUDE,
+    local: EVERYTHING,
     ssh: ON_A_MACHINE
   }
 }
