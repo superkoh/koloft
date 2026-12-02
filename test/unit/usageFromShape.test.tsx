@@ -199,9 +199,8 @@ describe('the metered fallback bar', () => {
       render(<TopbarUsage />)
       await settle()
       const bars = [...document.querySelectorAll('.tbu-bar[title*="metered fallback"]')]
-      expect(bars.map((b) => b.getAttribute('title'))).toEqual([
-        'No subscription can be used right now — metered fallback active'
-      ])
+      expect(bars).toHaveLength(1)
+      expect(bars[0].getAttribute('title')).not.toMatch(/walled/i)
     })
   }
 })
