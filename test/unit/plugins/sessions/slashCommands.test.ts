@@ -210,13 +210,31 @@ describe('a slash command typed into a session', () => {
     }
   )
 
-  it('in a tab whose agent keeps output only on screen, nothing is read or pressed while a turn the command started runs, though Koloft has not yet heard it started', async () => {
+  it('in Antigravity before its first prompt, when it has no turn yet but takes typing, posts the screen a command drew and closes it', async () => {
+    const { slash, typed, posts } = setup({
+      backendOf: () => 'agy',
+      turnOver: () => false,
+      takesTyping: () => true,
+      screen: async () => ['└ Models & Quota', '  Gemini 3.1 Pro  42% left']
+    })
+    await slash.typeWhenIdle(child, '/usage', CALLER)
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/usage', 'agy'), '\x1b', '\x05\x15'])
+    expect(posts).toEqual([
+      '⌨️ **fix-login** ran /usage:\n```\n└ Models & Quota\n  Gemini 3.1 Pro  42% left\n```'
+    ])
+  })
+
+  it('in a tab whose agent keeps output only on screen, nothing is read or pressed while a turn the command started runs', async () => {
+    let working = false
     const { slash, typed, posts } = setup({
       backendOf: () => 'codex',
-      turnOver: () => false,
+      turnOver: () => !working,
+      takesTyping: () => !working,
       screen: async () => ['• Compacting', '›']
     })
     await slash.typeWhenIdle(child, '/compact', CALLER)
+    working = true
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
     expect(typed).toEqual(commandKeys('/compact', 'codex'))
     expect(posts).toEqual([])

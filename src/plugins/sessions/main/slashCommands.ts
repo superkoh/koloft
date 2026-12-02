@@ -2,6 +2,7 @@ import type { BackendId } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
+import type { AgentManifest } from '@core/agent/manifest'
 import { sleep } from '@core/sleep'
 import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
@@ -202,11 +203,18 @@ export class SlashCommands {
     return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !p.newKey
   }
 
-  private stillInTheBox(tab: string, text: string, lines: string[]): boolean {
+  private manifestOf(tab: string): AgentManifest | undefined {
     const backend = this.d.backendOf(tab)
-    return (
-      !!backend && agentManifest(backend).pureFunctions.draftInItsInputBox(lines) === text.trim()
-    )
+    return backend && agentManifest(backend)
+  }
+
+  // AGY§8
+  private noTurnRuns(tab: string): boolean {
+    return this.d.turnOver(tab) || this.d.takesTyping(tab)
+  }
+
+  private stillInTheBox(tab: string, text: string, lines: string[]): boolean {
+    return this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines) === text.trim()
   }
 
   // CC§12 CODEX§21 AGY§23
@@ -222,8 +230,7 @@ export class SlashCommands {
   }
 
   private itsTranscriptHoldsWhatItPrints(tab: string): boolean {
-    const backend = this.d.backendOf(tab)
-    return !backend || agentManifest(backend).flags.writesWhatASlashCommandPrintsToItsTranscript
+    return this.manifestOf(tab)?.flags.writesWhatASlashCommandPrintsToItsTranscript ?? true
   }
 
   private readScreenSoon(tab: string, p: Pending): void {
@@ -235,7 +242,7 @@ export class SlashCommands {
 
   // CC§2 CODEX§21 AGY§23
   private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
-    const quiet = (): boolean => this.unanswered(tab, p) && this.d.turnOver(tab)
+    const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
     if (!quiet()) return
     const lines = await this.d.screen(tab).catch(() => undefined)
     const shown = withoutBlankEdges(lines ?? [])
@@ -252,8 +259,7 @@ export class SlashCommands {
   }
 
   private backToAnEmptyBox(tab: string): string[] {
-    const backend = this.d.backendOf(tab)
-    return backend ? [...agentManifest(backend).inputBoxKeys.backToAnEmptyBox] : [ESC]
+    return [...(this.manifestOf(tab)?.inputBoxKeys.backToAnEmptyBox ?? [ESC])]
   }
 
   private async closeWhatItDrew(
@@ -280,15 +286,13 @@ export class SlashCommands {
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
     clearTimeout(p.settle)
     p.settle = setTimeout(() => {
-      if (this.pending.get(tab) === p && !p.mirrorPull && this.d.turnOver(tab)) this.finish(tab)
+      if (this.pending.get(tab) === p && !p.mirrorPull && this.noTurnRuns(tab)) this.finish(tab)
     }, ms)
   }
 
   private settleOnceItsTurnEnds(tab: string, p: Pending): void {
-    const backend = this.d.backendOf(tab)
     const waitsForTheTurnEnd =
-      !!backend &&
-      agentManifest(backend).flags.turnEndCanComeBeforeItsReplyIsWritten &&
+      !!this.manifestOf(tab)?.flags.turnEndCanComeBeforeItsReplyIsWritten &&
       !p.turnEnded &&
       p.reply === undefined &&
       !p.outputs.length &&
