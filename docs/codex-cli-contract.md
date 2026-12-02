@@ -3861,6 +3861,12 @@ so its folders were not writable by default.
   Its Playwright tools then ask again too: their `approve` comes from the same read.
   `network_access` does not hang on that read: every tab gets it (ADR-0047).
 
+Koloft dependents: the manifest flag
+`aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected` is `true`
+(`src/agents/codex/agent.ts`), from "one MCP server process per thread" above, so the
+Workbench browser drops the old client when `/new` or `/clear` moves the tab to a new
+thread.
+
 ## 27. Hooks on one app-server, and their trust
 
 **Checked on 2026-10-11 with standalone Codex CLI 0.162.0.** Node scripts drove
