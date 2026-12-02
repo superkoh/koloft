@@ -1085,8 +1085,21 @@ no key.
   ask at all. Probed with a pty driver, a temp HOME and `CODEX_HOME` holding an
   API-key `auth.json`.
 - The same table shape (`[projects."<absolute path>"]` / `trust_level = "trusted"`) is
-  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on the
-  same day.
+  what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on
+  2026-09-24.
+- **Codex CLI 0.172.0 (2026-11-29) still asks "Trust this folder?"**, the wording first
+  seen on 0.159.3 above (the versions between were not probed). Its screen: "Folder access", the folder,
+  then "Trust this folder? Codex can read, edit, and run files here, subject to your
+  permission settings. Folder settings can run code automatically, even without a
+  model request. Continue only if you trust these files. Your trust decision will be
+  saved.", the options "1. Trust and continue / 2. Back to Agent Command Center" and
+  "enter continue · esc back". The same screen with `--no-daemon` and with `--remote
+  unix://<sock> -C <repo>` against a `codex app-server --listen` in the same home.
+  Plain `codex` with no daemon running exited 1 at once with "this CLI has no complete
+  local package; install a packaged Codex CLI or use the standalone installer". Linux
+  arm64 from `npm pack @openai/codex@0.172.0-linux-arm64`, Docker with no network,
+  tmux 120×40, a fresh one-commit repo, a `CODEX_HOME` with a test provider on an unused
+  localhost port and an API-key `auth.json`, one run each, the screen read at 12 s.
 - **Keys typed before the question shows (codex-cli 0.166.0, macOS, 2026-11-15).** The
   TUI under `--remote` (an app-server already listening, a throwaway `CODEX_HOME` with a
   made-up API key, a fresh `git init` folder, a pty answering the terminal's queries,

@@ -475,8 +475,8 @@ describe('AgySessions launch', () => {
     expect(JSON.parse(fs.readFileSync(settings, 'utf8')).modelProvider).toBe('gemini')
   })
 
-  // AGY§9 AGY§25
-  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables from the environment before launching a new tab", async () => {
+  // AGY§6 AGY§9 AGY§25
+  it("strips an ancestor Antigravity tab's log, start file, owner title, notice, API key and ANTIGRAVITY_* variables, and agy's switch to Application Default Credentials that would replace the account, from the environment before launching a new tab", async () => {
     const ancestor = {
       KOLOFT_AGY_LOG: '/ancestor/agy.jsonl',
       KOLOFT_AGY_START: '/ancestor/agy-session-start.json',
@@ -485,7 +485,8 @@ describe('AgySessions launch', () => {
       KOLOFT_NOTICE: '/ancestor/tab.notice',
       ANTIGRAVITY_AGENT: '1',
       ANTIGRAVITY_CONVERSATION_ID: B,
-      GEMINI_API_KEY: 'ancestor-key'
+      GEMINI_API_KEY: 'ancestor-key',
+      AGY_ADC_AUTH: '1'
     }
     mocks.runtime.mockResolvedValueOnce({
       binary: '/fixture/agy',
@@ -505,6 +506,7 @@ describe('AgySessions launch', () => {
     expect(env.ANTIGRAVITY_AGENT).toBeUndefined()
     expect(env.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined()
     expect(env.GEMINI_API_KEY).toBeUndefined()
+    expect(env.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('does not start without a usable account', async () => {
@@ -3643,7 +3645,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     })
   })
 
-  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves it running to attach to again", async () => {
+  it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name before that, and by the tab's launch name before it binds; quitting Koloft leaves a tab with a conversation running to attach to again, and ends one with none under its launch name alone", async () => {
     const first = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     machine.tmuxThere = `k-${B}`
     await sessions.stop(first.id)
@@ -3654,9 +3656,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     const third = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     await sessions.stop(third.id)
     expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`])
-    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const talking = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(talking.id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    const untouched = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    machine.tmuxThere = `k-${B}`
     await sessions.stopAll()
-    expect(machine.ended).toHaveLength(3)
+    expect(machine.ended).toEqual([`k-${B}`, `k-${A}`, `m-${third.id}-t`, `m-${untouched.id}-t`])
   })
 
   it('a tab whose tmux session left the machine closes once the machine still lacks it a moment later', async () => {
@@ -3900,6 +3905,51 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       })
     ])
     expect(sessions.rows(repo)).toEqual([])
+  })
+
+  it("with no agy on this Mac, the machine's conversations are still listed under its remote workspace, and this Mac's own are not", async () => {
+    mocks.runtime.mockRejectedValue(new Error('no agy on this Mac'))
+    writeSummaries(gemini, [
+      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
+    ])
+    appendConversation(gemini, A, [{ type: 'USER_INPUT', content: ownerTyped('on this Mac') }])
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    expect((await sessions.availability()).available).toBe(false)
+    expect((await sessions.historyRows(REMOTE_WS)).map((row) => row.id)).toEqual([
+      agySessionKey(B, 'devbox')
+    ])
+    expect(sessions.rows(repo)).toEqual([])
+  })
+
+  // AGY§29
+  it('a conversation the machine lists whose tmux session still runs there is not offered to restore, as its row already shows it running', async () => {
+    machine.rows = [
+      {
+        conversation_id: B,
+        title: 'Remote work',
+        preview: '',
+        workspace_uris: JSON.stringify(['file:///home/me/proj']),
+        last_modified_time: '2026-10-16 08:00:00+00:00',
+        step_count: 2,
+        born: 1_700_000_000_000
+      }
+    ]
+    await sessions.refreshHistory()
+    expect((await sessions.historyRows(REMOTE_WS)).map((r) => r.id)).toEqual([
+      agySessionKey(B, 'devbox')
+    ])
+    machine.alive.add(B)
+    expect(await sessions.historyRows(REMOTE_WS)).toEqual([])
   })
 
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {

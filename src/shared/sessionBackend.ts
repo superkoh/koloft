@@ -222,19 +222,24 @@ export function ownedByTheOwnerOfUnnamedOldData(key: string): boolean {
   return owner !== undefined && owner === AGENT_OF_UNNAMED_OLD_DATA
 }
 
-// CC§10 CODEX§16
-export function checkedOnThisMac(backend: BackendId, host: HostId): boolean {
-  return host === 'local' || backend !== 'claude'
+export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boolean {
+  return (
+    host === 'local' ||
+    agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+  )
 }
 
 export function listedBackends(
   methods: SessionMethods,
   installed: ((backend: BackendId) => boolean) | null,
-  host: HostId
+  host: HostId,
+  hasAnAccount: (backend: BackendId) => boolean
 ): BackendId[] {
   const listed = installed
     ? SESSION_BACKENDS.filter(
-        (b) => methods.enabled[b] && (installed(b) || !checkedOnThisMac(b, host))
+        (b) =>
+          methods.enabled[b] &&
+          (installed(b) || (!runsItsProgramOnThisMac(b, host) && hasAnAccount(b)))
       )
     : []
   return listed.length ? listed : [methods.defaultBackend]
@@ -248,10 +253,11 @@ export interface LaunchMenu {
 
 export function launchMenus(
   methods: SessionMethods,
-  installed: ((backend: BackendId) => boolean) | null
+  installed: ((backend: BackendId) => boolean) | null,
+  hasAnAccount: (backend: BackendId) => boolean
 ): Record<HostId, LaunchMenu> {
   const on = (host: HostId): LaunchMenu => {
-    const listed = listedBackends(methods, installed, host)
+    const listed = listedBackends(methods, installed, host, hasAnAccount)
     const { defaultBackend } = methods
     return {
       listed,

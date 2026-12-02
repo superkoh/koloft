@@ -47,9 +47,10 @@ export const agent = {
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
-  // CODEX§14
-  trustQuestion: 'do you trust the contents of this directory?',
+  // CODEX§11
+  trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
+  tabFilesItsLaterProcessesRead: [],
   atTopOfSessionFolder: { internalNames: [], internalNameEndings: [], foldersMadeEmptyAhead: [] },
   // CODEX§10 CODEX§38
   envOfItsSessionThatMisleadsWhatStartsInside: {
@@ -126,7 +127,7 @@ export const agent = {
     // CODEX§20
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
-    runsItsTerminalAppOnTheMacForATabOnAMachine: true
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

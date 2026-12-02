@@ -337,8 +337,6 @@ export class PtyManager extends EventEmitter {
 
     let titlePoll: ReturnType<typeof setInterval> | undefined
 
-    const launchCommand =
-      typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
       if (Buffer.byteLength(command) <= LONGEST_LINE_A_BUSY_TTY_KEEPS) return command
@@ -347,17 +345,24 @@ export class PtyManager extends EventEmitter {
       sourcedFiles.push(file)
       return `. ${shq(file)}`
     }
-    const lines = typeOnceTheShellReads(
-      (text) => {
-        try {
-          proc.write(text)
-        } catch {}
-      },
-      [args.setupCommand, launchCommand]
+    let toType: string
+    try {
+      const launchCommand =
+        typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+      toType = [args.setupCommand, launchCommand]
         .filter((command): command is string => !!command)
         .map((command) => shortEnoughToType(command) + '\r')
         .join('')
-    )
+    } catch (err) {
+      this.kill(id)
+      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
+      throw err
+    }
+    const lines = typeOnceTheShellReads((text) => {
+      try {
+        proc.write(text)
+      } catch {}
+    }, toType)
     this.linesToType.set(handle, lines)
 
     const followsThisMac = args.util && !args.utilMachine

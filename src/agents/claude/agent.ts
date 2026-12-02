@@ -48,10 +48,12 @@ export const agent = {
   // CC§30
   instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],
   // CC§9
-  trustQuestion: 'do you trust this project?',
+  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
+  // CC§5
+  tabFilesItsLaterProcessesRead: ['.json'],
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
@@ -121,7 +123,7 @@ export const agent = {
     listsTheModelsAnAccountCanRun: false,
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
-    runsItsTerminalAppOnTheMacForATabOnAMachine: false
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

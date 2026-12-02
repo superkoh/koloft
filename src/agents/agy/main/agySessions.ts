@@ -57,6 +57,7 @@ import {
   TranscriptFollower
 } from './agyStore'
 import {
+  AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   agyAccountEnv,
   agyJsonText,
   agyOnboardingFile,
@@ -78,7 +79,7 @@ import type { StatuslinePaths } from '../../../main/statuslineParts'
 import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
-import { TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
+import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { AgyApi, agentStateUpdate, type AgyBackgroundTask, type PendingInteraction } from './agyApi'
 import {
   AGY_HOOK_FILE,
@@ -295,16 +296,18 @@ function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): Progra
   return kept
 }
 
-// AGY§6 AGY§9 AGY§25
-function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+// AGY§6
+function withoutAnotherAccountsSignIn(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...given }
+  for (const key of AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT) delete env[key]
+  return env
+}
+
+// AGY§9 AGY§25
+function agyEnvironment(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = withoutAnotherAccountsSignIn(given)
   for (const key of Object.keys(env)) {
-    if (
-      key.startsWith('KOLOFT_AGY_') ||
-      key.startsWith('ANTIGRAVITY_') ||
-      key === NOTICE_ENV ||
-      key === 'GEMINI_API_KEY'
-    )
+    if (key.startsWith('KOLOFT_AGY_') || key.startsWith('ANTIGRAVITY_') || key === NOTICE_ENV)
       delete env[key]
   }
   return env
@@ -317,7 +320,7 @@ const AGY: CliSpec = {
   name: 'Antigravity',
   cliName: 'Antigravity CLI',
   notInstalled: 'Install the Antigravity CLI to start Antigravity sessions.',
-  environment: (env) => env,
+  environment: withoutAnotherAccountsSignIn,
   version: /^(\d+)\.(\d+)\.(\d+)/m,
   testedLine: TESTED_AGY_LINE,
   installedOffPath: (env) => path.join(env.HOME || '', '.local', 'bin', 'agy')
@@ -1147,7 +1150,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     } catch (error) {
       this.deps.error(`Could not remove the files of an Antigravity tab on ${host}: ${error}`)
     }
-    if (this.shuttingDown) return
+    if (this.shuttingDown) {
+      const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
+      // ADR-0044
+      if (noConversationSeenYet && this.deps.remote.connected(host))
+        await this.endTmuxThere(host, tmuxName)
+      return
+    }
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
     await this.endTmuxThere(host, named?.trim() || tmuxName, run.tabId)
@@ -1560,6 +1569,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const host = parseRemoteKey(workspace)?.host
     if (!host) return []
     const running = this.deps.remote.alive(host)
+    if (running.size === 0) return []
     return this.rows(workspace).flatMap((r) =>
       r.nativeSessionId && running.has(r.nativeSessionId) ? [r.id] : []
     )

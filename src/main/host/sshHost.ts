@@ -47,6 +47,7 @@ import {
   type MachinePackage
 } from '../remote/launch'
 import { markStartedBeforeTabPasses } from '../tabPass'
+import { markAttached } from '../tabIds'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
 import {
@@ -1113,6 +1114,7 @@ exit ${CALLER_GONE_EXIT}`,
           this.killedSessions.delete(named.session)
         const dir = tabPackageDir(tabs.userData, tabId)
         markStartedBeforeTabPasses(tabId, keyless)
+        markAttached(tabId, mode === 'attach')
         try {
           writeTabPackage(dir, { ...content, tabId, tmuxName, machineName: pkg.name })
         } catch (error) {

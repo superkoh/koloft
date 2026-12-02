@@ -1,5 +1,5 @@
 import type { AttentionEvent, BackendId } from '@shared/types'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
   type InboxAction,
@@ -10,7 +10,6 @@ import {
   type InboxQuestion
 } from '@shared/inbox'
 import type { PendingAsk } from '@core/agent/ask'
-import { agentManifest } from '@core/agent/registry'
 import type { AnswerResult, Inbox, InboxCaller } from './inbox'
 import {
   ANSWER_NOT_TAKEN,
@@ -462,7 +461,7 @@ export class KoloftInbox {
     if (!c.where.machine) return true
     if (this.d.marks().some((m) => m.sessionId === c.session && m.stoppedByRestart)) return true
     const live = c.session ? this.d.liveTabOf(c.session) : undefined
-    return !!live && agentManifest(live.backend).flags.runsItsTerminalAppOnTheMacForATabOnAMachine
+    return !!live && runsItsProgramOnThisMac(live.backend, 'ssh')
   }
 
   // CC§3 CODEX§34 AGY§14

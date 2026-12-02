@@ -12,12 +12,17 @@ import { IconChevronDown, IconLoading } from '../icons'
 import {
   BACKEND_LABEL,
   backendAvailable,
-  checkedOnThisMac,
+  runsItsProgramOnThisMac,
   effectiveBackend,
   listedBackends
 } from '@shared/sessionBackend'
 import { ofEachAgent } from '@core/agent/registry'
-import { ACCOUNTS_PANE, noAccountLine, noUsableAccountLead } from '@shared/accountUsage'
+import {
+  ACCOUNTS_PANE,
+  hasAnAccountOf,
+  noAccountLine,
+  noUsableAccountLead
+} from '@shared/accountUsage'
 import type { BackendId, CreateTabOptions, HostId } from '@shared/types'
 import { firstHot, type AgentChoice } from '../agentChoice'
 import { launchErrorMessage } from '../agentUi'
@@ -39,13 +44,16 @@ export function useLaunchChoice(host: HostId) {
   const [retry, setRetry] = useState(0)
   const { installed: detected, checkFailed, answeredSinceMount } = useInstalledBackends(retry)
   const accountIssue = useAccountIssue()
+  const accounts = useStore((s) => s.accounts)
   const found = (backend: BackendId) => detected?.find((b) => b.id === backend)
   const listedOn = (on: HostId): BackendId[] =>
-    listedBackends(methods, detected && ((b) => backendAvailable(detected, b)), on)
+    listedBackends(methods, detected && ((b) => backendAvailable(detected, b)), on, (b) =>
+      hasAnAccountOf(accounts, b)
+    )
   const listed = listedOn(host)
   const setupIssue = (backend: BackendId, on = host): string => {
     if (!methods.enabled[backend]) return 'Disabled in Settings ▸ Sessions'
-    if (!checkedOnThisMac(backend, on)) return ''
+    if (!runsItsProgramOnThisMac(backend, on)) return ''
     const result = found(backend)
     return !detected || result?.available ? '' : result?.reason || 'Not installed'
   }

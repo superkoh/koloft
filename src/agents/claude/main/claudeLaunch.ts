@@ -327,6 +327,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
 const trustOnTheMachine = (folder: string): string =>
   `( cd ${shq(folder)} 2>/dev/null && node -e ${shq(TRUST_CWD_JS)} "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1\n`
 
+// CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
   const T = remoteTabPath(tab.tabId)
   return `${tab.ownerWords ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f "${T}".said* "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
@@ -339,7 +340,7 @@ if [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ]; then
   # CC§10
   if ! grep -q cachedGrowthBookFeatures "$CJ"; then
     echo '[Koloft] first run on this machine: fetching Claude settings (a few seconds)'
-    ( set -a; eval "$${ACCOUNT_ENV_HELD_IN_MEMORY}"; set +a
+    ( unset ${CLAUDE_AUTH_ENV_VARS.join(' ')}; set -a; eval "$${ACCOUNT_ENV_HELD_IN_MEMORY}"; set +a
       if command -v timeout >/dev/null 2>&1; then timeout 60 claude -p ok --max-turns 1; else claude -p ok --max-turns 1; fi ) >/dev/null 2>&1
   fi
 fi
