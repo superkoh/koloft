@@ -2121,7 +2121,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('after Koloft is reopened, the first Codex session started before any limit read has answered runs in the account that had room when Koloft was last open, not the full one listed first', async ({
+  test('after Koloft is reopened, the first Codex session started before any limit read has answered runs in the account that had room when Koloft was last open, not the full one listed first, and Settings ▸ Accounts shows the limits read when Koloft was last open', async ({
     env
   }) => {
     installCodex(env)
@@ -2148,6 +2148,14 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const weekly = (name: string): Locator =>
+        page.locator('.acct-row', { hasText: name }).locator('.acct-meter[data-win="7d"] .m-pct')
+      await expect(weekly('e2e-codex')).toHaveText('100%', { timeout: 30_000 })
+      await expect(weekly('roomy')).toHaveText('10%')
+      await page.keyboard.press('Escape')
+
       expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
     } finally {
       await quitAndClose(app)

@@ -39,7 +39,7 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SavedUsage } from './savedUsage'
-import { saveHomeUsage, type HomeUsage } from './savedHomeUsage'
+import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
   BACKEND_LABEL,
   backendIdOf,
@@ -1214,7 +1214,7 @@ function accountViews(): AccountView[] {
 }
 
 function pushAccounts(): void {
-  sendToRenderer(CH.accounts.update, accountViews())
+  sendToRenderer(CH.accounts.update, windowAccountViews())
 }
 
 function notifyExpired(name: string, label: string): void {
@@ -1232,6 +1232,10 @@ const savedHomeUsage = new SavedUsage<HomeUsage>(
 
 function savedHomeUsageOf(a: AccountView): HomeUsage | undefined {
   return savedHomeUsage.get(viewKey(a.name, a.kind))
+}
+
+function windowAccountViews(): AccountView[] {
+  return withSavedHomeUsage(accountViews(), savedHomeUsageOf)
 }
 
 function pushHomeAccount(name: string, kind: SignInFolderKind): void {
@@ -1958,7 +1962,7 @@ function probeAllForPanel(): Promise<AccountView[]> {
   const round = (async (): Promise<AccountView[]> => {
     await agentsMain.probeAllAccounts()
     pushAccounts()
-    return accountViews()
+    return windowAccountViews()
   })()
   probeAllInFlight = round
   const release = (): void => {
@@ -4605,7 +4609,7 @@ function registerIpc(): void {
   ipcMain.handle(CH.update.offer, () => currentOffer())
   ipcMain.on(CH.update.openRelease, () => pageRouting.sendOverlayOpen(releasePageUrl(), 'now'))
 
-  ipcMain.handle(CH.accounts.list, () => accountViews())
+  ipcMain.handle(CH.accounts.list, () => windowAccountViews())
   ipcMain.handle(
     CH.accounts.add,
     (
