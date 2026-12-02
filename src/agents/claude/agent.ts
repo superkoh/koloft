@@ -143,7 +143,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: true
+      isATokenItsSignInPrints: true,
+      canHaveAnAllowanceThatFillsAndResets: true
     },
     {
       id: 'apikey',
@@ -153,7 +154,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     },
     {
       id: 'custom',
@@ -163,7 +165,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: true,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     }
   ]
 } as const satisfies AgentManifest

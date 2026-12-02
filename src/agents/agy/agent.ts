@@ -148,7 +148,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: true,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: true
     }
   ]
 } as const satisfies AgentManifest
