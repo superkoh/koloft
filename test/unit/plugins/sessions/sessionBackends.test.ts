@@ -520,6 +520,18 @@ describe('whether work a session started still runs after its turn ended', () =>
   })
 })
 
+describe("the owner's words an agent's hooks quote", () => {
+  it('are asked of that agent alone, and an agent whose sessions could not load quotes none instead of failing the message', () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register({
+      ...stubBackend(SESSION_BACKENDS[0]),
+      ownerWordsItQuotes: (tabId) => ({ words: `said in ${tabId}` })
+    })
+    expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[0], 't1')).toEqual({ words: 'said in t1' })
+    expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[1], 't1')).toBeNull()
+  })
+})
+
 describe('the rows every agent gives for a workspace', () => {
   const rowsOf = (id: BackendId): Pick<SessionBackend, 'rowsPass' | 'members' | 'usedFolders'> =>
     rowsKeptInMemory({

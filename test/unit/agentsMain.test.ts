@@ -59,6 +59,10 @@ const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts 
     asked.push(`${id} does ${action} on ${kind} ${name}`)
     return `${id}'s answer`
   },
+  takeWhyAStartFoundNoAccount: (tabId) => {
+    asked.push(`${id} forgets why ${tabId} found no account`)
+    return id === AGENT_IDS[1] ? `${id}'s reason` : undefined
+  },
   standInForTheVeryHardModel: () => ({ model: `${id}'s stand-in`, effort: 'xhigh' })
 })
 
@@ -196,6 +200,39 @@ describe('the agents registered with their main-process side', () => {
     await agentsWithAccounts(built, asked).probeAllAccounts()
 
     expect(asked).toEqual(built.map((id) => `${id} probes`))
+  })
+
+  it('takes from every agent why a start in a tab found no account, so each forgets it, and answers the one that kept a reason', () => {
+    const asked: string[] = []
+
+    const why = agentsWithAccounts(AGENT_IDS, asked).takeWhyAStartFoundNoAccount('t1')
+
+    expect(why).toBe(`${AGENT_IDS[1]}'s reason`)
+    expect(asked).toEqual(AGENT_IDS.map((id) => `${id} forgets why t1 found no account`))
+  })
+
+  it('hands what a terminal printed to the agent that was named and no other, and the end of a terminal to every agent', () => {
+    const heard: string[] = []
+    const agents = new AgentsMain()
+    for (const id of AGENT_IDS)
+      agents.register({
+        id,
+        oneShotTarget: async () => null,
+        catalog: catalogOf(id),
+        tools: toolsOf(id),
+        accounts: accountsThatAreNeverAsked,
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        terminalSaid: (tabId, data) => heard.push(`${id} heard ${tabId} say ${data}`),
+        terminalEnded: (tabId) => heard.push(`${id} heard ${tabId} end`)
+      })
+
+    agents.terminalSaid(AGENT_IDS[2], 't1', 'hello')
+    agents.terminalEnded('t1')
+
+    expect(heard).toEqual([
+      `${AGENT_IDS[2]} heard t1 say hello`,
+      ...AGENT_IDS.map((id) => `${id} heard t1 end`)
+    ])
   })
 
   it('probes, for the sign-in-folder probe, only the agents with an account kind that is a sign-in folder', async () => {

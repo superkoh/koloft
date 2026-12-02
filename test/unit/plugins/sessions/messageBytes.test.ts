@@ -658,7 +658,7 @@ async function stage(kind: Kind): Promise<Stage> {
     worktrees: async () => [],
     readTurns: async () => [],
     transcriptPlaces: () => undefined,
-    quotedPrompt: () => undefined,
+    ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
     resume: tracked(async () => {
       open.now = true
       return TARGET_TAB

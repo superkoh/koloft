@@ -59,6 +59,17 @@ export function saidFile(regDir: string, tabId: string): string {
   return path.join(regDir, `${tabId}.said`)
 }
 
+// ADR-0031
+export function quotedPrompt(regDir: string, tabId: string): string | undefined {
+  let escaped: string
+  try {
+    escaped = fs.readFileSync(saidFile(regDir, tabId), 'utf8').trimEnd()
+  } catch {
+    return undefined
+  }
+  return textOfNoticeLines(escaped) || undefined
+}
+
 export function noticeFile(regDir: string, tabId: string): string {
   return path.join(regDir, `${tabId}${NOTICE_SUFFIX}`)
 }

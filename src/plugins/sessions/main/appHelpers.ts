@@ -13,7 +13,6 @@ export {
   noteSent,
   opensAsOnlyKoloftSends,
   pruneStale,
-  quotedPrompt,
   setupHooks
 } from './hooks'
 export {

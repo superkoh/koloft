@@ -306,6 +306,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
         deps.signInInATab('codex-home', name, again, { homeLogin, probeHomeAccount }),
       cancelSignIn: () => {},
       pickForThisStart: () => answerOfTerminalPick('codex', () => terminalPickOf(pickCodexHome())),
+      takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),

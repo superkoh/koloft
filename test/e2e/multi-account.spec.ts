@@ -1247,6 +1247,70 @@ test('guided login: a sign-in that times out after setup-token printed its link 
   }
 })
 
+test('guided login: a window reloaded while the hidden sign-in runs does not take its terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  env.launchEnv.KOLOFT_FAKE_SETUP_URL = 'https://example.invalid/oauth/authorize?state=reload'
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'none'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.getByRole('button', { name: 'Open authorization page' })).toBeVisible({
+      timeout: 30_000
+    })
+    expect(await termIds(page)).toEqual([])
+
+    await page.reload()
+    await waitBooted(page)
+    const seen: string[] = []
+    const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
+    while (Date.now() < until) {
+      seen.push(...(await termIds(page)))
+      await page.waitForTimeout(250)
+    }
+    expect(seen).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: with Claude Code missing, an install that fails before the sign-in starts reports the install failed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+  env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = path.join(
+    __dirname,
+    'fixtures',
+    'fake-tool-installer.js'
+  )
+  fs.writeFileSync(path.join(env.home, 'fake-tool-installer-fails'), '')
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toContainText('Installing Claude Code failed', { timeout: 45_000 })
+    await expect(tail).toContainText('Could not resolve host')
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 test('guided login: a captured token the probe rejects as expired reports failure and is written to neither the Keychain nor the pool, and Show terminal opens the sign-in terminal with what it printed', async ({
   env
 }) => {

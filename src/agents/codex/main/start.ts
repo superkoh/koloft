@@ -45,7 +45,9 @@ export const start: StartAgent = (koloft) => {
         () => path.dirname(sharedConfig()),
         () => userData
       ),
-      search: codexSearch(() => sessions)
+      search: codexSearch(() => sessions),
+      terminalSaid: () => {},
+      terminalEnded: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)

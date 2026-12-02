@@ -56,6 +56,10 @@ export type HandOverLaunch = { role: string; firstPrompt: string } | { firstProm
 
 export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
 
+export interface QuotedOwnerWords {
+  words: string | undefined
+}
+
 export interface WorktreeExitWatch {
   startedRemoving(printed: string): boolean
   terminalEnded(): string | undefined
@@ -88,6 +92,8 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   turns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
+  ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
+  accountItPicked(tabId: string): string | undefined
   peerNames(): (key: string) => Promise<string | null>
   runningElsewhere(key: string): boolean | Promise<boolean>
   workStillRunning(tabId: string): Promise<boolean>
@@ -312,6 +318,10 @@ export class SessionBackends {
 
   permissionClass(tabId: string): ModeClass {
     return this.ownerOfTab(tabId)?.permissionClass(tabId) ?? 'prompting'
+  }
+
+  ownerWordsItQuotes(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
+    return this.adapters.get(backend)?.ownerWordsItQuotes(tabId) ?? null
   }
 
   send(backend: BackendId, tabId: string, m: MessageToSend): Promise<SendOutcome> {

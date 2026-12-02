@@ -104,23 +104,6 @@ export function talksWithItsOwnTool(backend: BackendId): boolean {
   return agentManifest(backend).flags.sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool
 }
 
-export interface PeerTraits {
-  quotesOwnerWordsInHooks: boolean
-}
-
-export const PEER_TRAITS: Record<BackendId, PeerTraits> = {
-  // CC§13
-  claude: {
-    quotesOwnerWordsInHooks: true
-  },
-  codex: {
-    quotesOwnerWordsInHooks: false
-  },
-  agy: {
-    quotesOwnerWordsInHooks: false
-  }
-}
-
 export function conversationAtFirstPrompt(backend: BackendId): boolean {
   return agentManifest(backend).flags.conversationStartsAtFirstPrompt
 }

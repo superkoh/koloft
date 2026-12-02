@@ -94,17 +94,17 @@
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "agy: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "claude: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/sessionBackend.ts",
       "text": "codex: {",
-      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
+      "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES)"
     },
     {
       "file": "src/shared/types.ts",
@@ -156,9 +156,8 @@
     ],
     "src/main/index.ts": [
       "() => claudeStore,",
-      "? 'Installing Claude Code failed'",
       "? listedModelsWithin('agy', THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)",
-      "accounts: claudeAccounts,",
+      "accounts: claudeAccounts",
       "accounts: claudeAccounts,",
       "async function liveClaudeRegistryOn(host: string): Promise<string> {",
       "availability: () => claudeBackend.availability()",
@@ -171,7 +170,6 @@
       "claudeBackend.watchRemoteHookMirrors()",
       "claudeBackend.watchShimRegistrations(regDir)",
       "claudeBackend: {",
-      "claudeDialogs.data(d.id, d.data)",
       "claudeProjectPrompt,",
       "claudeStore = buildClaudeStore({",
       "claudeStore.start()",
@@ -183,7 +181,6 @@
       "function notifyExpired(name: string, label = 'Claude'): void {",
       "hookScript: writeClaudeHookScript(hookDirs.hookDir),",
       "id: 'claude',",
-      "if (!exited?.alive) claudeDialogs.forget(e.id)",
       "if (before && s.backendId === 'codex')",
       "import createTranscriptSearchWorker from '@agents/claude/main/transcriptSearchWorker?nodeWorker'",
       "import { ClaudeDialogWatch } from '@agents/claude/main/claudeDialogWatch'",
@@ -204,11 +201,11 @@
       "picked: (tabId, skipFlag) => claudeBackend.picked(tabId, skipFlag),",
       "projectPrompt: claudeProjectPrompt,",
       "projectsRoot: path.join(os.homedir(), '.claude', 'projects'),",
-      "return backendIdOf(pty?.kind) === 'claude' ? pty : undefined",
-      "return name && findAccount(name, 'custom')?.model ? name : undefined",
       "return { defaults, familyEfforts: familyEfforts('agy', listed) }",
       "search: claudeSearch(",
       "showsDialogsClosing: (tabId) => claudeDialogs.showsDialogsClosing(tabId),",
+      "terminalEnded: (tabId) => claudeDialogs.forget(tabId)",
+      "terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),",
       "tools: claudeTools,",
       "trackerDeps.dialogJustClosed = (tabId) => claudeDialogs.justClosedADialog(tabId)",
       "usage: claudeUsage(() => claudeStore),",
@@ -249,7 +246,6 @@
     ],
     "src/shared/accountUsage.ts": [
       "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
-    ],
-    "src/shared/sessionBackend.ts": ["agy: {", "claude: {", "codex: {"]
+    ]
   }
 }

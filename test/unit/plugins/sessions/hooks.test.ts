@@ -14,9 +14,9 @@ vi.mock('electron', async () => {
 
 import {
   markOwnerAsleep,
-  opensAsOnlyKoloftSends,
-  quotedPrompt
+  opensAsOnlyKoloftSends
 } from '../../../../src/plugins/sessions/main/hooks'
+import { quotedPrompt } from '../../../../src/main/hookFiles'
 import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
