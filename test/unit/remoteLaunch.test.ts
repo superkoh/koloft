@@ -504,7 +504,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, and its notices, but keeps Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, but keeps Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -535,8 +535,21 @@ describe('the Workbench shell of a remote session', () => {
         '.hooks.json',
         '.onboarding.json'
       ].map((suffix) => leave(tabs, `${id}${suffix}`)),
-      leave(hooks, `${id}.notice`),
-      leave(hooks, `${id}.notice.turn`)
+      ...[
+        '.json',
+        '.said',
+        '.said.task-first',
+        '.status.jsonl',
+        '.notice',
+        '.notice.turn',
+        '.discord-said',
+        '.discord-ids',
+        '.answerable',
+        '.conductor',
+        '.typed',
+        '.shell-wrote.jsonl',
+        '.agy.jsonl'
+      ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
     const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
