@@ -95,6 +95,8 @@ export const agent = {
   commandWithItsChoiceAfterIt: '/model haiku',
   howToStopItsBackgroundTasks:
     'Stop them in the session (ctrl+b lists background tasks) to free the resources.',
+  // CC§9
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     resumeCanWaitOnAQuestionBeforeAnySign: false,
     conversationStartsAtFirstPrompt: false,
@@ -117,6 +119,8 @@ export const agent = {
     removesItsWorktreeAsItExits: true,
     // CC§2
     turnEndCanComeBeforeItsReplyIsWritten: true,
+    // CC§2
+    writesWhatASlashCommandPrintsToItsTranscript: true,
     // CC§9
     typesASkillOnlyByTheNameInItsFile: false,
     // CC§20

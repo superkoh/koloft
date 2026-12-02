@@ -96,6 +96,7 @@ import {
 } from './agyTab'
 import { agyFoldersToMirror } from './agyMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
+import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
 import {
   agyConversations,
@@ -397,7 +398,7 @@ function withoutTheTerminalName(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // AGY§26
 function permissionFlags(permission: LaunchPermission): string[] {
-  if (permission === 'bypass') return ['--dangerously-skip-permissions']
+  if (permission === 'bypass') return [...agyManifest.flagsThatSkipItsPermissionPrompts]
   if (permission === 'acceptEdits') return ['--mode', 'accept-edits']
   return []
 }

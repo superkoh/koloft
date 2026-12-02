@@ -16,13 +16,16 @@ div.set-row
       "Skip permission prompts"
     small
       {display: block; color: rgb(144, 139, 132); font-size: 11.5px; line-height: 1.55; margin: 1px 0px 0px 0px}
-      "Adds to Claude and Antigravity when Koloft injects an account, and starts new Codex sessions with — never overrides permission flags you pass yourself."
+      "Starts each new session with its agent’s own flag for this: Claude Code , Codex , Antigravity . Never overrides permission flags you pass yourself."
       code
         {display: inline; font-family: monospace; font-size: 10.5px; padding: 0px 4px 0px 4px}
         "--dangerously-skip-permissions"
       code
         {display: inline; font-family: monospace; font-size: 10.5px; padding: 0px 4px 0px 4px}
         "-a never -s danger-full-access"
+      code
+        {display: inline; font-family: monospace; font-size: 10.5px; padding: 0px 4px 0px 4px}
+        "--dangerously-skip-permissions"
   input.switch [role="switch" aria-checked="true" type="checkbox" .value="on" .checked=true]
     {display: block; position: relative; color: rgb(0, 0, 0); background-color: rgb(236, 150, 112); width: 36px; height: 21px; flex-shrink: 0; font-family: Arial; font-size: 13.3333px; border-radius: 999px}
     ::after {display: block; position: absolute; background-color: rgb(243, 241, 238); box-shadow: rgba(0, 0, 0, 0.45) 0px 1px 2px 0px; min-width: 0px; min-height: 0px; content: ""; border-radius: 50%}

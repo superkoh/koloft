@@ -13,12 +13,6 @@
   },
   {
     "file": "src/main/index.ts",
-    "text": "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
-    "namesAnAgent": true,
-    "reason": "waits for #2801: Codex and Antigravity read a slash command's output from the screen in two different ways; making it one way changes what an Antigravity tab answers and how long it takes"
-  },
-  {
-    "file": "src/main/index.ts",
     "text": "fable: 'unknown',",
     "namesAnAgent": true,
     "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved"
@@ -52,24 +46,6 @@
     "text": "return chromium ? [...list, { brand: 'Google Chrome', version: chromium.version }] : list",
     "namesAnAgent": false,
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
-  },
-  {
-    "file": "src/renderer/src/components/AssistSetup.tsx",
-    "text": "Koloft remembers your answer. Your own Claude settings stay as they are.",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
-    "text": "Adds <code>--dangerously-skip-permissions</code> to Claude and Antigravity when Koloft",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
-    "text": "injects an account, and starts new Codex sessions with{' '}",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
   },
   {
     "file": "src/shared/preview.ts",

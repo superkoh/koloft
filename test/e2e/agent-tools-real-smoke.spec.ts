@@ -1235,7 +1235,7 @@ async function codexTabACallerCanCommand(
 
 // CODEX§21
 test.describe('koloft session command in a REAL Codex tab: an opt-in case; it runs no model turn', () => {
-  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, which Koloft closes with Esc and says so; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
+  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
     env
   }) => {
     test.skip(
@@ -1263,8 +1263,8 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
       await expect.poll(() => terminalText(page, tabId)).not.toContain('esc back')
 
       const model = await runInCodex('/model')
-      expect(model).toMatch(/ran \/model:[\s\S]*Select Model and Effort[\s\S]*esc back/)
-      expect(model).toContain('Koloft pressed Esc')
+      expect(model).toMatch(/ran \/model:\n```\n[\s\S]*Select Model and Effort[\s\S]*esc back/)
+      expect(model).not.toContain('Koloft pressed Esc')
 
       const status = await runInCodex('/status')
       expect(status).toMatch(/ran \/status:[\s\S]*Model:/)

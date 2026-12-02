@@ -11,6 +11,7 @@ import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
 import { backendAvailable } from '@shared/sessionBackend'
 import {
   AGENT_IDS,
+  AGENT_MANIFESTS,
   accountKindFacts,
   agentManifest,
   agentOfAccountKind,
@@ -219,10 +220,15 @@ export function AccountsPane(): JSX.Element {
         <div className="set-lab">
           <b>Skip permission prompts</b>
           <small>
-            Adds <code>--dangerously-skip-permissions</code> to Claude and Antigravity when Koloft
-            injects an account, and starts new Codex sessions with{' '}
-            <code>-a never -s danger-full-access</code> — never overrides permission flags you pass
-            yourself.
+            Starts each new session with its agent’s own flag for this:{' '}
+            {AGENT_MANIFESTS.map((agent, i) => (
+              <Fragment key={agent.id}>
+                {i > 0 && ', '}
+                {agent.shortProductName}{' '}
+                <code>{agent.flagsThatSkipItsPermissionPrompts.join(' ')}</code>
+              </Fragment>
+            ))}
+            . Never overrides permission flags you pass yourself.
           </small>
         </div>
         <Switch
