@@ -1,4 +1,4 @@
-import { homeRoom, type Subline } from '@shared/accountUsage'
+import { homeWalled, type Subline } from '@shared/accountUsage'
 import type { AccountView } from '@shared/types'
 import { sublineSpoken, sublineText } from '@shared/usageWords'
 import type { UsageLine } from '@core/agent/usageShape'
@@ -7,9 +7,7 @@ export function keyTakesOver(
   usable: readonly Pick<AccountView, 'apiKey' | 'limits' | 'quota'>[],
   nowSec: number
 ): boolean {
-  return (
-    usable.some((a) => a.apiKey) && usable.every((a) => a.apiKey || homeRoom(a, nowSec)?.walled)
-  )
+  return usable.some((a) => a.apiKey) && usable.every((a) => a.apiKey || homeWalled(a, nowSec))
 }
 
 export const API_KEY_BADGE = { means: 'apiKey', text: 'API KEY', title: null } as const
