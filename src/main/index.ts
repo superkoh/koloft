@@ -722,7 +722,8 @@ const carriedAgentStart = new Map<string, string>()
 
 const startedUnderOf = (tabId: string): string =>
   sleepers.get(tabId)?.startedUnder ??
-  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1))
+  agentStartedUnder(tabId, carriedAgentStart.get(tabId) ?? earlierTabIds.get(tabId)?.at(-1)) ??
+  tabId
 
 const tabIdsOf = (tabId: string): string[] =>
   tabIdList(
@@ -1744,8 +1745,16 @@ function syncSessionsOf(all: SessionInfo[]): SyncSession[] {
 
 function noticeOf(tabId: string): NoticeFile | undefined {
   const host = machineOfTab(tabId)
-  if (host) return hosts.machine(host).notice(tabIdsOf(tabId))
-  return hookRegDir ? localNotice(noticeFile(hookRegDir, tabId)) : undefined
+  const carried = carriedAgentStart.get(tabId)
+  if (host) {
+    const started = agentStartedUnder(tabId, carried)
+    return started
+      ? hosts.machine(host).notice([started], carried)
+      : hosts.machine(host).notice(tabIdsOf(tabId), startedUnderOf(tabId))
+  }
+  return hookRegDir
+    ? localNotice(noticeFile(hookRegDir, tabId), carried && noticeFile(hookRegDir, carried))
+    : undefined
 }
 
 const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
