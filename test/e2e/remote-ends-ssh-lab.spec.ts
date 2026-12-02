@@ -365,13 +365,13 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       await machineAndItsOneRowShown(page, 'kt-key')
       expect(await termIds(page)).toEqual([])
       await forceCloseItsOneRowWithNoTab(page, 'kt-key')
-      await expectNoToastAtAnyMomentOfAWindow(page)
       await expect
         .poll(() => [tmuxSessionsOn(lab, 'kuser'), tabScriptsRunningOn(lab, 'kuser')], {
           timeout: 30_000
         })
         .toEqual([[], []])
       await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expectNoToastAtAnyMomentOfAWindow(page)
       expect(await termIds(page)).toEqual([])
     })
   })

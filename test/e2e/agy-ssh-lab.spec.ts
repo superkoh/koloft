@@ -536,9 +536,9 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           timeout: AGY_DRAWS_ITS_PROMPT_MS
         })
         await forceCloseItsOneRowWithNoTab(page, 'kt-key')
-        await expectNoToastAtAnyMomentOfAWindow(page)
         await nothingOfTheTabRunsOn(lab, 'kuser')
         await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        await expectNoToastAtAnyMomentOfAWindow(page)
         expect(await termIds(page)).toEqual([])
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
       },

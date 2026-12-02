@@ -1323,6 +1323,7 @@ the removal if Koloft quits first.
   linux-arm64, same lab image (`--network none`, user `node`), stand-in Messages API and
   pre-approved made-up `ANTHROPIC_API_KEY` as above, `claude --settings <tabs>/T.json` in a
   tmux pane, one prompt then `/background`; 4 runs, each in a fresh container.
+  3 of the 4 runs went on to stop and attach the job, as follows.
   `claude stop <id>` logs `bg settled <id> (killed)`; `claude attach <id>` then logs
   `bg claimed-spare <id> (fleet)` and runs the job again from `T.json`. With `T.json`
   removed between the two it crashed, 2 of 2: `bg settled <id> (crashed): exit 1 before

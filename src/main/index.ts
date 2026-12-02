@@ -5349,7 +5349,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         killTab: (tabId) => killTabPty(tabId),
         endOnTheMachine: async (id) => {
           const host = workspaceMgr?.machineRunningWithNoTab(id)
-          if (!host) return false
+          if (!host || !machineReach.connected(host)) return false
           sessionBackends.endOnTheMachine(host, id)
           return (await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)) === 'gone'
         },
