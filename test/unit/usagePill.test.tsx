@@ -3,7 +3,11 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
 import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
 import { CAP, FABLE_STOP, STALE_MS } from '../../src/shared/accountUsage'
-import { ShapePill, shownGroups } from '../../src/renderer/src/components/usageFromShape'
+import {
+  ShapePill,
+  groupsSpoken,
+  shownGroups
+} from '../../src/renderer/src/components/usageFromShape'
 import { usage as claudeUsage } from '../../src/agents/claude/renderer/usage'
 
 const NOW_SEC = 1_700_000_000
@@ -113,6 +117,61 @@ describe('the Codex pool in the pill', () => {
     expect(
       totalOf([codex('a', { reached: true }), codex('b', { windows: [win(10080, 1)] })])
     ).toMatchObject({ fill: 'bad', height: '100%' })
+  })
+})
+
+describe('a Codex or Antigravity account whose full window has reset', () => {
+  const full = (resetsAt: number) => ({ minutes: 300, used: 1, resetsAt })
+  const accounts: AccountView[] = [
+    view({
+      name: 'codex-back',
+      kind: 'codex-home',
+      limits: { windows: [full(NOW_SEC - 60)], resets: { available: 2 }, at: NOW_MS }
+    }),
+    view({
+      name: 'codex-out',
+      kind: 'codex-home',
+      limits: { windows: [full(NOW_SEC + 3_600)], resets: { available: 2 }, at: NOW_MS }
+    }),
+    view({
+      name: 'agy-back',
+      kind: 'agy-home',
+      quota: [{ label: 'Gemini · 5h', ...full(NOW_SEC - 60) }]
+    }),
+    view({
+      name: 'agy-out',
+      kind: 'agy-home',
+      quota: [{ label: 'Gemini · 5h', ...full(NOW_SEC + 3_600) }]
+    })
+  ]
+
+  it('is no longer walled on its row, in the pill’s count or in the pool, as the account picker no longer counts it walled', () => {
+    const groups = shownGroups(accounts, NOW_MS)
+    const walled = Object.fromEntries(
+      groups.flatMap((g) => g.rows.map((r) => [r.a.name, r.u.walled]))
+    )
+    expect(walled).toEqual({
+      'codex-back': false,
+      'codex-out': true,
+      'agy-back': false,
+      'agy-out': true
+    })
+    expect(groupsSpoken(groups)).toBe(
+      '2 Codex accounts, 1 walled; 2 Antigravity accounts, 1 walled'
+    )
+    expect(groups.find((g) => g.id === 'codex')?.group.total).toMatchObject({
+      walled: 1,
+      usable: 1
+    })
+    const under = Object.fromEntries(
+      groups.flatMap((g) => g.rows.map((r) => [r.a.name, r.u.bars[0]?.under]))
+    )
+    expect(under['codex-back']).toMatchObject({ text: 'due', tone: 'faint' })
+    expect(under['codex-out']).toMatchObject({ tone: 'red' })
+    const resetOffered = Object.fromEntries(
+      groups.flatMap((g) => g.rows.map((r) => [r.a.name, r.u.action?.offered]))
+    )
+    expect(resetOffered).toMatchObject({ 'codex-back': false, 'codex-out': true })
   })
 })
 

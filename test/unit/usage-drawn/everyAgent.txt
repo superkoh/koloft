@@ -1067,7 +1067,7 @@
 <span class="acct-badge api">⟨API KEY⟩</span>
 </div>
 <div class="tbu-row-note">
-<span class="acct-note">⟨Metered — used only when every subscription is rate-limited⟩</span>
+<span class="acct-note">⟨Probe failed: credential rejected⟩</span>
 </div>
 </div>
 </div>
@@ -2047,7 +2047,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -2108,7 +2108,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">
