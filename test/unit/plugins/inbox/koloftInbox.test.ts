@@ -31,7 +31,10 @@ function host(sent: [string, string][] = []): InboxHost {
   }
 }
 
-const twoQuestions: KoloftAsk = {
+const CARD_KEY = 'ask:s-t1:1'
+
+const twoQuestions: KoloftAsk & { id: string } = {
+  id: 'ask-1',
   kind: 'question',
   questions: [
     {
@@ -147,7 +150,9 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
   })
 
   it('a command still waiting when its session stops is allowed or denied by a message to the session', async () => {
-    const w = world({ askOf: async () => ({ kind: 'approval', command: 'rm -rf build' }) })
+    const w = world({
+      askOf: async () => ({ id: 'ask-1', kind: 'approval', command: 'rm -rf build' })
+    })
     w.mark([asking])
     await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
     w.mark([stoppedAsking])
@@ -175,7 +180,13 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
     })
     return { w, setLive: (v: boolean) => (live = v) }
   }
-  const aPlan = { askOf: async (): Promise<KoloftAsk> => ({ kind: 'approval', plan: '' }) }
+  const aPlan = {
+    askOf: async (): Promise<KoloftAsk & { id: string }> => ({
+      id: 'ask-1',
+      kind: 'approval',
+      plan: ''
+    })
+  }
 
   it('a plan, even one with no text, still waiting when its local session stops is asked for once more, by its own “Show it again” with the usual undo, as soon as that session runs again; until then the owner may ask for it or reject it', async () => {
     const { w, setLive } = sessionWorld(aPlan)
@@ -209,7 +220,7 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
     setLive(false)
     w.mark([stoppedAsking])
     expect(w.inbox.all()[0].actions.map((a) => a.label)).toEqual(['Approve', 'Reject'])
-    expect(await w.koloft.answer('s-t1', { pick: 'yes' })).toMatchObject({ ok: false })
+    expect(await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)).toMatchObject({ ok: false })
     expect(w.sent).toEqual([])
   })
 
@@ -357,27 +368,31 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
 
   it('an answer for a session no longer asking ends as done elsewhere, and nothing is typed', async () => {
     const w = world()
-    expect(await w.koloft.answer('s-t1', { pick: 'yes' })).toMatchObject({ elsewhere: true })
+    expect(await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)).toMatchObject({
+      elsewhere: true
+    })
     expect(w.answered).toEqual([])
   })
 
   it('an answer the session no longer shows a dialog for ends as done elsewhere', async () => {
     const w = world({ answer: async () => SHOWS_NO_DIALOG })
     w.mark([asking])
-    expect(await w.koloft.answer('s-t1', { pick: 'yes' })).toMatchObject({ elsewhere: true })
+    expect(await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)).toMatchObject({
+      elsewhere: true
+    })
   })
 
   it('an answer is built from what the session asks right now', async () => {
     const w = world()
     w.mark([asking])
-    await w.koloft.answer('s-t1', { answers: { q0: ['o1'], q1: ['o2'] } })
+    await w.koloft.answer('s-t1', { answers: { q0: ['o1'], q1: ['o2'] } }, CARD_KEY)
     expect(w.answered).toEqual([['t1', '2\n3']])
   })
 
   it('an answer the session did not take ends as failed, and the card sends the owner to the session instead of offering a retry', async () => {
     const w = world({ answer: async () => ANSWER_NOT_TAKEN })
     w.mark([asking])
-    expect(await w.koloft.answer('s-t1', { pick: 'yes' })).toEqual({
+    expect(await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)).toEqual({
       ok: false,
       why: ANSWER_NOT_TAKEN_ON_A_CARD,
       retryHelps: false

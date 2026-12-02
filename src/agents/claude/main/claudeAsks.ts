@@ -390,12 +390,13 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   // CC§12 CC§14
-  async answer(tab: string, _askId: string, reply: string, s: AskServices): Promise<AnswerOutcome> {
+  async answer(tab: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome> {
     const ask = this.openAsk(tab)
     if (!ask)
       return {
         refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
       }
+    if (ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
       this.answerHook(tab, hookAnswer(ask.payload, reply))
       s.answered(reply)

@@ -83,10 +83,13 @@ export class KeyAnswers {
   async answer(
     tab: string,
     openAsk: () => StoredAsk | undefined,
+    askId: string,
     reply: string,
     s: AskServices,
     inPlace: () => Promise<AnsweredInPlace | false>
   ): Promise<AnswerOutcome> {
+    const open = openAsk()
+    if (open && String(open.id) !== askId) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     const done = await inPlace()
     if (done !== false) {
@@ -168,10 +171,11 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
       const ask = await waitForStoredAsk(() => d.openAsk(tabId), s)
       return ask && pendingAskOf(ask)
     },
-    answer: (tabId, _askId, reply, s) =>
+    answer: (tabId, askId, reply, s) =>
       keys.answer(
         tabId,
         () => d.openAsk(tabId),
+        askId,
         reply,
         s,
         () => d.answerInPlace(tabId, reply)

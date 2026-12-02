@@ -181,8 +181,8 @@ export class AskSurfaces {
     })
     this.buttons = new AskButtons({
       owner: () => OWNER,
-      dialogText: async (tabId) => (await this.wiring.dialogOf(tabId))?.text,
-      answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+      openAskId: (tabId) => this.asks.askNow(tabId)?.id,
+      answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
       respond: async (_i, body) => {
         this.respondsStarted++
         await this.responsesHeld
@@ -239,7 +239,7 @@ export class AskSurfaces {
       lobbyLink: () => undefined,
       helperTitle: () => SESSION_TITLE,
       inRoom: () => true,
-      withButtons: (tabId, view, card) => this.buttons.attach(tabId, view, card),
+      withButtons: (tabId, askId, view, card) => this.buttons.attach(tabId, askId, view, card),
       askPlaced: (card, at) => this.buttons.placed(card, at),
       handOver: {
         hand: (_dest, handing) => {
@@ -293,7 +293,7 @@ export class AskSurfaces {
               : undefined
           },
           pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply) => this.asks.answerSession(tabId, reply),
+          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
           butlerSide: () => false,
           watching: () => null
         },

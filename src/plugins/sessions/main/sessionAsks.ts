@@ -11,6 +11,7 @@ import {
 } from './dialog'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
+export const NO_LONGER_OPEN = 'This question is no longer open.'
 export const ANSWER_ON_ITS_WAY =
   'Koloft sent it an answer a moment ago and is waiting to see the session take it. Try again in a few seconds.'
 const whoElseAnswers = (question: string, byTheOverseer: boolean): string =>
@@ -57,6 +58,7 @@ export interface AskListener {
 export interface AnswerReader {
   toItsCard?: boolean
   byTheOverseer?: boolean
+  askId?: string
 }
 
 interface SentAnswer {
@@ -151,9 +153,9 @@ export class SessionAsks {
   answerSession(
     tab: string,
     reply: string,
-    { toItsCard = false, byTheOverseer = false }: AnswerReader = {}
+    { toItsCard = false, byTheOverseer = false, askId }: AnswerReader = {}
   ): Promise<string | undefined> {
-    return this.answerTaken(tab, () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer))
+    return this.answerTaken(tab, () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId))
   }
 
   // CC§14 CODEX§3 AGY§14
@@ -193,12 +195,13 @@ export class SessionAsks {
     tab: string,
     reply: string,
     toItsCard: boolean,
-    byTheOverseer: boolean
+    byTheOverseer: boolean,
+    askId: string | undefined
   ): Promise<SentAnswer> {
     const agent = this.agentOf(tab)
     const s = this.services(tab)
     const outcome: AnswerOutcome = agent
-      ? await agent.answer(tab, agent.askNow(tab)?.id ?? '', reply, s)
+      ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id ?? '', reply, s)
       : {
           refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
         }
@@ -218,6 +221,8 @@ export class SessionAsks {
         return { error: PICKS_MAY_STILL_BE_TICKED }
       case 'needs-yes-or-no':
         return { error: REPLY_YES_OR_NO }
+      case 'not-this-ask':
+        return { error: NO_LONGER_OPEN }
       case 'does-not-fit-the-questions':
         return {
           error: toItsCard ? cannotAnswer(outcome.questions) : howToAnswer(outcome.questions)

@@ -2,55 +2,55 @@
 
 ## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered "yes" from elsewhere (as the butler or the Inbox would), and the same ask came again ---
-Discord said: (nothing)
-what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"command":"npm test"}}}}
-the second ask: no longer open
+Discord said: privately, after the button: This question is no longer open.
+what reached the agent: (nothing)
+the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered "yes" from elsewhere (as the butler or the Inbox would), and the same ask came again ---
-the Inbox card: closed, Answered
-the Inbox card notes: Answered — it is working again
-what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"command":"npm test"}}}}
-the second ask: no longer open
+the Inbox card: needs-you, 
+the Inbox card notes: This card just changed, so your press was not sent — have another look
+what reached the agent: (nothing)
+the second ask: still open
 
 ## Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered "yes" from elsewhere (as the butler or the Inbox would), and the same ask came again ---
-Discord said: (nothing)
-what reached the agent: keys pressed: "1"
-the second ask: no longer open
+Discord said: privately, after the button: This question is no longer open.
+what reached the agent: (nothing)
+the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered "yes" from elsewhere (as the butler or the Inbox would), and the same ask came again ---
-the Inbox card: closed, Answered
-the Inbox card notes: Answered — it is working again
-what reached the agent: keys pressed: "1"
-the second ask: no longer open
+the Inbox card: needs-you, 
+the Inbox card notes: This card just changed, so your press was not sent — have another look
+what reached the agent: (nothing)
+the second ask: still open
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered in its own terminal: the TUI replied to the request, and the same ask came again ---
-Discord said: (nothing)
-what reached the agent: keys pressed: "y"
-the second ask: no longer open
+Discord said: privately, after the button: This question is no longer open.
+what reached the agent: (nothing)
+the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: the TUI replied to the request, and the same ask came again ---
-the Inbox card: closed, Answered
-the Inbox card notes: Answered — it is working again
-what reached the agent: keys pressed: "y"
-the second ask: no longer open
+the Inbox card: closed, Handled in its tab
+the Inbox card notes: It no longer waits for an answer
+what reached the agent: (nothing)
+the second ask: still open
 
 ## Antigravity, read through its API (a tab on this Mac)
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-Discord said: (nothing)
-what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":3,"permission":{"allow":true}}}
-the second ask: no longer open
+Discord said: privately, after the button: This question is no longer open.
+what reached the agent: (nothing)
+the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-the Inbox card: closed, Answered
-the Inbox card notes: Answered — it is working again
-what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":3,"permission":{"allow":true}}}
-the second ask: no longer open
+the Inbox card: closed, Handled in its tab
+the Inbox card notes: It no longer waits for an answer
+what reached the agent: (nothing)
+the second ask: still open
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-Discord said: (nothing)
-what reached the agent: written to its terminal: "1"
-the second ask: no longer open
+Discord said: privately, after the button: This question is no longer open.
+what reached the agent: (nothing)
+the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-the Inbox card: closed, Answered
-the Inbox card notes: Answered — it is working again
-what reached the agent: written to its terminal: "1"
-the second ask: no longer open
+the Inbox card: closed, Handled in its tab
+the Inbox card notes: It no longer waits for an answer
+what reached the agent: (nothing)
+the second ask: still open

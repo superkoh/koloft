@@ -42,6 +42,7 @@ export type AnswerOutcome =
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
         | 'needs-yes-or-no'
+        | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
 

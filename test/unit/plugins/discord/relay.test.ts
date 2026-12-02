@@ -142,7 +142,7 @@ function setup(
     opensAsOnlyKoloftSends,
     inRoom: () => false,
     helperTitle: () => undefined,
-    withButtons: (_t, view, card) => ({
+    withButtons: (_t, _askId, view, card) => ({
       ...card,
       buttons: view.choices.map((c, n) => ({ label: c.label, style: c.style, id: `b${n}` }))
     }),
