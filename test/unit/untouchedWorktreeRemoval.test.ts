@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -132,8 +133,8 @@ describe.each(SIDES)(
       removalHeld = undefined
       removalReached = () => {}
       occupantOf = () => null
-      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'))
-      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'))
+      const myStore = new SessionStore(path.join(directory, 'a-sessions.json'), codexSessionKey)
+      const theirStore = new SessionStore(path.join(directory, 'b-sessions.json'), codexSessionKey)
       const records = worktreeRecordsOfEveryAgent(() => [
         { id: A, worktreeRecords: mine.records },
         { id: B, worktreeRecords: theirs.records }

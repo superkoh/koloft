@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { ClaudeSessionInfo as SessionInfo, SessionStatus } from '@shared/types'
+import type { SessionStatus } from '@shared/types'
+import type { ClaudeSessionInfo as SessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
 
 vi.mock('electron', async () => {

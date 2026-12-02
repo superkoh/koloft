@@ -15,6 +15,7 @@ vi.mock('electron', async () => {
 
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -112,7 +113,10 @@ function sharedFolder(
   unboundIn?: string,
   anotherAgentIn: (dir: string) => string | null = () => null
 ) {
-  const store = new SessionStore(path.join(directory, `other-sessions-${Math.random()}.json`))
+  const store = new SessionStore(
+    path.join(directory, `other-sessions-${Math.random()}.json`),
+    codexSessionKey
+  )
   const preparing = new Map<string, Promise<unknown>>()
   let theirs: SessionWorktrees
   const records = worktreeRecordsOfEveryAgent(() => [

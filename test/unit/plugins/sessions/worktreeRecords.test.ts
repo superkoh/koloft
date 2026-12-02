@@ -25,7 +25,8 @@ import type {
   WorktreeRecordsOfEveryAgent,
   WorktreeResource
 } from '../../../../src/core/agent/worktreeRecords'
-import { SessionStore, codexSessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { SessionStore } from '../../../../src/agents/kit/main/sessionStore'
+import { codexSessionKey } from '../../../../src/agents/codex/main/codexSessionKey'
 import { SessionWorktrees } from '../../../../src/agents/kit/main/sessionWorktrees'
 import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
@@ -77,7 +78,7 @@ function everyAgent(built: readonly BackendId[] = SESSION_BACKENDS): EveryAgent 
     preparing: new Map<string, Promise<unknown>>()
   }
   for (const id of KEEPERS.filter((keeper) => built.includes(keeper))) {
-    const store = new SessionStore(path.join(directory, `${id}-sessions.json`))
+    const store = new SessionStore(path.join(directory, `${id}-sessions.json`), codexSessionKey)
     kept.set(id, { store, worktrees: new SessionWorktrees(store, worktreesOfEveryAgent) })
   }
   for (const id of [...built].reverse()) {

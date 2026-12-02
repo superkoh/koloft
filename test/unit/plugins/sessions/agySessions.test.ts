@@ -12,7 +12,7 @@ import {
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
-import { agySessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
   agyTranscript,
   annotationFile,

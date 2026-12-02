@@ -1,5 +1,5 @@
 import fs from 'fs'
-import type { LaunchPermission } from '@shared/types'
+import type { BackendId, LaunchPermission } from '@shared/types'
 import { isAbsoluteOnHost, parseRemoteKey } from '@shared/remoteKey'
 import { sessionKey } from '@shared/sessionBackend'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
@@ -25,17 +25,14 @@ interface SessionStoreData {
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const sessionKeyOn =
-  (backend: 'codex' | 'agy', label: string) =>
-  (id: string, host?: string): string => {
+export type KeyOf = (id: string, host?: string) => string
+
+export const sessionKeyOn =
+  (backend: BackendId, label: string): KeyOf =>
+  (id, host) => {
     if (!UUID.test(id)) throw new Error(`Invalid ${label} session ID`)
     return sessionKey({ backendId: backend, sourceId: host ?? 'local', nativeSessionId: id })
   }
-
-export const codexSessionKey = sessionKeyOn('codex', 'Codex')
-export const agySessionKey = sessionKeyOn('agy', 'Antigravity')
-
-export type KeyOf = (id: string, host?: string) => string
 
 export const hostOfPath = (p: string): string | undefined => parseRemoteKey(p)?.host
 
@@ -107,7 +104,7 @@ export class SessionStore {
 
   constructor(
     readonly filePath: string,
-    private keyOf: KeyOf = codexSessionKey
+    private keyOf: KeyOf
   ) {
     try {
       this.data = parseData(JSON.parse(fs.readFileSync(filePath, 'utf8')), keyOf)
