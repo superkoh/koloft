@@ -136,6 +136,13 @@ export function familyEfforts(
   )
 }
 
+export function aFamilyNameTakesOtherEffortsThanItsModel(backend: BackendId): boolean {
+  const byModel = familyEfforts(backend, undefined)
+  return familyNamesOf(backend).some(
+    (family) => !!byModel[family] && effortsFor(backend, family).join() !== byModel[family].join()
+  )
+}
+
 export interface OwnPickResolved {
   pick: OwnPick
   note?: string
