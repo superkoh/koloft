@@ -119,7 +119,7 @@ function PillBar({ look: g, total }: { look: PillLook; total?: boolean }): JSX.E
       {g.kind === 'walled' && <i className="tbu-fill bad" style={{ height: '100%' }} />}
       {second && (
         <i
-          className="tbu-fable"
+          className="tbu-second"
           style={{ height: second.spent ? '100%' : `${Math.round(second.frac * 100)}%` }}
         />
       )}
@@ -484,9 +484,9 @@ export function ShapeSections({
 
 const PANE_BADGE: Record<UsageBadge['means'], string> = {
   apiKey: 'api',
-  endpoint: 'custom',
+  endpoint: 'endpoint',
   planIncludes: 'good',
-  planLacks: 'nofable'
+  planLacks: 'plan-lacks'
 }
 
 export function PaneBadges({ u }: { u: UsageAccount }): JSX.Element {
