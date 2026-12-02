@@ -158,7 +158,6 @@ export interface AgySessionDeps extends StoredSessionDeps {
   playwrightBin: string
   browserEndpoint(tabId: string): string
   builtInStatusLine(account: string): StatuslinePaths | undefined
-  skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   agent: {
     enabled(): boolean
