@@ -314,7 +314,7 @@ async function bench(scene: Scene): Promise<Bench> {
       return (turnsOf.get(key) ?? []).slice(-n)
     },
     transcriptPlaces: () => undefined,
-    ownerWordsQuotedBy: (backend, tabId) => {
+    ownerWordsItQuotes: (backend, tabId) => {
       if (backend !== 'claude') return null
       if (!tabId) return { words: undefined }
       const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir

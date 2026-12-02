@@ -347,7 +347,7 @@ export async function findClosable(
 
 export interface SessionVerbDeps extends Pick<
   SessionBackends,
-  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch' | 'ownerWordsQuotedBy'
+  'send' | 'mightNotTakeAMessageNow' | 'handOverLaunch' | 'ownerWordsItQuotes'
 > {
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
@@ -998,7 +998,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     s: OwnerWordsHolder,
     seen = new Set<string>()
   ): Promise<string | undefined> => {
-    const quoted = d.ownerWordsQuotedBy(s.backendId, s.tabId)
+    const quoted = d.ownerWordsItQuotes(s.backendId, s.tabId)
     if (quoted) return quoted.words
     seen.add(s.sessionId)
     const [parent] = d.startedSessions.startersOf(s)

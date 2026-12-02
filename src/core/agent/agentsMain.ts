@@ -98,7 +98,7 @@ export interface AgentMain {
   usage: AgentUsage
   search: AgentSearch
   terminalSaid(tabId: string, data: string): void
-  terminalEnded(tabId: string, stillAlive: boolean): void
+  terminalEnded(tabId: string): void
 }
 
 export class AgentsMain {
@@ -116,8 +116,8 @@ export class AgentsMain {
     this.built.get(id)?.terminalSaid(tabId, data)
   }
 
-  terminalEnded(tabId: string, stillAlive: boolean): void {
-    for (const agent of this.inListOrder()) agent.terminalEnded(tabId, stillAlive)
+  terminalEnded(tabId: string): void {
+    for (const agent of this.inListOrder()) agent.terminalEnded(tabId)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {

@@ -14,7 +14,7 @@ export class SignInsWithoutATab implements OpensSignInsWithoutATab {
   }
 
   said(tabId: string, data: string): void {
-    if (this.signingIn.size) this.signingIn.get(tabId)?.said(data)
+    this.signingIn.get(tabId)?.said(data)
   }
 
   isOne(tabId: string): boolean {

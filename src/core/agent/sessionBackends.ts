@@ -318,7 +318,7 @@ export class SessionBackends {
     return this.ownerOfTab(tabId)?.permissionClass(tabId) ?? 'prompting'
   }
 
-  ownerWordsQuotedBy(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
+  ownerWordsItQuotes(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
     return this.get(backend).ownerWordsItQuotes(tabId)
   }
 

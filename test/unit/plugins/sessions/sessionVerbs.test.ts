@@ -232,7 +232,7 @@ function harness(
       return (conducting.turns?.[key] ?? []).slice(-n)
     },
     transcriptPlaces: (key) => conducting.transcripts?.[key],
-    ownerWordsQuotedBy: (backend, tabId) =>
+    ownerWordsItQuotes: (backend, tabId) =>
       backend === 'claude'
         ? { words: tabId ? conducting.quotedPrompts?.[tabId] : undefined }
         : null,

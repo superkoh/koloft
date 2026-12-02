@@ -67,11 +67,7 @@ export function quotedPrompt(regDir: string, tabId: string): string | undefined 
   } catch {
     return undefined
   }
-  try {
-    return JSON.parse(`"${escaped}"`) || undefined
-  } catch {
-    return undefined
-  }
+  return textOfNoticeLines(escaped) || undefined
 }
 
 export function noticeFile(regDir: string, tabId: string): string {

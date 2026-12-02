@@ -211,16 +211,15 @@ describe('the agents registered with their main-process side', () => {
         accounts: accountsThatAreNeverAsked,
         ...PARTS_THE_TEST_DOES_NOT_USE,
         terminalSaid: (tabId, data) => heard.push(`${id} heard ${tabId} say ${data}`),
-        terminalEnded: (tabId, stillAlive) =>
-          heard.push(`${id} heard ${tabId} end, ${stillAlive ? 'still alive' : 'gone'}`)
+        terminalEnded: (tabId) => heard.push(`${id} heard ${tabId} end`)
       })
 
     agents.terminalSaid(AGENT_IDS[2], 't1', 'hello')
-    agents.terminalEnded('t1', false)
+    agents.terminalEnded('t1')
 
     expect(heard).toEqual([
       `${AGENT_IDS[2]} heard t1 say hello`,
-      ...AGENT_IDS.map((id) => `${id} heard t1 end, gone`)
+      ...AGENT_IDS.map((id) => `${id} heard t1 end`)
     ])
   })
 

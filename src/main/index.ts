@@ -1524,9 +1524,7 @@ agentsMain.register({
     }
   ),
   terminalSaid: (tabId, data) => claudeDialogs.data(tabId, data),
-  terminalEnded: (tabId, stillAlive) => {
-    if (!stillAlive) claudeDialogs.forget(tabId)
-  }
+  terminalEnded: (tabId) => claudeDialogs.forget(tabId)
 })
 agentsMain.register({
   id: 'codex',
@@ -1828,7 +1826,7 @@ const sessionDeps: SessionVerbDeps = {
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
-  ownerWordsQuotedBy: (backend, tabId) => sessionBackends.ownerWordsQuotedBy(backend, tabId),
+  ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
   resume: async (row) => {
     const resumed = await resumeRow(row, { rebuildGoneWorktree: true })
     if (!resumed.ok) throw new Error(resumed.error)
@@ -2629,8 +2627,8 @@ app.whenReady().then(() => {
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
     if (sleepers.has(d.id)) return
-    const agent = backendIdOf(ptyMgr.get(d.id)?.kind)
-    if (agent) agentsMain.terminalSaid(agent, d.id, d.data)
+    const kind = ptyMgr.get(d.id)?.kind
+    if (kind && kind !== 'shell') agentsMain.terminalSaid(kind, d.id, d.data)
     signInsWithoutATab.said(d.id, d.data)
     if (signInPtys.size) signInPtys.get(d.id)?.output.feed(d.data)
     worktreeExits.watchForWorktreeRemoval(d.id, d.data)
@@ -2649,7 +2647,7 @@ app.whenReady().then(() => {
   })
   ptyMgr.on('exit', (e) => {
     const exited = ptyMgr.get(e.id)
-    agentsMain.terminalEnded(e.id, !!exited?.alive)
+    if (!exited?.alive) agentsMain.terminalEnded(e.id)
     // CC§12 CODEX§5 AGY§1
     const unexpected =
       !e.endedByKoloft &&
