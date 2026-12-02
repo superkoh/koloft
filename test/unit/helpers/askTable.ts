@@ -14,7 +14,14 @@ import {
   ON_THE_MACHINE,
   type World
 } from './agentTabs'
-import { AskSurfaces, holdAsksOf, runAskHook, SESSION_TITLE, writeHookScript } from './askSurfaces'
+import {
+  AskSurfaces,
+  CHANNEL,
+  holdAsksOf,
+  runAskHook,
+  SESSION_TITLE,
+  writeHookScript
+} from './askSurfaces'
 import { codexBackend } from '../../../src/agents/codex/main/backend'
 import { agyBackend } from '../../../src/agents/agy/main/backend'
 import type { ResumeProbes } from '../../../src/main/resumePlan'
@@ -1137,9 +1144,13 @@ export async function pinWhenAMessageAnswers(): Promise<void> {
     raised = await raiseWithoutACard(kind)
     parts.push(field('cards posted', String(surfaces.cards.length)))
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
-    raised = await raise(kind, RUN_A_COMMAND)
-    await settledDiscordCard()
+    raised = await raiseWithoutACard(kind)
+    surfaces.askChannel = CHANNEL
+    parts.push(field('cards posted', String(surfaces.cards.length)))
     parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes', ['log.txt'])).text))
+    await sleep(SETTLES_MS)
+    parts.push(field('cards posted after the files were refused', String(surfaces.cards.length)))
+    parts.push(sameOnEveryRun((await byDiscordMessage(raised, 'yes')).text))
   }
   await expect(parts.join('\n') + '\n').toMatchFileSnapshot(
     `${PINNED}/when-a-discord-message-answers.txt`

@@ -233,12 +233,8 @@ export class DiscordRelay {
       dest.seen(m.id)
       return
     }
-    if (tab && m.attachments.length && this.d.asks.takesAReplyNow(tab)) {
-      this.say(m.channelId, filesAreNoAnswer(dest.name), m.id)
-      dest.seen(m.id)
-      return
-    }
-    const answering = command === undefined && tab ? this.answerDialog(tab, m) : undefined
+    const answering =
+      command === undefined && tab ? this.answerDialog(tab, m, dest.name) : undefined
     if (tab && answering) {
       void answering.catch(errorText).then((error) => {
         if (!error || error === ANSWER_NOT_TAKEN) this.answersDiscord(tab, 'turn')
@@ -457,11 +453,19 @@ export class DiscordRelay {
     if (this.seenAsAsked.get(tab) !== ask.id) this.postAsked(tab, ask)
   }
 
-  private answerDialog(tab: string, m: DiscordMessage): Promise<string | undefined> | undefined {
+  private answerDialog(
+    tab: string,
+    m: DiscordMessage,
+    name: string
+  ): Promise<string | undefined> | undefined {
     const posted = this.posted.get(tab)
     const open = this.d.asks.askNow(tab)
     if (open?.id !== posted) this.posted.delete(tab)
     if (!this.d.asks.takesAReplyNow(tab)) return undefined
+    if (m.attachments.length) {
+      this.postOpenAsk(tab)
+      return Promise.resolve(filesAreNoAnswer(name))
+    }
     return this.d.asks.answerSession(tab, m.content, { toItsCard: open?.id === posted })
   }
 
