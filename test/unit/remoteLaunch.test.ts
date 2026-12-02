@@ -671,18 +671,21 @@ function box(
     `#!/bin/sh
 printf '%s\\n' "$@" >> ${JSON.stringify(path.join(logs, 'tmux'))}
 printf 'tmux %s\\n' "$*" >> ${JSON.stringify(path.join(logs, 'order'))}
-conf=""; prev=""; last=""; before=""
-for a in "$@"; do [ "$prev" = -f ] && conf="$a"; before="$last"; last="$a"; prev="$a"; done
+conf=""; prev=""; last=""; before=""; target=""
+for a in "$@"; do [ "$prev" = -f ] && conf="$a"; [ "$prev" = -t ] && target="$a"; before="$last"; last="$a"; prev="$a"; done
 case " $* " in *" capture-pane "*) printf 'the last screen\\n\\n\\n'; exit 0;; esac
-case " $* " in *" list-panes "*) cat ${JSON.stringify(path.join(logs, 'pane-start-command'))} 2>/dev/null; exit $?;; esac
 there=${JSON.stringify(path.join(logs, SESSIONS_THERE))}
+named="\${target#=}"; named="\${named%:}"
 if [ -f "$there" ]; then
   case " $* " in
-    *" has-session "*) grep -qxF -- "\${last#=}" "$there"; exit $?;;
+    *" list-panes "*) grep -qxF -- "$named" "$there" || exit 1;;
     *" kill-session "*) grep -qxF -- "$last" "$there" || exit 1; grep -vxF -- "$last" "$there" > "$there.new"; mv "$there.new" "$there"; exit 0;;
     *" rename-session "*) grep -qxF -- "$before" "$there" || exit 1; { grep -vxF -- "$before" "$there"; printf '%s\\n' "$last"; } > "$there.new"; mv "$there.new" "$there"; exit 0;;
   esac
 fi
+panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
+[ -f "$panes.$named" ] && panes="$panes.$named"
+case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
 case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
@@ -1334,6 +1337,36 @@ cat "$p" >> "$L/prompt"
       expect(b.tmux().slice(-1)).toEqual([`k-sess${renames.length + 1}`])
     })
 
+  const resumedInTabX = (b: Box, name: string): void => {
+    fs.appendFileSync(path.join(b.logs, SESSIONS_THERE), `${name}\n`)
+    fs.writeFileSync(
+      path.join(b.logs, `pane-start-command.${name}`),
+      '"sh \\"\\$HOME/.koloft/tabs/X.sh\\" run"\n'
+    )
+  }
+  const killThere = (b: Box, trackerName: string): ReturnType<typeof spawnSync> =>
+    spawnSync('/bin/sh', ['-c', killSessionCmd(trackerName, undefined, 'NEW')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
+  const sessionsLeft = (b: Box): string[] =>
+    fs.readFileSync(path.join(b.logs, SESSIONS_THERE), 'utf8').split('\n').filter(Boolean)
+
+  // ADR-0044
+  it('a tab taken back after a Koloft restart never reconnects to, nor on its close ends, another tab’s session that now has the name one of its name files still holds from before a rename', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    RENAMES['/clear'](b, 'k-sess1', 'k-sess2')
+    RENAMES['/background move'](b, 'k-sess2', 'k-sess3')
+    resumedInTabX(b, 'k-sess2')
+    b.runTab('NEW', 'attach')
+    expect(b.tmux().slice(-1)).toEqual(['k-sess3'])
+    expect(killThere(b, 'k-sess1').status).toBe(0)
+    expect(sessionsLeft(b)).toEqual(['k-sess2'])
+  })
+
   // ADR-0044
   it('closing a tab taken back after a Koloft restart, after its agent renamed its tmux session and before Koloft learned the new name, ends that session under the name the agent wrote', () => {
     const b = box(spec({ tabId: 'OLD' }))
@@ -1341,13 +1374,10 @@ cat "$p" >> "$L/prompt"
     liveThere(b, 'k-sess1')
     expect(b.runTab('NEW', 'attach').status).toBe(0)
     agentRenames(b, 'k-sess2')
-    const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'NEW')], {
-      encoding: 'utf8',
-      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
-    })
+    const kill = killThere(b, 'k-sess1')
     expect(kill.status).toBe(0)
     expect(kill.stdout).toMatch(/k-sess2$/)
-    expect(fs.readFileSync(path.join(b.logs, SESSIONS_THERE), 'utf8')).toBe('')
+    expect(sessionsLeft(b)).toEqual([])
   })
 
   // PLATFORM§35 ADR-0044 AGY§11
@@ -1428,7 +1458,8 @@ cat "$p" >> "$L/prompt"
     const res = b.run('attach')
     expect(res.status).toBe(0)
     expect(b.tmux()).toEqual([
-      ...['-L', 'koloft', 'has-session', '-t', '=k-sess1'],
+      ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
+      ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
       ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
       ...['-L', 'koloft', 'show-environment', '-t', 'k-sess1', 'KOLOFT_TAB_PASS'],
       ...['-L', 'koloft', 'set', '-gq', 'set-titles', 'on', ';'],
