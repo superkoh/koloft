@@ -3789,8 +3789,9 @@ call twice on one home, the second time over the link the first one made.
 - Measured 2026-10-28 in the `debian:bookworm` Docker image: fish 3.6.0, zsh 5.9, the
   image's bash, `fakecli` a `/bin/sh` script printing `$A`.
 - **`env -u A` takes `A` out of what `cmd` gets.** On this Mac, `/usr/bin/env -u PATH -u
-  HOME A=1 /usr/bin/printenv A HOME PATH` printed `1` and nothing for `HOME` or `PATH`.
-  Measured 2026-12-01, macOS 27.2's `/usr/bin/env`.
+  HOME A=1 /usr/bin/printenv A HOME PATH` printed `1` and nothing for `HOME` or `PATH`,
+  and `env -u A A=1 printenv A` printed `1`: the assignment wins over the `-u` before it.
+  Measured 2026-12-01, macOS 27.2's `/usr/bin/env` and GNU coreutils' in the e2e sshd image.
 - **zsh's `exec name` runs a function or a `hash` entry called `name`; a program that
   starts `name` itself never does.** With `claude() { …; command claude --from-function
   "$@"; }` in `.zshrc`, `zsh -i -c 'exec claude --resume x'` ran the function, and `exec

@@ -370,7 +370,14 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
       async () =>
         'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
     )
-    const withAParagraphBreak = handoverPreamble({ ...caller, ownerWords: '先看日志\n\n再修侧栏' })
+    const withAParagraphBreak = handoverPreamble({
+      ...caller,
+      ownerWords: 'Regarde les logs\n\nPuis corrige la barre'
+    })
+    for (const preamble of [withAParagraphBreak, `${role}\n\n${withAParagraphBreak}`])
+      expect(quoteBeforeModelCall(transcriptWith(withHandover(preamble, 'Fix the sidebar.')))).toBe(
+        'Regarde les logs Puis corrige la barre'
+      )
     for (const [preamble, task] of [
       [english, '修一下侧栏'],
       [translated, '修一下侧栏'],
@@ -378,8 +385,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
       [`${role}\n\n${withOwnersWords}`, 'Fix the sidebar.'],
       [`${role}\n\n${withOwnersWords}`, '修一下侧栏'],
       [`${role}\n\n${translated}`, 'Fix the sidebar.'],
-      [`${role}\n\n${translated}`, '修一下侧栏'],
-      [`${role}\n\n${withAParagraphBreak}`, 'Fix the sidebar.']
+      [`${role}\n\n${translated}`, '修一下侧栏']
     ])
       expect(
         toldBeforeModelCall(transcriptWith(withHandover(preamble, task))),
