@@ -1334,6 +1334,22 @@ cat "$p" >> "$L/prompt"
       expect(b.tmux().slice(-1)).toEqual([`k-sess${renames.length + 1}`])
     })
 
+  // ADR-0044
+  it('closing a tab taken back after a Koloft restart, after its agent renamed its tmux session and before Koloft learned the new name, ends that session under the name the agent wrote', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    agentRenames(b, 'k-sess2')
+    const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'NEW')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
+    expect(kill.status).toBe(0)
+    expect(kill.stdout).toMatch(/k-sess2$/)
+    expect(fs.readFileSync(path.join(b.logs, SESSIONS_THERE), 'utf8')).toBe('')
+  })
+
   // PLATFORM§35 ADR-0044 AGY§11
   it('an Antigravity tab taken back after a Koloft restart, whose agent then moved to a new conversation, reconnects to the tmux session its agent runs in', () => {
     const agyTabOf = (tabId: string, tmuxName: string): TabSpec => {

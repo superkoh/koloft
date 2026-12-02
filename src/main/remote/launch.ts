@@ -411,8 +411,10 @@ export function killSessionCmd(
   )
   if (tabWhoseNameFileToTryLast)
     tries.push(
-      `n="$(cat "${remoteTabPath('$1')}.tmux" 2>/dev/null)"`,
-      `case "$n" in k-?*) tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; } ;; esac`
+      `for f in "${remoteTabPath('$1')}" "${REMOTE_TABS_DIR}/$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"; do`,
+      `n="$(cat "$f.tmux" 2>/dev/null)"`,
+      `case "$n" in k-?*) tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; } ;; esac`,
+      'done'
     )
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),

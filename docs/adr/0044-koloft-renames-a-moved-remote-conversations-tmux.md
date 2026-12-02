@@ -46,7 +46,7 @@ writes, and the one of the tab that started its session, which the agent's hook 
 script writes, since that tab's id is the one baked into the running agent. Either one can be
 the stale one, whichever rename came last, so a reconnect does not trust either: it takes the
 first of the two names, then the name the tab was sent with, that tmux has as a session under
-exactly that name.
+exactly that name. Its kill, last, tries the names in both files the same way.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft
