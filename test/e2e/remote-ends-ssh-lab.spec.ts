@@ -345,6 +345,29 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
     })
   })
 
+  // CC§2
+  test('E-SSH-E10: quitting Koloft ends there a Claude Code tab on the machine whose session has no transcript yet, as a local tab ends with Koloft, and keeps running the one that has one', async ({
+    env
+  }) => {
+    await withLab(env, async ({ page, lab, quitKoloft }) => {
+      const { sessionId } = await claudeTabOnKtKey(page)
+      runOnTarget(lab, 'kuser', 'touch fake-claude-lazy')
+      const untouched = await tabOpenedBy(page, async () => {
+        await page.locator('.ws-head', { hasText: 'kt-key' }).click({ button: 'right' })
+        await page.locator('.menu .mi', { hasText: /^New session/ }).click()
+      })
+      await screenOf(page, untouched, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+        'bound, no transcript yet'
+      )
+      expect(tmuxSessionsOn(lab, 'kuser')).toHaveLength(2)
+
+      await quitKoloft()
+      await expect
+        .poll(() => tmuxSessionsOn(lab, 'kuser'), { timeout: 30_000 })
+        .toEqual([`k-${sessionId}`])
+    })
+  })
+
   // ADR-0044 PLATFORM§33 PLATFORM§35
   test('E-SSH-E8: after /clear in a Claude Code tab on the machine its tmux session there carries the new session’s name; when the ssh connection then drops, the tab attaches again to that renamed session, and closing the tab ends it', async ({
     env

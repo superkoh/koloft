@@ -4264,3 +4264,34 @@ into a shell variable and deletes it before the machine's setup, and writes it b
 only just before it starts tmux, whose new session's script reads and deletes it at once
 (a start that lands on a session already running leaves it until its own end); sending a
 tab deletes such files left over an hour ago whose tab has no script running.
+
+## §76 A tmux server shows the command line of the client that started it
+
+- **The server process keeps its first client's argv for as long as it lives.** In the
+  `koloft-e2e-sshd` Docker image (Debian 12, tmux 3.3a), after
+  `tmux -L koloft new-session -d -s k-x 'sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60'`,
+  `ps -A -o args=` listed the server as
+  `tmux -L koloft new-session -d -s k-x sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60`,
+  next to the pane's own processes. Every later session on that socket runs under the same
+  server, so its line still names the first tab after that tab's own script is gone.
+- Measured 2026-11-29, one run.
+
+Koloft dependents: the sweep run when a tab is sent (`SWEEP_FILES_NO_RUNNING_TAB_READS`,
+`src/main/remote/launch.ts`) drops every `tmux` line from the process list before asking
+whether a running process names a tab, so the tab that started the server is not kept
+for good.
+
+## §77 An interactive zsh refuses `exit` while a job it started still runs
+
+- **`cmd & exit 5` leaves the shell running with its code lost; `( cmd & ); exit 5` ends
+  it with 5.** `/bin/zsh -f -i -c '<line>'` on a pty (Python `pty.fork`), macOS 27, zsh of
+  the system: with `{ nohup sleep 2 >/dev/null 2>&1 & exit 5; }` the shell printed
+  `you have running jobs.` and `warning: 1 jobs SIGHUPed`, and ended with 0, not 5. With
+  the job started inside a subshell, `{ ( nohup sh -c "sleep 1; : > f" >/dev/null 2>&1 & ); exit 5; }`,
+  it ended at once with 5 and `f` appeared a second later: the job is in no job table of
+  the shell, and `nohup` keeps it alive past the pty's end.
+- Measured 2026-11-30, one run of each.
+
+Koloft dependents: `launchLine` (`src/main/remote/launch.ts`) types into a tab's
+interactive login shell, and starts the ssh that clears a read ending from the machine
+inside a subshell before its `exit`.

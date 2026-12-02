@@ -513,7 +513,6 @@
       "const tfable = F.length",
       "const walledRows = M.filter((a) => codexWalled(limitsOf(a)))",
       "export const FABLE_STOP = 0.97",
-      "export function codexBackAt(limits: CodexLimits): number {",
       "export function codexHeaviest(limits: CodexLimits): number {",
       "export function codexPoolSnapshot(members: AccountView[], nowMs: number): CodexPoolSnapshot {",
       "export function codexResetOffered(a: AccountView): boolean {",
