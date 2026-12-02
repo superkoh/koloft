@@ -1022,16 +1022,15 @@ export const start: PluginStart<
   with the five functions its deps hand in set on it right after; the app sets a sixth,
   `turnTakenElsewhere`, once Electron is ready, from Discord's `turnTakenOnDiscord`), which
   the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`,
-  `buildWorkspaces`, `buildClaudeStore` and `buildCodexSessions`,
-  which build its `SessionAsks`, `InstructionAsks`, `HandOver`, `WorkspaceManager`, Claude
-  Code's `ClaudeSessionStore` and `CodexSessions` once Electron is ready (the last takes
-  the file its sessions are saved in as `file`, beside its deps). It builds the `koloft session` command's part from the
+  `buildWorkspaces` and `buildClaudeStore`,
+  which build its `SessionAsks`, `InstructionAsks`, `HandOver`, `WorkspaceManager` and Claude
+  Code's `ClaudeSessionStore` once Electron is ready. It builds the `koloft session` command's part from the
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
   and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
   (`claudeDialog`, `codexDialog`, …), the steps of closing a session (`closingTree`,
-  `whatIsLeft`, …), the Codex backend (`codexBackend`) and
+  `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
   `SitePermissions`, `PageDialogs`, `PageDownloads`, `PageRouting`, `PageTools`),
   `pagesInUse`, the `ReaderDocs` it builds, the two ways it pushes to the window (an
@@ -1080,11 +1079,10 @@ export const start: PluginStart<
   built those read it through one getter that answers `null` (a `MadeLater`, from
   `src/core/moment.ts`) and answer as the app did before the part existed. Scheduled tasks' `buildRunner` builds its
   `CronRunner` this way, Sessions core's `buildAsks` and `buildInstructionAsks` its
-  `SessionAsks` and `InstructionAsks` (its `buildHandOver`, `buildWorkspaces` and
-  `buildCodexSessions` build a `HandOver`, a `WorkspaceManager` and a `CodexSessions` and
+  `SessionAsks` and `InstructionAsks` (its `buildHandOver` and `buildWorkspaces`
+  build a `HandOver` and a `WorkspaceManager` and
   only hand them back, as nothing in the start reads them; the app starts the
-  `WorkspaceManager` itself, later in its ready code, and registers the Codex backend
-  itself once it is built; its
+  `WorkspaceManager` itself, later in its ready code; its
   `buildClaudeStore` builds Claude Code's `ClaudeSessionStore`, which the start's
   Claude Code backend reads through such a getter, and the app starts it just before the
   `WorkspaceManager`), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the

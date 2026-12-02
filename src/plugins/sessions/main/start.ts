@@ -9,7 +9,6 @@ import {
   type ClaudeSessionStoreDeps
 } from '@agents/claude/main/claudeSessionStore'
 import { pushes, registerChannels } from './channels'
-import { CodexSessions, type CodexSessionDeps } from '@agents/codex/main/codexSessions'
 import { HandOver, type HandOverDeps } from './handOver'
 import { InstructionAsks, type InstructionAskDeps } from './instructionAsks'
 import { SessionAsks, type SessionAskDeps } from './sessionAsks'
@@ -98,7 +97,6 @@ export const start: PluginStart<
       buildHandOver: BuildLater<HandOverDeps, HandOver>
       buildWorkspaces: BuildLater<WorkspaceManagerDeps, WorkspaceManager>
       buildClaudeStore: BuildLater<Omit<ClaudeSessionStoreDeps, 'liveSessions'>, ClaudeSessionStore>
-      buildCodexSessions: BuildLater<CodexSessionDeps & { file: string }, CodexSessions>
     }
 > = ({ commands, moments, ipc }, d) => {
   const runtime = Object.assign(new SessionRuntime(), d.runtime)
@@ -178,7 +176,6 @@ export const start: PluginStart<
       (claudeStore = new ClaudeSessionStore({
         ...deps,
         liveSessions: () => liveSessionsOf(tracker)
-      })),
-    buildCodexSessions: ({ file, ...deps }) => new CodexSessions(file, deps)
+      }))
   }
 }
