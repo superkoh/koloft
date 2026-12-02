@@ -151,6 +151,17 @@ async function liveCodexThreads(page: Page): Promise<string[]> {
     .sort()
 }
 
+function handedFromKoloft(env: E2EEnv): string[] {
+  const file = path.join(env.home, 'fake-claude-peer.jsonl')
+  if (!fs.existsSync(file)) return []
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
+    .filter((m) => m.includes('(From Koloft:) '))
+}
+
 async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {
   return [...(await terminalText(page, tabId)).matchAll(/koloft exit=(\d+)/g)].map((m) => m[1])
 }
@@ -418,6 +429,31 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       await expect(row.locator('.ws-tab-sub')).not.toContainText('exited')
       expect(await termIds(page)).toHaveLength(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('koloft session command /status in a remote Codex session hands the caller that screen in a code block soon after its Enter, as in a local Codex tab, since Codex draws /status only on its screen', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const [thread] = await liveCodexThreads(page)
+      await startSessionIn(page, 'ws-a', { method: 'Claude' })
+
+      await runIn(page, centerTerm(page), `/koloft session command ${thread} /status`)
+      await expect
+        .poll(() => handedFromKoloft(env), { timeout: 60_000 })
+        .toContainEqual(
+          expect.stringMatching(
+            /\(From Koloft:\) ⌨️ \*\*[^*]+\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```$/
+          )
+        )
     } finally {
       await quitAndClose(app)
     }

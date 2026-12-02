@@ -190,7 +190,7 @@ test.describe('Discord slash commands: the owner runs /clear, /compact and any s
         .poll(() => ran(fake), { timeout: 30_000 })
         .toEqual([
           expect.stringMatching(
-            /^⌨️ \*\*Alfred\*\* ran \/status:\nIt printed nothing Koloft can read, so here is its screen:[\s\S]*Model: fake-codex/
+            /^⌨️ \*\*Alfred\*\* ran \/status:\n```\n[\s\S]*Model: fake-codex[\s\S]*\n```$/
           )
         ])
       expect(ranPosts(fake)[0].channelId).toBe(CHANNEL)
