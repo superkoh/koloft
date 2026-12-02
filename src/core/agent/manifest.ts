@@ -50,6 +50,7 @@ export interface AgentFlags {
   questionToolTakesNoOptionDescriptions: boolean
   removesItsWorktreeAsItExits: boolean
   turnEndCanComeBeforeItsReplyIsWritten: boolean
+  writesWhatASlashCommandPrintsToItsTranscript: boolean
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
@@ -127,6 +128,7 @@ export interface AgentManifest {
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
   howToStopItsBackgroundTasks: string
+  flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags
   pureFunctions: AgentPureFunctions
   accountKinds: readonly AccountKindFacts[]
