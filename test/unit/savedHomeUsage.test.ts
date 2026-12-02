@@ -2,12 +2,19 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AccountView, WindowLimits, QuotaBucket, SignInFolderKind } from '@shared/types'
-import { launchLine } from '@shared/accountUsage'
+import type {
+  AccountMeta,
+  AccountView,
+  WindowLimits,
+  QuotaBucket,
+  SignInFolderKind
+} from '@shared/types'
+import { launchLine, limitsFull } from '@shared/accountUsage'
+import { codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { SavedUsage, SNAPSHOT_OLDER_THAN_THE_5H_WINDOW_MS } from '../../src/main/savedUsage'
-import { saveHomeUsage, type HomeUsage } from '../../src/main/savedHomeUsage'
+import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from '../../src/main/savedHomeUsage'
 
 const WEEK_MINUTES = 7 * 24 * 60
 const dirs: string[] = []
@@ -139,6 +146,33 @@ describe('usage of Codex and Antigravity accounts kept across a restart', () => 
 
       const nothingReadYet = [account('a', 'codex-home'), account('b', 'codex-home')]
       expect(pickerOver('codex-home', store).pick(nothingReadYet, 'a')?.name).toBe(runsOn)
+    }
+  )
+
+  it('a full Codex account shown from usage saved before Koloft reopened offers none of its saved resets until a read this run confirms it is full', () => {
+    const nowMs = Date.now()
+    const store = new SavedUsage<HomeUsage>(snapshotFile(), nowMs)
+    saveHomeUsage(store, 'a', { limits: { ...weekLimits(1, nowMs), resets: { available: 2 } } })
+
+    const [shown] = withSavedHomeUsage([account('a', 'codex-home')], (a) => store.get(a.name))
+
+    expect(shown.limits && limitsFull(shown.limits)).toBe(true)
+    expect(codexResetOffered(shown)).toBe(false)
+  })
+
+  it.each<[string, Omit<AccountView, keyof AccountMeta>]>([
+    ['Codex', { limits: undefined }],
+    ['Antigravity', { quota: [], quotaAt: Date.now() }]
+  ])(
+    'a %s read that works but finds no usage drops the usage saved before, so a reopen with every read failing does not bring it back',
+    (_agent, foundNothing) => {
+      const file = snapshotFile()
+      const nowMs = Date.now()
+      const store = new SavedUsage<HomeUsage>(file, nowMs)
+      saveHomeUsage(store, 'a', { quota: weekQuota(1, nowMs), quotaAt: nowMs })
+      saveHomeUsage(store, 'a', foundNothing)
+
+      expect(reopened(file, store, nowMs).get('a')).toBeUndefined()
     }
   )
 
