@@ -28,7 +28,6 @@ import { OWNING_TAB_ENV } from '../owningTabEnv'
 import { SSH_LINK_BROKE_EXIT } from './ssh'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../agentLift'
 import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir } from '../koloftSkills'
-import { docsWritingOn } from '@plugins/docs-writing/api'
 import { saidFile, seedHandedOverOwnerWords, STATUS_LOG_SUFFIX } from '../hookFiles'
 import { STATUS_RELAY_FILE } from './statusRelay'
 import type { TabContent } from '../host/machine'
@@ -44,7 +43,7 @@ export const DOCS_PLUGIN_DIR = 'docs-plugin/'
 export function skillsFromMachineLine(
   skillsDir: string,
   machineDir: string,
-  koloftOn: boolean
+  on: { docs: boolean; koloft: boolean }
 ): string {
   const keep = (pluginDir: string, skill: string): string => {
     const from = `"${machineDir}/${pluginDir}${pluginSkillDir(skill)}"`
@@ -56,8 +55,8 @@ export function skillsFromMachineLine(
     on ? keep(pluginDir, skill) : `rm -rf "${skillsDir}/${skill}"`
   return [
     `mkdir -p "${skillsDir}"`,
-    keepWhile(docsWritingOn(), DOCS_PLUGIN_DIR, KOLOFT_DOCS_SKILL),
-    keepWhile(koloftOn, AGENT_PLUGIN_DIR, KOLOFT_SKILL)
+    keepWhile(on.docs, DOCS_PLUGIN_DIR, KOLOFT_DOCS_SKILL),
+    keepWhile(on.koloft, AGENT_PLUGIN_DIR, KOLOFT_SKILL)
   ].join('; ')
 }
 

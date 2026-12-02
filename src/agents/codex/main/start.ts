@@ -79,6 +79,7 @@ export const start: StartAgent = (koloft) => {
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         docsSkillsFolder: k.docsSkillsFolder,
+        docsWritingOn: koloft.docsWritingOn,
         agent: k.agentTools,
         gitAccounts: k.gitAccounts
       })

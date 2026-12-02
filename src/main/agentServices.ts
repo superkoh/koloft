@@ -64,6 +64,7 @@ export interface KoloftForAgents {
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
   isGitCheckout(dir: string): Promise<boolean>
   oneShotsEnded(): boolean
+  docsWritingOn(): boolean
 }
 
 export interface KoloftStoredSessions {

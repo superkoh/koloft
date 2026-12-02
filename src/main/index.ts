@@ -1326,7 +1326,8 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     keychainRead,
     keychainWrite,
     isGitCheckout: isGitCheckoutAsync,
-    oneShotsEnded
+    oneShotsEnded,
+    docsWritingOn
   })
 )
 

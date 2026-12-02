@@ -46,6 +46,7 @@ import { passOf } from '../../../../src/main/tabPass'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
+import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 
@@ -259,6 +260,7 @@ beforeEach(() => {
     openShimRoot: path.join(directory, 'codex-open'),
     playwrightBin: path.join(directory, 'commands', 'bin'),
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
+    docsWritingOn,
     agent: { enabled: () => false, answer: vi.fn(), skillsFolder: () => '/koloft/plugin/skills' },
     gitAccounts: {
       configEnv: (env) => env,

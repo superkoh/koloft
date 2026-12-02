@@ -1,5 +1,4 @@
 import { describe, it, expect, afterAll, vi } from 'vitest'
-import { knowPluginStates } from '../../src/core/switches'
 import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
@@ -823,13 +822,13 @@ describe("Koloft's skills a Codex or Antigravity tab keeps in its home on the ma
     const run = (line: string): number | null =>
       spawnSync(PLAINEST_SHELL_THE_LINE_MUST_SURVIVE, ['-c', line]).status
     const read = (rel: string): string => fs.readFileSync(path.join(skills, rel), 'utf8')
-    expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: true }))).toBe(0)
     expect(read('koloft/SKILL.md')).toBe('NEW')
     expect(fs.readdirSync(path.join(skills, 'koloft'))).toEqual(['SKILL.md'])
     expect(read('koloft-docs/references/core.md')).toBe('NEW CORE')
     expect(fs.readdirSync(path.join(skills, 'koloft-docs', 'references'))).toEqual(['core.md'])
     const docsFolder = fs.statSync(path.join(skills, 'koloft-docs')).ino
-    expect(run(skillsFromMachineLine(skills, machineDir, false))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: false }))).toBe(0)
     expect(fs.existsSync(path.join(skills, 'koloft'))).toBe(false)
     expect(read('koloft-docs/SKILL.md')).toBe('NEW DOCS')
     expect(read('koloft-docs/references/core.md')).toBe('NEW CORE')
@@ -844,13 +843,8 @@ describe("Koloft's skills a Codex or Antigravity tab keeps in its home on the ma
     putSkillsInMachinePackage(machineDir)
     const run = (line: string): number | null =>
       spawnSync(PLAINEST_SHELL_THE_LINE_MUST_SURVIVE, ['-c', line]).status
-    expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
-    knowPluginStates({ 'docs-writing': { on: false } })
-    try {
-      expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
-    } finally {
-      knowPluginStates({})
-    }
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: true }))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: false, koloft: true }))).toBe(0)
     expect(fs.readdirSync(skills).sort()).toEqual(['koloft'])
   })
 })
@@ -907,7 +901,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
               args: ['--csrf_token=x'],
               settings: '{}',
               hooks: '{}',
-              koloftSkill: false
+              koloftSkill: false,
+              docsSkill: true
             })
           })
         )
@@ -1121,7 +1116,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
         args: ['--csrf_token=x', 'say hi'],
         settings: tabFiles['T.settings.json'],
         hooks: tabFiles['T.hooks.json'],
-        koloftSkill: false
+        koloftSkill: false,
+        docsSkill: true
       })
     })
     const b = box(s)
@@ -1165,7 +1161,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
           args: [],
           settings: '{}',
           hooks: '{}',
-          koloftSkill: false
+          koloftSkill: false,
+          docsSkill: true
         })
       })
     )
@@ -1195,7 +1192,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
             settings: '{}',
             hooks: '{}',
             start: 'START TEXT',
-            koloftSkill: false
+            koloftSkill: false,
+            docsSkill: true
           })
         })
       )
@@ -1429,7 +1427,8 @@ cat "$p" >> "$L/prompt"
         args: [],
         settings: '{}',
         hooks: '{}',
-        koloftSkill: false
+        koloftSkill: false,
+        docsSkill: true
       })
       return spec({ tabId, tmuxName, program: { ...program, files: {} } })
     }
