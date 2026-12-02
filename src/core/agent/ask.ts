@@ -23,6 +23,7 @@ export type AskWhat =
       tool?: { name: string; nameWithoutItsServer: string }
       input?: string
       reason?: string
+      refusalTakesWords: boolean
     }
 
 export interface PendingAsk {
@@ -42,6 +43,7 @@ export type AnswerOutcome =
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
         | 'needs-yes-or-no'
+        | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
 
@@ -67,7 +69,12 @@ export interface AgentAsks {
   askNow(tabId: string): PendingAsk | undefined
   askShown(tabId: string): PendingAsk | undefined
   pendingAsk(tabId: string, s: AskReadings): Promise<PendingAsk | undefined>
-  answer(tabId: string, askId: string, reply: string, s: AskServices): Promise<AnswerOutcome>
+  answer(
+    tabId: string,
+    askId: string | undefined,
+    reply: string,
+    s: AskServices
+  ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void

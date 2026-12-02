@@ -2,6 +2,7 @@ import type { AttentionEvent, BackendId } from '@shared/types'
 import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
+  OPEN_STATES,
   type InboxAction,
   type InboxAnswers,
   type InboxBlock,
@@ -17,7 +18,8 @@ import {
   type Question,
   type ReplyChoices,
   type Verdict,
-  SHOWS_NO_DIALOG
+  SHOWS_NO_DIALOG,
+  NO_LONGER_OPEN
 } from '@plugins/sessions/api'
 
 export const KOLOFT_SOURCE = { id: 'koloft', name: 'Koloft' }
@@ -53,8 +55,8 @@ export interface KoloftInboxDeps {
   marks(): AttentionEvent[]
   sessionOfTab(tabId: string): AskedSession | undefined
   liveTabOf(ref: string): { tabId: string; backend: BackendId } | undefined
-  askOf(tabId: string): Promise<KoloftAsk | undefined>
-  answer(tabId: string, reply: string): Promise<string | undefined>
+  askOf(tabId: string): Promise<(KoloftAsk & { id: string }) | undefined>
+  answer(tabId: string, reply: string, askId: string | undefined): Promise<string | undefined>
   butlerSide(tabId: string): boolean
   watching(): string | null
 }
@@ -414,6 +416,8 @@ export class KoloftInbox {
   private building = new Set<string>()
   private finished = new Map<string, { reply: string; forTheOwner: boolean }>()
   private planAskedAgain = new Set<string>()
+  private askIdOfCard = new Map<string, string>()
+  private postAgain = new Set<string>()
 
   constructor(private d: KoloftInboxDeps) {
     d.inbox.register(KOLOFT_SOURCE)
@@ -517,7 +521,7 @@ export class KoloftInbox {
 
   private async post(m: AttentionEvent, retry: boolean): Promise<void> {
     const key = signalKey(m)
-    if (this.building.has(key)) return
+    if (this.building.has(key)) return void this.postAgain.add(key)
     this.building.add(key)
     try {
       const s = this.d.sessionOfTab(m.tabId)
@@ -534,18 +538,30 @@ export class KoloftInbox {
       const card = m.kind === 'exited' ? exitCard(m, s) : askCard(m, s, ask)
       if (
         existing &&
+        this.askIdOfCard.get(key) === ask?.id &&
         JSON.stringify([existing.title, existing.blocks, existing.actions]) ===
           JSON.stringify([card.title, card.blocks, card.actions])
       )
         return
       this.d.inbox.add(KOLOFT, card)
+      this.rememberAskOf(key, ask?.id)
       if (m.kind === 'approval' && !ask && retry)
         setTimeout(() => void this.post(m, false), DETAILS_RETRY_MS)
     } catch {
       return
     } finally {
       this.building.delete(key)
+      if (this.postAgain.delete(key)) void this.post(m, false)
     }
+  }
+
+  private rememberAskOf(key: string, askId: string | undefined): void {
+    for (const k of this.askIdOfCard.keys()) {
+      const state = this.d.inbox.find(KOLOFT, k)?.state
+      if (!state || !OPEN_STATES.includes(state)) this.askIdOfCard.delete(k)
+    }
+    if (askId === undefined) this.askIdOfCard.delete(key)
+    else this.askIdOfCard.set(key, askId)
   }
 
   asked(tabId: string): void {
@@ -571,22 +587,25 @@ export class KoloftInbox {
 
   async answer(
     ref: string,
-    given: { answers?: InboxAnswers[string]; pick?: string }
+    given: { answers?: InboxAnswers[string]; pick?: string },
+    cardKey: string
   ): Promise<AnswerResult> {
     const live = this.d.liveTabOf(ref)
     if (!live || !this.d.marks().some((m) => m.tabId === live.tabId && m.kind === 'approval'))
       return this.d.marks().some((m) => m.sessionId === ref && m.wasAsking)
         ? NOT_BACK_YET
         : ANSWERED_ELSEWHERE
+    const askId = this.askIdOfCard.get(cardKey)
     let reply = given.pick
     if (reply === undefined) {
       const ask = await this.d.askOf(live.tabId)
-      if (ask?.kind !== 'question') return ANSWERED_ELSEWHERE
+      if (ask?.kind !== 'question' || (askId !== undefined && ask.id !== askId))
+        return ANSWERED_ELSEWHERE
       reply = replyFor(asQuestions(ask.questions), given.answers)
       if (reply === undefined) return { ok: false, why: 'Some question has no answer yet' }
     }
-    const error = await this.d.answer(live.tabId, reply)
-    if (error === SHOWS_NO_DIALOG) return ANSWERED_ELSEWHERE
+    const error = await this.d.answer(live.tabId, reply, askId)
+    if (error === SHOWS_NO_DIALOG || error === NO_LONGER_OPEN) return ANSWERED_ELSEWHERE
     if (error === ANSWER_NOT_TAKEN)
       return { ok: false, why: ANSWER_NOT_TAKEN_ON_A_CARD, retryHelps: false }
     if (error !== undefined) return { ok: false, why: error }

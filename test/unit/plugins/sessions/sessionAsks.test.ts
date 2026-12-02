@@ -14,6 +14,7 @@ import { pendingAskOf } from '../../../../src/agents/kit/main/keyAnswers'
 import {
   ANSWER_ON_ITS_WAY,
   inputNotProbed,
+  NO_LONGER_OPEN,
   PICKS_MAY_STILL_BE_TICKED,
   SessionAsks,
   SHOWS_NO_DIALOG,
@@ -389,6 +390,34 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', '\x1b'])
   })
 
+  it('an answer to a Codex approval that went away while Koloft tried it in place, with the same approval asked again, is refused and presses nothing', async () => {
+    let approval = { id: 7 }
+    const { asks, writes } = setup({
+      backendOf: () => 'codex',
+      pendingApproval: () => approval,
+      answerInPlace: async () => {
+        approval = { id: 8 }
+        return false
+      }
+    })
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: '7' })).toBe(NO_LONGER_OPEN)
+    expect(writes).toEqual([])
+  })
+
+  it('an answer that names no ask, sent just as a Codex approval opens, answers it', async () => {
+    let approval: { id: number } | undefined
+    const { asks, writes } = setup({
+      backendOf: () => 'codex',
+      pendingApproval: () => approval,
+      answerInPlace: async () => {
+        approval = { id: 8 }
+        return false
+      }
+    })
+    expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
+    expect(writes.map((w) => w.data)).toEqual(['y'])
+  })
+
   // CODEX§20
   it('a Codex dialog of several questions takes one line per question, each pressed as its digit or as a note under "None of the above"; a reply of any other line count is refused and presses nothing', async () => {
     const colours = [{ label: 'Red' }, { label: 'Green' }]
@@ -625,5 +654,20 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     expect([marker('here'), marker('there')]).toEqual([true, false])
     claude.forgetAsks('here')
     expect(marker('here')).toBe(false)
+  })
+})
+
+describe('Claude Code: an ask read from its transcript', () => {
+  it('shows only once Koloft has given it the id an answer to it must carry', () => {
+    const claude = new ClaudeAsks({
+      regDir: () => dir,
+      showsDialogsClosing: () => false,
+      onThisMac: () => true
+    })
+    const ask = QUESTION as AskPayload
+    claude.heard(TAB, { type: 'asked', ask })
+    expect(claude.askShown(TAB)).toBeUndefined()
+    claude.onAsk(TAB, ask)
+    expect(claude.askShown(TAB)?.id).toBe(claude.askNow(TAB)?.id)
   })
 })

@@ -2,10 +2,9 @@ import { randomUUID } from 'crypto'
 import type { Card } from './cards'
 import type { Choice, DialogView } from '@plugins/sessions/main/dialog'
 import { privately, type DiscordInteraction } from './link'
-import { ANSWER_ON_ITS_WAY } from '@plugins/sessions/main/sessionAsks'
+import { ANSWER_ON_ITS_WAY, NO_LONGER_OPEN } from '@plugins/sessions/main/sessionAsks'
 import { errorText } from '@core/errorText'
 
-export const NO_LONGER_OPEN = 'This question is no longer open.'
 export const ONLY_THE_OWNER_ANSWERS = 'Only the owner Koloft is paired with can answer here.'
 export const ANSWERED_ON_THE_COMPUTER = '✅ Answered on the computer.'
 export const SESSION_CLOSED = '⏹ The session closed.'
@@ -23,7 +22,7 @@ export interface PlacedAsk {
 
 interface OpenAsk {
   tabId: string
-  text: string
+  askId: string
   choices: Choice[]
   card: Card
   placed?: PlacedAsk
@@ -34,8 +33,8 @@ interface OpenAsk {
 
 export interface ButtonDeps {
   owner(): string | undefined
-  dialogText(tabId: string): Promise<string | undefined>
-  answer(tabId: string, reply: string): Promise<string | undefined>
+  openAskId(tabId: string): string | undefined
+  answer(tabId: string, reply: string, askId: string): Promise<string | undefined>
   respond(i: DiscordInteraction, body: unknown): Promise<unknown>
   followUp(i: DiscordInteraction, privateText: string): Promise<unknown>
   edit(placed: PlacedAsk, card: Card): Promise<void>
@@ -46,7 +45,7 @@ export class AskButtons {
 
   constructor(private d: ButtonDeps) {}
 
-  attach(tabId: string, view: DialogView, card: Card): Card {
+  attach(tabId: string, askId: string, view: DialogView, card: Card): Card {
     this.forget(tabId, ANSWERED_ON_THE_COMPUTER)
     const id = randomUUID()
     const withButtons: Card = {
@@ -57,7 +56,7 @@ export class AskButtons {
         id: `${ID_PREFIX}${id}:${n}`
       }))
     }
-    this.asks.set(id, { tabId, text: view.text, choices: view.choices, card: withButtons })
+    this.asks.set(id, { tabId, askId, choices: view.choices, card: withButtons })
     return withButtons
   }
 
@@ -81,9 +80,9 @@ export class AskButtons {
   async check(tabId: string): Promise<void> {
     const open = [...this.asks].filter(([, a]) => a.tabId === tabId && !a.footer && !a.pressing)
     if (!open.length) return
-    const text = await this.d.dialogText(tabId)
+    const askId = this.d.openAskId(tabId)
     for (const [id, ask] of open)
-      if (text !== ask.text && this.asks.get(id) === ask && !ask.footer && !ask.pressing)
+      if (askId !== ask.askId && this.asks.get(id) === ask && !ask.footer && !ask.pressing)
         void this.settle(id, ask.reply ? answeredWith(ask.reply) : ANSWERED_ON_THE_COMPUTER)
   }
 
@@ -99,7 +98,7 @@ export class AskButtons {
       return
     }
     const choice = ask?.choices[Number(n)]
-    if (!ask || ask.footer || !choice || (await this.d.dialogText(ask.tabId)) !== ask.text) {
+    if (!ask || ask.footer || !choice || this.d.openAskId(ask.tabId) !== ask.askId) {
       if (ask && !ask.footer) void this.settle(id, ANSWERED_ON_THE_COMPUTER)
       await this.d.respond(i, privately(NO_LONGER_OPEN))
       return
@@ -108,7 +107,7 @@ export class AskButtons {
     let error: string | undefined
     try {
       await this.d.respond(i, { type: UPDATE_MESSAGE_LATER })
-      error = await this.d.answer(ask.tabId, choice.reply).catch(errorText)
+      error = await this.d.answer(ask.tabId, choice.reply, ask.askId).catch(errorText)
     } finally {
       ask.pressing = false
     }

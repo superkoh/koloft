@@ -47,12 +47,12 @@ export function askWiring<View extends DialogView>(d: AskWiringDeps<View>) {
       const ask = agent && (await waitedFor(agent, tabId))
       if (!agent || !ask) return undefined
       const questions = ask.what.kind === 'questions' ? ask.what.questions.length : 0
-      return { question: questions > 0, questions, text: d.view(agent.id, ask).text }
-    },
-    dialogOf: (tabId: string): View | undefined => {
-      const agent = agentOf(tabId)
-      const ask = agent?.askNow(tabId)
-      return agent && ask && d.view(agent.id, ask)
+      return {
+        id: ask.id,
+        question: questions > 0,
+        questions,
+        text: d.view(agent.id, ask).text
+      }
     }
   }
 }

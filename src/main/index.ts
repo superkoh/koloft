@@ -483,7 +483,7 @@ const terminalOutput = new TerminalOutput({
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
 const trackerDeps: PluginStartDeps['sessions']['tracker'] = {}
-const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked, dialogOf } = askWiring({
+const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends,
   view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
@@ -857,7 +857,7 @@ const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
   },
   tabs: agentTabIds,
   asked: ownerAsleepAsked,
-  answer: (tabId, reply) => answerSession(tabId, reply, true),
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, true, askId),
   titleOf: (tabId) => sessionOfTab(tabId)?.title ?? 'A session',
   changedSince: (since) => awayDigest?.changedSince(since) ?? [],
   report: (text) => void handOver?.tell(butlerRecipient(), text),
@@ -1978,7 +1978,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: answerSession,
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
   butlerSide,
   watching: () => attention.watching()
 }
@@ -2005,9 +2005,12 @@ function askEnded(tabId: string): void {
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false
+  byTheOverseer = false,
+  askId?: string
 ): Promise<string | undefined> {
-  return sessionAsks ? sessionAsks.answerSession(tabId, reply, { byTheOverseer }) : STILL_STARTING
+  return sessionAsks
+    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId })
+    : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -3206,8 +3209,8 @@ app.whenReady().then(() => {
   })
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
-    dialogText: async (tabId) => (await dialogOf(tabId))?.text,
-    answer: answerSession,
+    openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3285,7 +3288,7 @@ app.whenReady().then(() => {
     inRoom: (tabId) => !!roomOfTab(tabId),
     helperTitle: (tabId) =>
       butlerNow.isButlerTab(tabId) ? undefined : (sessionOfTab(tabId)?.title ?? 'helper'),
-    withButtons: (tabId, view, card) => buttons.attach(tabId, view, card),
+    withButtons: (tabId, askId, view, card) => buttons.attach(tabId, askId, view, card),
     askPlaced: (card, at) => buttons.placed(card, at),
     attachmentsDir
   })
@@ -4517,17 +4520,16 @@ function askUnreadablySoon(tabId: string): void {
 
 const touchedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
-const questionSeen = new Map<string, { asks: string; at: number }>()
+const questionSeen = new Map<string, { askId: string; at: number }>()
 
 function questionSeenAt(tabId: string): number | undefined {
   if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
-  const open = sessionAsks?.askNow(tabId)?.what
-  if (open?.kind !== 'questions') return undefined
-  const asks = JSON.stringify(open.questions)
+  const open = sessionAsks?.askNow(tabId)
+  if (open?.what.kind !== 'questions') return undefined
   const seen = questionSeen.get(tabId)
-  if (seen?.asks === asks) return seen.at
+  if (seen?.askId === open.id) return seen.at
   const at = Date.now()
-  questionSeen.set(tabId, { asks, at })
+  questionSeen.set(tabId, { askId: open.id, at })
   return at
 }
 

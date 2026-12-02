@@ -59,18 +59,19 @@ export function whatOf(p: AskPayload, held: boolean): AskWhat {
   const plan = planOf(p)
   if (plan !== undefined) return { kind: 'plan', plan, refusalTakesWords: held }
   const command = str(p.tool_input?.command)
-  if (command) return { kind: 'approval', command }
+  const approval = { kind: 'approval', refusalTakesWords: held } as const
+  if (command) return { ...approval, command }
   const file = toolFilePath(p.tool_input)
   const tool = p.tool_name ?? ''
   const input = JSON.stringify(p.tool_input ?? {})
   const read = CLAUDE_READ_TOOLS.has(tool)
   if (!file || (!read && !WRITE_TOOLS.has(tool))) {
     const name = tool || 'a tool'
-    return { kind: 'approval', tool: { name, nameWithoutItsServer: withoutMcpServer(name) }, input }
+    return { ...approval, tool: { name, nameWithoutItsServer: withoutMcpServer(name) }, input }
   }
   const saysMoreThanThePath = Object.keys(p.tool_input ?? {}).length > 1
   return {
-    kind: 'approval',
+    ...approval,
     file: { path: file, reads: read },
     ...(saysMoreThanThePath && { input })
   }
@@ -303,7 +304,9 @@ export class ClaudeAsks implements AgentAsks {
     const open = this.openAsk(tab)
     if (open?.hook) return this.pending(open)
     const given = this.given.get(tab)
-    return given && { id: given.id ?? '', what: whatOf(given.payload, false) }
+    return given?.id === undefined
+      ? undefined
+      : { id: given.id, what: whatOf(given.payload, false) }
   }
 
   // CC§14
@@ -390,12 +393,18 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   // CC§12 CC§14
-  async answer(tab: string, _askId: string, reply: string, s: AskServices): Promise<AnswerOutcome> {
+  async answer(
+    tab: string,
+    askId: string | undefined,
+    reply: string,
+    s: AskServices
+  ): Promise<AnswerOutcome> {
     const ask = this.openAsk(tab)
     if (!ask)
       return {
         refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
       }
+    if (askId !== undefined && ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
       this.answerHook(tab, hookAnswer(ask.payload, reply))
       s.answered(reply)

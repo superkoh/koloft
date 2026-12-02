@@ -38,7 +38,15 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     : a.command
       ? { command: a.command }
       : {}
-  return { id, what: { kind: 'approval', ...what, ...(a.reason && { reason: a.reason }) } }
+  return {
+    id,
+    what: {
+      kind: 'approval',
+      ...what,
+      ...(a.reason && { reason: a.reason }),
+      refusalTakesWords: false
+    }
+  }
 }
 
 export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }
@@ -83,10 +91,14 @@ export class KeyAnswers {
   async answer(
     tab: string,
     openAsk: () => StoredAsk | undefined,
+    askId: string | undefined,
     reply: string,
     s: AskServices,
     inPlace: () => Promise<AnsweredInPlace | false>
   ): Promise<AnswerOutcome> {
+    const anotherAsk = (ask: StoredAsk | undefined): boolean =>
+      askId !== undefined && ask !== undefined && String(ask.id) !== askId
+    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     const done = await inPlace()
     if (done !== false) {
@@ -95,6 +107,7 @@ export class KeyAnswers {
       return done
     }
     const ask = openAsk()
+    if (anotherAsk(ask)) return { refused: 'not-this-ask' }
     if (ask && !('questions' in ask)) {
       const said = yesOrNo(reply)
       if (!said) return { refused: 'needs-yes-or-no' }
@@ -168,10 +181,11 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
       const ask = await waitForStoredAsk(() => d.openAsk(tabId), s)
       return ask && pendingAskOf(ask)
     },
-    answer: (tabId, _askId, reply, s) =>
+    answer: (tabId, askId, reply, s) =>
       keys.answer(
         tabId,
         () => d.openAsk(tabId),
+        askId,
         reply,
         s,
         () => d.answerInPlace(tabId, reply)
