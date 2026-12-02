@@ -251,7 +251,7 @@ beforeEach(() => {
     pickHome: vi.fn(() => ({ account: 'work', home: '/homes/work' })),
     homeOf: vi.fn(() => undefined),
     assistOf: () => undefined,
-    replyLanguageScript: '/koloft/codex-reply-language.sh',
+    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),

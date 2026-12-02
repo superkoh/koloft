@@ -62,7 +62,6 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
   const deps: Omit<SessionAskDeps, 'agents'> = {
     showsPromptBeforeBind: () => false,
     boundKey: () => 'session-1',
-    queueDrained: () => true,
     backendOf: () => 'claude',
     status: (): SessionStatus => 'waiting',
     awaitsInput: () => false,

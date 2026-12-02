@@ -69,7 +69,7 @@ export const start: StartAgent = (koloft) => {
         },
         assistOf: k.assistOf,
         skipPermissions: k.skipPermissions,
-        replyLanguageScript,
+        replyLanguageScript: () => replyLanguageScript,
         builtInStatusLine: () => !!k.builtInStatusLine(),
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),

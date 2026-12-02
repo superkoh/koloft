@@ -1029,7 +1029,7 @@ export const start: PluginStart<
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
   and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
-  (`claudeDialog`, `codexDialog`, …), the steps of closing a session (`closingTree`,
+  (`dialogView`), the steps of closing a session (`closingTree`,
   `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
   `SitePermissions`, `PageDialogs`, `PageDownloads`, `PageRouting`, `PageTools`),
@@ -1126,7 +1126,7 @@ no deps), the Inbox's `Inbox` and
 `KoloftInbox`, the Butler's
 `OwnerAsleep` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
-`InstructionAsks`, `HandOver`, `WorkspaceManager`, `ClaudeSessionStore` and `CodexSessions`, Passwords and sign-in's `SecretAsks`, the
+`InstructionAsks`, `HandOver`, `WorkspaceManager` and `ClaudeSessionStore`, Passwords and sign-in's `SecretAsks`, the
 Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
 do. `src/main/index.ts` imports no plugin's `main/` file: the parts and helpers its own
 code still calls, it reads from what each start gives back ([Starting](#starting)), and
