@@ -1,12 +1,19 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  expectNoToastAtAnyMomentOfAWindow,
+  launchApp,
+  quitAndClose
+} from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
   addWorkspace,
   centerTerm,
+  forceCloseItsOneRowWithNoTab,
   machineAndItsOneRowShown,
   newSessionInWith,
   ONE_SESSION_WILL_BE_CLOSED,
@@ -342,6 +349,30 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
           timeout: 30_000
         })
         .toEqual([[], []])
+    })
+  })
+
+  test('E-SSH-E11: a Claude Code session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is ended there by Close and Force Close on its row, which then goes cold with no failure toast', async ({
+    env
+  }) => {
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      const { sessionId } = await claudeTabOnKtKey(firstWindow)
+      await quitKoloft()
+      expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
+
+      koloftOpensAgainWithNoTabToTakeBack(env)
+      const page = await openKoloftAgain()
+      await machineAndItsOneRowShown(page, 'kt-key')
+      expect(await termIds(page)).toEqual([])
+      await forceCloseItsOneRowWithNoTab(page, 'kt-key')
+      await expect
+        .poll(() => [tmuxSessionsOn(lab, 'kuser'), tabScriptsRunningOn(lab, 'kuser')], {
+          timeout: 30_000
+        })
+        .toEqual([[], []])
+      await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expectNoToastAtAnyMomentOfAWindow(page)
+      expect(await termIds(page)).toEqual([])
     })
   })
 
