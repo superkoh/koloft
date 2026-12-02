@@ -1704,6 +1704,22 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **`-p /usage --output-format json` when there is little or nothing to list.** agy
+  1.5.10 (Linux arm64, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
+  `WSL_INTEROP` set, stdin closed), 2026-12-02:
+  - API-key route (`modelProvider: "gemini"`, a made-up `GEMINI_API_KEY`): exit 0,
+    `command.data` `{"groups":[]}`, no network call. The same folder with no key: exit
+    1 and the `modelProvider is set …` line (§6).
+  - Google route (a token file, the fake Google sign-in): agy calls `loadCodeAssist`,
+    then `retrieveUserQuotaSummary {"project":…}`. A server answer `{}` prints
+    `{"groups":[]}`, exit 0. A bucket with `"remainingFraction":0` prints
+    `"remaining_fraction":0`. A bucket with no `remainingFraction` prints
+    `"remaining_amount":0` and no `remaining_fraction`, exit 0.
+  - A `GEMINI_API_KEY` in the environment with no `modelProvider` in `settings.json`
+    and a token file stays on the Google route.
+  - Whether real Google ever answers a signed-in account with no groups, or leaves out
+    `remainingFraction` on a bucket that is used up: not probed (needs a real account
+    with none, or one used up).
 - **The input box on screen.** 1.4.12 Linux arm64 from the manifest (sha512 checked),
   Docker `--network none`, tmux 3.3a 120×40, the API-key route against a fake Gemini
   server, keys by `tmux send-keys`, screen by `capture-pane`, 2026-11-01. The box is a
