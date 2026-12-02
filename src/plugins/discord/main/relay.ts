@@ -36,6 +36,8 @@ export const unreadableInRoom = (butler: string, lobby: string | undefined): str
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
   `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+const filesAreNoAnswer = (name: string): string =>
+  `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
 const QUEUED = '⏳'
 const DELIVERED = '✅'
@@ -227,6 +229,11 @@ export class DiscordRelay {
     const refusal = command === undefined ? undefined : this.commandRefusal(tab, command, dest.name)
     if (refusal) {
       this.say(m.channelId, refusal, m.id)
+      dest.seen(m.id)
+      return
+    }
+    if (tab && m.attachments.length && this.d.asks.takesAReplyNow(tab)) {
+      this.say(m.channelId, filesAreNoAnswer(dest.name), m.id)
       dest.seen(m.id)
       return
     }
