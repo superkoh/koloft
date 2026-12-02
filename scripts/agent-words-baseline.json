@@ -123,11 +123,6 @@
     },
     {
       "file": "src/shared/types.ts",
-      "text": "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
-      "reason": "waits for #2777: the notification fallback in the entry file uses it for every agent; the fix after D1 lets it leave common code"
-    },
-    {
-      "file": "src/shared/types.ts",
       "text": "fable: 'yes' | 'no' | 'unknown'",
       "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name (#2624)"
     },

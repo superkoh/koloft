@@ -62,7 +62,7 @@ import {
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
 import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
-import { route, dockBadgeText } from './notifyRouter'
+import { route, dockBadgeText, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
@@ -219,7 +219,6 @@ import { applyWindowCommand } from '@shared/shortcutDispatch'
 import {
   attentionReason,
   BROWSER_PARTITION,
-  PLACEHOLDER_SESSION_TITLE,
   PLACEHOLDER_TITLES,
   exitedAbnormally,
   GIT_PLATFORMS,
@@ -930,7 +929,7 @@ function osNotificationText(event: AttentionEvent): { title: string; body: strin
   const reason = attentionReason(event)
   const folder = projectFolderName(event)
   return {
-    title: event.title || PLACEHOLDER_SESSION_TITLE,
+    title: notificationTitle(event, (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind)),
     body: folder ? `${reason} · ${folder}` : reason
   }
 }

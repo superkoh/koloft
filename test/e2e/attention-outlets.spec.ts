@@ -1,6 +1,6 @@
 import { test, expect, osOutlets, pendingAttention } from './helpers/app'
 import { centerTerm, runIn, startSessionIn, waitBooted, wsRows } from './helpers/p1'
-import { ATTENTION_REASON, PLACEHOLDER_SESSION_TITLE } from '../../src/shared/types'
+import { ATTENTION_REASON, PLACEHOLDER_TITLES } from '../../src/shared/types'
 
 test('one bar per session carries working, approval and waiting side by side, and a red dot marks exactly the rows the pending list names; no roll-up, Needs-you strip or toast says it, while the Dock badge counts the marks and each mark raises an OS notification naming its session, why, and its folder', async ({
   app,
@@ -60,7 +60,7 @@ test('one bar per session carries working, approval and waiting side by side, an
     const outlets = await osOutlets(app)
     const missing = pending
       .map((e) => ({
-        title: e.title || PLACEHOLDER_SESSION_TITLE,
+        title: e.title || PLACEHOLDER_TITLES.claude,
         body: `${ATTENTION_REASON[e.kind]} · ${tabsInA.includes(e.tabId) ? 'ws-a' : 'ws-b'}`
       }))
       .filter((n) => !outlets.notifications.some((o) => o.title === n.title && o.body === n.body))
