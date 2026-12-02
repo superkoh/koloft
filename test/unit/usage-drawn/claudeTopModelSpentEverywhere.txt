@@ -2,7 +2,7 @@
 <button class="tbu" aria-label="2 accounts, pool 20%, highest 20%, 2 usable, 2 fable spent" aria-expanded="true">
 <span class="tbu-group">
 <span class="tbu-bar total">
-<i class="tbu-fable" style="height: 100%;">
+<i class="tbu-second" style="height: 100%;">
 </i>
 <i class="tbu-fill" style="height: 20%;">
 </i>
@@ -10,7 +10,7 @@
 </i>
 </span>
 <span class="tbu-bar">
-<i class="tbu-fable" style="height: 100%;">
+<i class="tbu-second" style="height: 100%;">
 </i>
 <i class="tbu-fill" style="height: 20%;">
 </i>
@@ -18,7 +18,7 @@
 </i>
 </span>
 <span class="tbu-bar">
-<i class="tbu-fable" style="height: 100%;">
+<i class="tbu-second" style="height: 100%;">
 </i>
 <i class="tbu-fill" style="height: 20%;">
 </i>
