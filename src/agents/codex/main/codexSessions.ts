@@ -1366,7 +1366,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected runDetails(run: CodexRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { details: { codex: { observation: 'live' } }, pickedAccount: run.account }
+    return { details: { observation: 'live' }, pickedAccount: run.account }
   }
 
   // CODEX§12 CODEX§15
@@ -1377,7 +1377,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected degradedDetails(): BackendSessionInfo['details'] {
-    return { codex: { observation: 'degraded' } }
+    return { observation: 'degraded' }
   }
 
   // CODEX§2

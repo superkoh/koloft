@@ -1442,9 +1442,9 @@ test.describe('Codex sessions through the real method chooser, process transport
         .poll(answers, { timeout: 30_000 })
         .toContain('Codex fixture answered: after the drop')
       const [codex] = (await page.evaluate(() => window.api.sessions.list())).filter(
-        (s) => s.alive && s.details?.codex
+        (s) => s.alive && s.details?.observation
       )
-      expect(codex.details?.codex?.observation).toBe('live')
+      expect(codex.details?.observation).toBe('live')
       expect(codexCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
