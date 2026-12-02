@@ -37,7 +37,7 @@ function paneOf(a: AccountView, nowMs: number): UsageBody {
 function topBarOf(a: AccountView, nowMs: number): UsageBody {
   if (a.status !== 'ok')
     return { instead: ['Not signed in — sign in again from Settings'], after: [] }
-  if (a.apiKey) return { instead: [METERED_NOTE], after: [] }
+  if (a.apiKey && !a.probeError) return { instead: [METERED_NOTE], after: [] }
   if (!a.quota?.length)
     return {
       instead: [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet'],

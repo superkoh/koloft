@@ -1067,7 +1067,7 @@
 <span class="acct-badge api">⟨API KEY⟩</span>
 </div>
 <div class="tbu-row-note">
-<span class="acct-note">⟨Metered — used only when every subscription is rate-limited⟩</span>
+<span class="acct-note">⟨Probe failed: credential rejected⟩</span>
 </div>
 </div>
 </div>
