@@ -97,41 +97,6 @@
       "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact (meant for CAPABILITIES; an entry matches by text, so until PEER_TRAITS above leaves this file it covers PEER_TRAITS line of the same text, and the count is the same)"
     },
     {
-      "file": "src/shared/sessionPicks.ts",
-      "text": "const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/sessionPicks.ts",
-      "text": "fableLeft: boolean",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/sessionPicks.ts",
-      "text": "if (backend === 'claude' && asked.model === hard.model && !facts.fableLeft)",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/sessionPicks.ts",
-      "text": "note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/sessionPicks.ts",
-      "text": "pick: WITHOUT_FABLE,",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "? { fableCheckedAt: a.fableCheckedAt }",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
       "file": "src/shared/types.ts",
       "text": "export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'",
       "reason": "the Chrome Web Store's address, not an agent's vendor"
@@ -140,26 +105,6 @@
       "file": "src/shared/types.ts",
       "text": "export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude",
       "reason": "waits for #2777: the notification fallback in the entry file uses it for every agent; the fix after D1 lets it leave common code"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "export type FableCapability = 'yes' | 'no' | 'unknown'",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "fable: FableCapability",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
-    },
-    {
-      "file": "src/shared/types.ts",
-      "text": "fableCheckedAt?: number",
-      "reason": "waits for #2624: the very hard model's own allowance (probe, saved account field, setting, picker, stand-in pick) gets one design across its six places"
     },
     {
       "file": "src/shared/worktreeName.ts",
@@ -427,9 +372,22 @@
       "codex: { local: 'queue', ssh: 'queue' },",
       "return session?.details?.codex?.observation === 'degraded'"
     ],
+    "src/shared/sessionPicks.ts": [
+      "const WITHOUT_FABLE: Pick = { model: 'opus', effort: 'xhigh' }",
+      "fableLeft: boolean",
+      "if (backend === 'claude' && asked.model === hard.model && !facts.fableLeft)",
+      "note: `No Claude account has ${hard.model} allowance left, so it runs on ${pickFlags(WITHOUT_FABLE)}.`",
+      "pick: WITHOUT_FABLE,"
+    ],
     "src/shared/types.ts": [
+      "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
+      "? { fableCheckedAt: a.fableCheckedAt }",
       "codex?: { observation: 'live' | 'degraded' }",
-      "export interface ClaudeSessionInfo extends BackendSessionInfo {"
+      "export interface ClaudeSessionInfo extends BackendSessionInfo {",
+      "export type FableCapability = 'yes' | 'no' | 'unknown'",
+      "fable: FableCapability",
+      "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
+      "fableCheckedAt?: number"
     ]
   }
 }
