@@ -1231,7 +1231,10 @@ const savedHomeUsage = new SavedUsage<HomeUsage>(
 )
 
 function savedHomeUsageOf(a: AccountView): HomeUsage | undefined {
-  return savedHomeUsage.get(viewKey(a.name, a.kind))
+  const key = viewKey(a.name, a.kind)
+  const read = usageViews.get(key)
+  if (!a.enabled || (read && !read.probeError)) return undefined
+  return savedHomeUsage.get(key)
 }
 
 function windowAccountViews(): AccountView[] {
@@ -2012,6 +2015,7 @@ function forgetAccount(name: string, kind: AccountKind): void {
 }
 
 function noteHomeAccount(name: string, kind: SignInFolderKind): void {
+  savedHomeUsage.delete(viewKey(name, kind))
   const acct = findAccount(name, kind)
   upsertAccountMeta({
     name,

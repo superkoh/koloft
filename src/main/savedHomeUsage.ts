@@ -27,7 +27,7 @@ export function withSavedHomeUsage(
     return saved
       ? {
           ...a,
-          limits: saved.limits,
+          limits: saved.limits && { ...saved.limits, resets: undefined },
           quota: saved.quota,
           ...(saved.quota && { quotaAt: saved.at })
         }

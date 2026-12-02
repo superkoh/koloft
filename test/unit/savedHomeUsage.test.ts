@@ -3,11 +3,12 @@ import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AccountView, WindowLimits, QuotaBucket, SignInFolderKind } from '@shared/types'
-import { launchLine } from '@shared/accountUsage'
+import { launchLine, limitsFull } from '@shared/accountUsage'
+import { codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { SavedUsage, SNAPSHOT_OLDER_THAN_THE_5H_WINDOW_MS } from '../../src/main/savedUsage'
-import { saveHomeUsage, type HomeUsage } from '../../src/main/savedHomeUsage'
+import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from '../../src/main/savedHomeUsage'
 
 const WEEK_MINUTES = 7 * 24 * 60
 const dirs: string[] = []
@@ -141,6 +142,17 @@ describe('usage of Codex and Antigravity accounts kept across a restart', () => 
       expect(pickerOver('codex-home', store).pick(nothingReadYet, 'a')?.name).toBe(runsOn)
     }
   )
+
+  it('a full Codex account shown from usage saved before Koloft reopened offers none of its saved resets until a read this run confirms it is full', () => {
+    const nowMs = Date.now()
+    const store = new SavedUsage<HomeUsage>(snapshotFile(), nowMs)
+    saveHomeUsage(store, 'a', { limits: { ...weekLimits(1, nowMs), resets: { available: 2 } } })
+
+    const [shown] = withSavedHomeUsage([account('a', 'codex-home')], (a) => store.get(a.name))
+
+    expect(shown.limits && limitsFull(shown.limits)).toBe(true)
+    expect(codexResetOffered(shown)).toBe(false)
+  })
 
   it('an account that turns out to run on an API key drops its saved usage', () => {
     const file = snapshotFile()

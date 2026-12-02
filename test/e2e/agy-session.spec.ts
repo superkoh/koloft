@@ -1434,7 +1434,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('after Koloft is reopened while no quota can be read, a Google account that was full when Koloft was last open hands the next session to the API key, and the top bar lights the metered fallback bar for it at once', async ({
+  test('after Koloft is reopened while no quota can be read, a Google account that was full when Koloft was last open hands the next session to the API key, and the top bar lights the metered fallback bar for it at once, until a read that works finds no quota', async ({
     env
   }) => {
     installAgyWithNoAccount(env)
@@ -1463,6 +1463,12 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       expect((await startAgy(page, env)).geminiDir).toBe(
         path.join(env.userData, 'agy-homes', 'key')
       )
+
+      fs.writeFileSync(usage, '{"groups":[]}')
+      await page.evaluate(() => window.api.accounts.probe())
+      await expect(
+        page.locator('.tbu-bar[title="Every subscription is walled — metered fallback active"]')
+      ).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
