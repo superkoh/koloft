@@ -242,9 +242,6 @@
     ],
     "src/renderer/src/components/SessionDefaultsDialog.tsx": [
       "(b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)"
-    ],
-    "src/shared/accountUsage.ts": [
-      "if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'"
     ]
   }
 }
