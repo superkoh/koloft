@@ -3386,8 +3386,7 @@ function ptyTabIds(): string[] {
     .filter(
       (p) =>
         !p.util &&
-        (p.kind === 'shell' ||
-          capabilitiesFor(p.kind, hostOfTab(p.id)).browserControl === true)
+        (p.kind === 'shell' || capabilitiesFor(p.kind, hostOfTab(p.id)).browserControl === true)
     )
     .map((p) => p.id)
 }
