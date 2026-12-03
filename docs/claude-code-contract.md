@@ -175,16 +175,17 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   once instead of waiting for SessionStart hooks; 2.1.271 — the spinner names the
   running hook with elapsed time, and Esc cancels a prompt waiting on one. So a hook
   that does slow work before its report may never report.
-- **A hard exit fires no SessionEnd.** Only a clean exit (`/exit`, Ctrl+D, `logout`,
-  and SIGHUP above) fires it; a crash or `kill -9` fires none, so only a liveness check
-  notices. Ctrl+C typed in the pty only stops the running turn, as Esc does (§2); a
-  SIGINT sent to the process mid-turn fired SessionEnd `other` and exited (2026-12-03,
-  2.1.335, 1 run). **SIGTERM counts as a clean exit**: it fires
+- **A hard exit fires no SessionEnd.** A clean exit (`/exit`, Ctrl+D, `logout`, SIGHUP
+  above, and SIGTERM and SIGINT below) fires it; a crash or `kill -9` fires none, so
+  only a liveness check notices. Ctrl+C typed in the pty only stops the running turn,
+  as Esc does (§2); a SIGINT sent to the process mid-turn fired SessionEnd `other` and
+  exited (2026-12-03, 2.1.335, 1 run). **SIGTERM counts as a clean exit**: it fires
   SessionEnd reason=`other`, then claude exits with code 143 (2026-09-29, CC 2.1.284:
   an idle interactive `claude` in a pty with SessionStart/SessionEnd hooks that log
   their payloads, sent `kill -TERM`). **claude waits for its
   own SessionEnd hook to finish before it exits**, so when the session pty dies the
-  hook's report file is already whole. (Both inferred, not checked.)
+  hook's report file is already whole. (That claude waits for the hook, and that the
+  file is whole, are both inferred, not checked.)
 - **`/exit` while a background shell command still runs draws a dialog, not an exit.**
   Titled "Background work is running", it lists what will stop ("The following will
   stop when you exit: shell · sleep 300") and offers `1. Exit and stop tasks` (preselected),
@@ -252,10 +253,11 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   none gone; the one new flag, `--start-dir <owner>/<repo>=<folder>`, is parsed only
   beside the self-hosted runner's own flags such as `--confine-repo-settings`, not by a
   session's argv scanner).
-- **2.1.335 adds a 35th hook event, `Interrupt`, and an older build that meets it in a
-  settings file stops at a blocking dialog.** `strings` of the darwin-arm64 and
-  linux-arm64 builds beside 2.1.334's (2026-12-03): the 34 names of 2.1.334 in the same
-  order with `Interrupt` after `StopFailure`; the same SessionEnd reasons `clear`,
+- **2.1.335 adds a 35th hook event, `Interrupt`, and an older build that meets it in
+  `--settings` stops at a blocking dialog.** `strings` of the darwin-arm64 and
+  linux-arm64 builds beside 2.1.334's (2026-12-03): the 34 names of 2.1.334 (the 33
+  counted above, then `PreSkillShellCommand`, last, which `strings` first showed in
+  2.1.332) in the same order with `Interrupt` after `StopFailure`; the same SessionEnd reasons `clear`,
   `resume`, `logout`, `prompt_input_exit`, `other`; no `ANTHROPIC_*` name new or gone;
   `CLAUDE_CODE_` names new `EVAL_MOCKED_TOOLS`, `LAUNCH_FOLDER_PLUGINS_TRUSTED` and
   `REMOTE_TOOLS_MCP_ONLY`, gone `PROJECT_DOC_LOOK_TIMEOUT_MS`, none spelled in `src/`.
@@ -281,7 +283,7 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
     session, and SessionStart does not fire until it is answered (1 run on 2.1.293, about
     15 on 2.1.334; without the key, none). Under `-p`, 2.1.334 prints the warning on
     stderr and exits 0; 2.1.293 prints nothing. Koloft's settings do not name it (issue
-    #2847).
+    #2847). A user or project `settings.json` naming it was not tried.
 - **Since 2.1.304 the hooks a skill declares in its `SKILL.md` front matter register
   only while the skills of one source stay within 1,024 hooks and 16,384 matcher
   characters per session**; past that, none of that skill's hooks register and its
@@ -2988,7 +2990,8 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   which drains in step with the input. claude also skips its DEC-2026 probe when
   `TERM_PROGRAM=Apple_Terminal`; "no XTVERSION reply" is the other half of that gate.
   Since 2.1.335 an `xterm.js` reply (or `TERM_PROGRAM=vscode`) also turns click to view
-  off (the file-path bullet below), so a tab that hides the reply has it on.
+  off (the file-path bullet below), so a fullscreen tab 110 columns or wider that hides
+  the reply has it on, given that bullet's other conditions.
 - **Fullscreen claude turns on mouse and focus reports, and loses a mouse report cut
   in two with another written in between.** Measured 2026-10-13, CC 2.1.296,
   `"tui": "fullscreen"`, a python pty in a scratch `HOME`, the input box read back
@@ -3293,9 +3296,10 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   (`ESC DEL`) deleted one word. 2026-11-09, CC 2.1.319, a python pty read back through
   `pyte`, scratch `CLAUDE_CONFIG_DIR`, an `apiKeyHelper` key, one key per write 0.4 s
   apart.
-- **A file path in a reply is plain text (below 110 columns since 2.1.335, next
-  bullet), and a line longer than the terminal is broken by claude itself.** With the
-  env a Koloft tab gives claude (`TERM_PROGRAM` unset, no
+- **A file path in a reply is plain text (since 2.1.335 not in a fullscreen tab 110
+  columns or wider, where claude wraps it in empty OSC 8 pairs: next bullet), and a
+  line longer than the terminal is broken by claude itself.** With the env a Koloft tab
+  gives claude (`TERM_PROGRAM` unset, no
   XTVERSION answer), a reply holding `src/util.ts:7`, a bare `src/app.ts`, markdown
   links `[app.ts](<abs>/src/app.ts:42)` and `[util](src/util.ts:7)`, and a long relative
   and absolute path wrote 0 OSC 8 links. A markdown file link shows as
