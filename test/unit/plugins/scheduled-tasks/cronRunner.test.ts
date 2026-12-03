@@ -1454,6 +1454,25 @@ describe('CronRunner — quitting', () => {
     })
   })
 
+  it('a run that let the next run go, ended by a quit, writes its line below the lines of newer runs, and keeps it in a full History', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.startedOpen = 1
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    const newer = Array.from({ length: 20 }, (_, i) => ({
+      dueAt: T0 + (20 - i) * MIN,
+      state: 'missed' as const
+    }))
+    h.jobs[0].history.push(...newer)
+
+    h.runner.quitSweep()
+    expect(h.jobs[0].history).toHaveLength(20)
+    expect(h.jobs[0].history[0]).toEqual(newer[0])
+    expect(h.jobs[0].history[19]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
+  })
+
   it('with "Close it" on, a reopened run the quit cut off mid-turn stays open while it is being told to carry on, and stays marked mid-turn through another quit meanwhile', async () => {
     const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }))
     h.tellToCarryOn.mockImplementation(() => new Promise<CarryOn>(() => {}))

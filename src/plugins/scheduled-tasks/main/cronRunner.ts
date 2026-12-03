@@ -725,7 +725,7 @@ export class CronRunner {
     } else if (next === 'working' && run.state === 'done') {
       run.state = 'running'
       delete run.kept
-      this.stopClosing(run)
+      if (holdsTheNextRun(run)) this.stopClosing(run)
       this.clearTimer(tabId)
       changed = true
     }
@@ -1058,13 +1058,17 @@ export class CronRunner {
       this.dropRun(run)
       const job = this.byId(run.jobId)
       if (!job) continue
-      this.pushLine(job, {
-        ...lineOf(run),
-        state: 'ended',
-        ...(run.sessionId && (run.state === 'running' || run.state === 'done')
-          ? { liveState: run.state, ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}) }
-          : {})
-      })
+      this.pushLine(
+        job,
+        {
+          ...lineOf(run),
+          state: 'ended',
+          ...(run.sessionId && (run.state === 'running' || run.state === 'done')
+            ? { liveState: run.state, ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}) }
+            : {})
+        },
+        !holdsTheNextRun(run)
+      )
     }
     this.d.store.save(this.jobs)
     this.push()
@@ -1185,8 +1189,9 @@ export class CronRunner {
   }
 
   private pushLine(job: CronJob, line: HistoryLine, belowNewerRuns = false): void {
-    const at = belowNewerRuns ? job.history.findIndex((h) => h.dueAt < line.dueAt) : 0
-    job.history.splice(at < 0 ? job.history.length : at, 0, line)
+    const older = belowNewerRuns ? job.history.findIndex((h) => h.dueAt < line.dueAt) : 0
+    const at = Math.min(older < 0 ? job.history.length : older, MAX_HISTORY - 1)
+    job.history.splice(at, 0, line)
     if (job.history.length > MAX_HISTORY) job.history.length = MAX_HISTORY
   }
 
