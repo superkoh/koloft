@@ -2001,8 +2001,9 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   (PLATFORM§3); summing only the live ones gave −0.7, 0.9 and 1.1. A second run gave
   27.3, 4.5 and 2.2 (live only: −1.7, 0.7, 0.7), and its output file grew in all three
   windows, by appending: the whole run's lines were still in it at the end.
-- **A test run can sit fully quiet for longer than a window, but it keeps starting
-  programs while it listens; an idle server does not.** Measured 2026-12-03, CC 2.1.336,
+- **A test run can sit fully quiet for longer than a window, but before that it spends
+  window after window busy starting programs once it has listened; an idle server
+  starts none, and a reloading one starts one in a single burst.** Measured 2026-12-03, CC 2.1.336,
   macOS 27.2: a background `npx playwright test test/e2e/cron.spec.ts --reporter=line >
   <file> 2>&1; tail -40 <file>` (67 tests, 16.5 min, Electron relaunched per test) sampled
   every 5 s with Koloft's own `inspectTaskProcs` over 940 of its 985 s. Its `tasks/*.output`
@@ -2013,7 +2014,11 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   longest gap between two such samples was 150 s. Two idle servers sampled from second
   zero (`npm run dev` of vite, and `vite build && vite preview`) and two sampled once up
   (`python3 -m http.server`, vite) over three 2-minute windows each: no program started
-  after the shell first listened, 0–40 ms of CPU per minute. In the 14 days of transcripts
+  after the shell first listened, 0–40 ms of CPU per minute. A background `node --watch
+  server.js` (listening) whose file was edited twice 15 s apart showed each restart in one
+  5 s sample only: a new child and one printed line, 10 ms of CPU, then nothing new for
+  the 4 minutes after. Some samples of the test run had nothing listening (between
+  tests), and the next app came up already listening. In the 14 days of transcripts
   on the dev Mac, 741 background test runs: 293 sent their output to a file, 33 through a
   pipe (`| tail`), and both leave `tasks/*.output` empty until the end.
 - **A background subagent's own background shell stays in the MAIN session's Stop list
