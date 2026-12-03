@@ -9,6 +9,7 @@ import {
   installRemoteAgy,
   killFakeRemote,
   launchWithRemote,
+  machineAgyApiCalls,
   machineAgyCalls,
   machineCodexLog,
   machineHome,
@@ -1894,7 +1895,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     says?: string
     onTheMachine?: { read: (env: E2EEnv) => unknown; is: unknown }
     named: string
-    rowTitle: string
   }[] = [
     {
       agent: 'Codex',
@@ -1928,8 +1928,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         }),
         is: { task: [REMOTE_TASK], name: ['Remote report'], runTreeTrusted: true }
       },
-      named: 'its name',
-      rowTitle: 'Remote report'
+      named: 'its name'
     },
     {
       agent: 'Antigravity',
@@ -1942,10 +1941,19 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       launched: (env) => machineAgyCalls(env)[0],
       flags: ['--model', 'gemini-4-neon', '--dangerously-skip-permissions'],
       says: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.',
-      // AGY§8 AGY§16 AGY§21 AGY§31
+      // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31
+      onTheMachine: {
+        read: (env) => [
+          ...new Set(
+            machineAgyApiCalls(env)
+              .filter((c) => c.method === 'UpdateConversationAnnotations')
+              .map((c) => (c.body as { annotations?: { title?: string } }).annotations?.title)
+          )
+        ],
+        is: ['Remote report']
+      },
       named:
-        'no name, its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, its row taking agy’s own title',
-      rowTitle: REMOTE_TASK
+        'its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, the job’s name on its row and sent to agy on the machine as its title'
     }
   ]
   for (const {
@@ -1957,8 +1965,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     flags,
     says,
     onTheMachine,
-    named,
-    rowTitle
+    named
   } of REMOTE_FIELDS_AGENTS) {
     test(`BB-M17 in ${agent}: a job in a remote workspace starts ${agent} on the machine with its task untouched, ${named}, its model and permission, waits for you when its turn ends, and once you close it ${repo ? 'its worktree on the machine goes' : 'the folder it ran in stays'}`, async ({
       env
@@ -2005,7 +2012,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
         const row = wsRows(page, REMOTE_WS_NAME)
         await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Remote report', row)
-        await expect(row.locator('.ws-tab-title')).toHaveText(rowTitle)
+        await expect(row.locator('.ws-tab-title')).toHaveText('Remote report')
         await closeCron(page)
         await row.click()
         await expect(row).toHaveClass(/\bactive\b/)

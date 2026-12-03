@@ -1044,12 +1044,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       fs.copyFileSync(notes, path.join(env.workspaces.a, 'NOTES.md'))
 
       await codexRows(page).click()
+      await expect(codexRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await page.waitForTimeout(A_REMOVAL_WOULD_HAVE_FINISHED_MS)
       expect(fs.existsSync(tree)).toBe(true)
 
       await claudeRows(page).click()
+      await expect(claudeRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(claudeRows(page)).toHaveClass(/cold/)
       await codexRows(page).click()
@@ -1832,8 +1834,11 @@ test.describe('Codex sessions through the real method chooser, process transport
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
       await page.getByRole('button', { name: 'Sign in to Codex' }).click()
       await page.getByPlaceholder('Name this account (e.g. work)').fill('work')
+      const loginHeld = path.join(env.home, 'fake-codex-login-waits')
+      fs.writeFileSync(loginHeld, '')
       await page.locator('.acct-add').getByRole('button', { name: 'Sign in', exact: true }).click()
       await expect(page.locator('.modal')).toHaveCount(0)
+      fs.rmSync(loginHeld)
       const home = path.join(env.userData, 'codex-homes', 'work')
       await expect
         .poll(() => fs.existsSync(path.join(home, 'auth.json')), { timeout: 30_000 })
@@ -2347,6 +2352,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
+      await expect(codexRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)

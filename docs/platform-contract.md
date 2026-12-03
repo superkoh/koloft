@@ -3473,6 +3473,16 @@ server unless a line says so.
   banner for the whole run, though the Dock badge was still drawn. `lsregister -f` on the
   bundle right after `codesign` gave `didGrant: 1 hasError: 0` and the question. Measured
   2026-10-30, macOS 27.0 26A428, Electron 43.8.1, in the tart VM above.
+- **A file put on the clipboard by a short-lived `osascript` is sometimes not there when it
+  returns.** Right after `osascript -e 'set the clipboard to (POSIX file "…")'` exited,
+  Electron's `clipboard.availableFormats()` in the app was `[]` in 6 of 40 runs, and a
+  real ⌘V 3 s later still pasted nothing (the paste event had no types); in the other 34
+  it held `text/uri-list` and the paste carried the file as `image/png`. JXA's
+  `NSPasteboard.generalPasteboard.writeObjects([NSURL])` from `osascript -l JavaScript`
+  did the same in 1 of 40 though it returned `true`.
+  Writing again until the app reads the file URL back, then pressing ⌘V, pasted every
+  time. Why it comes up empty was not probed. Measured 2026-11-27, GitHub's
+  `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7, in `real-window.spec.ts`.
 
 ## §53 An SSH remote sent over https, and a server that refuses https
 
@@ -3724,6 +3734,17 @@ server unless a line says so.
   is short. Three short runs on 2026-11-11 saw its pages on the background queue twice
   and compressed no sooner than an unlowered process's once; no run was made under real
   memory pressure.
+- **A thread that has just run reads below its priority for a moment.** `ps -M` shows the
+  thread's current priority, which macOS lowers while it uses CPU and gives back within
+  about a second once it stops; `nice` stays 0 the whole time. `ps -o pri` is no steadier:
+  it prints the highest priority any thread of the process has at that moment
+  (`distnoted`, main thread 31 and another at 37 under `ps -M`, printed 37). A `node`
+  that spun for 300 ms beside 30 busy loops on a 30-core Mac read 22, 25, 29 and then 31
+  under `ps -M`, 250 ms apart. A fake `codex app-server` that had just answered a Koloft
+  tab, read while `vitest run` loaded the Mac, read 30 or 28 in 6 of 23 runs, and the
+  one run that read again read 31 250 ms later. So a priority read right after a program
+  did work is read again until it holds. Measured 2026-11-23 on macOS 27.2.1, Apple
+  silicon, by node scripts from a Koloft Claude Code tab.
 
 Koloft dependents: `aboveItsTools` in `src/main/agentLift.ts`, which starts every agent
 program on this Mac through `taskpolicy -a`, and `ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE`
