@@ -213,8 +213,11 @@ your Mac                     the other machine
             with no sandbox and never asks, as on your Mac, whatever the account's own Codex
             settings say. With it off, in a folder the machine trusts, a shell command runs in
             Codex's sandbox: it may write inside the folder, not outside it, and a sandbox or
-            approval setting in the account's own Codex settings still wins. Some machines block
-            that sandbox with AppArmor (a Linux guard on what programs may do); a plain Ubuntu 24.04
+            approval setting in the account's own Codex settings still wins. One exception: while
+            "Let agents drive this Browser" is on, a command made only of
+            <code>playwright-cli</code> calls can run outside that sandbox (see
+            <a href="../agents/#remote-browser">On a remote folder</a>). Some machines block that
+            sandbox with AppArmor (a Linux guard on what programs may do); a plain Ubuntu 24.04
             does. There, the tab says so before Codex starts (with the switch on too) and names the
             fix: load an AppArmor profile on that machine that allows userns (user namespaces) for
             <code>/usr/bin/bwrap</code> (needs root). The session still starts. With the switch off,
