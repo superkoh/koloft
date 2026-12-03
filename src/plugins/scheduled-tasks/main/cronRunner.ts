@@ -655,7 +655,8 @@ export class CronRunner {
         jobId: job.id,
         tabId,
         state: line.liveState ?? 'done',
-        startedAt: this.d.now()
+        startedAt: this.d.now(),
+        ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {})
       }
       this.live.set(tabId, run)
       if (run.state === 'done') this.closeAtTheNextCheck(run, job)
@@ -698,6 +699,7 @@ export class CronRunner {
       for (const h of job.history)
         if (h.liveState && !(h.sessionId && this.reopening.has(h.sessionId))) {
           delete h.liveState
+          delete h.letTheNextRunGo
           dropped = true
         }
     return dropped
@@ -705,7 +707,7 @@ export class CronRunner {
 
   private runComingBack(jobId: string): HistoryLine | undefined {
     return this.byId(jobId)?.history.find(
-      (h) => h.liveState && h.sessionId && this.reopening.has(h.sessionId)
+      (h) => h.liveState && !h.letTheNextRunGo && h.sessionId && this.reopening.has(h.sessionId)
     )
   }
 
@@ -752,9 +754,7 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const busy = await this.d.stillWorking(tabId)
-    const left = busy ? [] : await this.d.whatIsLeft(tabId, job.workspacePath, run.worktree)
-    const open = busy || left.length > 0 ? 0 : await this.d.sessionsItStartedOpen(tabId)
+    const { busy, left, open } = await this.whatHoldsItOpen(run, job)
     if (!this.isStillDone(run)) return
     if (open > 0) return this.waitForSessionsItStarted(run, job, open)
     if (!busy && left.length === 0) {
@@ -768,7 +768,7 @@ export class CronRunner {
           (error) => this.d.toast(`⏰ ${job.name} could not be closed: ${String(error)}`)
         )
         .finally(() => folder && this.inFlight.delete(folder))
-      this.writeHistory(job, { ...lineOf(run), state: 'finished' })
+      this.writeHistory(job, { ...lineOf(run), state: 'finished' }, !holdsTheNextRun(run))
       this.d.toast(`⏰ ${job.name} finished and closed`)
       return
     }
@@ -782,6 +782,21 @@ export class CronRunner {
     this.armTimer(tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
 
+  private async whatHoldsItOpen(
+    run: LiveRun,
+    job: CronJob
+  ): Promise<{ busy: boolean; left: string[]; open: number }> {
+    const nothing = { busy: false, left: [], open: 0 }
+    if (run.letTheNextRunGo) {
+      const open = await this.d.sessionsItStartedOpen(run.tabId)
+      if (open > 0) return { ...nothing, open }
+    }
+    if (await this.d.stillWorking(run.tabId)) return { ...nothing, busy: true }
+    const left = await this.d.whatIsLeft(run.tabId, job.workspacePath, run.worktree)
+    if (left.length > 0 || run.letTheNextRunGo) return { ...nothing, left }
+    return { ...nothing, open: await this.d.sessionsItStartedOpen(run.tabId) }
+  }
+
   private stopClosing(run: LiveRun): void {
     delete run.closing
     delete run.sessionsItStartedOpen
@@ -789,8 +804,13 @@ export class CronRunner {
 
   private waitForSessionsItStarted(run: LiveRun, job: CronJob, open: number): void {
     const entering = holdsTheNextRun(run)
-    if (entering || run.sessionsItStartedOpen !== open) {
+    if (
+      entering ||
+      run.closing !== 'after-sessions-it-started' ||
+      run.sessionsItStartedOpen !== open
+    ) {
       delete run.kept
+      run.letTheNextRunGo = true
       run.closing = 'after-sessions-it-started'
       run.sessionsItStartedOpen = open
       this.push()
@@ -954,13 +974,13 @@ export class CronRunner {
       this.d.toast(`⏰ ${job.name} could not start: ${note}`)
     } else if (exit?.unexpected) {
       const how = endedRowNote(exit)
-      this.writeHistory(job, {
-        ...line,
-        state: 'quit',
-        note: line.note ? `${how}; ${line.note}` : how
-      })
+      this.writeHistory(
+        job,
+        { ...line, state: 'quit', note: line.note ? `${how}; ${line.note}` : how },
+        !holdsTheNextRun(run)
+      )
     } else {
-      this.writeHistory(job, { ...line, state: 'closed' })
+      this.writeHistory(job, { ...line, state: 'closed' }, !holdsTheNextRun(run))
     }
   }
 
@@ -1042,7 +1062,7 @@ export class CronRunner {
         ...lineOf(run),
         state: 'ended',
         ...(run.sessionId && (run.state === 'running' || run.state === 'done')
-          ? { liveState: run.state }
+          ? { liveState: run.state, ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}) }
           : {})
       })
     }
@@ -1164,13 +1184,14 @@ export class CronRunner {
     for (const run of this.live.values()) if (run.jobId === jobId) this.clearTimer(run.tabId)
   }
 
-  private pushLine(job: CronJob, line: HistoryLine): void {
-    job.history.unshift(line)
+  private pushLine(job: CronJob, line: HistoryLine, belowNewerRuns = false): void {
+    const at = belowNewerRuns ? job.history.findIndex((h) => h.dueAt < line.dueAt) : 0
+    job.history.splice(at < 0 ? job.history.length : at, 0, line)
     if (job.history.length > MAX_HISTORY) job.history.length = MAX_HISTORY
   }
 
-  private writeHistory(job: CronJob, line: HistoryLine): void {
-    this.pushLine(job, line)
+  private writeHistory(job: CronJob, line: HistoryLine, belowNewerRuns = false): void {
+    this.pushLine(job, line, belowNewerRuns)
     this.d.store.save(this.jobs)
     this.push()
   }

@@ -102,7 +102,7 @@ export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string
 }
 
 export function holdsTheNextRun(run: LiveRun): boolean {
-  return run.closing !== 'after-sessions-it-started'
+  return !run.letTheNextRunGo
 }
 
 export const HIST_WORDS: Record<HistoryLine['state'], string> = {
