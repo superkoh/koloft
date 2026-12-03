@@ -1245,6 +1245,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       expect(fs.readdirSync(rules)).toEqual([])
     } finally {
       await quitAndClose(app)
+      await server.close()
     }
   })
 })

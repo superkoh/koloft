@@ -3387,7 +3387,7 @@ function ptyTabIds(): string[] {
       (p) =>
         !p.util &&
         (p.kind === 'shell' ||
-          capabilitiesFor(p.kind, remoteHostOfTab(p.id) ? 'ssh' : 'local').browserControl === true)
+          capabilitiesFor(p.kind, hostOfTab(p.id)).browserControl === true)
     )
     .map((p) => p.id)
 }
