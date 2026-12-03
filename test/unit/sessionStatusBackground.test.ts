@@ -1470,7 +1470,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 10_000)
 
-  it('a shell that once listened and stays busy starting programs window after window is work through a pause longer than the quiet window, even when nothing listens between its programs, and reads as a server only once the pause outlasts the longest a job takes (an e2e run relaunching its app per test, waiting inside one test, its output sent to a file)', async () => {
+  it('a shell seen starting programs again and again since it first listened is work through a quiet pause longer than the quiet window, even when nothing listens between its programs, and reads as a server only once the pause outlasts the longest a job takes (an e2e run relaunching its app per test, waiting inside one test, its output sent to a file)', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabL10', cwd, initialLines(cwd))
@@ -1504,7 +1504,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       }
     }
     await tracker.reportTurnEnd('tabL10', [{ id: 'btoolu_job', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4)
+    await sleep(SERVER_QUIET_MS * 8)
     starting = false
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL10')).toBe('working')
@@ -1528,7 +1528,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 20_000)
 
-  it('a server that restarts its program once (a dev server reloading after an edit) is parked as soon as it goes quiet again', async () => {
+  it('a server that restarts its program after each of two edits (a dev server reloading) is parked as soon as it goes quiet again', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabL12', cwd, initialLines(cwd))
@@ -1541,13 +1541,15 @@ describe('run-state from the typed task list: each task judged by what it is, an
       [1, 100],
       [2, 100]
     ])
+    let child = 2
     let outputBytes = 20
     let scan = 0
     tracker.pidOf = () => 4242
     tracker.inspect = async () => {
-      if (++scan === 3) {
-        cpuMsByPid.delete(2)
-        cpuMsByPid.set(3, 2_000)
+      scan++
+      if (scan === 3 || scan === 5) {
+        cpuMsByPid.delete(child)
+        cpuMsByPid.set(++child, 2_000)
         outputBytes += 40
       }
       return {

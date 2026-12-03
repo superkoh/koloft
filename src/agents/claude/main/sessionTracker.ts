@@ -63,7 +63,7 @@ const SERVER_QUIET_WINDOW_MS = envMs('KOLOFT_SERVER_QUIET_MS', 2 * 60_000)
 const IDLE_SERVER_CPU_MS_PER_MINUTE = 3000
 // CC§8
 const LONGEST_PAUSE_INSIDE_A_JOB_MS = envMs('KOLOFT_JOB_PAUSE_MS', 5 * 60_000)
-const BUSY_STARTING_WINDOWS_IN_A_ROW_OF_A_JOB = 2
+const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
 // CC§8
 const TEAMMATE_QUIET_MS = envMs('KOLOFT_TEAMMATE_QUIET_MS', 60_000)
 const PROCS_SCAN_MS = envMs('KOLOFT_PROCS_SCAN_MS', 5000)
@@ -477,9 +477,7 @@ interface Tracked {
       at: number
       quiet: boolean
       listened: boolean
-      startedAProgramSinceItListened: boolean
-      busyStartingWindowsInARow: number
-      lastWorkedAsAJobAt: number
+      programStartsSeenAt: number[]
     }
   >
   procsAt: number
@@ -835,7 +833,8 @@ export class SessionTracker extends EventEmitter<{
           if (
             sh.listening &&
             activity?.quiet &&
-            now - activity.lastWorkedAsAJobAt >= LONGEST_PAUSE_INSIDE_A_JOB_MS
+            activity.programStartsSeenAt.filter((at) => now - at < LONGEST_PAUSE_INSIDE_A_JOB_MS)
+              .length < PROGRAM_STARTS_SEEN_BY_A_JOB
           ) {
             parked.push({
               id: task.id,
@@ -920,14 +919,14 @@ export class SessionTracker extends EventEmitter<{
           at: now,
           quiet: false,
           listened: sh.listening,
-          startedAProgramSinceItListened: false,
-          busyStartingWindowsInARow: 0,
-          lastWorkedAsAJobAt: 0
+          programStartsSeenAt: []
         })
         continue
       }
       if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
-        prev.startedAProgramSinceItListened = true
+        prev.programStartsSeenAt.push(now)
+      while (now - (prev.programStartsSeenAt[0] ?? now) >= LONGEST_PAUSE_INSIDE_A_JOB_MS)
+        prev.programStartsSeenAt.shift()
       prev.listened ||= sh.listening
       prev.spentMs += cpuSpentSince(prev.seen, sh.cpuMsByPid)
       prev.seen = sh.cpuMsByPid
@@ -936,11 +935,6 @@ export class SessionTracker extends EventEmitter<{
       if (now - prev.at < SERVER_QUIET_WINDOW_MS) continue
       prev.quiet =
         !prev.printed && (prev.spentMs * 60_000) / (now - prev.at) < IDLE_SERVER_CPU_MS_PER_MINUTE
-      prev.busyStartingWindowsInARow =
-        !prev.quiet && prev.startedAProgramSinceItListened ? prev.busyStartingWindowsInARow + 1 : 0
-      if (prev.busyStartingWindowsInARow >= BUSY_STARTING_WINDOWS_IN_A_ROW_OF_A_JOB)
-        prev.lastWorkedAsAJobAt = now
-      prev.startedAProgramSinceItListened = false
       prev.spentMs = 0
       prev.printed = false
       prev.at = now
