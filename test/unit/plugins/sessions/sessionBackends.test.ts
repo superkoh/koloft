@@ -320,9 +320,9 @@ describe('capabilitiesFor (what one session can do, from its method and the mach
 
   const ROWS_ONLY_SOME_TABS_HAVE: [string, keyof Capabilities, string[]][] = [
     [
-      'every tab on this Mac drives the Workbench browser, and on a machine Claude Code and Antigravity do, through a tunnel on its ssh connection and the playwright-cli Koloft installs there; Codex there is not probed yet',
+      'every tab drives the Workbench browser: on a machine through a tunnel on its ssh connection and the playwright-cli Koloft installs there, which Codex there runs outside its sandbox',
       'browserControl',
-      ['claude/local', 'claude/ssh', 'codex/local', 'agy/local', 'agy/ssh']
+      ['claude/local', 'claude/ssh', 'codex/local', 'codex/ssh', 'agy/local', 'agy/ssh']
     ]
   ]
   const HOSTS: HostId[] = ['local', 'ssh']

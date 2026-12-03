@@ -15,6 +15,7 @@ import {
 } from '../../../main/remote/install'
 import { assertSafeNames, skillsFromMachineLine } from '../../../main/remote/launch'
 import {
+  BROWSER_BIN_DIR,
   REMOTE_HOME,
   REMOTE_HOOK_DIR,
   remoteMachineDir,
@@ -236,7 +237,7 @@ ${trust}${hookTrustLines(s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
 (
-${exports}  CODEX_HOME="$H"; PATH="$M/bin:$PATH"; export CODEX_HOME PATH
+${exports}  CODEX_HOME="$H"; PATH="$M/${BROWSER_BIN_DIR}:$M/bin:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
   ${CODEX_SHELL_WROTE_ENV}="${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"; ${CODEX_SENT_WORDS_ENV}="${remoteSentWordsFile(s.tabId)}"
   export ${CODEX_REPLY_LANGUAGE_ENV} ${CODEX_SAID_ENV} ${NOTICE_ENV} ${CODEX_SHELL_WROTE_ENV} ${CODEX_SENT_WORDS_ENV}

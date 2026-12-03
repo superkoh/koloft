@@ -45,7 +45,7 @@ printf '%s' '' > "$S.said.task-first"
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
-  CODEX_HOME="$H"; PATH="$M/bin:$PATH"; export CODEX_HOME PATH
+  CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin:$PATH"; export CODEX_HOME PATH
   KOLOFT_CODEX_REPLY_LANGUAGE="$M/codex-reply-language.sh"; KOLOFT_CODEX_SAID="$S.said"; KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   KOLOFT_SHELL_WROTE="$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"; KOLOFT_CODEX_DISCORD_SAID="$HOME/.koloft/hook-sessions/pty-t1.discord-said"
   export KOLOFT_CODEX_REPLY_LANGUAGE KOLOFT_CODEX_SAID KOLOFT_NOTICE KOLOFT_SHELL_WROTE KOLOFT_CODEX_DISCORD_SAID
