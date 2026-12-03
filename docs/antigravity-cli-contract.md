@@ -1768,6 +1768,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `ANTIGRAVITY_PROJECT_ID`, `ANTIGRAVITY_SOURCE_METADATA` (JSON with
   `conversationId`, `stepIndex`, `toolCall`), `ANTIGRAVITY_LS_ADDRESS=localhost:<port>`,
   `ANTIGRAVITY_CSRF_TOKEN`, `ANTIGRAVITY_APP_DATA_DIR`, `ANTIGRAVITY_AGENTAPI_EXE`.
+- **A program that detaches from a `run_command` keeps `ANTIGRAVITY_CONVERSATION_ID`
+  after agy ends.** 2026-12-02, agy 1.5.10 Linux arm64, Docker with no network, a fake
+  Gemini server answering one `run_command` that double-forks, calls `setsid` and execs a
+  sleeping program, `-p --dangerously-skip-permissions --output-format json`: once agy had
+  exited (no agy process left), the program was running with ppid 1, and its
+  `/proc/<pid>/environ` and `ps eww` held `ANTIGRAVITY_CONVERSATION_ID=<the
+  conversation_id the JSON printed>`, `ANTIGRAVITY_TRAJECTORY_ID`, `ANTIGRAVITY_AGENT=1` and
+  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed, as no macOS virtual machine
+  was at hand and agy is not run on a working Mac. That it is the same there is inferred,
+  not checked: agy itself adds the variable to the command's environment, and on macOS
+  `ps eww` shows the environment of a program that is not Apple's own (PLATFORM§3).
 - `!cmd` runs `/bin/bash -c` with the TUI's own environment: `PATH` unchanged, no
   `ANTIGRAVITY_*`.
 - Without `--sandbox`, commands could write `/tmp`, `$TMPDIR`, the workspace and the
@@ -1804,6 +1815,31 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   server answering one `run_command` `command -v rconly-tool`: not found on both, the
   command's PATH agy's own with only `<geminiDir>/antigravity-cli/bin` in front. With the
   user's `zsh -lic` PATH appended to agy's own, 1.5.9 found it.
+- **On a machine Koloft reaches over ssh, a `run_command` runs Koloft's machine
+  `playwright-cli` and drives a browser through an `ssh -R` port on 127.0.0.1, and
+  what it starts outlives the command.** 2026-12-02, agy 1.5.22 Linux arm64 (installed by
+  Koloft's own `ensure.sh agy`, which also put the official Node 22.12.0 with its `npm`
+  at `~/.koloft/node`), the e2e SSH lab's no-node image in Docker with network, user
+  `kuser`; Koloft's tab script for an agy tab run as `sh <tab>.sh run` in tmux 160×50
+  (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
+  stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
+  in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
+  `$M/browser-bin/`, which the agy tab puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
+  0:127.0.0.1:<port>` on an ssh master into the same
+  container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.
+  The command saw `KOLOFT_TAB_ID`, a PATH of agy's own bin, then the tab script's `$M/bin/`,
+  then `~/.local/bin` and `~/.koloft/node/bin`, and found `playwright-cli`, `node` and
+  `npm` there. The first `playwright-cli open` fetched `@playwright/cli` with that npm in
+  about 1 s and opened the page in the Chromium through the forwarded port (its daemon,
+  `cliDaemon.js`, held a connection to it); the command ended inside agy's 10 s wait, so
+  the model got the output at once. That daemon leads a session of its own (parent 1, no
+  terminal), so it outlived the command's pty: the next two `playwright-cli` commands in
+  that turn (`eval`, `snapshot`), and one in the next turn, used the same page. With the
+  forward cancelled, the next command printed the wrapper's "not held by Koloft's ssh
+  connection" line and still ran, over the daemon's connection already open. A first
+  fetch longer than 10 s was not run; any command that long becomes a background task
+  whose exit and output agy sends the model when it ends (the pty bullet above).
 
 ## §26 Approval modes
 
@@ -2277,6 +2313,17 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   every morning</USER_REQUEST>` with the `agy-customizations` skill's body, with and
   without a `Picture:` line after it (1 run each). Why the name changed (the slash popup's
   top entry taking the Enter is a guess) was not probed.
+- **Custom agents (`<name>/agent.md`) are read from the same six places as skills.**
+  2026-12-02, agy 1.5.22 on macOS, a throwaway `HOME` and `--gemini_dir=<gd>` with no
+  sign-in (`GEMINI_API_KEY` made up, `WSL_INTEROP=koloft`), the workspace in
+  `trustedWorkspaces`; `agy --gemini_dir=<gd> agents` lists them with no model call. An
+  `agent.md` (frontmatter `name`, `description`, then an H1 and a prompt) in each of
+  `<workspace>/.agents/agents/<n>/`, `<workspace>/.agent/agents/<n>/`,
+  `<workspace>/_agents/agents/<n>/`, `<gd>/config/agents/<n>/`,
+  `<gd>/antigravity-cli/agents/<n>/` and `<gd>/agents/<n>/` was listed; one in
+  `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
+  `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
+  beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
 
 ## §32 The folder's AGENTS.md as a memory
 

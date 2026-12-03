@@ -24,12 +24,6 @@
     "reason": "ADR-0054: 'claude' is the tab kind the first layout file format wrote, when Claude Code was the only agent; reading an old file must match it whichever agents exist today"
   },
   {
-    "file": "src/main/leftoverProcesses.ts",
-    "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
-    "namesAnAgent": true,
-    "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
-  },
-  {
     "file": "src/plugins/workbench/main/pageRules.ts",
     "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
     "namesAnAgent": false,
@@ -48,40 +42,22 @@
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
   },
   {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/(CLAUDE|AGENTS|SKILL)\\.md$/,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/(skills|agents|commands)\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/projects\\/[^/]+\\/memory\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
     "file": "src/shared/sessionBackend.ts",
     "text": "agy: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/sessionBackend.ts",
     "text": "claude: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/sessionBackend.ts",
     "text": "codex: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/types.ts",

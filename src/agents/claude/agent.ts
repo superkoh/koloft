@@ -44,6 +44,10 @@ export const agent = {
     inTheWorkspace: { skills: ['.claude/skills'], commands: ['.claude/commands'] },
     inTheHome: { skills: ['.claude/skills'], commands: ['.claude/commands'] }
   },
+  // CC§9
+  subagentFolders: ['.claude/agents'],
+  // CC§2
+  memoryFoldersItsFileToolsWrite: ['.claude/projects/*/memory'],
   questionToolName: 'AskUserQuestion',
   // CC§30
   instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],
@@ -65,6 +69,8 @@ export const agent = {
     named: ['CLAUDECODE', 'CLAUDE_EFFORT', 'CLAUDE_JOB_DIR', 'CLAUDE_PID', 'AI_AGENT'],
     startingWith: ['CLAUDE_CODE_']
   },
+  // CC§9
+  envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   namedModels: [
     { id: 'fable', label: 'Fable' },

@@ -45,6 +45,10 @@ export const agent = {
     inTheWorkspace: { skills: ['.agents/skills', '.codex/skills'], commands: [] },
     inTheHome: { skills: ['.agents/skills'], commands: [] }
   },
+  // CODEX§17
+  subagentFolders: ['.codex/agents'],
+  // CODEX§15
+  memoryFoldersItsFileToolsWrite: [],
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
@@ -71,6 +75,8 @@ export const agent = {
     ],
     startingWith: []
   },
+  // CODEX§10
+  envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   // CODEX§14
   namedModels: [

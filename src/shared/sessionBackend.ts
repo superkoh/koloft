@@ -146,7 +146,8 @@ const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
   },
   agy: {
     local: EVERYTHING,
-    ssh: ON_A_MACHINE
+    // AGY§25
+    ssh: EVERYTHING
   }
 }
 
@@ -183,6 +184,12 @@ export function identityOf(key: string): SessionIdentity | undefined {
       nativeSessionId: key
     }
   )
+}
+
+export function keyOfLocalSession(backendId: BackendId, nativeSessionId: string): string {
+  return backendId === AGENT_OF_UNNAMED_OLD_DATA
+    ? nativeSessionId
+    : sessionKey({ backendId, sourceId: 'local', nativeSessionId })
 }
 
 export function agentSessionId(key: string): string {

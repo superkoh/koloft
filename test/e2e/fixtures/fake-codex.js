@@ -125,6 +125,11 @@ if (argv[0] === 'login') {
 // CODEX§16
 const SHELL = fs.existsSync('/bin/zsh') ? '/bin/zsh' : process.env.SHELL || '/bin/sh'
 const SHELL_FLAG = argv.includes('allow_login_shell=false') ? '-c' : '-lc'
+// CODEX§10
+const inThread = (thread) => ({
+  cwd: thread.cwd,
+  env: { ...process.env, CODEX_THREAD_ID: thread.id, CODEX_SESSION_ID: thread.id }
+})
 
 let loginFromTheClient = null
 
@@ -354,7 +359,10 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       runHook('UserPromptSubmit', { session_id: thread.id, cwd: thread.cwd, prompt: text })
       if (text.startsWith('open ')) {
-        const shell = spawnSync(SHELL, [SHELL_FLAG, text], { cwd: thread.cwd, encoding: 'utf8' })
+        const shell = spawnSync(SHELL, [SHELL_FLAG, text], {
+          ...inThread(thread),
+          encoding: 'utf8'
+        })
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -400,7 +408,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           tool_use_id: `call-${turn.id}`
         }
         runHook('PreToolUse', call)
-        execFile(SHELL, [SHELL_FLAG, command], { cwd: thread.cwd }, (e, out, err) => {
+        execFile(SHELL, [SHELL_FLAG, command], inThread(thread), (e, out, err) => {
           const exitCode = e ? (typeof e.code === 'number' ? e.code : 1) : 0
           event('item/completed', {
             threadId: thread.id,

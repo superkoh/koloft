@@ -20,6 +20,8 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
+import { BROWSER } from './helpers/browser'
+import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import { boundRemoteSession } from './helpers/remote'
 import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import {
@@ -64,6 +66,8 @@ const AGY_DRAWS_ITS_PROMPT_MS = 90_000
 const A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const A_TURN_THROUGH_THE_MIRROR_MS = 60_000
 const TURN_LONGER_THAN_A_MIRROR_PULL_MS = 5000
+const A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS = 120_000
+const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 const FAKE_AGY_HEADER = 'Antigravity CLI'
 const HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS = '? for shortcuts'
@@ -136,6 +140,14 @@ async function withLab(
 }
 
 const lines = (text: string): string[] => text.split('\n').filter(Boolean)
+
+const commandOutputsOn = (lab: SshLab): string[] =>
+  lines(
+    runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY}`)
+  ).flatMap((line) => {
+    const { ran } = JSON.parse(line) as { ran?: string }
+    return ran === undefined ? [] : [ran]
+  })
 
 // AGY§5 AGY§8
 function agyTrustsTheProjectAndFindsKoloftsNode(lab: SshLab, user: string): void {
@@ -938,5 +950,62 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
       }
     )
+  })
+
+  // AGY§25 PLATFORM§33
+  test('E-SSH-A16: a REAL agy on the Linux machine, through its own shell tool, drives its Workbench browser with the playwright-cli Koloft fetched there, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off (downloads agy and playwright-cli, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    const server = await startEchoServer()
+    env.extraArgs.push(hostResolverSwitch([LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+    seedSettings(env, { skipPermissions: true })
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          await addMachine(page, 'kt-key', 'kuser')
+          const tabId = await agyTabAtItsPromptOn(page, 'kt-key', {
+            drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+            within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+          })
+          const address = (): string =>
+            runOnTarget(lab, 'kuser', `cat .koloft/tabs/${tabId}.cdp 2>/dev/null; true`)
+          await expect
+            .poll(address, { timeout: BACKGROUND_CONNECT_MS })
+            .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+
+          const title = `lab-${Date.now().toString(36)}`
+          const url = server
+            .page('/lab', `<title>${title}</title><body>from the lab</body>`)
+            .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
+          await runIn(page, centerTerm(page), `run_command: playwright-cli open ${url}`)
+          await expect
+            .poll(() => commandOutputsOn(lab), { timeout: A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS })
+            .toContainEqual(expect.stringContaining(`Page Title: ${title}`))
+          await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
+
+          await page.evaluate(() => window.api.settings.set({ browserControl: false }))
+          await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+        },
+        (lab) => {
+          installCurlOnTarget(lab)
+          startFakeGeminiOnTarget(
+            lab,
+            { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+            STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+            TURN_LONGER_THAN_A_MIRROR_PULL_MS
+          )
+          everyLoginOnTargetGets(
+            lab,
+            'GOOGLE_GEMINI_BASE_URL',
+            `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+          )
+          agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+        }
+      )
+    } finally {
+      await server.close()
+    }
   })
 })

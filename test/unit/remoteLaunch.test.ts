@@ -1080,7 +1080,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       '--append-system-prompt-file',
       `${m}/agent-plugin/koloft-prompt.md`
     ])
-    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
@@ -1098,7 +1098,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     const m = `${b.home}/.koloft/m-0000000000000000`
     const handed = b.env().PATH.split(':')
-    expect(handed.slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(handed.slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(handed.slice(-2)).toEqual(['/opt/rc only/bin', "/home/u/it's/bin"])
   })
 
@@ -1175,6 +1175,32 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     expect(b.env().GEMINI_API_KEY).toBeUndefined()
     expect(b.env().AGY_ADC_AUTH).toBeUndefined()
+  })
+
+  // AGY§25
+  it("agy on the machine finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: 'a',
+          args: [],
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\nenv > ${JSON.stringify(path.join(b.logs, 'env'))}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    const m = `${b.home}/.koloft/m-0000000000000000`
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
+    expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
   // AGY§12 AGY§17

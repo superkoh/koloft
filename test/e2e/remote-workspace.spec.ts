@@ -1748,7 +1748,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const unwrapped = async (command: string): Promise<string> =>
         (await run(command)).replace(/\n/g, '')
       expect(await unwrapped('command -v playwright-cli')).toMatch(
-        /\.koloft\/m-[0-9a-f]+\/claude-bin\/playwright-cli/
+        /\.koloft\/m-[0-9a-f]+\/browser-bin\/playwright-cli/
       )
       expect(await unwrapped('command -v claude')).toMatch(/\.koloft\/m-[0-9a-f]+\/bin\/claude/)
       expect(await unwrapped(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
