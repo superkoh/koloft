@@ -10,7 +10,14 @@ Workbench browser past one command.
 the machine holds the rule `prefix_rule(pattern=["playwright-cli"], decision="allow")` in
 `rules/koloft-browser.rules`, so a command made only of `playwright-cli` calls runs outside
 the sandbox, with no question to the owner, under every sandbox mode and approval policy;
-a tab started while browser control is off removes the file. Whatever playwright-cli can
+a tab started while browser control is off removes the file. The file follows the switch
+only when a tab starts, and Codex reads it when a thread starts: browser control turned on
+while a remote Codex tab is open reaches it when the tab restarts, and turned off, the
+rule stays until a Codex tab next starts on that machine, so until then playwright-cli
+there still runs outside the sandbox and, with no address, starts that machine's own Chrome
+if it has one (CODEX§26). Following the switch at once would take a new call from Koloft into
+every agent, for one agent's need; a local Codex tab's Playwright MCP permissions are also
+set only when it starts. Whatever playwright-cli can
 do then happens outside the sandbox unasked: `run-code` runs Playwright code in its own
 Node process, and Koloft's wrapper turns on unrestricted file access, so a screenshot or
 an upload may reach any path. This is the same trade ADR-0048 made for the Playwright MCP

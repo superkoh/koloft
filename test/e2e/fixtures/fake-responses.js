@@ -2,7 +2,8 @@
 const fs = require('fs')
 const http = require('http')
 
-const [port, command, log] = process.argv.slice(2)
+const [port, command, log, ...thenCommands] = process.argv.slice(2)
+const commands = [command, ...thenCommands]
 let n = 0
 http
   .createServer((req, res) => {
@@ -24,18 +25,19 @@ http
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const id = `resp_${++n}`
       send('response.created', { response: { id } })
-      const item = outputs.length
+      const next = commands[outputs.length]
+      const item = next
         ? {
+            type: 'function_call',
+            name: 'exec_command',
+            call_id: `call_${n}`,
+            arguments: JSON.stringify({ cmd: next })
+          }
+        : {
             type: 'message',
             role: 'assistant',
             id: `msg_${n}`,
             content: [{ type: 'output_text', text: 'fake model done' }]
-          }
-        : {
-            type: 'function_call',
-            name: 'exec_command',
-            call_id: `call_${n}`,
-            arguments: JSON.stringify({ cmd: command })
           }
       send('response.output_item.done', { item })
       send('response.completed', {

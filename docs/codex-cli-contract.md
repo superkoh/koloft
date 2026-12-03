@@ -3957,11 +3957,28 @@ all worked under `workspace-write` (the daemon had a machine-wide pid, 1479), wi
 writable root, and with the CLI not installed yet: its first-use `npm install` into
 `~/.koloft` ran too. The same held under `approvalPolicy: "on-request"`, with no
 `item/commandExecution/requestApproval` sent, and under a `read-only` thread with no
-network. Commands made only of `playwright-cli` calls joined with `&&` or `;`, piped into
-`head`, or after `cd <dir> &&` ran outside the sandbox as well (a later command found the
-daemon); a command that also ran `echo` and `ps` stayed inside it (the 2026-12-02 run
-above, `codex-linux-sandbox` as PID 1). Whether the rule also skips the sandbox for a
-`playwright-cli` that is not the wrapper Koloft put on `PATH` was not tried.
+network. Whether the rule also skips the sandbox for a `playwright-cli` that is not the
+wrapper Koloft put on `PATH` was not tried.
+
+**The rule matches only a command made of nothing but `playwright-cli` calls, and Codex
+reads it when a thread starts.** Same day, same lab container and Codex 0.169.0, under
+`workspace-write` and `approvalPolicy: "on-request"`, with a stand-in `playwright-cli` on
+`PATH` that printed `/proc/1/comm` (`codex` inside the sandbox, the container's `sshd`
+outside). Outside the sandbox: `playwright-cli a`, `playwright-cli "a b" --filename=x.png`,
+and two calls joined with `&&` or `;`. Inside it, with no approval asked: one call joined
+with `sleep 1` or `echo hi` (before or after it, by `&&` or `;`), redirected (`> file`,
+`> file 2>&1`, `2>&1`, `2>/dev/null`), piped into `grep`, `head` or `tail`, after
+`cd <dir> &&`, with `|| true`, with `X=1` before it, or in `( … )`. A sandboxed command
+still reaches a daemon an earlier command started outside the sandbox (the 2026-12-02 run
+above, where `playwright-cli open <url> && playwright-cli eval …` came first and later
+mixed commands found its daemon); only a mixed command that has to start the daemon, such
+as `open`, loses it when it ends. On one app-server, with the rule file there at start: a
+thread's first command ran outside; after the file was deleted, the next turn of that
+thread still ran outside and a new thread's ran inside; after it was written again, the
+next turn of that new thread still ran inside and another new thread's ran outside. With
+no address file, Koloft's wrapper said so and ran the CLI anyway, which tried to start the
+machine's own Chrome and failed there: "Chromium distribution 'chrome' is not found at
+/opt/google/chrome/chrome" (the lab image has none).
 
 On Linux the CLI wrote `~/.cache/ms-playwright/daemon/<hash>/`,
 `~/.cache/ms-playwright/b/browser@<hash>` and `/tmp/pw-<hash>/`, and its snapshot under

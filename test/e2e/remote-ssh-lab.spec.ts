@@ -182,6 +182,8 @@ const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
 // CODEX§16
 const NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE =
   'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n'
+const IN_THE_SANDBOX_CODEX_STARTS_IN =
+  'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
 const STAND_IN_MODEL_CONFIG = [
   'model = "gpt-5.5"',
   'model_provider = "stand-in"',
@@ -234,7 +236,7 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean } = {}
+  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
   let app: ElectronApplication | null = null
@@ -2453,7 +2455,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0055 CODEX§26 PLATFORM§33
-  test('E-SSH-58: a REAL Codex on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser with the playwright-cli Koloft fetches there, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
+  test('E-SSH-58: a REAL Codex in its own sandbox on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser past one command with the playwright-cli Koloft fetches there, as Koloft’s rule runs each playwright-cli command outside that sandbox; a thread started without the rule loses the browser when its first command ends; and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -2468,7 +2470,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
     fs.writeFileSync(
       path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
-      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
+      IN_THE_SANDBOX_CODEX_STARTS_IN
     )
     addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
     const server = await startEchoServer()
@@ -2477,9 +2479,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const url = server
       .page('/lab-codex', `<title>${title}</title><body>from the lab</body>`)
       .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
-    const said = '/home/kuser/playwright-cli-said.txt'
     const turns = '/home/kuser/stand-in-model.jsonl'
-    const config = Buffer.from(STAND_IN_MODEL_CONFIG).toString('base64')
+    const config = Buffer.from(
+      STAND_IN_MODEL_CONFIG.replace(
+        NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE,
+        IN_THE_SANDBOX_CODEX_STARTS_IN
+      )
+    ).toString('base64')
     try {
       await withLab(
         env,
@@ -2507,35 +2513,52 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             runOnTarget(lab, 'kuser', 'cat .koloft/codex-home/rules/koloft-browser.rules')
           ).toBe('prefix_rule(pattern=["playwright-cli"], decision="allow")\n')
 
-          const playwrightSaid = (): string =>
-            runOnTarget(lab, 'kuser', `cat ${said} 2>/dev/null; true`)
-          await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
-          for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !playwrightSaid(); i++) {
-            await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-            await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
-            await expect
-              .poll(playwrightSaid, { timeout: 60_000 })
-              .toContain(`Page Title: ${title}`)
-              .catch(() => {})
+          const whatEachEvalSaid = (): string[] =>
+            runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null; true`)
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+              .filter((outputs) => outputs.length === 3)
+              .map((outputs) => JSON.stringify(outputs[1]))
+          const sendATurnUntilItsEvalSaid = async (before: number): Promise<string> => {
+            await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
+            for (
+              let i = 0;
+              i < ENTERS_BEFORE_GIVING_UP && whatEachEvalSaid().length <= before;
+              i++
+            ) {
+              await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+              await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+              await expect
+                .poll(() => whatEachEvalSaid().length, { timeout: 60_000 })
+                .toBeGreaterThan(before)
+                .catch(() => {})
+            }
+            return whatEachEvalSaid()[before] ?? ''
           }
-          expect(playwrightSaid()).toContain(`Page Title: ${title}`)
-          await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
+          expect(await sendATurnUntilItsEvalSaid(0)).toContain(title)
+
+          runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
+          await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+          expect(await sendATurnUntilItsEvalSaid(1)).toContain('is not open')
 
           await page.evaluate(() => window.api.settings.set({ browserControl: false }))
           await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
         },
         (lab) => {
-          startFakeResponsesOnTarget(
-            lab,
-            `playwright-cli open ${url} > ${said}.part 2>&1; mv ${said}.part ${said}`,
-            turns
-          )
+          startFakeResponsesOnTarget(lab, `playwright-cli open ${url}`, turns, [
+            'playwright-cli eval document.title',
+            'playwright-cli close'
+          ])
           runOnTarget(
             lab,
             'kuser',
             `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml`
           )
-        }
+        },
+        { targetCanMakeASandbox: true }
       )
     } finally {
       await server.close()
