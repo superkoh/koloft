@@ -30,7 +30,7 @@ fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
-  KOLOFT_TAB_ID=pty-t1; PATH="$M/bin/:$PATH"; export KOLOFT_TAB_ID PATH
+  KOLOFT_TAB_ID=pty-t1; PATH="$M/browser-bin/:$M/bin/:$PATH"; export KOLOFT_TAB_ID PATH
   unset GEMINI_API_KEY AGY_ADC_AUTH KOLOFT_TAB_PASS
   [ -f "$HOME/.koloft/tabs/pty-t1.env" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.env"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.env"; }
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
@@ -62,7 +62,6 @@ if [ "$1" = run ]; then
   KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   AGY_CLI_OSC7501=off
   export KOLOFT_AGY_LOG KOLOFT_NOTICE AGY_CLI_OSC7501
-  PATH="$M/browser-bin/:$PATH"; export PATH
   set -- agy --gemini_dir="$HOME/.koloft/agy"/'work' '--csrf_token=<token>' '--conversation=<session id>'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"

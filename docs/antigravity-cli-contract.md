@@ -1824,7 +1824,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
   stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
   in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
-  `$M/browser-bin/`, which the agy tab puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `$M/browser-bin/`, which the tab script puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
   `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
   0:127.0.0.1:<port>` on an ssh master into the same
   container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.

@@ -116,39 +116,6 @@ export function sourceOf(backendId: BackendId, workspacePath: string): SessionSo
   return { backendId, host: hostOf(workspacePath) }
 }
 
-export type Capability = true | { pending: true }
-
-export interface Capabilities {
-  browserControl: Capability
-}
-
-const EVERYTHING: Capabilities = {
-  browserControl: true
-}
-
-const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
-  // CC§11
-  claude: {
-    local: EVERYTHING,
-    // PLATFORM§33
-    ssh: EVERYTHING
-  },
-  codex: {
-    local: EVERYTHING,
-    // CODEX§26 ADR-0055
-    ssh: EVERYTHING
-  },
-  agy: {
-    local: EVERYTHING,
-    // AGY§25
-    ssh: EVERYTHING
-  }
-}
-
-export function capabilitiesFor(backend: BackendId, host: HostId): Capabilities {
-  return CAPABILITIES[backend][host]
-}
-
 export interface SessionIdentity {
   backendId: BackendId
   sourceId: string
