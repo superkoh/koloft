@@ -44,6 +44,10 @@ export const agent = {
     inTheWorkspace: { skills: ['.claude/skills'], commands: ['.claude/commands'] },
     inTheHome: { skills: ['.claude/skills'], commands: ['.claude/commands'] }
   },
+  // CC§9
+  subagentFolders: ['.claude/agents'],
+  // CC§2
+  memoryFoldersItsFileToolsWrite: ['.claude/projects/*/memory'],
   questionToolName: 'AskUserQuestion',
   // CC§30
   instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],

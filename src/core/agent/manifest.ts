@@ -109,6 +109,8 @@ export interface AgentManifest {
   wordsThatNameMe: AgentWords
   skillPrefix: string
   skillFolders: SkillFolders
+  subagentFolders: readonly string[]
+  memoryFoldersItsFileToolsWrite: readonly string[]
   questionToolName: string
   instructionFileNames: readonly string[]
   trustQuestion: string

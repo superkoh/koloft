@@ -2719,6 +2719,19 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   `.claude-plugin/plugin.json` named `koloft`), a real 0.162.0 TUI started by Koloft
   listed the skill as `- koloft:koloft: …` with that folder as `r1`, and the model read
   the file (`agent-tools-real-smoke.spec.ts`, same day).
+- **Subagent roles are read from `.codex/agents/` in a trusted project and from
+  `$CODEX_HOME/agents/`, not from `.agents/agents/`.** 2026-12-02, codex-cli 0.169.0 on
+  macOS, `codex exec --skip-git-repo-check "hi"` in a throwaway `CODEX_HOME` with a fake
+  API key and a model provider pointing at a closed local port, so no turn ran. A file
+  that is not TOML was put in `$CODEX_HOME/agents/`, `<repo>/.codex/agents/` and
+  `<repo>/.agents/agents/`. With the repo untrusted, only the home's file was read:
+  `Ignoring malformed agent role definition: failed to parse agent role file at
+  <CODEX_HOME>/agents/badhome.toml: TOML parse error`. With `project_root_markers =
+  [".codex"]` and the repo trusted in `config.toml`, the same warning named
+  `<repo>/.codex/agents/badrepo.toml`; `<repo>/.agents/agents/` was never read. The
+  binary's strings name `.codex/agents` beside `.codex/config.toml` and
+  `.agents/skills`, and a crate `codex_agent_roles`. A role file is TOML; whether a
+  `.md` there is read was not probed.
 - **Hooks:** `-c 'hooks.SessionStart=[{hooks=[{type="command",command=…}]}]'` shows in
   `hooks/list` with source `sessionFlags` and `trustStatus: "untrusted"`, and does not
   run. `-c 'hooks.state."<key>".trusted_hash=…'` did not change that. The same
