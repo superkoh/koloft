@@ -58,8 +58,6 @@ import {
   machineTrustedFolderFlags,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
-  permissionFlags,
-  PERMISSIONS,
   playwrightCacheRootOverride,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
@@ -68,6 +66,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
+import { permissionFlags, PERMISSIONS } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,
@@ -104,7 +103,7 @@ import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftove
 import { codexSessionKey } from './codexSessionKey'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
-import { startToolShim } from '../../../main/toolShim'
+import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import {
@@ -321,6 +320,7 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   browserEndpoint(tabId: string): string
   openShimRoot: string
   playwrightBin: string
+  startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
   docsWritingOn(): boolean
   agent: {
@@ -1144,7 +1144,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
-                loginPath
+                loginPath,
+                browserControl: !!this.deps.browserEndpoint(tabId)
               })
             ]
           }
@@ -1285,8 +1286,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     agent?: (dir: string, name: string, raw: unknown) => void,
     rules?: string
   ): { shimDir: string; zdotDir: string; release(): void } {
-    const { shim, release } = startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+    const { shim, release } = this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,

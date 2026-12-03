@@ -73,9 +73,6 @@ export function noUsableAccountLead(accounts: readonly AccountMeta[], backend: B
 
 export const SHIM_FOUND_NO_ACCOUNT_EXIT = 78
 
-export const SHIM_FOUND_NO_ACCOUNT_NOTICE =
-  'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'
-
 export const NO_USABLE_ACCOUNT = ofEachAgent(
   (b) =>
     `No ${BACKEND_LABEL[b]} account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts.`

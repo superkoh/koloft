@@ -27,6 +27,8 @@ export function remoteMachineDir(machineName: string): string {
 }
 export const UTIL_BIN_DIR = 'util-bin/'
 export const SESSION_BIN_DIR = 'bin/'
+export const BROWSER_BIN_DIR = 'browser-bin/'
+export const SESSION_TAB_BIN_DIRS = `$M/${BROWSER_BIN_DIR}:$M/${SESSION_BIN_DIR}`
 export const STATUS_LINE_DIR = 'statusline/'
 export const REMOTE_HOOK_DIR = `${REMOTE_HOME}/hook-sessions`
 export const REMOTE_COMPILE_CACHE = `${REMOTE_HOME}/vcache`

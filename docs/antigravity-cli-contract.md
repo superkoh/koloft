@@ -1726,10 +1726,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   goes to the model as text; `-p /logout` and `-p /rename` exit 2.
 - `/usage` on the Google route reads `retrieveUserQuotaSummary {"project":…}` and
   prints `{description, groups[{name, description, buckets[{id, name, description,
-  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`).
-  Measured against a server answer made up from the binary's field names (the real
-  message also has `remainingAmount`, `window`, `disabled`); on the API-key route
-  `{groups:[]}`.
+  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`), and
+  `remaining_amount` in place of `remaining_fraction` when the server sent no
+  `remainingFraction`. Measured against a server answer made up from the binary's field
+  names (the real message also has `remainingAmount`, `window`, `disabled`). An empty
+  answer and the API-key route: "when there is little or nothing to list" below.
 - `/usage` on a real Google account on the Google AI Ultra plan (2026-10-18, agy 1.4.2,
   macOS, a fresh sign-in): two groups, "Gemini Models" and "Claude and GPT models", each with buckets
   `{id, name, window, remaining_fraction, reset_time}`: `gemini-weekly` /
@@ -1737,6 +1738,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **`-p /usage --output-format json` when there is little or nothing to list.** agy
+  1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
+  unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
+  `WSL_INTEROP` set, stdin closed, 2026-12-02:
+  - API-key route (`modelProvider: "gemini"`, a made-up `GEMINI_API_KEY`), no network
+    call: 1.5.22 exits 2 with `"status":"ERROR"` and `/usage failed: not available
+    with a Gemini API key; see https://aistudio.google.com/usage for the key's usage`;
+    1.5.10 exited 0 with `command.data` `{"groups":[]}`. The same folder with no key:
+    exit 1 and the `modelProvider is set …` line (§6).
+  - Google route (a token file, the fake Google sign-in): agy calls `loadCodeAssist`,
+    then `retrieveUserQuotaSummary {"project":…}`. A server answer `{}` prints
+    `{"groups":[]}`, exit 0. A bucket with `"remainingFraction":0` prints
+    `"remaining_fraction":0`. A bucket with no `remainingFraction` prints
+    `"remaining_amount":0` and no `remaining_fraction`, exit 0.
+  - A `GEMINI_API_KEY` in the environment with no `modelProvider` in `settings.json`
+    and a token file stays on the Google route.
+  - Whether real Google ever answers a signed-in account with no groups, or leaves out
+    `remainingFraction` on a bucket that is used up: not probed (needs a real account
+    with none, or one used up).
 - **The input box on screen.** 1.4.12 Linux arm64 from the manifest (sha512 checked),
   Docker `--network none`, tmux 3.3a 120×40, the API-key route against a fake Gemini
   server, keys by `tmux send-keys`, screen by `capture-pane`, 2026-11-01. The box is a
@@ -1781,6 +1801,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `ANTIGRAVITY_PROJECT_ID`, `ANTIGRAVITY_SOURCE_METADATA` (JSON with
   `conversationId`, `stepIndex`, `toolCall`), `ANTIGRAVITY_LS_ADDRESS=localhost:<port>`,
   `ANTIGRAVITY_CSRF_TOKEN`, `ANTIGRAVITY_APP_DATA_DIR`, `ANTIGRAVITY_AGENTAPI_EXE`.
+- **A program that detaches from a `run_command` keeps `ANTIGRAVITY_CONVERSATION_ID`
+  after agy ends.** 2026-12-02, agy 1.5.10 Linux arm64, Docker with no network, a fake
+  Gemini server answering one `run_command` that double-forks, calls `setsid` and execs a
+  sleeping program, `-p --dangerously-skip-permissions --output-format json`: once agy had
+  exited (no agy process left), the program was running with ppid 1, and its
+  `/proc/<pid>/environ` and `ps eww` held `ANTIGRAVITY_CONVERSATION_ID=<the
+  conversation_id the JSON printed>`, `ANTIGRAVITY_TRAJECTORY_ID`, `ANTIGRAVITY_AGENT=1` and
+  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed, as no macOS virtual machine
+  was at hand and agy is not run on a working Mac. That it is the same there is inferred,
+  not checked: agy itself adds the variable to the command's environment, and on macOS
+  `ps eww` shows the environment of a program that is not Apple's own (PLATFORM§3).
 - `!cmd` runs `/bin/bash -c` with the TUI's own environment: `PATH` unchanged, no
   `ANTIGRAVITY_*`.
 - Without `--sandbox`, commands could write `/tmp`, `$TMPDIR`, the workspace and the
@@ -1817,6 +1848,31 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   server answering one `run_command` `command -v rconly-tool`: not found on both, the
   command's PATH agy's own with only `<geminiDir>/antigravity-cli/bin` in front. With the
   user's `zsh -lic` PATH appended to agy's own, 1.5.9 found it.
+- **On a machine Koloft reaches over ssh, a `run_command` runs Koloft's machine
+  `playwright-cli` and drives a browser through an `ssh -R` port on 127.0.0.1, and
+  what it starts outlives the command.** 2026-12-02, agy 1.5.22 Linux arm64 (installed by
+  Koloft's own `ensure.sh agy`, which also put the official Node 22.12.0 with its `npm`
+  at `~/.koloft/node`), the e2e SSH lab's no-node image in Docker with network, user
+  `kuser`; Koloft's tab script for an agy tab run as `sh <tab>.sh run` in tmux 160×50
+  (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
+  stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
+  in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
+  `$M/browser-bin/`, which the tab script puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
+  0:127.0.0.1:<port>` on an ssh master into the same
+  container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.
+  The command saw `KOLOFT_TAB_ID`, a PATH of agy's own bin, then the tab script's `$M/bin/`,
+  then `~/.local/bin` and `~/.koloft/node/bin`, and found `playwright-cli`, `node` and
+  `npm` there. The first `playwright-cli open` fetched `@playwright/cli` with that npm in
+  about 1 s and opened the page in the Chromium through the forwarded port (its daemon,
+  `cliDaemon.js`, held a connection to it); the command ended inside agy's 10 s wait, so
+  the model got the output at once. That daemon leads a session of its own (parent 1, no
+  terminal), so it outlived the command's pty: the next two `playwright-cli` commands in
+  that turn (`eval`, `snapshot`), and one in the next turn, used the same page. With the
+  forward cancelled, the next command printed the wrapper's "not held by Koloft's ssh
+  connection" line and still ran, over the daemon's connection already open. A first
+  fetch longer than 10 s was not run; any command that long becomes a background task
+  whose exit and output agy sends the model when it ends (the pty bullet above).
 
 ## §26 Approval modes
 
@@ -2290,6 +2346,17 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   every morning</USER_REQUEST>` with the `agy-customizations` skill's body, with and
   without a `Picture:` line after it (1 run each). Why the name changed (the slash popup's
   top entry taking the Enter is a guess) was not probed.
+- **Custom agents (`<name>/agent.md`) are read from the same six places as skills.**
+  2026-12-02, agy 1.5.22 on macOS, a throwaway `HOME` and `--gemini_dir=<gd>` with no
+  sign-in (`GEMINI_API_KEY` made up, `WSL_INTEROP=koloft`), the workspace in
+  `trustedWorkspaces`; `agy --gemini_dir=<gd> agents` lists them with no model call. An
+  `agent.md` (frontmatter `name`, `description`, then an H1 and a prompt) in each of
+  `<workspace>/.agents/agents/<n>/`, `<workspace>/.agent/agents/<n>/`,
+  `<workspace>/_agents/agents/<n>/`, `<gd>/config/agents/<n>/`,
+  `<gd>/antigravity-cli/agents/<n>/` and `<gd>/agents/<n>/` was listed; one in
+  `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
+  `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
+  beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
 
 ## §32 The folder's AGENTS.md as a memory
 

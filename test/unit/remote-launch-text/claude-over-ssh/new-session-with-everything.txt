@@ -45,7 +45,7 @@ koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
   PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
-  KOLOFT_TAB_ID=pty-t1; PATH="$M/bin/:$PATH"; export KOLOFT_TAB_ID PATH
+  KOLOFT_TAB_ID=pty-t1; PATH="$M/browser-bin/:$M/bin/:$PATH"; export KOLOFT_TAB_ID PATH
   unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN KOLOFT_TAB_PASS
   [ -f "$HOME/.koloft/tabs/pty-t1.env" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.env"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.env"; }
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
@@ -56,7 +56,6 @@ if [ "$1" = run ]; then
   (
   koloft_owner_text=$(cat "$HOME/.koloft/tabs/pty-t1.owner.md"); rm -f "$HOME/.koloft/tabs/pty-t1.owner.md"
   mv -f "$HOME/.koloft/tabs/pty-t1.prompt.md" "$HOME/.koloft/tabs/pty-t1.prompt.$$.md"
-  PATH="$M/claude-bin/:$PATH"; export PATH
   set -- claude --settings "$HOME/.koloft/tabs/pty-t1.json" --plugin-dir "$M/docs-plugin/" --plugin-dir "$M/agent-plugin/" --append-system-prompt-file "$HOME/.koloft/tabs/pty-t1.prompt.$$.md" --append-system-prompt "$koloft_owner_text" '--session-id' '<session id>' '-w' 'pinned-wt' '--model' 'pinned-model' '--effort' 'xhigh' '--permission-mode' 'acceptEdits' '--name' 'PinnedName' '--' 'FIRST PROMPT'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"

@@ -3,7 +3,6 @@ import { SessionBackends, type SessionBackend } from '../../../../src/core/agent
 import { rowsKeptInMemory } from '../../../../src/agents/kit/main/rowsKeptInMemory'
 import { sessionEventFromHook } from '../../../../src/agents/claude/main/sessionTracker'
 import {
-  capabilitiesFor,
   effectiveBackend,
   identityOf,
   launchMenus,
@@ -11,8 +10,7 @@ import {
   sessionKey,
   shownAsInstalled,
   talksWithItsOwnTool,
-  turnedOffLine,
-  type Capabilities
+  turnedOffLine
 } from '@shared/sessionBackend'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
@@ -21,7 +19,7 @@ import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import type { AgySessions } from '../../../../src/agents/agy/main/agySessions'
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { KEEPS_NO_WORKTREE_RECORDS } from '../../../../src/core/agent/worktreeRecords'
-import type { BackendId, BackendSessionInfo, BackendSessionRow, HostId } from '@shared/types'
+import type { BackendId, BackendSessionInfo, BackendSessionRow } from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
 import { coversTerminalWhileResuming } from '../../../../src/renderer/src/agentUi'
@@ -310,37 +308,6 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     expect(ids).toHaveLength(4)
     expect(new Set(ids).size).toBe(4)
     expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true)
-  })
-})
-
-describe('capabilitiesFor (what one session can do, from its method and the machine it runs on)', () => {
-  it('gives a Claude session on this Mac every capability', () => {
-    expect(Object.values(capabilitiesFor('claude', 'local')).every((c) => c === true)).toBe(true)
-  })
-
-  const ROWS_ONLY_SOME_TABS_HAVE: [string, keyof Capabilities, string[]][] = [
-    [
-      'every tab on this Mac drives the Workbench browser, and on a machine only Claude Code does, through a tunnel on its ssh connection and the playwright-cli Koloft installs there; the other agents there are not probed yet',
-      'browserControl',
-      ['claude/local', 'claude/ssh', 'codex/local', 'agy/local']
-    ]
-  ]
-  const HOSTS: HostId[] = ['local', 'ssh']
-
-  it('holds no row that every kind of tab has: each row is listed above with the reason some tabs lack it', () => {
-    expect(Object.keys(capabilitiesFor('claude', 'local')).sort()).toEqual(
-      ROWS_ONLY_SOME_TABS_HAVE.map(([, row]) => row).sort()
-    )
-  })
-
-  // CC§11
-  it.each(ROWS_ONLY_SOME_TABS_HAVE)('%s', (_rule, row, on) => {
-    const tabsWithIt = SESSION_BACKENDS.flatMap((backend) =>
-      HOSTS.filter((host) => capabilitiesFor(backend, host)[row] === true).map(
-        (host) => `${backend}/${host}`
-      )
-    )
-    expect(tabsWithIt).toEqual(on)
   })
 })
 

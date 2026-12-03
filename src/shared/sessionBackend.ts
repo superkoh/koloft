@@ -116,44 +116,6 @@ export function sourceOf(backendId: BackendId, workspacePath: string): SessionSo
   return { backendId, host: hostOf(workspacePath) }
 }
 
-export type Capability = true | { pending: true }
-
-export interface Capabilities {
-  browserControl: Capability
-}
-
-const PENDING = { pending: true } as const
-
-const EVERYTHING: Capabilities = {
-  browserControl: true
-}
-
-const ON_A_MACHINE: Capabilities = {
-  browserControl: PENDING
-}
-
-const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
-  // CC§11
-  claude: {
-    local: EVERYTHING,
-    // PLATFORM§33
-    ssh: EVERYTHING
-  },
-  codex: {
-    local: EVERYTHING,
-    // CODEX§16
-    ssh: ON_A_MACHINE
-  },
-  agy: {
-    local: EVERYTHING,
-    ssh: ON_A_MACHINE
-  }
-}
-
-export function capabilitiesFor(backend: BackendId, host: HostId): Capabilities {
-  return CAPABILITIES[backend][host]
-}
-
 export interface SessionIdentity {
   backendId: BackendId
   sourceId: string
@@ -183,6 +145,12 @@ export function identityOf(key: string): SessionIdentity | undefined {
       nativeSessionId: key
     }
   )
+}
+
+export function keyOfLocalSession(backendId: BackendId, nativeSessionId: string): string {
+  return backendId === AGENT_OF_UNNAMED_OLD_DATA
+    ? nativeSessionId
+    : sessionKey({ backendId, sourceId: 'local', nativeSessionId })
 }
 
 export function agentSessionId(key: string): string {

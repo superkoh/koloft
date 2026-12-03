@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo, SessionStatus } from '@shared/types'
-import { SHIM_FOUND_NO_ACCOUNT_EXIT, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '@shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/agents/claude/shared/shimFoundNoAccount'
 import {
   closeConfirmBody,
   closeTabIntent,
@@ -250,6 +251,16 @@ describe('unexpectedExitNotice (the one account of a session that died)', () => 
     ).toBe(accountIssue)
     expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'claude', false)).toBe(
       SHIM_FOUND_NO_ACCOUNT_NOTICE
+    )
+  })
+
+  it('reads exit 78 as an ordinary end for a Codex or Antigravity tab, whose shim refuses only in a tool terminal, even with an account issue on hand', () => {
+    const accountIssue = 'No Codex account can be used — check Settings ▸ Accounts.'
+    expect(
+      unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue }, 'codex', true)
+    ).toBe('Codex session ended unexpectedly (exit code 78)')
+    expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'agy', false)).toBe(
+      'Antigravity closed before the session started (exit code 78)'
     )
   })
 })

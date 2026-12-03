@@ -39,11 +39,10 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SavedUsage } from './savedUsage'
-import { saveHomeUsage, type HomeUsage } from './savedHomeUsage'
+import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
   BACKEND_LABEL,
   backendIdOf,
-  capabilitiesFor,
   identityOf,
   talksWithItsOwnTool,
   effectiveBackend,
@@ -207,6 +206,7 @@ import {
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { pidAlive } from './leftovers'
+import { startToolShim } from './toolShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
@@ -518,12 +518,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: async (tabId, keys) => {
     await typeKeys((data) => ptyMgr.write(tabId, data), keys)
-  },
-  // AGY§23
-  outputOnlyOnScreen: (tabId) =>
-    backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'
-      ? screenOf(tabId).then((s) => ('lines' in s ? s.lines.join('\n').trim() : '') || undefined)
-      : undefined
+  }
 }
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
@@ -1213,7 +1208,7 @@ function accountViews(): AccountView[] {
 }
 
 function pushAccounts(): void {
-  sendToRenderer(CH.accounts.update, accountViews())
+  sendToRenderer(CH.accounts.update, windowAccountViews())
 }
 
 function notifyExpired(name: string, label: string): void {
@@ -1230,7 +1225,11 @@ const savedHomeUsage = new SavedUsage<HomeUsage>(
 )
 
 function savedHomeUsageOf(a: AccountView): HomeUsage | undefined {
-  return savedHomeUsage.get(viewKey(a.name, a.kind))
+  return a.enabled ? savedHomeUsage.get(viewKey(a.name, a.kind)) : undefined
+}
+
+function windowAccountViews(): AccountView[] {
+  return withSavedHomeUsage(accountViews(), savedHomeUsageOf)
 }
 
 function pushHomeAccount(name: string, kind: SignInFolderKind): void {
@@ -1957,7 +1956,7 @@ function probeAllForPanel(): Promise<AccountView[]> {
   const round = (async (): Promise<AccountView[]> => {
     await agentsMain.probeAllAccounts()
     pushAccounts()
-    return accountViews()
+    return windowAccountViews()
   })()
   probeAllInFlight = round
   const release = (): void => {
@@ -2319,13 +2318,13 @@ app.whenReady().then(() => {
   ptyMgr.shimDir = shimDir
   ptyMgr.regDir = regDir
   try {
-    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'))
+    docsWritingPlugin = writeDocsPlugin(app.getPath('userData'), agentsMain)
   } catch (err) {
     console.error('[koloft] the koloft-docs plugin could not be written:', err)
   }
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
-    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
+    agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
@@ -2343,7 +2342,7 @@ app.whenReady().then(() => {
     startedPlugins.github.followSwitch()
     try {
       writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'))
+      if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
     }
@@ -2580,6 +2579,7 @@ app.whenReady().then(() => {
   }
   const koloftSessions: KoloftSessions = {
     stored: storedDeps,
+    startToolShim,
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
@@ -2589,7 +2589,7 @@ app.whenReady().then(() => {
       saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
       targets: () => workspaceMgr?.remoteTargets() ?? [],
       realPath: (machine, p) => workspaceMgr?.realRemotePath({ host: machine, path: p }) ?? p,
-      tmp: (host) => remoteSync?.machineTmp(host),
+      heartbeatSaid: (host, agent) => remoteSync?.heartbeatSaid(host, agent) ?? [],
       controlDir: remoteControlDir
     },
     hosts,
@@ -3034,6 +3034,7 @@ app.whenReady().then(() => {
         shellTabs: shellTabsOn.get(t.host)
       }))
     },
+    heartbeatPieces: () => agentsMain.heartbeatPieces(),
     onChange: (host) => {
       agentsMain.machineChanged(host)
       workspaceMgr?.onRemoteChanged()
@@ -3050,7 +3051,7 @@ app.whenReady().then(() => {
       void browserTunnels.sync(
         host,
         ptyTabIds()
-          .filter((id) => remoteHostOfTab(id) === host)
+          .filter((id) => machineOfTab(id) === host)
           .map((tabId) => ({ tabId, endpoint: relayEndpoint(tabId) }))
       )
     }
@@ -3381,12 +3382,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
 function ptyTabIds(): string[] {
   return ptyMgr
     .list()
-    .filter(
-      (p) =>
-        !p.util &&
-        (p.kind === 'shell' ||
-          capabilitiesFor(p.kind, remoteHostOfTab(p.id) ? 'ssh' : 'local').browserControl === true)
-    )
+    .filter((p) => !p.util)
     .map((p) => p.id)
 }
 
@@ -3820,7 +3816,7 @@ async function endAndRemove(
   }
   archiveSession(target.sessionId)
   sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
-  // CC§9
+  // CC§9 CODEX§10 AGY§25
   closedSessionsStoppedUntil.set(
     target.sessionId,
     Date.now() + LEFTOVERS_OF_A_CLOSED_SESSION_STOPPED_FOR_MS
@@ -4602,7 +4598,7 @@ function registerIpc(): void {
   ipcMain.handle(CH.update.offer, () => currentOffer())
   ipcMain.on(CH.update.openRelease, () => pageRouting.sendOverlayOpen(releasePageUrl(), 'now'))
 
-  ipcMain.handle(CH.accounts.list, () => accountViews())
+  ipcMain.handle(CH.accounts.list, () => windowAccountViews())
   ipcMain.handle(
     CH.accounts.add,
     (

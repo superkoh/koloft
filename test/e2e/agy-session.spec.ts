@@ -13,6 +13,7 @@ import {
 import {
   E2E_AGY_ACCOUNT,
   UNPACKAGED_BUILD_AGY_SVC,
+  addAgyAccount,
   addKeychainEntry,
   agyCalls,
   agySessionCalls as sessionCalls,
@@ -1430,6 +1431,50 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(page.locator('.term-wrap:visible .xterm')).toContainText(
         `koloft: → ${E2E_AGY_ACCOUNT} · Gemini Models 7d 10% · 2 h ago`
       )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('after Koloft is reopened while no quota can be read, a Google account that was full when Koloft was last open hands the next session to the API key, and the top bar lights the metered fallback bar for it at once, until a read that works finds no quota', async ({
+    env
+  }) => {
+    installAgyWithNoAccount(env)
+    trustInAgy(env, env.workspaces.a)
+    signInAgyWithGoogle(env, E2E_AGY_ACCOUNT)
+    seedSettings(env, { hintsOff: true, accounts: [seededAccount(E2E_AGY_ACCOUNT, 'agy-home')] })
+    const usage = writeAgyWeeklyUsage(env, 0)
+    const lastOpen = await launchApp(env)
+    try {
+      const page = await lastOpen.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => agyQuotaUsed(page), { timeout: 30_000 }).toBe(1)
+    } finally {
+      await quitAndClose(lastOpen)
+    }
+
+    addAgyAccount(env, 'key')
+    fs.writeFileSync(usage, '{"groups":"unread"}')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(
+        page.locator(
+          '.tbu-bar[title="No subscription can be used right now — metered fallback active"]'
+        )
+      ).toHaveCount(1, { timeout: 30_000 })
+      expect((await startAgy(page, env)).geminiDir).toBe(
+        path.join(env.userData, 'agy-homes', 'key')
+      )
+
+      fs.writeFileSync(usage, '{"groups":[]}')
+      await page.evaluate(() => window.api.accounts.probe())
+      await expect(
+        page.locator(
+          '.tbu-bar[title="No subscription can be used right now — metered fallback active"]'
+        )
+      ).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }

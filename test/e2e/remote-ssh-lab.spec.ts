@@ -182,6 +182,8 @@ const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
 // CODEX§16
 const NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE =
   'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n'
+const IN_THE_SANDBOX_CODEX_STARTS_IN =
+  'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
 const STAND_IN_MODEL_CONFIG = [
   'model = "gpt-5.5"',
   'model_provider = "stand-in"',
@@ -234,7 +236,7 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean } = {}
+  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
   let app: ElectronApplication | null = null
@@ -2450,6 +2452,134 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         )
       }
     )
+  })
+
+  // ADR-0055 CODEX§26 PLATFORM§33
+  test('E-SSH-58: a REAL Codex in its own sandbox on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser past one command with the playwright-cli Koloft fetches there, as Koloft’s rule runs each playwright-cli command outside that sandbox; in a thread started without the rule, playwright-cli cannot even write its cache inside the sandbox and no browser is open; and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 300_000)
+    const binary = path.join(env.fakeBin, 'codex')
+    fs.symlinkSync(REAL_CODEX, binary)
+    env.launchEnv.KOLOFT_CODEX_CMD = binary
+    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
+    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
+    fs.writeFileSync(
+      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+      IN_THE_SANDBOX_CODEX_STARTS_IN
+    )
+    addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+    seedSettings(env, { skipPermissions: false })
+    const server = await startEchoServer()
+    env.extraArgs.push(hostResolverSwitch([LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+    const title = `lab-codex-${Date.now().toString(36)}`
+    const url = server
+      .page('/lab-codex', `<title>${title}</title><body>from the lab</body>`)
+      .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const config = Buffer.from(
+      STAND_IN_MODEL_CONFIG.replace(
+        NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE,
+        IN_THE_SANDBOX_CODEX_STARTS_IN
+      )
+    ).toString('base64')
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          await addMachine(page, 'kt-key', 'kuser')
+          await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, {
+            timeout: BACKGROUND_CONNECT_MS
+          })
+          await newSessionInWith(page, 'kt-key', 'Codex')
+          await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+          const [tabId] = await termIds(page)
+          const address = (): string =>
+            runOnTarget(lab, 'kuser', `cat .koloft/tabs/${tabId}.cdp 2>/dev/null; true`)
+          const bound = async (): Promise<boolean> =>
+            (await page.evaluate(() => window.api.sessions.list())).some(
+              (s) => s.tabId === tabId && s.alive && !!s.sessionId
+            )
+          await expect
+            .poll(
+              async () => {
+                if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+                  await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+                return bound()
+              },
+              { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+            )
+            .toBe(true)
+          expect(
+            runOnTarget(lab, 'kuser', 'cat .koloft/codex-home/rules/koloft-browser.rules')
+          ).toBe('prefix_rule(pattern=["playwright-cli"], decision="allow")\n')
+          await expect
+            .poll(address, { timeout: BACKGROUND_CONNECT_MS })
+            .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+
+          const whatEachTurnsCommandsSaid = (): string[][] =>
+            runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null; true`)
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+              .filter((outputs) => outputs.length === 3)
+              .map((outputs) => outputs.map((o) => JSON.stringify(o)))
+          const sendATurnUntilItsCommandsRan = async (before: number): Promise<string[]> => {
+            await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
+            for (
+              let i = 0;
+              i < ENTERS_BEFORE_GIVING_UP && whatEachTurnsCommandsSaid().length <= before;
+              i++
+            ) {
+              await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+              await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+              await expect
+                .poll(() => whatEachTurnsCommandsSaid().length, { timeout: 60_000 })
+                .toBeGreaterThan(before)
+                .catch(() => {})
+            }
+            return whatEachTurnsCommandsSaid()[before] ?? []
+          }
+          const [, evaluated] = await sendATurnUntilItsCommandsRan(0)
+          expect(evaluated).toContain(title)
+
+          const threadOfTheTab = async (): Promise<string> =>
+            (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+              ?.sessionId ?? ''
+          const firstThread = await threadOfTheTab()
+          runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
+          await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+          await expect.poll(threadOfTheTab, { timeout: 60_000 }).not.toBe(firstThread)
+          const [openedWithoutTheRule, evaluatedWithoutTheRule] =
+            await sendATurnUntilItsCommandsRan(1)
+          expect(openedWithoutTheRule).toContain('EROFS')
+          expect(evaluatedWithoutTheRule).toContain('is not open')
+
+          await page.evaluate(() => window.api.settings.set({ browserControl: false }))
+          await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+        },
+        (lab) => {
+          startFakeResponsesOnTarget(lab, `playwright-cli open ${url}`, turns, [
+            'playwright-cli eval document.title',
+            'playwright-cli close'
+          ])
+          runOnTarget(
+            lab,
+            'kuser',
+            `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml`
+          )
+        },
+        { targetCanMakeASandbox: true }
+      )
+    } finally {
+      await server.close()
+    }
   })
 
   // ADR-0039 CODEX§16

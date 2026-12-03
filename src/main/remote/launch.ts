@@ -20,7 +20,7 @@ import {
   remotePtsFile,
   remoteTabPath,
   REMOTE_TABS_DIR,
-  SESSION_BIN_DIR,
+  SESSION_TAB_BIN_DIRS,
   tabPackagesBase
 } from './paths'
 import { passOf, TAB_PASS_ENV } from '../tabPass'
@@ -164,7 +164,7 @@ T="${T}"
 ${REMOTE_ENV_LINES}
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
-${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="$M/${SESSION_BIN_DIR}:$PATH"; export KOLOFT_TAB_ID PATH
+${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export KOLOFT_TAB_ID PATH
   unset ${[...program.envThatWouldSignItInAsAnotherAccount, TAB_PASS_ENV].join(' ')}
   ${sourceOnceThenRemove(`${T}.env`)}
   ${sourceTabPass(spec.tabId)}

@@ -44,6 +44,10 @@ export const agent = {
     inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
     inTheHome: { skills: [], commands: [] }
   },
+  // AGY§31
+  subagentFolders: ['.agent/agents', '.agents/agents', '_agents/agents'],
+  // AGY§32
+  memoryFoldersItsFileToolsWrite: [],
   // AGY§13 AGY§14
   questionToolName: 'ask_question',
   // AGY§2 AGY§32
@@ -64,6 +68,8 @@ export const agent = {
     named: [],
     startingWith: ['ANTIGRAVITY_', 'KOLOFT_AGY_']
   },
+  // AGY§25
+  envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
   normalTaskFamilyEveryAccountHas: 'hydrogen',
   // AGY§21
@@ -98,6 +104,8 @@ export const agent = {
   // AGY§13
   howToStopItsBackgroundTasks:
     'Stop them in the Antigravity session (/tasks lists them) to free the resources.',
+  // AGY§26
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     // AGY§5
     resumeCanWaitOnAQuestionBeforeAnySign: false,
@@ -121,6 +129,8 @@ export const agent = {
     // AGY§35
     removesItsWorktreeAsItExits: false,
     turnEndCanComeBeforeItsReplyIsWritten: false,
+    // AGY§23
+    writesWhatASlashCommandPrintsToItsTranscript: false,
     // AGY§31
     typesASkillOnlyByTheNameInItsFile: true,
     // AGY§31

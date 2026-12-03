@@ -50,6 +50,7 @@ export interface AgentFlags {
   questionToolTakesNoOptionDescriptions: boolean
   removesItsWorktreeAsItExits: boolean
   turnEndCanComeBeforeItsReplyIsWritten: boolean
+  writesWhatASlashCommandPrintsToItsTranscript: boolean
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
@@ -108,6 +109,8 @@ export interface AgentManifest {
   wordsThatNameMe: AgentWords
   skillPrefix: string
   skillFolders: SkillFolders
+  subagentFolders: readonly string[]
+  memoryFoldersItsFileToolsWrite: readonly string[]
   questionToolName: string
   instructionFileNames: readonly string[]
   trustQuestion: string
@@ -116,6 +119,7 @@ export interface AgentManifest {
   tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
+  envNameOfItsSessionIdInCommandsItRuns: string
   modelEveryAccountTakes?: string
   normalTaskFamilyEveryAccountHas?: string
   namedModels: readonly NamedModel[]
@@ -128,6 +132,7 @@ export interface AgentManifest {
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
   howToStopItsBackgroundTasks: string
+  flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags
   pureFunctions: AgentPureFunctions
   accountKinds: readonly AccountKindFacts[]

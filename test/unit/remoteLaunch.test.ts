@@ -23,6 +23,7 @@ import {
 } from '../../src/main/remote/launch'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -1079,7 +1080,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       '--append-system-prompt-file',
       `${m}/agent-plugin/koloft-prompt.md`
     ])
-    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
@@ -1097,7 +1098,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     const m = `${b.home}/.koloft/m-0000000000000000`
     const handed = b.env().PATH.split(':')
-    expect(handed.slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(handed.slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(handed.slice(-2)).toEqual(['/opt/rc only/bin', "/home/u/it's/bin"])
   })
 
@@ -1174,6 +1175,32 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     expect(b.env().GEMINI_API_KEY).toBeUndefined()
     expect(b.env().AGY_ADC_AUTH).toBeUndefined()
+  })
+
+  // AGY§25
+  it("agy on the machine finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: 'a',
+          args: [],
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\nenv > ${JSON.stringify(path.join(b.logs, 'env'))}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    const m = `${b.home}/.koloft/m-0000000000000000`
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
+    expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
   // AGY§12 AGY§17
@@ -1815,7 +1842,9 @@ describe('remote commands under a fish login shell', () => {
     expect(kill.status).toBe(0)
     expect(fs.readFileSync(tmuxLog, 'utf8')).toContain('kill-session -t k-sess1')
 
-    const heartbeat = loginShell(heartbeatCmd([machineHome]))
+    const heartbeat = loginShell(
+      heartbeatCmd(everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces(), [machineHome])
+    )
     expect(heartbeat.stderr).toBe('')
     expect(heartbeat.status).toBe(0)
     expect(heartbeat.stdout).toContain(`== ${machineHome}`)
