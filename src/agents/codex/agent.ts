@@ -71,6 +71,8 @@ export const agent = {
     ],
     startingWith: []
   },
+  // CODEX§10
+  envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   // CODEX§14
   namedModels: [

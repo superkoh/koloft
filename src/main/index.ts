@@ -3822,7 +3822,7 @@ async function endAndRemove(
   }
   archiveSession(target.sessionId)
   sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
-  // CC§9
+  // CC§9 CODEX§10 AGY§25
   closedSessionsStoppedUntil.set(
     target.sessionId,
     Date.now() + LEFTOVERS_OF_A_CLOSED_SESSION_STOPPED_FOR_MS

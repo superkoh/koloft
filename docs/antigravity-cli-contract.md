@@ -1775,7 +1775,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   exited (no agy process left), the program was running with ppid 1, and its
   `/proc/<pid>/environ` and `ps eww` held `ANTIGRAVITY_CONVERSATION_ID=<the
   conversation_id the JSON printed>`, `ANTIGRAVITY_TRAJECTORY_ID`, `ANTIGRAVITY_AGENT=1` and
-  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed.
+  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed, as no macOS virtual machine
+  was at hand and agy is not run on a working Mac. That it is the same there is inferred,
+  not checked: agy itself adds the variable to the command's environment, and on macOS
+  `ps eww` shows the environment of a program that is not Apple's own (PLATFORM§3).
 - `!cmd` runs `/bin/bash -c` with the TUI's own environment: `PATH` unchanged, no
   `ANTIGRAVITY_*`.
 - Without `--sandbox`, commands could write `/tmp`, `$TMPDIR`, the workspace and the

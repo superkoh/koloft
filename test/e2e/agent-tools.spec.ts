@@ -69,6 +69,7 @@ const FIRST_SIBLING_STILL_STARTING_MS = 30_000
 const A_WORKTREE_REMOVAL_SLOWER_THAN_A_QUICK_GIT_CALL_MS = 7_000
 const A_REMOVAL_STILL_DELETING_WHEN_CLOSE_ASKS_MS = 3_000
 const MEMORY_READ_TWICE_PLUS_ROOM_MS = 40_000
+const ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS = 45_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 
@@ -1069,6 +1070,53 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await quitAndClose(app)
     }
   })
+
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
+    test(`a program a ${backend} session's command left running on its own shows on that session's row, and koloft session close stops it`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { hintsOff: true })
+      const pidFile = path.join(env.home, 'left-running.pid')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const row = wsRows(page, 'ws-a')
+        await expect(row).toHaveCount(1)
+
+        const toolCall = backend === 'codex' ? '/sh' : '/bash'
+        await runIn(
+          page,
+          centerTerm(page),
+          `${toolCall} nohup '${process.execPath}' -e 'setTimeout(()=>{},6e5)' '${env.home}' >/dev/null 2>&1 & echo $! > '${pidFile}'`
+        )
+        await expect
+          .poll(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim(), {
+            timeout: 30_000
+          })
+          .toBeTruthy()
+        const leftRunning = Number(fs.readFileSync(pidFile, 'utf8'))
+        expect(processAlive(leftRunning)).toBe(true)
+
+        const badge = row.locator('.ws-tab-parked')
+        await expect(badge).toHaveText('⏸ 1', { timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS })
+        await badge.click()
+        await expect(page.locator('.tbu-pop.parked .parked-line')).toHaveText(
+          /^left running · node -e /
+        )
+        await page.keyboard.press('Escape')
+
+        await runIn(page, centerTerm(page), '/koloft session close')
+        await expect(row).toHaveCount(0, { timeout: 30_000 })
+        await expect.poll(() => processAlive(leftRunning), { timeout: 30_000 }).toBe(false)
+      } finally {
+        if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
+        await quitAndClose(app)
+      }
+    })
 
   test('koloft session close <a session that went to sleep> closes its tab too, not only its row', async ({
     env

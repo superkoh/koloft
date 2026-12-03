@@ -185,6 +185,12 @@ export function identityOf(key: string): SessionIdentity | undefined {
   )
 }
 
+export function keyOfLocalSession(backendId: BackendId, nativeSessionId: string): string {
+  return backendId === AGENT_OF_UNNAMED_OLD_DATA
+    ? nativeSessionId
+    : sessionKey({ backendId, sourceId: 'local', nativeSessionId })
+}
+
 export function agentSessionId(key: string): string {
   return identityOf(key)?.nativeSessionId ?? key
 }
