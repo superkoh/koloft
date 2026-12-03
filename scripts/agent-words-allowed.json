@@ -48,12 +48,6 @@
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
   },
   {
-    "file": "src/renderer/src/components/SessionDefaultsDialog.tsx",
-    "text": "\"Where the project's own AGENTS.md or CLAUDE.md says otherwise, an agent may follow that file instead.\"",
-    "namesAnAgent": true,
-    "reason": "waits for #2776: built from the manifests the sentence would also name GEMINI.md, a change of words the owner picks"
-  },
-  {
     "file": "src/shared/preview.ts",
     "text": "/\\/(CLAUDE|AGENTS|SKILL)\\.md$/,",
     "namesAnAgent": true,
