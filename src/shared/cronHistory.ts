@@ -14,7 +14,7 @@ export function nextDue(job: CronJob, now: Date, live: LiveRun[]): Date | null {
   if (!job.enabled) return null
   const s = job.schedule
   if (s.kind !== 'after') return nextRun(s, now)
-  if (liveOf(live, job.id)) return null
+  if (openRunOf(live, job.id)) return null
   return new Date(Math.max(afterDueAt(job, s), now.getTime()))
 }
 
@@ -86,11 +86,23 @@ const LIVE_WORDS: Record<LiveRun['state'], string> = {
   done: 'done — waiting for you'
 }
 
+export function sessionsItStartedStillOpen(count: number): string {
+  return count === 1
+    ? '1 session it started is still open'
+    : `${count} sessions it started are still open`
+}
+
 export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string {
   if (run.state !== 'done' || !job.autoClose || !run.closing || run.kept) {
     return LIVE_WORDS[run.state]
   }
+  if (run.closing === 'after-sessions-it-started')
+    return `done — ${sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)}`
   return run.closing === 'after-background-work' ? 'done — still finishing' : 'done — closing'
+}
+
+export function holdsTheNextRun(run: LiveRun): boolean {
+  return run.closing !== 'after-sessions-it-started'
 }
 
 export const HIST_WORDS: Record<HistoryLine['state'], string> = {
@@ -103,8 +115,12 @@ export const HIST_WORDS: Record<HistoryLine['state'], string> = {
   missed: 'missed'
 }
 
-export function liveOf(live: LiveRun[], jobId: string): LiveRun | undefined {
-  return live.find((l) => l.jobId === jobId)
+export function liveRunsOf(live: LiveRun[], jobId: string): LiveRun[] {
+  return live.filter((l) => l.jobId === jobId).sort((a, b) => b.dueAt - a.dueAt)
+}
+
+export function openRunOf(live: LiveRun[], jobId: string): LiveRun | undefined {
+  return liveRunsOf(live, jobId).find(holdsTheNextRun)
 }
 
 export function lastRunOf(
@@ -112,7 +128,7 @@ export function lastRunOf(
   live: LiveRun[],
   now: Date
 ): { lead: string; words: string; done: boolean } | null {
-  const run = liveOf(live, job.id)
+  const run = liveRunsOf(live, job.id)[0]
   const h: HistoryLine | undefined = job.history[0]
   const hAt = h ? histEnd(h) : 0
   const lead = (dueAt: number): string => `last run ${describeWhen(new Date(dueAt), now)} · `

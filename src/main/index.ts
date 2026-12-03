@@ -3103,8 +3103,9 @@ app.whenReady().then(() => {
     ready: () => rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
-    stillWorking: runOrASessionItStartedStillWorks,
+    stillWorking: (tabId) => runtime.stillWorking(tabId),
     whatIsLeft: whatClosingTheRunWouldLose,
+    sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
       if (attention.outlivesKoloft(tabId)) return 'outlived'
@@ -3889,19 +3890,13 @@ async function whatClosingTheRunWouldLose(
   )
 }
 
-async function runOrASessionItStartedStillWorks(tabId: string): Promise<boolean> {
-  if (await runtime.stillWorking(tabId)) return true
+async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
   const runSession = sessionOfTab(tabId)
-  if (!runSession?.sessionId) return false
-  const started = allSessions().filter(
-    (s) =>
-      s.alive &&
-      s.tabId !== tabId &&
-      !asksTheOwner(s.tabId) &&
-      startedSessions.startedBy(s, runSession)
-  )
-  const working = await Promise.all(started.map((s) => runtime.stillWorking(s.tabId)))
-  return working.some(Boolean)
+  if (!runSession?.sessionId) return 0
+  await workspaceMgr?.firstScan
+  return closableSessions().filter(
+    (s) => s.sessionId !== runSession.sessionId && startedSessions.startedBy(s, runSession)
+  ).length
 }
 
 const A_RESTART_CUT_THE_RUN_OFF =

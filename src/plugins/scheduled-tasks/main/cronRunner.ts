@@ -23,7 +23,13 @@ import {
   parseHHMM,
   sameOnce
 } from '@shared/schedule'
-import { lastRunLine, oncePassed } from '@shared/cronHistory'
+import {
+  holdsTheNextRun,
+  lastRunLine,
+  oncePassed,
+  openRunOf,
+  sessionsItStartedStillOpen
+} from '@shared/cronHistory'
 import {
   endedRowNote,
   isCronEffort,
@@ -158,6 +164,7 @@ export interface RunnerDeps {
   killTab(tabId: string): void
   stillWorking(tabId: string): Promise<boolean>
   whatIsLeft(tabId: string, root: string, worktree?: string): Promise<string[]>
+  sessionsItStartedOpen(tabId: string): Promise<number>
   closeForGood(tabId: string, root: string, worktree?: string): Promise<void>
   tellToCarryOn(tabId: string): Promise<CarryOn>
   turnUnderWay(tabId: string): boolean
@@ -398,7 +405,7 @@ export class CronRunner {
   private dropRun(run: LiveRun): void {
     this.live.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
-    this.restartWait(run.jobId)
+    if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
 
   private restartWait(jobId: string): void {
@@ -716,7 +723,7 @@ export class CronRunner {
     } else if (next === 'working' && run.state === 'done') {
       run.state = 'running'
       delete run.kept
-      delete run.closing
+      this.stopClosing(run)
       this.clearTimer(tabId)
       changed = true
     }
@@ -739,7 +746,7 @@ export class CronRunner {
     const job = this.byId(run.jobId)
     if (!job?.autoClose || !this.isStillDone(run)) {
       if (run.closing) {
-        delete run.closing
+        this.stopClosing(run)
         this.push()
       }
       return
@@ -747,12 +754,9 @@ export class CronRunner {
     run.closing ??= 'soon'
     const busy = await this.d.stillWorking(tabId)
     const left = busy ? [] : await this.d.whatIsLeft(tabId, job.workspacePath, run.worktree)
+    const open = busy || left.length > 0 ? 0 : await this.d.sessionsItStartedOpen(tabId)
     if (!this.isStillDone(run)) return
-    const closing = busy ? 'after-background-work' : 'soon'
-    if (run.closing !== closing) {
-      run.closing = closing
-      this.push()
-    }
+    if (open > 0) return this.waitForSessionsItStarted(run, job, open)
     if (!busy && left.length === 0) {
       this.dropRun(run)
       const folder = run.worktree && runFolder(job.workspacePath, run.worktree)
@@ -768,8 +772,36 @@ export class CronRunner {
       this.d.toast(`⏰ ${job.name} finished and closed`)
       return
     }
+    const closing = busy ? 'after-background-work' : 'soon'
+    if (run.closing !== closing) {
+      this.stopClosing(run)
+      run.closing = closing
+      this.push()
+    }
     if (left.length > 0) this.keepOpen(run, job, left)
     this.armTimer(tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+  }
+
+  private stopClosing(run: LiveRun): void {
+    delete run.closing
+    delete run.sessionsItStartedOpen
+  }
+
+  private waitForSessionsItStarted(run: LiveRun, job: CronJob, open: number): void {
+    const entering = holdsTheNextRun(run)
+    if (entering || run.sessionsItStartedOpen !== open) {
+      delete run.kept
+      run.closing = 'after-sessions-it-started'
+      run.sessionsItStartedOpen = open
+      this.push()
+    }
+    if (entering) {
+      this.restartWait(job.id)
+      const why = sessionsItStartedStillOpen(open)
+      this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
+      this.d.notify(job.name, `Finished, but not closed — ${why}`)
+    }
+    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
 
   private isStillDone(run: LiveRun): boolean {
@@ -1122,11 +1154,7 @@ export class CronRunner {
   }
 
   private liveRunOf(jobId: string): LiveRun | undefined {
-    let found: LiveRun | undefined
-    for (const l of this.live.values()) {
-      if (l.jobId === jobId && (!found || l.dueAt > found.dueAt)) found = l
-    }
-    return found
+    return openRunOf([...this.live.values()], jobId)
   }
 
   private forget(jobId: string): void {

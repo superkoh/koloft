@@ -1349,7 +1349,8 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
   note?: string
 }
 

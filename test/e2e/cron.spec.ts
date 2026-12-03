@@ -281,6 +281,19 @@ async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('.modal-foot .btn-primary').click()
 }
 
+function startAKidOnlyInTheFirstRun(env: E2EEnv): string {
+  const once = path.join(env.home, 'kid-started')
+  return `[ -f ${once} ] || { touch ${once}; ${START_A_KID}; }`
+}
+
+const HELD_BY_THE_KID = 'done — 1 session it started is still open'
+const KEPT_FOR_THE_SESSION_IT_STARTED =
+  'with "Close it" on, a run whose own turn has ended stays open and says why while a session it started is still in the list, even once that session’s turn has ended; it does not hold the next run, and it closes for good once that session is closed for good'
+
+async function histStates(page: Page): Promise<string[]> {
+  return (await histLines(page)).map((l) => l.state)
+}
+
 async function theRunWaitsForTheSessionItStartedThenClosesItself(
   page: Page,
   env: E2EEnv,
@@ -289,24 +302,32 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
 ): Promise<void> {
   const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
-  const kidTab = await kidRow.getAttribute('data-tab-id')
-  await page.evaluate(([tab, line]) => window.api.terminal.write(tab!, line + '\r'), [
-    kidTab,
-    `/run ${untilThere(env, 'go-kid')}`
-  ] as const)
-  await expect(kidRow).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
   fs.writeFileSync(path.join(env.home, 'go-run'), '')
-  await expect(card(page, job).locator('.job-last')).toContainText('done — still finishing', {
-    timeout: 90_000
-  })
+  const last = card(page, job).locator('.job-last')
+  await expect(last).toContainText(HELD_BY_THE_KID, { timeout: 90_000 })
   await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
-  await expect(card(page, job).locator('.job-last')).toContainText('done — still finishing')
+  await expect(last).toContainText(HELD_BY_THE_KID)
   await expect(cronRows(page, wsName)).toHaveCount(1)
 
-  fs.writeFileSync(path.join(env.home, 'go-kid'), '')
+  await clickRunNow(page, job)
   await expect
-    .poll(async () => (await histLines(page))[0]?.state, { timeout: 90_000 })
-    .toBe('Done — closed itself')
+    .poll(() => histStates(page), { timeout: 120_000 })
+    .toEqual(['Done — 1 session it started is still open', 'Done — closed itself'])
+  await expect(cronRows(page, wsName)).toHaveCount(1)
+
+  await closeCron(page)
+  await openMenu(page, kidRow)
+  await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
+  await expect(kidRow).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+  await openMenu(page, kidRow)
+  await page.locator('.menu .mi', { hasText: 'Remove from list' }).click()
+  await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
+
+  await openCron(page, wsName)
+  await expect
+    .poll(() => histStates(page), { timeout: 90_000 })
+    .toEqual(['Done — closed itself', 'Done — closed itself'])
+  await expect(cronRows(page, wsName)).toHaveCount(0)
 }
 
 function readIfThere(file: string): string {
@@ -910,56 +931,23 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test('BB-M37: with "Close it" on, a run whose own turn has ended stays open while a session it started is still working, and closes for good once that session’s turn ends', async ({
-    env
-  }) => {
-    test.setTimeout(180_000)
+  test(`BB-M37: ${KEPT_FOR_THE_SESSION_IT_STARTED}`, async ({ env }) => {
+    test.setTimeout(240_000)
     gitInit(env.workspaces.a)
     env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
-    const untilThere = (file: string): string =>
-      `while [ ! -f ${path.join(env.home, file)} ]; do sleep 0.2; done`
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
-      await page.waitForLoadState('domcontentloaded')
       await waitBooted(page)
-
       const dlg = await openCron(page, 'ws-a')
-      await dlg.locator('button.mini', { hasText: 'New job' }).click()
-      await fillForm(dlg, {
+      await createClosingJob(dlg, {
         name: 'Nightly report',
-        task: `/run koloft session new --model sonnet --effort low --name kid -- hello; ${untilThere('go-run')}`
+        task: `/run ${startAKidOnlyInTheFirstRun(env)}; ${untilThere(env, 'go-run')}`
       })
-      await dlg.locator('.chip', { hasText: 'Close it' }).click()
-      await dlg.locator('.modal-foot .btn-primary').click()
       await clickRunNow(page, 'Nightly report')
-
-      const [run] = await waitForCalls(env, 2)
-      const kidRow = plainRows(page, 'ws-a').filter({ hasText: 'kid' })
-      await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      const kidTab = await kidRow.getAttribute('data-tab-id')
-      await page.evaluate(([tab, line]) => window.api.terminal.write(tab!, line + '\r'), [
-        kidTab,
-        `/run ${untilThere('go-kid')}`
-      ] as const)
-      await expect(kidRow).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
-      fs.writeFileSync(path.join(env.home, 'go-run'), '')
-      await expect(card(page, 'Nightly report').locator('.job-last')).toContainText(
-        'done — still finishing',
-        { timeout: 60_000 }
-      )
-      await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
-      await expect(card(page, 'Nightly report').locator('.job-last')).toContainText(
-        'done — still finishing'
-      )
-      expect(fs.existsSync(runTree(env.workspaces.a, worktreeOf(run)))).toBe(true)
-
-      fs.writeFileSync(path.join(env.home, 'go-kid'), '')
-      await expect
-        .poll(async () => (await histLines(page))[0]?.state, { timeout: 60_000 })
-        .toBe('Done — closed itself')
+      await theRunWaitsForTheSessionItStartedThenClosesItself(page, env, 'ws-a', 'Nightly report')
     } finally {
-      await app.close().catch(() => {})
+      await quitAndClose(app)
     }
   })
 
@@ -1585,9 +1573,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   ]
   for (const { agent, setUp, shell, permission } of AGENTS_IN_A_GIT_WORKSPACE) {
-    test(`BB-M37 in ${agent}: with "Close it" on, a ${agent} run whose own turn has ended stays open while a session it started is still working, and closes for good once that session’s turn ends`, async ({
-      env
-    }) => {
+    test(`BB-M37 in ${agent}: ${KEPT_FOR_THE_SESSION_IT_STARTED}`, async ({ env }) => {
       test.setTimeout(240_000)
       setUp(env)
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
@@ -1599,7 +1585,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await createClosingJob(dlg, {
           agent,
           name: 'Nightly report',
-          task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+          task: `${shell} ${startAKidOnlyInTheFirstRun(env)}; ${untilThere(env, 'go-run')}`,
           permission
         })
         await clickRunNow(page, 'Nightly report')
@@ -2577,7 +2563,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
 
   for (const { agent, setUp, shell, permission } of REMOTE_GIT_RUNS) {
-    test(`BB-M37${agent ? ` in ${agent}` : ''} on a remote workspace: with "Close it" on, a run whose own turn has ended stays open while a session it started is still working, and closes for good once that session’s turn ends`, async ({
+    test(`BB-M37${agent ? ` in ${agent}` : ''} on a remote workspace: ${KEPT_FOR_THE_SESSION_IT_STARTED}`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -2592,7 +2578,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await createClosingJob(dlg, {
           agent,
           name: 'Remote report',
-          task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+          task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${startAKidOnlyInTheFirstRun(env)}; ${untilThere(env, 'go-run')}`,
           permission
         })
         await clickRunNow(page, 'Remote report')
