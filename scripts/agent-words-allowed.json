@@ -48,24 +48,6 @@
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
   },
   {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/(CLAUDE|AGENTS|SKILL)\\.md$/,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/(skills|agents|commands)\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/projects\\/[^/]+\\/memory\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
     "file": "src/shared/sessionBackend.ts",
     "text": "agy: {",
     "namesAnAgent": true,

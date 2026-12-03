@@ -2302,6 +2302,17 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   every morning</USER_REQUEST>` with the `agy-customizations` skill's body, with and
   without a `Picture:` line after it (1 run each). Why the name changed (the slash popup's
   top entry taking the Enter is a guess) was not probed.
+- **Custom agents (`<name>/agent.md`) are read from the same six places as skills.**
+  2026-12-02, agy 1.5.22 on macOS, a throwaway `HOME` and `--gemini_dir=<gd>` with no
+  sign-in (`GEMINI_API_KEY` made up, `WSL_INTEROP=koloft`), the workspace in
+  `trustedWorkspaces`; `agy --gemini_dir=<gd> agents` lists them with no model call. An
+  `agent.md` (frontmatter `name`, `description`, then an H1 and a prompt) in each of
+  `<workspace>/.agents/agents/<n>/`, `<workspace>/.agent/agents/<n>/`,
+  `<workspace>/_agents/agents/<n>/`, `<gd>/config/agents/<n>/`,
+  `<gd>/antigravity-cli/agents/<n>/` and `<gd>/agents/<n>/` was listed; one in
+  `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
+  `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
+  beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
 
 ## §32 The folder's AGENTS.md as a memory
 

@@ -44,6 +44,10 @@ export const agent = {
     inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
     inTheHome: { skills: [], commands: [] }
   },
+  // AGY§31
+  subagentFolders: ['.agent/agents', '.agents/agents', '_agents/agents'],
+  // AGY§32
+  memoryFoldersItsFileToolsWrite: [],
   // AGY§13 AGY§14
   questionToolName: 'ask_question',
   // AGY§2 AGY§32

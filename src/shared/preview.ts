@@ -1,3 +1,4 @@
+import { AGENT_MANIFESTS, INSTRUCTION_FILES } from '@core/agent/registry'
 import type { PreviewKind } from './types'
 
 const EXT_MAP: Record<string, PreviewKind> = {
@@ -46,16 +47,34 @@ export function isReaderDocPath(p: string): boolean {
   return previewKindForPath(p) === 'markdown' || isWebPagePath(p)
 }
 
-// CC§2 CC§9
-const AGENT_ONLY_PATHS = [
-  /\/(CLAUDE|AGENTS|SKILL)\.md$/,
-  /\/\.claude\/projects\/[^/]+\/memory\//,
-  /\/\.claude\/(skills|agents|commands)\//,
-  /\/skills\/[^/]+\/references\//
+function folderAnywhereInPath(folder: string): RegExp {
+  const name = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const anyOneFolderName = name.replace(/\\\*/g, '[^/]+')
+  return new RegExp(`/${anyOneFolderName}/`)
+}
+
+const FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM = [
+  ...new Set(
+    AGENT_MANIFESTS.flatMap((agent) => [
+      ...Object.values(agent.skillFolders).flatMap((place) => [...place.skills, ...place.commands]),
+      ...agent.subagentFolders,
+      ...agent.memoryFoldersItsFileToolsWrite
+    ])
+  )
+].map(folderAnywhereInPath)
+
+// CC§9 CODEX§17 AGY§31
+const PATHS_WRITTEN_FOR_THE_AGENT: readonly RegExp[] = [
+  /\/SKILL\.md$/,
+  /\/skills\/[^/]+\/references\//,
+  ...FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM
 ]
 
 export function writtenForTheAgent(src: string): boolean {
-  return AGENT_ONLY_PATHS.some((p) => p.test(src))
+  return (
+    INSTRUCTION_FILES.includes(basename(src)) ||
+    PATHS_WRITTEN_FOR_THE_AGENT.some((p) => p.test(src))
+  )
 }
 
 export type ReadErrorState = 'missing' | 'tooLarge' | 'binary' | 'error'
