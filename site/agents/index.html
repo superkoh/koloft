@@ -241,12 +241,12 @@
             <code>koloft session close</code> — close itself, or any session started under it with
             <code class="nowrap">session new</code> (by it, by one it started, and so on down the
             chain), for good: its tab, its row in the sidebar, and its worktree and branches if it
-            had one. Programs it left running on this Mac that its <code>⏸</code> mark lists are
-            stopped soon after. The ended sessions it started are closed with it, and so are the
-            ones those started; Koloft names any it left (still open, or holding work). When you
-            ask, it may also close any other session on this Mac, open or ended (an open one is
-            ended first); your butler and a session on another machine are refused. Koloft says no,
-            and lists what is left, while:
+            had one. Koloft then tells the programs it left running on this Mac that its
+            <code>⏸</code> mark lists to stop, within about a minute. The ended sessions it started
+            are closed with it, and so are the ones those started; Koloft names any it left (still
+            open, or holding work). When you ask, it may also close any other session on this Mac,
+            open or ended (an open one is ended first); your butler and a session on another machine
+            are refused. Koloft says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
@@ -587,9 +587,9 @@
         </p>
         <ul class="dash">
           <li>
-            The web tabs live on your Mac, so from the machine it can never open a file of your Mac,
-            upload one, or open a web server running on your Mac (at your Mac's own name or network
-            address, say). It is told:
+            The web tabs live on your Mac, so from the machine it can never open a file of your Mac
+            or upload one, and it cannot open a web server at your Mac's own name or network
+            address. It is told:
             <code
               >a session on another machine cannot reach files or servers of the Mac Koloft runs
               on</code
@@ -600,17 +600,19 @@
           </li>
           <li>A web tab it has used keeps these limits for you too, until you close it.</li>
           <li>
-            Codex can run commands in a sandbox there (a box that keeps a command in). While the
-            switch is on, Koloft lets a command made only of <code>playwright-cli</code> calls run
-            outside that sandbox, so it can reach the web tabs. Mixed with other commands, such as
-            <code>cd … &amp;&amp;</code> or a pipe, it can stay inside, and then an
-            <code>open</code> can lose its browser when the command ends. A Codex session that was
-            already open when you turned the switch on gets this once you reopen it.
+            Codex can run commands in a sandbox there (a box that keeps a command in). When a Codex
+            session starts there with the switch on, Koloft lets a command made only of
+            <code>playwright-cli</code> calls run outside that sandbox without asking, so it can
+            reach the web tabs. Mixed with other commands, such as <code>cd … &amp;&amp;</code> or a
+            pipe, it can stay inside, and then an <code>open</code> can fail, or lose its browser
+            when the command ends. A Codex session that was already open when you turned the switch
+            on gets this once you reopen it. After you turn the switch off, this can stay until the
+            next Codex session starts on that machine.
           </li>
           <li>
             With the switch off, while Koloft is not connected to the machine, or when the machine's
-            ssh server does not allow port forwarding, <code>playwright-cli</code> says why and
-            cannot reach the web tabs.
+            ssh server does not allow port forwarding, <code>playwright-cli</code> cannot reach the
+            web tabs, and it prints a line that names these possible causes.
           </li>
         </ul>
 
