@@ -2711,11 +2711,6 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   binary's strings name `.codex/agents` beside `.codex/config.toml` and
   `.agents/skills`, and a crate `codex_agent_roles`. A role file is TOML; whether a
   `.md` there is read was not probed.
-- **Memories are a background job's, not the session's own tools'.** §15 ("Memories and
-  plugins stay in each home"): with the feature on, `memories_v2/` is made per home and
-  left to a `memory_consolidate_global` job the app-server queues at start; a turn's
-  tools were not seen to write there, and no memory file was seen at all, so what the
-  files look like is not probed.
 - **Hooks:** `-c 'hooks.SessionStart=[{hooks=[{type="command",command=…}]}]'` shows in
   `hooks/list` with source `sessionFlags` and `trustStatus: "untrusted"`, and does not
   run. `-c 'hooks.state."<key>".trusted_hash=…'` did not change that. The same

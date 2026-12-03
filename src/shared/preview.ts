@@ -53,7 +53,7 @@ function folderAnywhereInPath(folder: string): RegExp {
   return new RegExp(`/${anyOneFolderName}/`)
 }
 
-const FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM: readonly RegExp[] = [
+const FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM = [
   ...new Set(
     AGENT_MANIFESTS.flatMap((agent) => [
       ...Object.values(agent.skillFolders).flatMap((place) => [...place.skills, ...place.commands]),
@@ -64,14 +64,16 @@ const FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM: readonly RegExp[] = [
 ].map(folderAnywhereInPath)
 
 // CC§9 CODEX§17 AGY§31
-const PATHS_OF_THE_SKILL_FORMAT = [/\/SKILL\.md$/, /\/skills\/[^/]+\/references\//]
+const PATHS_WRITTEN_FOR_THE_AGENT: readonly RegExp[] = [
+  /\/SKILL\.md$/,
+  /\/skills\/[^/]+\/references\//,
+  ...FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM
+]
 
 export function writtenForTheAgent(src: string): boolean {
   return (
     INSTRUCTION_FILES.includes(basename(src)) ||
-    [...PATHS_OF_THE_SKILL_FORMAT, ...FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM].some((p) =>
-      p.test(src)
-    )
+    PATHS_WRITTEN_FOR_THE_AGENT.some((p) => p.test(src))
   )
 }
 
