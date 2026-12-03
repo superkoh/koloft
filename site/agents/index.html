@@ -241,12 +241,13 @@
             <code>koloft session close</code> — close itself, or any session started under it with
             <code class="nowrap">session new</code> (by it, by one it started, and so on down the
             chain), for good: its tab, its row in the sidebar, and its worktree and branches if it
-            had one. Koloft then tells the programs it left running on this Mac that its
-            <code>⏸</code> mark lists to stop, within about a minute. The ended sessions it started
-            are closed with it, and so are the ones those started; Koloft names any it left (still
-            open, or holding work). When you ask, it may also close any other session on this Mac,
-            open or ended (an open one is ended first); your butler and a session on another machine
-            are refused. Koloft says no, and lists what is left, while:
+            had one. Koloft then tells the programs its
+            <a href="../sessions/#lights"><code>⏸</code> mark</a> lists as <code>left running</code>
+            on this Mac to stop, within about a minute. The ended sessions it started are closed
+            with it, and so are the ones those started; Koloft names any it left (still open, or
+            holding work). When you ask, it may also close any other session on this Mac, open or
+            ended (an open one is ended first); your butler and a session on another machine are
+            refused. Koloft says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
@@ -464,11 +465,12 @@
         <p>
           <code>playwright-cli</code> (a command that controls a browser: open a page, click, type,
           read it) <mark class="hl">comes with Koloft</mark>. Every Claude Code, Codex or
-          Antigravity session on this Mac can run it by name, with nothing to install. With "Let
-          agents drive this Browser" on, it opens its pages as new web tabs of that session, marked
-          as driven by the agent. With it off, it starts a hidden browser of its own. A session's
-          web tabs take one tool at a time. If the Playwright MCP tools below (an MCP server is a
-          box of tools an agent can call) are already driving them, the second tool is refused.
+          Antigravity session on this Mac can run it by name, with nothing to install (on a remote
+          folder, see <a href="#remote-browser">below</a>). With "Let agents drive this Browser" on,
+          it opens its pages as new web tabs of that session, marked as driven by the agent. With it
+          off, it starts a hidden browser of its own. A session's web tabs take one tool at a time.
+          If the Playwright MCP tools below (an MCP server is a box of tools an agent can call) are
+          already driving them, the second tool is refused.
         </p>
         <h3>Claude Code</h3>
         <ul class="dash">
@@ -504,11 +506,11 @@
           Codex settings. If your Codex settings have an <code>@playwright/mcp</code> entry, its
           browser tools open tabs in Koloft and not a browser of their own. They also run without
           asking first, unless you set <code>default_tools_approval_mode</code> on that entry
-          yourself. Those tools and <code>playwright-cli</code> reach the web tabs. To let them, the
-          session's sandbox (the box Codex runs commands in) gets Playwright's cache folder, for
-          that session only; every Codex session's sandbox already has the network. A session
-          started with <a href="../accounts/">Skip permission prompts</a> on has no sandbox, so it
-          needs none of this.
+          yourself. Those tools and <code>playwright-cli</code> reach the web tabs. To let them, a
+          session on this Mac has its sandbox (the box Codex runs commands in) given Playwright's
+          cache folder, for that session only; every Codex session's sandbox already has the
+          network. A session started with <a href="../accounts/">Skip permission prompts</a> on has
+          no sandbox, so it needs none of this.
         </p>
         <h3>Antigravity</h3>
         <p>
@@ -516,8 +518,7 @@
           settings (<code>~/.gemini/config/mcp_config.json</code>) gets the session's address, so
           its tools open tabs in Koloft, and they run without asking first; your other MCP servers
           still ask. If your own Antigravity permissions name that server, Koloft adds nothing and
-          your rules decide. In a remote folder, Koloft adds none of this; there the session uses
-          <code>playwright-cli</code> (see <a href="#remote-browser">On a remote folder</a>).
+          your rules decide. In a remote folder, Koloft adds none of this.
         </p>
 
         <h3>What to expect</h3>
@@ -600,19 +601,19 @@
           </li>
           <li>A web tab it has used keeps these limits for you too, until you close it.</li>
           <li>
-            Codex can run commands in a sandbox there (a box that keeps a command in). When a Codex
-            session starts there with the switch on, Koloft lets a command made only of
-            <code>playwright-cli</code> calls run outside that sandbox without asking, so it can
-            reach the web tabs. Mixed with other commands, such as <code>cd … &amp;&amp;</code> or a
-            pipe, it can stay inside, and then an <code>open</code> can fail, or lose its browser
-            when the command ends. A Codex session that was already open when you turned the switch
-            on gets this once you reopen it. After you turn the switch off, this can stay until the
-            next Codex session starts on that machine.
-          </li>
-          <li>
             With the switch off, while Koloft is not connected to the machine, or when the machine's
             ssh server does not allow port forwarding, <code>playwright-cli</code> cannot reach the
-            web tabs, and it prints a line that names these possible causes.
+            web tabs and usually prints a line naming these possible causes.
+          </li>
+          <li>
+            Codex can run commands in a sandbox there too. When a Codex session starts there with
+            the switch on, Koloft lets a command made only of <code>playwright-cli</code> calls run
+            outside that sandbox without asking, so it can reach the web tabs. A command that mixes
+            in anything else, such as <code>cd … &amp;&amp;</code> or a pipe, can stay inside, and
+            then an <code>open</code> can fail, or lose its browser when the command ends. A Codex
+            session that was already open when you turned the switch on gets this once you reopen
+            it. After you turn the switch off, a Codex session that is already open there can keep
+            this until you reopen it; a Codex session you start after that does not get it.
           </li>
         </ul>
 
