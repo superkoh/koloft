@@ -14,18 +14,22 @@ function lastUserText(request) {
   return parts.map((p) => p.text ?? '').join('')
 }
 
+const partsOf = (request) => (request.contents ?? []).flatMap((c) => c.parts ?? [])
+
 function commandOutput(request) {
-  const contents = request.contents ?? []
-  const parts = contents.length ? (contents[contents.length - 1].parts ?? []) : []
-  const answered = parts.find((p) => p.functionResponse)
-  return answered ? JSON.stringify(answered.functionResponse.response ?? {}) : undefined
+  const answered = partsOf(request).filter((p) => p.functionResponse)
+  const last = answered[answered.length - 1]
+  return last ? JSON.stringify(last.functionResponse.response ?? {}) : undefined
+}
+
+function commandAskedFor(request) {
+  const typed = partsOf(request).map((p) => RUN_COMMAND_ASKED.exec(p.text ?? '')?.[1])
+  return typed.find((command) => command !== undefined)
 }
 
 function answerFor(tools, request) {
   if (!tools) return { text: title }
-  const asked = lastUserText(request)
-  const ran = commandOutput(request)
-  const command = ran === undefined ? RUN_COMMAND_ASKED.exec(asked)?.[1] : undefined
+  const command = commandOutput(request) === undefined ? commandAskedFor(request) : undefined
   if (command === undefined) return { text: reply }
   return {
     functionCall: {
