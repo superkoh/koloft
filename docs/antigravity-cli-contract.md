@@ -1768,6 +1768,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `ANTIGRAVITY_PROJECT_ID`, `ANTIGRAVITY_SOURCE_METADATA` (JSON with
   `conversationId`, `stepIndex`, `toolCall`), `ANTIGRAVITY_LS_ADDRESS=localhost:<port>`,
   `ANTIGRAVITY_CSRF_TOKEN`, `ANTIGRAVITY_APP_DATA_DIR`, `ANTIGRAVITY_AGENTAPI_EXE`.
+- **A program that detaches from a `run_command` keeps `ANTIGRAVITY_CONVERSATION_ID`
+  after agy ends.** 2026-12-02, agy 1.5.10 Linux arm64, Docker with no network, a fake
+  Gemini server answering one `run_command` that double-forks, calls `setsid` and execs a
+  sleeping program, `-p --dangerously-skip-permissions --output-format json`: once agy had
+  exited (no agy process left), the program was running with ppid 1, and its
+  `/proc/<pid>/environ` and `ps eww` held `ANTIGRAVITY_CONVERSATION_ID=<the
+  conversation_id the JSON printed>`, `ANTIGRAVITY_TRAJECTORY_ID`, `ANTIGRAVITY_AGENT=1` and
+  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed, as no macOS virtual machine
+  was at hand and agy is not run on a working Mac. That it is the same there is inferred,
+  not checked: agy itself adds the variable to the command's environment, and on macOS
+  `ps eww` shows the environment of a program that is not Apple's own (PLATFORM§3).
 - `!cmd` runs `/bin/bash -c` with the TUI's own environment: `PATH` unchanged, no
   `ANTIGRAVITY_*`.
 - Without `--sandbox`, commands could write `/tmp`, `$TMPDIR`, the workspace and the

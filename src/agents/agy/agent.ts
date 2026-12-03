@@ -68,6 +68,8 @@ export const agent = {
     named: [],
     startingWith: ['ANTIGRAVITY_', 'KOLOFT_AGY_']
   },
+  // AGY§25
+  envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
   normalTaskFamilyEveryAccountHas: 'argon',
   // AGY§21

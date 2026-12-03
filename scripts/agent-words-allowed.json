@@ -24,12 +24,6 @@
     "reason": "ADR-0054: 'claude' is the tab kind the first layout file format wrote, when Claude Code was the only agent; reading an old file must match it whichever agents exist today"
   },
   {
-    "file": "src/main/leftoverProcesses.ts",
-    "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
-    "namesAnAgent": true,
-    "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
-  },
-  {
     "file": "src/plugins/workbench/main/pageRules.ts",
     "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
     "namesAnAgent": false,

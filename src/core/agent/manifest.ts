@@ -119,6 +119,7 @@ export interface AgentManifest {
   tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
+  envNameOfItsSessionIdInCommandsItRuns: string
   modelEveryAccountTakes?: string
   normalTaskFamilyEveryAccountHas?: string
   namedModels: readonly NamedModel[]
