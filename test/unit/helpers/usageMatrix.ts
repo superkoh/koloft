@@ -217,3 +217,12 @@ export const ACCOUNT_SETS: Record<string, AccountView[]> = {
   codexAndAgyOnly: [...CODEX_SETS.codexEveryState, ...AGY_SETS.agyOne],
   agyAndKeyOnly: [...AGY_SETS.agyKeyOnly, ...CODEX_SETS.codexOne]
 }
+
+export const FALLBACK_WITH_ONE_SIGNED_OUT: Record<string, AccountView[]> = {
+  claude: [view('signed-out', 'oauth', { status: 'expired' }), ...CLAUDE_SETS.claudeFallback],
+  codex: [
+    view('signed-out', 'codex-home', { status: 'expired' }),
+    ...CODEX_SETS.codexFallback.slice(1)
+  ],
+  agy: [view('signed-out', 'agy-home', { status: 'expired' }), ...AGY_SETS.agyFallback.slice(1)]
+}
