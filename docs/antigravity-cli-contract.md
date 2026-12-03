@@ -1815,6 +1815,31 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   server answering one `run_command` `command -v rconly-tool`: not found on both, the
   command's PATH agy's own with only `<geminiDir>/antigravity-cli/bin` in front. With the
   user's `zsh -lic` PATH appended to agy's own, 1.5.9 found it.
+- **On a machine Koloft reaches over ssh, a `run_command` runs Koloft's machine
+  `playwright-cli` and drives a browser through an `ssh -R` port on 127.0.0.1, and
+  what it starts outlives the command.** 2026-12-02, agy 1.5.22 Linux arm64 (installed by
+  Koloft's own `ensure.sh agy`, which also put the official Node 22.12.0 with its `npm`
+  at `~/.koloft/node`), the e2e SSH lab's no-node image in Docker with network, user
+  `kuser`; Koloft's tab script for an agy tab run as `sh <tab>.sh run` in tmux 160×50
+  (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
+  stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
+  in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
+  `$M/browser-bin/`, which the agy tab puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
+  0:127.0.0.1:<port>` on an ssh master into the same
+  container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.
+  The command saw `KOLOFT_TAB_ID`, a PATH of agy's own bin, then the tab script's `$M/bin/`,
+  then `~/.local/bin` and `~/.koloft/node/bin`, and found `playwright-cli`, `node` and
+  `npm` there. The first `playwright-cli open` fetched `@playwright/cli` with that npm in
+  about 1 s and opened the page in the Chromium through the forwarded port (its daemon,
+  `cliDaemon.js`, held a connection to it); the command ended inside agy's 10 s wait, so
+  the model got the output at once. That daemon leads a session of its own (parent 1, no
+  terminal), so it outlived the command's pty: the next two `playwright-cli` commands in
+  that turn (`eval`, `snapshot`), and one in the next turn, used the same page. With the
+  forward cancelled, the next command printed the wrapper's "not held by Koloft's ssh
+  connection" line and still ran, over the daemon's connection already open. A first
+  fetch longer than 10 s was not run; any command that long becomes a background task
+  whose exit and output agy sends the model when it ends (the pty bullet above).
 
 ## §26 Approval modes
 

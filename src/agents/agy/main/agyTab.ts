@@ -18,6 +18,7 @@ import {
   skillsFromMachineLine
 } from '../../../main/remote/launch'
 import {
+  BROWSER_BIN_DIR,
   REMOTE_COMPILE_CACHE,
   REMOTE_HOOK_DIR,
   REMOTE_HOME,
@@ -141,6 +142,8 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `${AGY_STATUS_FRAMES_ENV}=off`,
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
+    // AGY§25
+    `PATH="$M/${BROWSER_BIN_DIR}:$PATH"; export PATH`,
     `set -- agy --gemini_dir=${remoteAgyHome(s.account)} ${s.args.map(shq).join(' ')}`,
     // AGY§29
     ...EXEC_ARGS_THROUGH_THE_STATUS_RELAY

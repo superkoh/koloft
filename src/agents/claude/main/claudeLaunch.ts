@@ -19,6 +19,7 @@ import {
   MACHINE_PICTURES_DIR_TAIL
 } from '../../../main/remote/launch'
 import {
+  BROWSER_BIN_DIR,
   mirrorHookDir,
   REMOTE_HOOK_DIR,
   remoteMachineDir,
@@ -35,8 +36,6 @@ import {
   markClaudeOnboarded
 } from './claudeTrust'
 import { TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
-
-export const CLAUDE_BIN_DIR = 'claude-bin/'
 
 export interface ClaudeLaunch {
   root: string
@@ -318,7 +317,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
     ? projectPromptOfThisRun(tabId)
     : `"$M/${AGENT_PLUGIN_DIR}${AGENT_PROMPT_FILE}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  PATH="$M/${CLAUDE_BIN_DIR}:$PATH"; export PATH
+  return `${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  PATH="$M/${BROWSER_BIN_DIR}:$PATH"; export PATH
   set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }

@@ -45,19 +45,19 @@
     "file": "src/shared/sessionBackend.ts",
     "text": "agy: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/sessionBackend.ts",
     "text": "claude: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/sessionBackend.ts",
     "text": "codex: {",
     "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
+    "reason": "waits for #1060: Koloft has not built browser control for a remote Codex tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/types.ts",

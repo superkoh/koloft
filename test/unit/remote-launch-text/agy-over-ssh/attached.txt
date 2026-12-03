@@ -62,6 +62,7 @@ if [ "$1" = run ]; then
   KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   AGY_CLI_OSC7501=off
   export KOLOFT_AGY_LOG KOLOFT_NOTICE AGY_CLI_OSC7501
+  PATH="$M/browser-bin/:$PATH"; export PATH
   set -- agy --gemini_dir="$HOME/.koloft/agy"/'work' '--csrf_token=<token>' '--conversation=<session id>'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"
