@@ -1015,7 +1015,9 @@ acts as part of the enclosing run: `CODEX_APP_TOOLS_PIPE_PATH`,
 `CODEX_PERMISSION_PROFILE`, `CODEX_SAGE_BACKFILL_TRACKER_TAB_REUSE`,
 `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SHELL` and `CODEX_CI`. (The list came
 from a Koloft code note already in the repository's first commit; where the names were
-found, and on which version, was not recorded.)
+found, and on which version, was not recorded.) `CODEX_SESSION_ID` and `CODEX_THREAD_ID`
+are set by Codex itself on every command the model runs (measured below), so a Codex
+started from inside a Codex command inherits them.
 
 Checked 2026-09-24 with `strings` on the standalone codex-cli 0.153.4 binary: it names
 `CODEX_CI`, `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`, `CODEX_PERMISSION_PROFILE`,
@@ -1052,6 +1054,25 @@ and `source` is `unifiedExecStartup`. The retired flags `features.shell_zsh_fork
 notification ("… is deprecated and ignored. The patched zsh backend has been removed…"),
 `-c zsh_path=…` a `configWarning` plus a thread `warning` and an ERROR line on stderr;
 `shell_environment_policy` is still taken in silence. Koloft sends none of those keys.
+
+**Codex itself puts the thread's id in every command the model runs, and a program that
+detaches from such a command keeps it.** Measured 2026-12-02 on codex-cli 0.169.0, a
+throwaway `CODEX_HOME` and `HOME`, a fake Responses server (a `model_providers` entry with
+`env_key`, no account) answering one `exec_command` that double-forks, calls `setsid` and
+execs a `node` that sleeps. On macOS 27.2 (darwin-arm64), through `codex exec` and through
+a stdio `codex app-server` (`thread/start` then `turn/start`), with `-s workspace-write`
+(seatbelt) and `danger-full-access`: once `codex exec` had exited, or the app-server had
+taken SIGTERM, the `node` was still running with ppid 1, and `ps eww` showed in its
+environment `CODEX_THREAD_ID=<the thread id>` and `CODEX_SESSION_ID=<the same id>` (the id
+`thread/start` and `thread.started` gave, a lower-case UUID), beside `CODEX_CI=1`,
+`CODEX_TOOL_CALL_ID`, `CODEX_VERSION`, `CODEX_HOME`, `CODEX_SANDBOX=seatbelt` (sandboxed
+runs only) and the app-server's own environment (a `KOLOFT_TAB_ID` given to it was there).
+On Linux arm64 (Docker, Debian 12, the same build from npm, a non-root user, no network)
+`danger-full-access` gave the same. `workspace-write` there ran the command under the
+bundled bubblewrap: in a default container bubblewrap could not make its namespaces and
+the command failed (exit 1); with `--security-opt seccomp=unconfined` the command ran
+(its own `echo` printed) and no detached `node` was running afterwards (one run; whether
+it ever started was not checked). On macOS the sandboxed command's program lived on.
 
 ## 11. Folder trust and the approval flags
 
