@@ -1504,7 +1504,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
       }
     }
     await tracker.reportTurnEnd('tabL10', [{ id: 'btoolu_job', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 8)
+    const SCANS_GIVING_FOUR_PROGRAM_STARTS_EACH_RIGHT_AFTER_NOTHING_LISTENED = 9
+    while (scan < SCANS_GIVING_FOUR_PROGRAM_STARTS_EACH_RIGHT_AFTER_NOTHING_LISTENED)
+      await sleep(PROCS_SCAN_MS)
     starting = false
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL10')).toBe('working')

@@ -924,8 +924,8 @@ export class SessionTracker extends EventEmitter<{
       }
       if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
         prev.programStartsSeenAt.push(now)
-      while (now - (prev.programStartsSeenAt[0] ?? now) >= LONGEST_PAUSE_INSIDE_A_JOB_MS)
-        prev.programStartsSeenAt.shift()
+      const starts = prev.programStartsSeenAt
+      while (starts.length && now - starts[0] >= LONGEST_PAUSE_INSIDE_A_JOB_MS) starts.shift()
       prev.listened ||= sh.listening
       prev.spentMs += cpuSpentSince(prev.seen, sh.cpuMsByPid)
       prev.seen = sh.cpuMsByPid

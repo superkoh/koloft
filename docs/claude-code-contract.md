@@ -2012,14 +2012,14 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   about 145 s for the app to go idle. Every other window used 3.6–15.9 s per minute, and in at
   least 132 samples a program appeared under the shell after it had first listened; the longest
   gap between two such samples was 150 s. The third such sample came 15 s in, and from a
-  minute in to the end every 5 minutes held at least 15 of them, through the wait too. Two idle servers sampled from second
-  zero (`npm run dev` of vite, and `vite build && vite preview`) and two sampled once up
-  (`python3 -m http.server`, vite) over three 2-minute windows each: no program started
-  after the shell first listened, 0–40 ms of CPU per minute. A background `node --watch
-  server.js` (listening) whose file was edited twice 15 s apart showed each restart in one
-  5 s sample only: a new child and one printed line, 10 ms of CPU, then nothing new for
-  the 4 minutes after. Some samples of the test run had nothing listening (between
-  tests), and the next app came up already listening. In the 14 days of transcripts
+  minute in to the end every 5 minutes held at least 15 of them, through the wait too.
+  Some of its samples had nothing listening. Four idle servers (`npm run dev` of vite and
+  `vite build && vite preview`, sampled from a few seconds after launch, already
+  listening; `python3 -m http.server` and vite, sampled once up) over three 2-minute
+  windows each: no program started after the shell first listened, 0–40 ms of CPU per
+  minute. A background `node --watch server.js` (listening) whose file was edited twice
+  15 s apart showed each restart in one 5 s sample only: a new child and one printed line,
+  10 ms of CPU, then nothing new for the 4 minutes after. In the 14 days of transcripts
   on the dev Mac, 741 background test runs: 293 sent their output to a file, 33 through a
   pipe (`| tail`), and both leave `tasks/*.output` empty until the end.
 - **A background subagent's own background shell stays in the MAIN session's Stop list
