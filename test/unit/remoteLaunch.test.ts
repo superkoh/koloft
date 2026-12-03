@@ -1177,6 +1177,32 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.env().AGY_ADC_AUTH).toBeUndefined()
   })
 
+  // AGY§25
+  it("agy on the machine finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: 'a',
+          args: [],
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\nenv > ${JSON.stringify(path.join(b.logs, 'env'))}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    const m = `${b.home}/.koloft/m-0000000000000000`
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
+    expect(b.env().KOLOFT_TAB_ID).toBe('T')
+  })
+
   // AGY§12 AGY§17
   it.each([
     { how: 'exits on its own', hangsUp: false },

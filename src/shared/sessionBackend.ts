@@ -146,7 +146,8 @@ const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
   },
   agy: {
     local: EVERYTHING,
-    ssh: ON_A_MACHINE
+    // AGY§25
+    ssh: EVERYTHING
   }
 }
 
