@@ -43,7 +43,6 @@ import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUs
 import {
   BACKEND_LABEL,
   backendIdOf,
-  capabilitiesFor,
   identityOf,
   talksWithItsOwnTool,
   effectiveBackend,
@@ -3383,11 +3382,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
 function ptyTabIds(): string[] {
   return ptyMgr
     .list()
-    .filter(
-      (p) =>
-        !p.util &&
-        (p.kind === 'shell' || capabilitiesFor(p.kind, hostOfTab(p.id)).browserControl === true)
-    )
+    .filter((p) => !p.util)
     .map((p) => p.id)
 }
 
