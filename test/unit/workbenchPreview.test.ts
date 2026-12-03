@@ -60,6 +60,10 @@ describe('Workbench preview card: the docs it lists', () => {
         wrote('/repo/.claude/agents/helper.md', 160),
         wrote('/repo/.claude/commands/ship.md', 170),
         wrote('/repo/.claude/worktrees/wt/.claude/skills/x/guide.md', 180),
+        wrote('/repo/.claude/skills/x/notes.md', 181),
+        wrote('/Users/koh/.claude/skills/y/guide.md', 182),
+        wrote('/Users/koh/.claude/commands/review.md', 183),
+        wrote('ssh://devbox/home/koh/repo/.claude/agents/helper.md', 184),
         wrote('/repo/.claude/worktrees/wt/docs/design.html', 190),
         wrote('/Users/koh/.claude/plans/plan.md', 200),
         wrote('/tmp/review.md', 210)
