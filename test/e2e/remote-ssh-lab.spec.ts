@@ -1965,13 +1965,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await typeAndSubmit(
           page,
           session,
-          'Do not run any tool. Under HELPERS in your instructions, rule 1 names a command to run. Reply with only that command, nothing else.'
+          'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
         )
         await expect
           .poll(() => claudeRepliesIn(session.transcript()).at(-1) ?? '', {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
-          .toMatch(/koloft session new -w/)
+          .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       },
       (lab) => useRealClaudeOnTheMachine(env, lab)
     )
