@@ -1330,6 +1330,7 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done'
+  letTheNextRunGo?: true
 }
 
 export interface CronFile {
@@ -1349,7 +1350,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
+  letTheNextRunGo?: true
   note?: string
 }
 

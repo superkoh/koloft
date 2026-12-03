@@ -63,6 +63,7 @@ function makeHarness(
     busy: boolean
     turnUnderWay: boolean
     left: string[]
+    startedOpen: number
     quitting: boolean
     inUse: string[]
   }
@@ -98,6 +99,7 @@ function makeHarness(
     busy: false,
     turnUnderWay: false,
     left: [] as string[],
+    startedOpen: 0,
     quitting: false,
     inUse: [] as string[]
   }
@@ -146,6 +148,7 @@ function makeHarness(
     killTab,
     stillWorking: async () => flags.busy,
     whatIsLeft: async () => flags.left,
+    sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
     tellToCarryOn,
     turnUnderWay: () => flags.turnUnderWay,
@@ -1007,6 +1010,64 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
+  it('with "Close it" on, a finished run held only by sessions it started stays open, says once why, lets the next run start, and closes for good once the last of them is closed', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    h.flags.startedOpen = 1
+    await h.fireTimers(T0 + 1 * MIN)
+
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 1 session it started is still open'
+    )
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — 2 sessions it started are still open']
+    ])
+    expect(h.toasts.filter((t) => t.includes('not closed'))).toEqual([
+      '⏰ Nightly report finished but was not closed: 2 sessions it started are still open'
+    ])
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound('tab-2', 'sess-2')
+    h.flags.startedOpen = 0
+    h.runner.onStatus('tab-2', 'working', 'waiting')
+    await flush()
+    expect(h.runner.state().live.map((l) => l.tabId)).toEqual(['tab-1'])
+
+    await h.fireTimers(T0 + 3 * MIN)
+    expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-2', 'tab-1'])
+    expect(h.jobs[0].history.map((l) => [l.state, l.sessionId])).toEqual([
+      ['finished', 'sess-2'],
+      ['finished', 'sess-1']
+    ])
+    expect(h.runner.state().live).toEqual([])
+  })
+
+  it('with "Close it" on, a finished run held by work it would lose or by its own background work still holds the next run, whether or not sessions it started are open too', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.left = ['Changes not committed:\n?? report.md']
+    h.flags.startedOpen = 1
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+
+    h.flags.left = []
+    h.flags.busy = true
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+
+    h.flags.busy = false
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    expect(h.closeForGood).not.toHaveBeenCalled()
+  })
+
   it('with "Close it" on, a run kept open that starts a new turn drops its note and its pending check', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.left = ['Changes not committed:\n?? report.md']
@@ -1366,6 +1427,50 @@ describe('CronRunner — quitting', () => {
     expect(h.closeForGood).toHaveBeenCalledWith('tab-back', '/ws/a', 'nightly-report-260902-1000')
     expect(h.jobs[0].history[0].state).toBe('finished')
     expect(h.runner.state().live).toEqual([])
+  })
+
+  it('with "Close it" on, a run held only by sessions it started is still held after a relaunch: it does not hold the next run while its tab is reopened or after, and is not announced again', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    before.flags.startedOpen = 1
+    await before.runner.runNow('j1')
+    before.runner.onBound('tab-1', 's1')
+    before.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.flags.startedOpen = 1
+    h.runner.expectReopened(['s1'])
+    h.setClock(T0 + 1 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound('tab-1', 's2')
+
+    h.runner.reopenedIn('s1', 'tab-back')
+    await h.fireTimers(T0 + 3 * MIN)
+    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.runner.state().live.find((l) => l.tabId === 'tab-back')).toMatchObject({
+      closing: 'after-sessions-it-started',
+      letTheNextRunGo: true
+    })
+  })
+
+  it('a run that let the next run go, ended by a quit, writes its line below the lines of newer runs, and keeps it in a full History', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.startedOpen = 1
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    const newer = Array.from({ length: 20 }, (_, i) => ({
+      dueAt: T0 + (20 - i) * MIN,
+      state: 'missed' as const
+    }))
+    h.jobs[0].history.push(...newer)
+
+    h.runner.quitSweep()
+    expect(h.jobs[0].history).toHaveLength(20)
+    expect(h.jobs[0].history[0]).toEqual(newer[0])
+    expect(h.jobs[0].history[19]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
   })
 
   it('with "Close it" on, a reopened run the quit cut off mid-turn stays open while it is being told to carry on, and stays marked mid-turn through another quit meanwhile', async () => {
@@ -2198,6 +2303,37 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.launches).toHaveLength(1)
     await h.tick(at(12, 40))
     expect(h.launches).toHaveLength(2)
+  })
+
+  it('a "Close it" run held open only by sessions it started starts the wait when its turn ends; a later turn of it, say one a session it started hands back, neither holds the next run nor starts the wait again, and nor does its closing', async () => {
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })])
+    h.flags.startedOpen = 1
+    h.runner.start()
+    await h.tick(at(10, 30))
+    h.runner.onBound('tab-1', 's1')
+    h.setClock(at(10, 40))
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    h.setClock(at(10, 50))
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.setClock(at(10, 55))
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    await h.tick(at(11, 9))
+    expect(h.launches).toHaveLength(1)
+    await h.tick(at(11, 10))
+    expect(h.launches).toHaveLength(2)
+    h.runner.onBound('tab-2', 's2')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    h.flags.startedOpen = 0
+    await h.fireTimers(at(11, 15))
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].waitFrom).toBe(at(10, 40))
   })
 
   it('a run that could not start waits the whole time again before the next try', async () => {
