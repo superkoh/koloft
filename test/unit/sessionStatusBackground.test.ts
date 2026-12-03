@@ -21,6 +21,7 @@ const RESUME_MS = 300
 const SERVER_QUIET_MS = 300
 const TEAMMATE_QUIET_MS = 500
 const PROCS_SCAN_MS = 100
+const JOB_PAUSE_MS = 3000
 const IDLE_MS = 2000
 const IDLE_CLOSE_MS = 400
 const ACK_AGE_PAST_THE_TRUNCATION_TICK_YET_INSIDE_ITS_SILENCE_CAP_MS = SILENCE_MS - 400
@@ -42,6 +43,7 @@ beforeAll(async () => {
   process.env.KOLOFT_SERVER_QUIET_MS = String(SERVER_QUIET_MS)
   process.env.KOLOFT_TEAMMATE_QUIET_MS = String(TEAMMATE_QUIET_MS)
   process.env.KOLOFT_PROCS_SCAN_MS = String(PROCS_SCAN_MS)
+  process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
   process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
   process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
   projectsRoot = path.join(home, '.claude', 'projects')
@@ -57,6 +59,7 @@ afterAll(() => {
   delete process.env.KOLOFT_SERVER_QUIET_MS
   delete process.env.KOLOFT_TEAMMATE_QUIET_MS
   delete process.env.KOLOFT_PROCS_SCAN_MS
+  delete process.env.KOLOFT_JOB_PAUSE_MS
   delete process.env.KOLOFT_IDLE_MS
   delete process.env.KOLOFT_IDLE_CLOSE_MS
   fs.rmSync(home, { recursive: true, force: true })
@@ -1464,6 +1467,101 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(status(tracker, 'tabL7')).toBe('working')
     expect(parked(tracker, 'tabL7')).toEqual([
       { id: 'btoolu_printing', kind: 'command', label: 'npx playwright test', state: 'working' }
+    ])
+  }, 10_000)
+
+  it('a listening shell that kept starting programs is work through a pause longer than the quiet window, and reads as a server only once the pause outlasts the longest a job takes (an e2e run waiting inside one test, its output sent to a file)', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL10', cwd, initialLines(cwd))
+    tracker.setStatus('tabL10', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_job', cwd, 'npx playwright test > e2e.txt 2>&1'),
+      shellAckRec('toolu_job', cwd)
+    ])
+    const cpuMsByPid = new Map([[1, 100]])
+    let starting = true
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      if (starting) cpuMsByPid.set(100 + ++scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_job',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes: 0 }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL10', [{ id: 'btoolu_job', type: 'shell' }])
+    await sleep(SERVER_QUIET_MS * 2)
+    starting = false
+    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
+    expect(status(tracker, 'tabL10')).toBe('working')
+    expect(parked(tracker, 'tabL10')).toEqual([
+      {
+        id: 'btoolu_job',
+        kind: 'command',
+        label: 'npx playwright test > e2e.txt 2>&1',
+        state: 'working'
+      }
+    ])
+    await waitFor(tracker, (s) => s.tabId === 'tabL10' && s.status === 'waiting', JOB_PAUSE_MS * 2)
+    expect(parked(tracker, 'tabL10')).toEqual([
+      {
+        id: 'btoolu_job',
+        kind: 'server',
+        label: 'npx playwright test > e2e.txt 2>&1',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 15_000)
+
+  it('programs a server started before it listened (its build) do not hold it: it is parked as soon as it goes quiet', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL11', cwd, initialLines(cwd))
+    tracker.setStatus('tabL11', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_bserve', cwd, 'npm run build && npm run preview'),
+      shellAckRec('toolu_bserve', cwd)
+    ])
+    const cpuMsByPid = new Map([[1, 100]])
+    let listening = false
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      if (!listening) cpuMsByPid.set(100 + ++scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_bserve',
+            { pid: 1, ageMs: 0, listening, cpuMsByPid: new Map(cpuMsByPid), outputBytes: 0 }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL11', [{ id: 'btoolu_bserve', type: 'shell' }])
+    await sleep(SERVER_QUIET_MS * 2)
+    cpuMsByPid.set(999, 10)
+    listening = true
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL11' && s.status === 'waiting',
+      JOB_PAUSE_MS - SCAN_MS * 2
+    )
+    expect(parked(tracker, 'tabL11')).toEqual([
+      {
+        id: 'btoolu_bserve',
+        kind: 'server',
+        label: 'npm run build && npm run preview',
+        state: 'waiting',
+        ageMs: 0
+      }
     ])
   }, 10_000)
 
