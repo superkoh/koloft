@@ -1812,7 +1812,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `kuser`; Koloft's tab script for an agy tab run as `sh <tab>.sh run` in tmux 160×50
   (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
   stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
-  in `$M/bin/`; an `ssh -O forward -R 0:127.0.0.1:<port>` on an ssh master into the same
+  in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
+  `$M/browser-bin/`, which the agy tab puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
+  0:127.0.0.1:<port>` on an ssh master into the same
   container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.
   The command saw `KOLOFT_TAB_ID`, a PATH of agy's own bin, then the tab script's `$M/bin/`,
   then `~/.local/bin` and `~/.koloft/node/bin`, and found `playwright-cli`, `node` and
@@ -1824,7 +1827,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   that turn (`eval`, `snapshot`), and one in the next turn, used the same page. With the
   forward cancelled, the next command printed the wrapper's "not held by Koloft's ssh
   connection" line and still ran, over the daemon's connection already open. A first
-  fetch longer than 10 s would turn into a background task (above); not probed.
+  fetch longer than 10 s was not run; any command that long becomes a background task
+  whose exit and output agy sends the model when it ends (the pty bullet above).
 
 ## §26 Approval modes
 
