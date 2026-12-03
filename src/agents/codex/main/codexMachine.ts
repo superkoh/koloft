@@ -120,6 +120,19 @@ export interface CodexTabSpec {
   agentTools: boolean
   docsSkill: boolean
   loginPath: string
+  browserControl: boolean
+}
+
+const BROWSER_RULES_FILE = '$H/rules/koloft-browser.rules'
+
+// ADR-0055 CODEX§26
+const PLAYWRIGHT_CLI_RUNS_OUTSIDE_THE_SANDBOX =
+  'prefix_rule(pattern=["playwright-cli"], decision="allow")'
+
+function browserRulesLine(on: boolean): string {
+  return on
+    ? `mkdir -p "$H/rules" && printf '%s\\n' ${shq(PLAYWRIGHT_CLI_RUNS_OUTSIDE_THE_SANDBOX)} > "${BROWSER_RULES_FILE}" || exit 3`
+    : `rm -f "${BROWSER_RULES_FILE}"`
 }
 
 const SERVER_START_TRIES = 150
@@ -217,6 +230,7 @@ ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
 mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.instance)}" || exit 3
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
+${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trust}${hookTrustLines(s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"

@@ -1144,7 +1144,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
                 docsSkill: this.deps.docsWritingOn(),
-                loginPath
+                loginPath,
+                browserControl: !!this.deps.browserEndpoint(tabId)
               })
             ]
           }

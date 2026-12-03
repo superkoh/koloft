@@ -424,6 +424,7 @@ export interface CodexSetup extends WiredIntoTheApp {
   ranOnTheMachine: string[]
   agentTools?: boolean
   builtInStatusLine?: boolean
+  browserEndpoint?: string
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
 }
@@ -491,7 +492,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: () => c.builtInStatusLine ?? true,
-    browserEndpoint: () => '',
+    browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     playwrightBin: path.join(world.home, 'commands', 'bin'),
     startToolShim,

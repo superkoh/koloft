@@ -3052,7 +3052,7 @@ app.whenReady().then(() => {
       void browserTunnels.sync(
         host,
         ptyTabIds()
-          .filter((id) => remoteHostOfTab(id) === host)
+          .filter((id) => machineOfTab(id) === host)
           .map((tabId) => ({ tabId, endpoint: relayEndpoint(tabId) }))
       )
     }

@@ -2452,6 +2452,96 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  // ADR-0055 CODEX§26 PLATFORM§33
+  test('E-SSH-58: a REAL Codex on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser with the playwright-cli Koloft fetches there, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 300_000)
+    const binary = path.join(env.fakeBin, 'codex')
+    fs.symlinkSync(REAL_CODEX, binary)
+    env.launchEnv.KOLOFT_CODEX_CMD = binary
+    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
+    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
+    fs.writeFileSync(
+      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
+    )
+    addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+    const server = await startEchoServer()
+    env.extraArgs.push(hostResolverSwitch([LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+    const title = `lab-codex-${Date.now().toString(36)}`
+    const url = server
+      .page('/lab-codex', `<title>${title}</title><body>from the lab</body>`)
+      .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
+    const said = '/home/kuser/playwright-cli-said.txt'
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const config = Buffer.from(STAND_IN_MODEL_CONFIG).toString('base64')
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          await addMachine(page, 'kt-key', 'kuser')
+          await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, {
+            timeout: BACKGROUND_CONNECT_MS
+          })
+          await newSessionInWith(page, 'kt-key', 'Codex')
+          await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+          const [tabId] = await termIds(page)
+          const address = (): string =>
+            runOnTarget(lab, 'kuser', `cat .koloft/tabs/${tabId}.cdp 2>/dev/null; true`)
+          await expect
+            .poll(
+              async () => {
+                if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+                  await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+                return address()
+              },
+              { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+            )
+            .toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
+          expect(
+            runOnTarget(lab, 'kuser', 'cat .koloft/codex-home/rules/koloft-browser.rules')
+          ).toBe('prefix_rule(pattern=["playwright-cli"], decision="allow")\n')
+
+          const playwrightSaid = (): string =>
+            runOnTarget(lab, 'kuser', `cat ${said} 2>/dev/null; true`)
+          await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
+          for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !playwrightSaid(); i++) {
+            await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+            await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+            await expect
+              .poll(playwrightSaid, { timeout: 60_000 })
+              .toContain(`Page Title: ${title}`)
+              .catch(() => {})
+          }
+          expect(playwrightSaid()).toContain(`Page Title: ${title}`)
+          await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
+
+          await page.evaluate(() => window.api.settings.set({ browserControl: false }))
+          await expect.poll(address, { timeout: BACKGROUND_CONNECT_MS }).toBe('')
+        },
+        (lab) => {
+          startFakeResponsesOnTarget(
+            lab,
+            `playwright-cli open ${url} > ${said}.part 2>&1; mv ${said}.part ${said}`,
+            turns
+          )
+          runOnTarget(
+            lab,
+            'kuser',
+            `mkdir -p .koloft/codex-home && echo ${config} | base64 -d > .koloft/codex-home/config.toml`
+          )
+        }
+      )
+    } finally {
+      await server.close()
+    }
+  })
+
   // ADR-0039 CODEX§16
   test('E-SSH-25: a REAL Codex on the machine, signed in from this Mac with a real ChatGPT login Koloft hands over and never renews, answers a turn, runs a shell command there, is listed, and after its tab closes resumes and remembers (opt-in, spends real money)', async ({
     env
