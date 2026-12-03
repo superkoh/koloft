@@ -3052,7 +3052,7 @@ app.whenReady().then(() => {
       void browserTunnels.sync(
         host,
         ptyTabIds()
-          .filter((id) => remoteHostOfTab(id) === host)
+          .filter((id) => machineOfTab(id) === host)
           .map((tabId) => ({ tabId, endpoint: relayEndpoint(tabId) }))
       )
     }
@@ -3386,8 +3386,7 @@ function ptyTabIds(): string[] {
     .filter(
       (p) =>
         !p.util &&
-        (p.kind === 'shell' ||
-          capabilitiesFor(p.kind, remoteHostOfTab(p.id) ? 'ssh' : 'local').browserControl === true)
+        (p.kind === 'shell' || capabilitiesFor(p.kind, hostOfTab(p.id)).browserControl === true)
     )
     .map((p) => p.id)
 }

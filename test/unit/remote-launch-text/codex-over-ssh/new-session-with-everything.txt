@@ -34,6 +34,7 @@ PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
 mkdir -p "$H" "$HOME/.koloft/cx/table-instance" && chmod 700 "$H" "$HOME/.koloft/cx/table-instance" || exit 3
 rm -f "$HOME/.koloft/codex-home/auth.json"
+mkdir -p "$H/rules" && printf '%s\n' 'prefix_rule(pattern=["playwright-cli"], decision="allow")' > "$H/rules/koloft-browser.rules" || exit 3
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; rm -rf "$H/skills/koloft"
 cd '/home/me/proj' || exit 3
 if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then grep -qxF "[projects.\"$d\"]" "$H/config.toml" 2>/dev/null || printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$d" >> "$H/config.toml"; fi
@@ -44,7 +45,7 @@ printf '%s' '' > "$S.said.task-first"
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
-  CODEX_HOME="$H"; PATH="$M/bin:$PATH"; export CODEX_HOME PATH
+  CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin:$PATH"; export CODEX_HOME PATH
   KOLOFT_CODEX_REPLY_LANGUAGE="$M/codex-reply-language.sh"; KOLOFT_CODEX_SAID="$S.said"; KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   KOLOFT_SHELL_WROTE="$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"; KOLOFT_CODEX_DISCORD_SAID="$HOME/.koloft/hook-sessions/pty-t1.discord-said"
   export KOLOFT_CODEX_REPLY_LANGUAGE KOLOFT_CODEX_SAID KOLOFT_NOTICE KOLOFT_SHELL_WROTE KOLOFT_CODEX_DISCORD_SAID

@@ -122,14 +122,8 @@ export interface Capabilities {
   browserControl: Capability
 }
 
-const PENDING = { pending: true } as const
-
 const EVERYTHING: Capabilities = {
   browserControl: true
-}
-
-const ON_A_MACHINE: Capabilities = {
-  browserControl: PENDING
 }
 
 const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
@@ -141,8 +135,8 @@ const CAPABILITIES: Record<BackendId, Record<HostId, Capabilities>> = {
   },
   codex: {
     local: EVERYTHING,
-    // CODEX§16
-    ssh: ON_A_MACHINE
+    // CODEX§26 ADR-0055
+    ssh: EVERYTHING
   },
   agy: {
     local: EVERYTHING,
