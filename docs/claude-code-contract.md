@@ -176,8 +176,10 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   running hook with elapsed time, and Esc cancels a prompt waiting on one. So a hook
   that does slow work before its report may never report.
 - **A hard exit fires no SessionEnd.** Only a clean exit (`/exit`, Ctrl+D, `logout`,
-  and SIGHUP above) fires it; a kill by Ctrl+C, a crash or `kill -9` fires none, so
-  only a liveness check notices. **SIGTERM counts as a clean exit**: it fires
+  and SIGHUP above) fires it; a crash or `kill -9` fires none, so only a liveness check
+  notices. Ctrl+C typed in the pty only stops the running turn, as Esc does (§2); a
+  SIGINT sent to the process mid-turn fired SessionEnd `other` and exited (2026-12-03,
+  2.1.335, 1 run). **SIGTERM counts as a clean exit**: it fires
   SessionEnd reason=`other`, then claude exits with code 143 (2026-09-29, CC 2.1.284:
   an idle interactive `claude` in a pty with SessionStart/SessionEnd hooks that log
   their payloads, sent `kill -TERM`). **claude waits for its
@@ -250,6 +252,36 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   none gone; the one new flag, `--start-dir <owner>/<repo>=<folder>`, is parsed only
   beside the self-hosted runner's own flags such as `--confine-repo-settings`, not by a
   session's argv scanner).
+- **2.1.335 adds a 35th hook event, `Interrupt`, and an older build that meets it in a
+  settings file stops at a blocking dialog.** `strings` of the darwin-arm64 and
+  linux-arm64 builds beside 2.1.334's (2026-12-03): the 34 names of 2.1.334 in the same
+  order with `Interrupt` after `StopFailure`; the same SessionEnd reasons `clear`,
+  `resume`, `logout`, `prompt_input_exit`, `other`; no `ANTHROPIC_*` name new or gone;
+  `CLAUDE_CODE_` names new `EVAL_MOCKED_TOOLS`, `LAUNCH_FOLDER_PLUGINS_TRUSTED` and
+  `REMOTE_TOOLS_MCP_ONLY`, gone `PROJECT_DOC_LOOK_TIMEOUT_MS`, none spelled in `src/`.
+  Of 90 `--help` pages (the root and every subcommand two levels down, darwin-arm64), 89
+  are byte-identical; `claude mcp add` gains `--web`.
+  - Run the same day on darwin-arm64 (a python pty with `pyte`, a scratch `HOME`, a
+    stand-in Messages API, Koloft's hooks in `--settings` plus an `Interrupt` entry):
+    it fired once per stopped turn, about 0.1 s after the key, with the usual keys
+    (`session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `effort`)
+    and `source`, `reason`, `via`. Esc or a typed Ctrl+C, while text streamed, during a
+    Bash call or before any text came back: `"source":"user","reason":"stop",
+    "via":"terminal"`. A PermissionRequest hook answering `deny` with `interrupt: true`:
+    `"source":"system","reason":"permission_denied"`. Esc in a permission dialog:
+    `"source":"user","reason":"permission_denied","via":"terminal"`. Not fired: a
+    SIGINT or SIGTERM to the process, `/clear` typed mid-turn (queued until the turn
+    ended), a PreToolUse deny. A PreToolUse `continue: false` ended the turn with
+    neither `Stop` nor `Interrupt` (1 run). Read, not run: `source` can also be
+    `session` (another session's Claude), `reason` also `rewind` or `other`; its output
+    is ignored; it is behind the remote flag `tengu_jolly_tulip`, on by default.
+  - 2.1.293 and 2.1.334 with an `Interrupt` key in `--settings` open "Settings Warning"
+    (`hooks.Interrupt: Unknown hook event "Interrupt" was ignored`, with `1. Continue`,
+    `2. Fix with Claude`, `3. Exit and fix manually`) at the start of an interactive
+    session, and SessionStart does not fire until it is answered (1 run on 2.1.293, about
+    15 on 2.1.334; without the key, none). Under `-p`, 2.1.334 prints the warning on
+    stderr and exits 0; 2.1.293 prints nothing. Koloft's settings do not name it (issue
+    #2847).
 - **Since 2.1.304 the hooks a skill declares in its `SKILL.md` front matter register
   only while the skills of one source stay within 1,024 hooks and 16,384 matcher
   characters per session**; past that, none of that skill's hooks register and its
@@ -558,7 +590,14 @@ Unless a bullet below says more, it is inferred, not checked.
   `[Request interrupted by user]`, or `[Request interrupted by user for tool use]` when a
   tool was running, with no `isMeta` (26 of 210 transcripts carry one, sweep
   2026-09-24, CC up to 2.1.281); **no Stop hook fires for an interrupted turn**. Esc
-  stops only the main loop; background tasks keep running.
+  stops only the main loop; background tasks keep running. Still so on 2.1.335 and
+  2.1.334 (2026-12-03, a python pty, a stand-in Messages API, Esc while text streamed
+  and during a Bash call, 2 runs each per build; Ctrl+C typed in the pty the same): the
+  record is `type: "user"` with content `[{"type":"text","text":…}]`, `rowSource:
+  "harness"` and `interruptedMessageId`; a Bash call stopped this way first gets a
+  `tool_result` with `is_error: true`. An Esc before any text came back writes no
+  interrupt record and no assistant record, only the prompt (4 runs per build). Since
+  2.1.335 an `Interrupt` hook also fires (§1).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
@@ -2895,7 +2934,12 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   in their line numbers. With Koloft's launch as it ships, 0 of 226 paints tore and
   claude opened a median 37 synchronized frames per one-tab wheel run; with
   `CLAUDE_CODE_FORCE_SYNC_OUTPUT` taken out of the launch, 32 tore (wheel 6 of 110,
-  trackpad 19 of 73, 14 tabs 7 of 110) and none came synchronized.
+  trackpad 19 of 73, 14 tabs 7 of 110) and none came synchronized. Still so on 2.1.335
+  (2026-12-03, the same hidden-window measurement): 0 paints tore with Koloft's launch
+  and claude opened a median 36 synchronized frames per one-tab wheel run; with the
+  switch taken out 37 tore (wheel 10, trackpad 18, 14 tabs 9) and none came
+  synchronized. `CLAUDE_CODE_FORCE_SYNC_OUTPUT` appears as often in the `strings` of
+  2.1.335 (darwin-arm64 and linux-arm64) as in 2.1.334's.
 - **Up to 2.1.325 the cheap scroll (a scroll region, `ESC[<top>;<bottom>r`, and
   `ESC[<n>S`/`T`, then only the rows that came into view) needs synchronized output on,
   no tmux, zellij or JetBrains terminal, and `CLAUDE_CODE_DECSTBM` set or the remote flag
@@ -2943,6 +2987,8 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   scrolling to a paced drain of 2–3 lines per frame; no reply keeps the native profile,
   which drains in step with the input. claude also skips its DEC-2026 probe when
   `TERM_PROGRAM=Apple_Terminal`; "no XTVERSION reply" is the other half of that gate.
+  Since 2.1.335 an `xterm.js` reply (or `TERM_PROGRAM=vscode`) also turns click to view
+  off (the file-path bullet below), so a tab that hides the reply has it on.
 - **Fullscreen claude turns on mouse and focus reports, and loses a mouse report cut
   in two with another written in between.** Measured 2026-10-13, CC 2.1.296,
   `"tui": "fullscreen"`, a python pty in a scratch `HOME`, the input box read back
@@ -2959,7 +3005,10 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   reply cut in half 0.3 s apart at start, and mid-session CPR, DA1, XTVERSION, `7501`
   and OSC 11 replies cut the same way (fullscreen, 1 run per build), left nothing in the
   box on any build, so the changelog's "a terminal's reply being typed into the prompt
-  when a slow connection cut it in two" did not show on 2.1.327 either.
+  when a slow connection cut it in two" did not show on 2.1.327 either. 2.1.335 still
+  sends `?1000h ?1002h ?1003h ?1004h ?1006h` at start (2026-12-03, every run of the
+  file-path probe below); with `CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1` it sends only
+  `?1000h ?1004h ?1006h`, and with `CLAUDE_CODE_DISABLE_MOUSE=1` only `?1004h`.
 - **Cell widths follow Unicode 11 tables** (Ink / string-width). A terminal using other
   tables makes wide CJK and emoji drift and clip at the right edge.
 - **A bare LF (`\n`, the same as Ctrl+J) inserts a newline in the input box; CR
@@ -3015,7 +3064,10 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   highlight and writes "Unknown command: /clera. Did you mean /clear?". **Esc after the
   text closes the menu and keeps the text, and Enter then submits exactly that**:
   `/con`, Esc, Enter gave "Unknown command: /con"; `/context`, `/clear`, `/compact `,
-  `/compact <args>` and `/model haiku` with Esc before Enter ran as typed. With no menu
+  `/compact <args>` and `/model haiku` with Esc before Enter ran as typed (still so on
+  2.1.335 for `/model haiku` and `/effort high`, with or without the Esc, text and CR
+  0.3 s apart, 3 runs each, 2026-12-03: the next request used the picked model or
+  effort, and the box was empty with no menu open). With no menu
   open (a command with arguments), that Esc only shows "Esc again to clear"; one Esc at
   an empty box does nothing, a second one opens the rewind menu.
 - **That Esc and the Enter after it must reach claude in two reads, or the Enter is
@@ -3058,7 +3110,9 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   mode on". `/mod` then Tab completed to `/model `; CR opened its picker, where `ESC[B`
   moved the `❯` mark down one entry (from the last entry it wrapped to the first),
   `ESC[A` moved it up, and ESC closed it with "Kept model as …". The same keys through
-  ssh and tmux to a remote claude are not probed.
+  ssh and tmux to a remote claude are not probed. Since 2.1.335 Tab also completes the
+  choice: `/model hai` + Tab became `/model haiku` and `/effort hi` + Tab `/effort high`;
+  on 2.1.334 that Tab did nothing (2026-12-03, 1 run each).
 - **URLs and files are opened with `Bun.spawn(["open", url])`**, which looks `open` up
   on PATH, so a PATH shim can catch it.
 - **Since 2.1.295 claude can tell its terminal whether it is working, waiting or done
@@ -3239,8 +3293,9 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   (`ESC DEL`) deleted one word. 2026-11-09, CC 2.1.319, a python pty read back through
   `pyte`, scratch `CLAUDE_CONFIG_DIR`, an `apiKeyHelper` key, one key per write 0.4 s
   apart.
-- **A file path in a reply is plain text, and a line longer than the terminal is broken
-  by claude itself.** With the env a Koloft tab gives claude (`TERM_PROGRAM` unset, no
+- **A file path in a reply is plain text (below 110 columns since 2.1.335, next
+  bullet), and a line longer than the terminal is broken by claude itself.** With the
+  env a Koloft tab gives claude (`TERM_PROGRAM` unset, no
   XTVERSION answer), a reply holding `src/util.ts:7`, a bare `src/app.ts`, markdown
   links `[app.ts](<abs>/src/app.ts:42)` and `[util](src/util.ts:7)`, and a long relative
   and absolute path wrote 0 OSC 8 links. A markdown file link shows as
@@ -3250,6 +3305,37 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   marked as wrapped. 2026-11-14, CC 2.1.325, a python pty at 100×40 answering CPR, DA1,
   DA2, `?u`, OSC 10/11 and DECRQM 2026, scratch `HOME` and `CLAUDE_CONFIG_DIR`, an
   `apiKeyHelper` key, a fake Messages API that answered one Read then the reply; 1 run.
+- **Since 2.1.335 a file path in a fullscreen reply 110 columns or wider is a link of
+  claude's own, and one click opens the file in claude's side view** ("click to view").
+  2026-12-03, 2.1.335 beside 2.1.334, darwin-arm64, a python pty read back through
+  `pyte`, `"tui": "fullscreen"`, scratch `HOME` and `CLAUDE_CONFIG_DIR`, a stand-in
+  Messages API, the env a Koloft tab gives (`TERM_PROGRAM` unset, no XTVERSION reply),
+  a reply holding `src/util.ts:7`, `src/app.ts`, an absolute `…/src/app.ts:42`, two
+  paths in code and a markdown link; a click was an SGR move, press and release, one
+  write each.
+  - At 120 columns in a git repo, 2.1.335 drew `src/util.ts:7`, `src/app.ts`, the code
+    path `src/util.ts:3` and both rows of the broken absolute path underlined, between
+    empty OSC 8 pairs (`ESC]8;;BEL ESC[4m … ESC]8;;BEL ESC[24m`; no OSC 8 carries an
+    address), and a click on `src/util.ts:7` opened a right-hand view (`← back`, the
+    path, the file with `▎` on line 7) and narrowed the chat to about 68 columns; 3 of
+    3 runs, the input box empty each time. A bare `util.ts`, the markdown link (still
+    shown as `app.ts (src/app.ts:42)`) and the `Write(src/new.ts)` tool row were not
+    linked; Read and Edit rows were not tried.
+  - Off at 100 and 109 columns, on at 110 (1 run each); off with an `xterm.js(…)`
+    XTVERSION reply (2 runs), with `TERM_PROGRAM=vscode`, with
+    `CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1` and with `CLAUDE_CODE_DISABLE_MOUSE=1` (1 run
+    each). Outside a git repo the paths are underlined but a click opens nothing (2
+    runs). Before any mouse report the paths are not underlined, yet the first move
+    and press still open the view (1 run). Read from the binary, not run: the gate also
+    needs the file to exist under the cwd, the session not to be a remote workspace,
+    and the remote flag `tengu_breezy_piglet` (on by default).
+  - 2.1.334 drew none of this in either XTVERSION case (1 run each).
+  - In Koloft's xterm.js (6.1.0-beta.302 source, read): with mouse tracking on, every
+    mousedown also goes to the app as an SGR report, and only Ctrl, Alt and Shift are
+    encoded, so a ⌘-click reaches claude as a plain click while the link provider still
+    activates on mouseup. So a ⌘-click on a path in a wide fullscreen tab opens it both
+    in the Workbench and in claude's side view (issue #2846). The Linux build and a tab
+    over SSH were not run.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
 
@@ -3563,7 +3649,10 @@ sessions.
   `ping -c 30 127.0.0.1` was interrupted with Esc 6 s in; the session went `idle` and the
   file stayed empty. (A standalone `sleep 30` is refused by CC itself — "Blocked:
   standalone sleep" — and ends the turn at once, with a `Stop`.) So a typed turn's
-  `<tab>.typed` mark outlives an Esc until the next typed turn's `Stop`.
+  `<tab>.typed` mark outlives an Esc until the next typed turn's `Stop`. Still so on
+  2.1.335 (2026-12-03, Esc 6 times, Ctrl+C 3 times and a stopped permission dialog 4
+  times, none fired `Stop`; a turn that ended by itself did); the new `Interrupt` hook
+  (§1) is not in Koloft's settings (issue #2847).
 - **Only the last `--append-system-prompt-file` reaches the model.** 2026-10-11, CC
   2.1.296, `claude -p`, model haiku, two files each holding one made-up word: given two
   `--append-system-prompt-file` flags the model knew only the second file's word. Given
