@@ -833,8 +833,7 @@ export class SessionTracker extends EventEmitter<{
           if (
             sh.listening &&
             activity?.quiet &&
-            activity.programStartsSeenAt.filter((at) => now - at < LONGEST_PAUSE_INSIDE_A_JOB_MS)
-              .length < PROGRAM_STARTS_SEEN_BY_A_JOB
+            activity.programStartsSeenAt.length < PROGRAM_STARTS_SEEN_BY_A_JOB
           ) {
             parked.push({
               id: task.id,
