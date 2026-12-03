@@ -1091,7 +1091,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await runIn(
           page,
           centerTerm(page),
-          `${toolCall} nohup '${process.execPath}' -e 'setTimeout(()=>{},6e5)' '${env.home}' >/dev/null 2>&1 & echo $! > '${pidFile}'`
+          `${toolCall} perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; open F, ">", "${pidFile}"; print F $$; close F; open STDIN, "</dev/null"; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; exec "${process.execPath}", "-e", "setTimeout(()=>{},6e5)", "${env.home}"'`
         )
         await expect
           .poll(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim(), {
