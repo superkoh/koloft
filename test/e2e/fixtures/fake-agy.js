@@ -73,6 +73,12 @@ const MODEL_FAMILIES = [
     fallback: 'medium'
   },
   {
+    base: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    efforts: ['high', 'xhigh', 'medium', 'low'],
+    fallback: 'medium'
+  },
+  {
     base: 'gemini-4-argon',
     label: 'Gemini 4 Argon',
     efforts: ['high', 'medium', 'low'],

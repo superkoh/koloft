@@ -102,11 +102,11 @@ describe('the model and thinking a job runs with', () => {
 
   // AGY§21
   it('drop a thinking level the model does not take', () => {
-    const s = on({ rows: { turn: { backend: 'agy', model: 'gemini-3.1-pro' } } })
+    const s = on({ rows: { turn: { backend: 'agy', model: 'gemini-3.1-pro', effort: 'medium' } } })
     expect(assistLaunchOn('turn', 'agy', s)).toEqual({
       model: 'gemini-3.1-pro',
       modelFromTheTable: false,
-      effortFromTheTable: true
+      effortFromTheTable: false
     })
   })
 
@@ -124,9 +124,7 @@ describe('the model and thinking a job runs with', () => {
     expect(offered('turn', 'agy')).toEqual([
       'gemini-4-carbon',
       'gemini-4-neon',
-      'gemini-4-argon',
-      'gemini-3.8-flash',
-      'gemini-3.1-pro'
+      'gemini-4-hydrogen'
     ])
   })
 })
