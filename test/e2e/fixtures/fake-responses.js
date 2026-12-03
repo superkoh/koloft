@@ -25,7 +25,8 @@ http
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const id = `resp_${++n}`
       send('response.created', { response: { id } })
-      const next = commands[outputs.length]
+      const offersItsShell = (request.tools ?? []).some((t) => t.name === 'exec_command')
+      const next = offersItsShell && commands[outputs.length]
       const item = next
         ? {
             type: 'function_call',

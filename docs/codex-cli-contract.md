@@ -3924,7 +3924,8 @@ cannot install itself from inside the sandbox.** Measured 2026-12-02 with
 server logged its "could not find bubblewrap on PATH" ERROR and used the bundled one).
 The tab's app-server was started by Koloft's own `codexTabScript`, rendered from the repo
 (`config` = `sandbox_workspace_write.network_access=true`, plus a writable root where
-noted), with `$M/bin` holding Koloft's machine `playwright-cli` wrapper. A small
+noted), with `$M/bin` holding Koloft's machine `playwright-cli` wrapper (Koloft ships
+it in `$M/browser-bin/`, put on the same `PATH` just ahead of `$M/bin`). A small
 WebSocket client on the server's socket sent `initialize`, an API-key login with a
 made-up key, `thread/start {cwd, sandbox, approvalPolicy: "never"}` and one `turn/start`;
 a stand-in Responses server answered with one `exec_command` running a probe script. On
