@@ -19,6 +19,7 @@ import {
 import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
+import type { ToolShellsOnMachine } from '../../agents/claude/main/machineToolShells'
 
 export interface OneShotTarget {
   binary: string
@@ -76,20 +77,6 @@ export interface AgentHeartbeat {
 
 export interface HeartbeatPiece extends AgentHeartbeat {
   id: AgentId
-}
-
-export interface ToolShellOnMachine {
-  output: string
-  pid: number
-  ageMs: number
-  outputBytes: number
-  listening: boolean
-  cpuMsByPid: Map<number, number>
-}
-
-export interface ToolShellsOnMachine {
-  outputs: string[]
-  shells: ToolShellOnMachine[] | null
 }
 
 export const NO_SUCH_ACTION = 'noSuchAction'

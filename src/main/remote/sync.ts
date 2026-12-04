@@ -13,7 +13,8 @@ import {
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
-import type { HeartbeatPiece, ToolShellsOnMachine } from '@core/agent/agentsMain'
+import type { HeartbeatPiece } from '@core/agent/agentsMain'
+import type { ToolShellsOnMachine } from '../../agents/claude/main/machineToolShells'
 import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34

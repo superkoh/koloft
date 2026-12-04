@@ -20,7 +20,7 @@ import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
-import type { ToolShellOnMachine } from '../../src/core/agent/agentsMain'
+import type { ToolShellOnMachine } from '../../src/agents/claude/main/machineToolShells'
 
 const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
 const EVERY_AGENTS_ENSURE = EVERY_AGENT.ensuresOnTheMachine()
