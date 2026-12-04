@@ -61,10 +61,11 @@ Reports about these will be closed as working-as-intended:
 - **A `file://` page open in the in-app browser can read any local file** with `fetch`,
   XHR or an iframe, outside its own folder too. Koloft ships Electron's default
   `GrantFileProtocolExtraPrivileges` fuse on, and keeps it that way on purpose.
-- **Settings ▸ Accounts ▸ Skip permission prompts** adds
-  `--dangerously-skip-permissions` to the Claude launches Koloft injects an account into. That
-  is what the switch is for, and it does what its name says. It never overrides a
-  permission flag you passed yourself.
+- **Settings ▸ Accounts ▸ Skip permission prompts** starts sessions with each agent's own
+  flag for this (its `flagsThatSkipItsPermissionPrompts`): `--dangerously-skip-permissions`
+  for Claude Code and Antigravity, `-a never -s danger-full-access` for Codex. That is what
+  the switch is for, and it does what its name says. It never overrides a permission flag
+  or mode you picked yourself.
 
 ## Scope
 
