@@ -199,8 +199,8 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
     })
   })
 
-  // PLATFORM§16
-  test('input through the relay lands in the driven page, and never touches the user’s focus', async ({
+  // PLATFORM§16 PLATFORM§10
+  test('input through the relay lands in the driven page and never takes the user’s keys: the only focus moves are the terminal handing its input method back to itself', async ({
     page,
     env
   }) => {
@@ -227,16 +227,12 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await page.evaluate(() => {
           const w = window as unknown as { __focusMoves: string[] }
           w.__focusMoves = []
-          document.addEventListener(
-            'focusin',
-            (e) => w.__focusMoves.push('in:' + (e.target as Element).tagName),
-            true
-          )
-          document.addEventListener(
-            'focusout',
-            (e) => w.__focusMoves.push('out:' + (e.target as Element).tagName),
-            true
-          )
+          const named = (e: Event): string => {
+            const at = e.target as Element
+            return at.classList.contains('xterm-helper-textarea') ? 'terminal' : at.tagName
+          }
+          document.addEventListener('focusin', (e) => w.__focusMoves.push('in:' + named(e)), true)
+          document.addEventListener('focusout', (e) => w.__focusMoves.push('out:' + named(e)), true)
         })
 
         await p.fill('#name', 'Kolof')
@@ -252,15 +248,19 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           'xterm-helper-textarea'
         )
         expect(
-          await page.evaluate(() => (window as unknown as { __focusMoves: string[] }).__focusMoves)
-        ).toEqual([])
+          (
+            await page.evaluate(
+              () => (window as unknown as { __focusMoves: string[] }).__focusMoves
+            )
+          ).join(' ')
+        ).toMatch(/^((out:terminal in:TEXTAREA out:TEXTAREA in:terminal) ?)*$/)
       } finally {
         await browser.close()
       }
     })
   })
 
-  test('BB-53: a dialog from a driven page blocks the client until the user answers; Koloft never answers it for the agent', async ({
+  test('BB-53: a dialog from a driven page blocks the client until the user opens that page and answers; Koloft never answers it for the agent', async ({
     page,
     env
   }) => {
@@ -286,6 +286,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           })
 
         const modal = page.locator(BROWSER.modal)
+        await openTabs(page).filter({ hasText: /Ask/ }).click()
         await expect(modal).toBeVisible({ timeout: 30_000 })
         await expect(modal).toContainText('proceed?')
         await page.waitForTimeout(1000)

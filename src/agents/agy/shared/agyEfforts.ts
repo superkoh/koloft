@@ -6,6 +6,7 @@ const AGY_EFFORTS_EVERY_MODEL_TAKES: readonly CronEffort[] = ['low', 'high']
 const AGY_EFFORTS_OF: ReadonlyMap<string, readonly CronEffort[]> = new Map([
   ['gemini-4-carbon', LOW_MEDIUM_HIGH],
   ['gemini-4-neon', LOW_TO_XHIGH],
+  ['gemini-4-hydrogen', LOW_TO_XHIGH],
   ['gemini-4-argon', LOW_MEDIUM_HIGH],
   ['gemini-3.8-flash', LOW_MEDIUM_HIGH],
   ['gemini-3.7-flash', LOW_MEDIUM_HIGH],

@@ -44,7 +44,7 @@ const rest = anyApi() as Record<string, unknown>
   }
 )
 
-const { ACCOUNT_SETS, NOW } = await import('./helpers/usageMatrix')
+const { ACCOUNT_SETS, FALLBACK_WITH_ONE_SIGNED_OUT, NOW } = await import('./helpers/usageMatrix')
 const { TopbarUsage } = await import('../../src/renderer/src/components/TopbarUsage')
 const { AccountsPane } = await import('../../src/renderer/src/components/settings/AccountsPane')
 
@@ -190,4 +190,17 @@ describe('usage drawn from each agent’s shape is the page pinned from the draw
     for (const fallback of ['claudeFallback', 'codexFallback', 'agyFallback'])
       expect((await topBar(ACCOUNT_SETS[fallback])).join('')).toContain('metered fallback active')
   })
+})
+
+describe('the metered fallback bar', () => {
+  for (const [agent, set] of Object.entries(FALLBACK_WITH_ONE_SIGNED_OUT)) {
+    it(`lights when one ${agent} subscription is signed out and the other is at its limit, and its hover text does not call every subscription walled`, async () => {
+      shown = set
+      render(<TopbarUsage />)
+      await settle()
+      const bars = [...document.querySelectorAll('.tbu-bar[title*="metered fallback"]')]
+      expect(bars).toHaveLength(1)
+      expect(bars[0].getAttribute('title')).not.toMatch(/walled/i)
+    })
+  }
 })

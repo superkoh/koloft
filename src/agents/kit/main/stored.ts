@@ -23,6 +23,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'mightNotTakeAMessageNow'
     | 'handOverLaunch'
     | 'showsAPanel'
+    | 'queueDrained'
   > &
     AgentAsks,
   machineProbes?: (cwd: string) => ResumeProbes

@@ -73,9 +73,6 @@ export function noUsableAccountLead(accounts: readonly AccountMeta[], backend: B
 
 export const SHIM_FOUND_NO_ACCOUNT_EXIT = 78
 
-export const SHIM_FOUND_NO_ACCOUNT_NOTICE =
-  'Claude did not start: Koloft could not use an account for it. Check Settings ▸ Accounts, then try again.'
-
 export const NO_USABLE_ACCOUNT = ofEachAgent(
   (b) =>
     `No ${BACKEND_LABEL[b]} account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts.`
@@ -223,15 +220,20 @@ export function oldestAt(views: AccountView[]): number | null {
 
 export type LaunchUsageProbe = 'everyAccount' | 'signInFoldersOnly' | null
 
+const KINDS_WITH_AN_ALLOWANCE_OUTSIDE_A_SIGN_IN_FOLDER: AccountKind[] =
+  KINDS_WITH_AN_ALLOWANCE_THAT_RESETS.filter((kind) => !SIGN_IN_FOLDER_KINDS.includes(kind))
+
 export function launchUsageProbe(
   accounts: readonly Pick<AccountMeta, 'kind' | 'enabled'>[]
 ): LaunchUsageProbe {
   const enabled = accounts.filter((a) => a.enabled)
-  if (enabled.some((a) => a.kind === 'oauth')) return 'everyAccount'
+  if (enabled.some((a) => KINDS_WITH_AN_ALLOWANCE_OUTSIDE_A_SIGN_IN_FOLDER.includes(a.kind)))
+    return 'everyAccount'
   return enabled.some((a) => SIGN_IN_FOLDER_KINDS.includes(a.kind)) ? 'signInFoldersOnly' : null
 }
 
 export const AUTO_PROBE_MS = 5 * 60_000
+export const FAILED_READ_RETRY_MS = 30_000
 
 export function autoProbeDue(
   views: AccountView[],
@@ -245,7 +247,7 @@ export function autoProbeDue(
   let oldest = Infinity
   for (const a of rows) {
     const at = measuredAt(a)
-    if (at === undefined) return true
+    if (at === undefined || a.probeError) return true
     if (at < oldest) oldest = at
   }
   return nowMs - oldest > AUTO_PROBE_MS

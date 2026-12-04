@@ -401,16 +401,31 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('with no claude on this Mac the plain entrance starts Codex', async ({ env }) => {
+  test('with no claude on this Mac but a Claude account, Claude stays in the agent list shut as "Unavailable" (hover: "Not installed") under a line saying so, a digit cannot start it, and the workspace menu starts Codex first and shows "New Claude session" shut', async ({
+    env
+  }) => {
     installCodex(env)
     env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      const empty = page.locator('.w-empty')
+      await expect(empty.getByRole('button', { name: /New Codex session/ })).toBeEnabled()
+      await expect(empty.locator('.field-hint span')).toHaveText('Claude: Unavailable')
+      await empty.getByRole('button', { name: 'Pick an agent' }).click()
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('aria-disabled', 'true')
+      await expect(agentRow(page, 'Claude')).toContainText('Unavailable')
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('title', 'Not installed')
+      await page.keyboard.press('1')
+      await expect(page.getByRole('listbox', { name: 'Agents' })).toBeVisible()
+      await page.keyboard.press('Escape')
+
       const menu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
-      await expect(menu.locator('.mi', { hasText: 'New Codex session' })).toHaveCount(0)
-      await menu.locator('.mi', { hasText: 'New session' }).click()
+      await expect(menu.locator('.mi', { hasText: /^New Claude session/ })).toHaveClass(
+        /\bdisabled\b/
+      )
+      await menu.locator('.mi', { hasText: /^New Codex session/ }).click()
       await expect.poll(() => codexCalls(env).length).toBe(1)
       await expect(page.locator('.modal')).toHaveCount(0)
       expect(readCalls(env)).toHaveLength(0)
@@ -1044,12 +1059,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       fs.copyFileSync(notes, path.join(env.workspaces.a, 'NOTES.md'))
 
       await codexRows(page).click()
+      await expect(codexRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await page.waitForTimeout(A_REMOVAL_WOULD_HAVE_FINISHED_MS)
       expect(fs.existsSync(tree)).toBe(true)
 
       await claudeRows(page).click()
+      await expect(claudeRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(claudeRows(page)).toHaveClass(/cold/)
       await codexRows(page).click()
@@ -1832,8 +1849,11 @@ test.describe('Codex sessions through the real method chooser, process transport
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
       await page.getByRole('button', { name: 'Sign in to Codex' }).click()
       await page.getByPlaceholder('Name this account (e.g. work)').fill('work')
+      const loginHeld = path.join(env.home, 'fake-codex-login-waits')
+      fs.writeFileSync(loginHeld, '')
       await page.locator('.acct-add').getByRole('button', { name: 'Sign in', exact: true }).click()
       await expect(page.locator('.modal')).toHaveCount(0)
+      fs.rmSync(loginHeld)
       const home = path.join(env.userData, 'codex-homes', 'work')
       await expect
         .poll(() => fs.existsSync(path.join(home, 'auth.json')), { timeout: 30_000 })
@@ -2121,7 +2141,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('after Koloft is reopened, the first Codex session started before any limit read has answered runs in the account that had room when Koloft was last open, not the full one listed first', async ({
+  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, Settings ▸ Accounts shows the limits read when Koloft was last open, and opening the top-bar usage reads them again though they are under 5 minutes old', async ({
     env
   }) => {
     installCodex(env)
@@ -2148,7 +2168,32 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const weekly = (name: string): Locator =>
+        page.locator('.acct-row', { hasText: name }).locator('.acct-meter[data-win="7d"] .m-pct')
+      await expect(weekly('e2e-codex')).toHaveText('100%', { timeout: 30_000 })
+      await expect(weekly('roomy')).toHaveText('10%')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.acct-row')).toHaveCount(0)
+
       expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
+
+      await expect
+        .poll(() =>
+          page.evaluate(async () =>
+            (await window.api.accounts.list()).filter((a) => a.probeError).map((a) => a.name)
+          )
+        )
+        .toEqual(expect.arrayContaining(['e2e-codex', 'roomy']))
+      fs.rmSync(path.join(env.home, 'fake-codex-account-read-fails'))
+      fs.writeFileSync(path.join(homeOf('roomy'), 'auth.json'), '{"usedPercent":20}')
+      await page.locator('.tbu').click()
+      await expect(
+        page
+          .locator('.tbu-pop .tbu-row', { hasText: 'roomy' })
+          .locator('.acct-meter[data-win="7d"] .m-pct')
+      ).toHaveText('20%')
     } finally {
       await quitAndClose(app)
     }
@@ -2338,6 +2383,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
+      await expect(codexRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)

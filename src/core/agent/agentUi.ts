@@ -62,6 +62,9 @@ export interface AgentSettingsWords {
   whatItRunsOn: string
 }
 
+export type WhenItsShimFindsNoAccount =
+  { inItsSessionTab: false } | { inItsSessionTab: true; notice: string }
+
 export interface AgentUi {
   id: AgentId
   mark: IconType
@@ -69,4 +72,5 @@ export interface AgentUi {
   welcome: AgentWelcomeWords
   settings: AgentSettingsWords
   usage: AgentUsageUi
+  shimFindsNoAccount: WhenItsShimFindsNoAccount
 }

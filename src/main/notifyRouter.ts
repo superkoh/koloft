@@ -1,4 +1,13 @@
-import type { AttentionEvent, AttentionKind, Settings } from '@shared/types'
+import { identityOf } from '@shared/sessionBackend'
+import {
+  PLACEHOLDER_TITLES,
+  type AttentionEvent,
+  type AttentionKind,
+  type BackendId,
+  type Settings
+} from '@shared/types'
+
+const SESSION_OF_NO_KNOWN_AGENT = 'A session'
 
 export interface RouteDecision {
   os: boolean
@@ -21,6 +30,17 @@ function categoryEnabled(kind: AttentionKind, s: Settings): boolean {
 export function dockBadgeText(pendingCount: number, dockBadgeEnabled: boolean): string {
   if (!dockBadgeEnabled || pendingCount <= 0) return ''
   return String(pendingCount)
+}
+
+export function notificationTitle(
+  event: AttentionEvent,
+  agentOfTab: (tabId: string) => BackendId | undefined
+): string {
+  if (event.title) return event.title
+  const agent =
+    (event.sessionId ? identityOf(event.sessionId)?.backendId : undefined) ??
+    agentOfTab(event.tabId)
+  return agent ? PLACEHOLDER_TITLES[agent] : SESSION_OF_NO_KNOWN_AGENT
 }
 
 export function route(

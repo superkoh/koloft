@@ -7,8 +7,7 @@ import { fillsOf } from '../pluginUi'
 import { PART_HINT } from '../slots'
 import { useStore } from '../store'
 import { isSessionKind } from '../agentUi'
-import { BACKEND_LABEL, capabilitiesFor } from '@shared/sessionBackend'
-import { hostOf } from '@shared/remoteKey'
+import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { BROWSER_CONTROL_PAGE_NAME } from '@plugins/browser-control/api'
 import { Pic, type HintWords } from './hintPic'
 import '../hint.css'
@@ -240,8 +239,7 @@ export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.El
           session && isSessionKind(session.kind)
             ? {
                 name: BACKEND_LABEL[session.kind],
-                drivesBrowser:
-                  capabilitiesFor(session.kind, hostOf(session.cwd)).browserControl === true
+                drivesBrowser: true
               }
             : { name: 'The session', drivesBrowser: false }
         )

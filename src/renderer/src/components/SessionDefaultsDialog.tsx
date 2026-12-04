@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { IconClose } from '../icons'
 import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shared/types'
 import { basename } from '@shared/preview'
-import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf } from '@shared/sessionBackend'
-import { ofEachAgent } from '@core/agent/registry'
+import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
+import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
 import { effortsFor } from '@shared/cronModels'
 import { isValidModelName } from '@shared/cronNames'
 import { ownPickOf, tiersOf } from '@shared/sessionPicks'
@@ -39,8 +39,7 @@ const LEFT_OUT_HINT =
   'Sessions started in this workspace, or in another copy of the same repository, do not get the instructions for every workspace.'
 const BAD_MODEL = 'A model name is letters, digits, dots, colons, dashes or underscores.'
 // CC§26 CODEX§17 AGY§32
-const PROJECT_FILE_MAY_WIN =
-  "Where the project's own AGENTS.md or CLAUDE.md says otherwise, an agent may follow that file instead."
+const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILES, 'or')} says otherwise, an agent may follow that file instead.`
 
 // CC§23 CODEX§17 AGY§12 AGY§17
 const whenItCounts = (butler: string): string =>
@@ -71,7 +70,9 @@ export function SessionDefaultsDialog({
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
   const backends = SESSION_BACKENDS.filter((b) => enabled[b])
-  const [familyEfforts, setFamilyEfforts] = useState<Record<string, CronEffort[]> | null>(null)
+  const [familyEfforts, setFamilyEfforts] = useState<Partial<
+    Record<BackendId, Record<string, CronEffort[]>>
+  > | null>(null)
   const [error, setError] = useState('')
   const [picks, setPicks] = useState<Record<BackendId, PickFields>>(() =>
     ofEachAgent(() => NOT_SET)
@@ -120,7 +121,7 @@ export function SessionDefaultsDialog({
   })
 
   const effortsOf = (b: BackendId, m: string | undefined): readonly CronEffort[] =>
-    (b === 'agy' && m && familyEfforts?.[m]) || effortsFor(b, m)
+    (m && familyEfforts?.[b]?.[m]) || effortsFor(b, m)
   const pickOf = (b: BackendId): OwnPick | undefined => {
     const m = modelOf(picks[b])
     const e = picks[b].effort

@@ -7,13 +7,14 @@ import {
   hookBellCmd,
   HOOKS_CHANGED,
   parseHeartbeat,
-  type MachineTmp,
   NO_FILES_THERE,
   type MirrorStamps,
   type RemoteGitInfo,
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
+import type { HeartbeatPiece } from '@core/agent/agentsMain'
+import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34
 const HOOK_FLAGS = ['-I', '--inplace', '--delete']
@@ -55,19 +56,24 @@ export interface RemoteSyncDeps {
   rsync(host: string, remoteDir: string, localDir: string, extra: string[]): Promise<RunResult>
   listen(host: string, cmd: string, onLine: (line: string) => void, onEnd: () => void): () => void
   targets(): RemoteTarget[]
+  heartbeatPieces(): readonly HeartbeatPiece[]
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
   alive: Set<string>
   git: Map<string, RemoteGitInfo>
-  tmp?: MachineTmp
+  saidByAgent: Map<AgentId, string[]>
   gitAt: number
   waitingForGit: (() => void)[]
   connected: boolean
@@ -140,8 +146,8 @@ export class RemoteSync {
     return this.hosts.get(host)?.git.get(path)
   }
 
-  machineTmp(host: string): MachineTmp | undefined {
-    return this.hosts.get(host)?.tmp
+  heartbeatSaid(host: string, agent: AgentId): readonly string[] {
+    return this.hosts.get(host)?.saidByAgent.get(agent) ?? []
   }
 
   connected(host: string): boolean {
@@ -312,6 +318,7 @@ export class RemoteSync {
         (st = {
           alive: new Set(),
           git: new Map(),
+          saidByAgent: new Map(),
           gitAt: 0,
           waitingForGit: [],
           connected: false,
@@ -380,10 +387,13 @@ export class RemoteSync {
       const subfoldersNow = (folder: FolderSplitByWorkspace): string[] =>
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
+      const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
           heartbeatCmd(
+            pieces,
             askGit ? target.paths : [],
             watched,
             target.byWorkspace.map((f) => ({ folder: f.from, subfolders: subfoldersNow(f) })),
@@ -396,12 +406,12 @@ export class RemoteSync {
       if (hb.code === 0) {
         st.connected = true
         st.failures = 0
-        const parsed = parseHeartbeat(hb.stdout)
+        const parsed = parseHeartbeat(hb.stdout, pieces)
         mirrors = parsed.mirrors
         this.noticeStamps(host, watched, parsed.stamps)
-        st.tmp = parsed.tmp
+        st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -413,7 +423,7 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)

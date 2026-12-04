@@ -16,11 +16,23 @@ import {
 } from '../../src/main/remote/install'
 import { answerOf } from '../../src/main/remote/ssh'
 import { REMOTE_CLAUDE_PROJECTS } from '../../src/agents/claude/main/claudeMirror'
-import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
+import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
+import {
+  toolShellsSaid,
+  type ToolShellOnMachine,
+  type ToolShellsOnMachine
+} from '../../src/agents/claude/main/machineToolShells'
 
-const EVERY_AGENTS_ENSURE = everyAgentWithItsOwnToolsAndMachinePackage().ensuresOnTheMachine()
+const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
+const EVERY_AGENTS_ENSURE = EVERY_AGENT.ensuresOnTheMachine()
+const PIECES = EVERY_AGENT.heartbeatPieces()
+const claudesTmp = (parsed: ReturnType<typeof parseHeartbeat>): MachineTmp | undefined =>
+  machineTmpFrom(parsed.saidByAgent.get('claude') ?? [])
+const claudesToolShells = (parsed: ReturnType<typeof parseHeartbeat>): ToolShellsOnMachine | null =>
+  toolShellsSaid(parsed.saidByAgent.get('claude') ?? [])
 const ENSURE_SH = ensureSh(EVERY_AGENTS_ENSURE)
 
 const CLAUDE_PROJECTS_OF_API = [{ folder: REMOTE_CLAUDE_PROJECTS, subfolders: ['-home-koh-api'] }]
@@ -397,6 +409,25 @@ exit 0`
   })
 })
 
+describe('ensure.sh for a remote Antigravity tab', () => {
+  it('keeps the version of agy it measured on this start beside itself, the one an update reached, for the tab to read', () => {
+    const m = machine()
+    complete(m)
+    const file = path.join(m.home, 'agy-version')
+    fs.writeFileSync(file, '1.3.6')
+    m.give(
+      'agy',
+      `case "$1" in
+--version) cat ${JSON.stringify(file)}; echo ;;
+update) printf 1.5.23 > ${JSON.stringify(file)} ;;
+esac
+exit 0`
+    )
+    expect(m.run('agy').status).toBe(0)
+    expect(fs.readFileSync(path.join(m.home, AGY_VERSION_FILE), 'utf8')).toBe('1.5.23\n')
+  })
+})
+
 describe('the agents ensure.sh installs', () => {
   it("at most one agent's tab passes ensure.sh no word, as that agent's arm is the one taken when none is passed", () => {
     expect(EVERY_AGENTS_ENSURE.filter((ensure) => ensure.word === undefined).length).toBeLessThan(2)
@@ -495,10 +526,10 @@ describe('the heartbeat question', () => {
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
   const ask = (paths: string[], watched: string[] = []): ReturnType<typeof parseHeartbeat> => {
-    const cmd = heartbeatCmd(paths, watched)
+    const cmd = heartbeatCmd(PIECES, paths, watched)
     const res = spawnSync('sh', ['-c', cmd], { encoding: 'utf8' })
     expect(res.status).toBe(0)
-    return parseHeartbeat(res.stdout)
+    return parseHeartbeat(res.stdout, PIECES)
   }
 
   it('answers a git checkout with its worktrees, and a plain folder with neither', () => {
@@ -539,13 +570,16 @@ describe('the heartbeat question', () => {
 
   // PLATFORM§37
   it('passes on no folder for a Workbench shell whose folder was removed under it on Linux', () => {
-    const [shell] = parseHeartbeat('shell pty-1\tbash\t/home/u/build (deleted)\n').shells
+    const [shell] = parseHeartbeat('shell pty-1\tbash\t/home/u/build (deleted)\n', PIECES).shells
     expect(shell).toEqual({ tabId: 'pty-1', name: 'bash', cwd: '' })
   })
 
   // CC§2
   it("tells the machine's resolved /tmp and its user id, where claude keeps each session's scratchpad", () => {
-    expect(ask([]).tmp).toEqual({ tmpRoot: fs.realpathSync('/tmp'), uid: process.getuid!() })
+    expect(claudesTmp(ask([]))).toEqual({
+      tmpRoot: fs.realpathSync('/tmp'),
+      uid: process.getuid!()
+    })
   })
 
   it("on Linux claude's scratchpad base follows CLAUDE_CODE_TMPDIR, then TMPDIR, as the Linux build reads os.tmpdir()", () => {
@@ -557,11 +591,11 @@ describe('the heartbeat question', () => {
     fs.mkdirSync(tmpdir)
     fs.mkdirSync(ccTmp)
     const onLinux = (env: Record<string, string>): string | undefined => {
-      const res = spawnSync('sh', ['-c', heartbeatCmd([])], {
+      const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [])], {
         encoding: 'utf8',
         env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, ...env }
       })
-      return parseHeartbeat(res.stdout).tmp?.tmpRoot
+      return claudesTmp(parseHeartbeat(res.stdout, PIECES))?.tmpRoot
     }
     expect(onLinux({ TMPDIR: tmpdir })).toBe(fs.realpathSync(tmpdir))
     expect(onLinux({ TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: ccTmp })).toBe(fs.realpathSync(ccTmp))
@@ -592,12 +626,12 @@ describe('the heartbeat question', () => {
     fs.writeFileSync(path.join(other, 's3.jsonl'), 'a\n')
     fs.writeFileSync(path.join(hookDir, 't1.json'), '{"event":"stop"}')
     const mirrors = (): ReturnType<typeof parseHeartbeat>['mirrors'] => {
-      const res = spawnSync('sh', ['-c', heartbeatCmd([], [], CLAUDE_PROJECTS_OF_API)], {
+      const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
         encoding: 'utf8',
         env: { ...process.env, HOME: home }
       })
       expect(res.status).toBe(0)
-      return parseHeartbeat(res.stdout).mirrors
+      return parseHeartbeat(res.stdout, PIECES).mirrors
     }
     const hook = path.join(hookDir, 't1.json')
     fs.utimesSync(hook, 1_700_000_000.25, 1_700_000_000.25)
@@ -636,10 +670,16 @@ describe('the heartbeat question', () => {
     fs.writeFileSync(path.join(brain, 'transcript.jsonl'), 'a\n')
     fs.writeFileSync(path.join(other, 'x'), 'a\n')
     const beat = (): ReturnType<typeof parseHeartbeat> => {
-      const cmd = heartbeatCmd([workspace], [], [], ['.gemini/antigravity/brain', 'other', 'gone'])
+      const cmd = heartbeatCmd(
+        PIECES,
+        [workspace],
+        [],
+        [],
+        ['.gemini/antigravity/brain', 'other', 'gone']
+      )
       const res = spawnSync('sh', ['-c', cmd], { env: { ...process.env, HOME: home } })
       expect(res.status).toBe(0)
-      return parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'))
+      return parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
     }
     const first = beat()
     expect(first.mirrors.extras).toHaveLength(3)
@@ -655,12 +695,12 @@ describe('the heartbeat question', () => {
 
   it('says "no files there" for the transcripts of a machine that never ran a Claude Code session, so they are not copied, while Koloft’s own hook folder is made and always stamped, so its copy still shows a shell that breaks rsync', () => {
     const home = fs.mkdtempSync(path.join(dir, 'bare-home-'))
-    const res = spawnSync('sh', ['-c', heartbeatCmd([], [], CLAUDE_PROJECTS_OF_API)], {
+    const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
       encoding: 'utf8',
       env: { ...process.env, HOME: home }
     })
     expect(res.status).toBe(0)
-    const mirrors = parseHeartbeat(res.stdout).mirrors
+    const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
     expect(mirrors.byWorkspace[0]).toBe(NO_FILES_THERE)
     expect(mirrors.hooks).toMatch(/^\d+ \d+$/)
     expect(fs.existsSync(path.join(home, '.koloft', 'hook-sessions'))).toBe(true)
@@ -669,19 +709,21 @@ describe('the heartbeat question', () => {
   it('still stamps transcripts once the folder is there but every transcript was deleted, so the copy with --delete drops them here too', () => {
     const home = fs.mkdtempSync(path.join(dir, 'emptied-home-'))
     fs.mkdirSync(path.join(home, '.claude', 'projects', '-home-koh-api'), { recursive: true })
-    const res = spawnSync('sh', ['-c', heartbeatCmd([], [], CLAUDE_PROJECTS_OF_API, ['brain'])], {
-      encoding: 'utf8',
-      env: { ...process.env, HOME: home }
-    })
+    const res = spawnSync(
+      'sh',
+      ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API, ['brain'])],
+      { encoding: 'utf8', env: { ...process.env, HOME: home } }
+    )
     expect(res.status).toBe(0)
-    const mirrors = parseHeartbeat(res.stdout).mirrors
+    const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
     expect(mirrors.byWorkspace[0]).toMatch(/^\d+ \d+$/)
     expect(mirrors.extras).toEqual([NO_FILES_THERE])
   })
 
   it('reads the lines before the first folder as tmux session names, never a stamp line', () => {
     const parsed = parseHeartbeat(
-      'stamp 1.5 3\nstamp \nk-aaa\nk-bbb\n== /home/koh/api\ngit\nworktree /home/koh/api\n\n'
+      'stamp 1.5 3\nstamp \nk-aaa\nk-bbb\n== /home/koh/api\ngit\nworktree /home/koh/api\n\n',
+      PIECES
     )
     expect(parsed.stamps).toEqual(['1.5 3', ''])
     expect(parsed.alive).toEqual(['k-aaa', 'k-bbb'])
@@ -689,19 +731,68 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('reads a toolshell line as the output file of a claude tool call in flight, never a tmux session name', () => {
-    const output = '/tmp/claude-1000/-home-node-proj/5110b36f/tasks/b356kj9de.output'
-    const parsed = parseHeartbeat(`k-aaa\ntoolshell ${output}\n`)
-    expect(parsed.toolShells).toEqual([output])
+  it('reads a claude tool call in flight from its toolshell, toolsize, toolproc and toollisten lines, in the time formats of Linux and macOS ps, never as a tmux session name', () => {
+    const output = '/tmp/claude-1000/-home-node-proj/5110b36f/tasks/b356 kj9de.output'
+    const parsed = parseHeartbeat(
+      [
+        'k-aaa',
+        'toolscan',
+        `toolshell 4242 ${output}`,
+        `toolsize ${output}:1764750000.123456789:120`,
+        'toolproc 4242 4242 1-02:03:04 00:00:05',
+        'toolproc 4242 4250 01:05 1:02.25',
+        'toollisten 4250',
+        'toolps',
+        ''
+      ].join('\n'),
+      PIECES
+    )
+    expect(claudesToolShells(parsed)).toEqual({
+      outputs: [output],
+      shells: [
+        {
+          output,
+          pid: 4242,
+          ageMs: ((26 * 60 + 3) * 60 + 4) * 1000,
+          outputBytes: 120,
+          listening: true,
+          cpuMsByPid: new Map([
+            [4242, 5000],
+            [4250, 62_250]
+          ])
+        }
+      ]
+    })
     expect(parsed.alive).toEqual(['k-aaa'])
   })
 
+  it('a heartbeat whose scan for tool calls did not run says nothing about them; one that found shells but could not list programs (no ps) names the shells and says nothing of their programs; a shell gone before ps ran is left out; one that found none says there are none', () => {
+    const output = '/t/tasks/b1.output'
+    const toolShells = (stdout: string): ToolShellsOnMachine | null =>
+      claudesToolShells(parseHeartbeat(stdout, PIECES))
+    expect(toolShells('k-aaa\n')).toBeNull()
+    expect(toolShells(`toolscan\ntoolshell 4242 ${output}\n`)).toEqual({
+      outputs: [output],
+      shells: null
+    })
+    expect(toolShells(`toolscan\ntoolshell 4242 ${output}\ntoolps\n`)).toEqual({
+      outputs: [output],
+      shells: []
+    })
+    expect(toolShells('k-aaa\ntoolscan\n')).toEqual({
+      outputs: [],
+      shells: []
+    })
+  })
+
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const shellOut = path.join(tasks, 'bshell.output')
+    const serverOut = path.join(tasks, 'bserver.output')
     const strayOut = path.join(tasks, 'bstray.output')
+    fs.writeFileSync(shellOut, 'twelve bytes')
     const started: number[] = []
     const holding = (file: string | null, script: string): void => {
       const fd = file ? fs.openSync(file, 'a') : 'ignore'
@@ -711,13 +802,32 @@ describe('the heartbeat question', () => {
     }
     const runsItsPerl = (pid: number): boolean =>
       spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
+    const mine = (): ToolShellOnMachine[] =>
+      (claudesToolShells(ask([]))?.shells ?? [])
+        .filter((s) => s.output.startsWith(tasks))
+        .sort((a, b) => a.output.localeCompare(b.output))
     try {
       holding(shellOut, 'snap=shell-snapshots; perl -e "sleep 60"; :')
+      holding(
+        serverOut,
+        'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
+      )
       holding(strayOut, 'perl -e "sleep 60"; :')
       holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
       await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
-      const mine = ask([]).toolShells.filter((o) => o.startsWith(tasks))
-      expect(mine).toEqual([shellOut])
+      await expect
+        .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
+        .toEqual([
+          [serverOut, true],
+          [shellOut, false]
+        ])
+      const shell = mine()[1]
+      expect(shell.pid).toBe(started[0])
+      expect(shell.outputBytes).toBe(12)
+      const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
+      expect([...shell.cpuMsByPid.keys()].sort()).toEqual(
+        [started[0], Number(perl.stdout.trim())].sort()
+      )
     } finally {
       for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
       for (const pid of started) spawnSync('kill', [String(pid)])

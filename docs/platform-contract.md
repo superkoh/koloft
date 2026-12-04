@@ -603,6 +603,17 @@ promise nobody handled to the same log, with no toast.
   guest (measured). A capture that races the first paint comes back empty.
 - **Host captures do not draw a guest.** Neither Playwright's `page.screenshot()` of the
   host nor `win.capturePage()` shows any trace of a `<webview>` filling the area.
+- **On a wide-gamut screen a capture holds the screen's colours, and reading it back as
+  sRGB came out one step off.** `capturePage()` then `toPNG()` writes the screen's
+  values with the screen's profile in an `iCCP` chunk: a page of `rgb(10,120,250)` is
+  stored as `62,104,245`, and `rgb(200,10,10)` as `174,41,23`. `nativeImage.createFromPath`
+  converts it back to sRGB as `9,120,250` and `200,9,9`. Measured 2026-12-03 on Electron
+  43.8.7 and macOS 27.2.1, on one screen whose `colorSpace` reads
+  `r:[0.6816,0.3106] g:[0.2656,0.6502] b:[0.1406,0.0605]` at scale 2, in two ways:
+  a hidden `BrowserWindow` holding one flat colour with no Koloft code, and a
+  `<webview>` guest's `capturePage(rect)` of a picked element (the element-pick e2e),
+  which read the same two values. Only these two colours were tried; other colours and
+  other screen profiles were not measured.
 
 ## §10 Focus between the host page and a `<webview>`
 
@@ -656,6 +667,22 @@ promise nobody handled to the same log, with no toast.
   `webContents.getFocusedWebContents()` named that guest the whole time, while the
   host's xterm textarea held the caret. A guest page's own script moving focus has the
   same effect and no host-side hook can stop it.
+- **A guest field losing the caret breaks the host's next input-method word, even with
+  no word open at the time.** Measured 2026-12-03, Electron 43.8.7, macOS 27 Pinyin
+  (cirruslabs golden-gate tart image) through real keys: once a `<webview>` page's
+  text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
+  form sent with Enter that reloads the page — the next "nihao" typed in the host
+  terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
+  in the same session's tab and in another's. Moving the caret field to field, a
+  screenshot, a new tab, and typing into the already-focused field left it whole.
+  What gave the word back, 3 of 3 each: in the host, focusing another hidden
+  `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
+  `blur()` then `focus()` of the terminal's textarea a frame or a `setTimeout(0)`
+  apart. What did not: `blur(); focus()` in one go, toggling `inputmode`, nudging the
+  selection or the value, and main's `webContents.focus()` on the host. Neither the
+  guest nor the host gets an event at that moment, so the guest's own `focusout` is
+  the only signal. In Claude Code's fullscreen mode the terminal reports focus
+  (`ESC[I`/`ESC[O`, CC§12), so a focus swap there types those unless dropped.
 
 ## §11 `<webview>` guests: permissions
 
@@ -1161,7 +1188,17 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   Bash sandbox (`sandbox.enabled`, CC 2.1.310) `open` fails before any of this, with
   `EPERM` on its daemon file under `~/Library/Caches/ms-playwright/daemon/`, whether the
   variable is set or not. (Measured 2026-10-25 with @playwright/cli 0.1.22 as Koloft
-  0.54.0 ships it.)
+  0.54.0 ships it.) On a Linux machine over SSH (Docker lab, Debian, @playwright/cli
+  0.1.23 through Koloft's machine wrapper, 2026-12-03) it is the same: unset, a remote
+  tab's first `open` put `page-<time>.yml` and two `console-<time>.log` into
+  `.playwright-cli/` of the project; set, they went to that folder and the project got
+  nothing. The folder it makes takes the process's umask (under 022: the folder 0755, the
+  files 0644). So a fixed name under `/tmp` is one account's: a second account's `mkdir`
+  of its own folder under `/tmp/koloft-playwright` made by the first failed with
+  "Permission denied", and that account could read the first one's snapshot. `~/.koloft`
+  there was 0755 too; only a parent folder made 0700 keeps the snapshots from other
+  accounts. The snapshot path `open` prints is relative to the working folder
+  (`../.koloft/…` from the project).
 - **Two installs of playwright-cli share a daemon only through a `.playwright`
   folder.** Without one, each install's own root names its bucket, so the same session
   name in the same folder gave two daemons, each reading its own page. With a
@@ -3473,6 +3510,16 @@ server unless a line says so.
   banner for the whole run, though the Dock badge was still drawn. `lsregister -f` on the
   bundle right after `codesign` gave `didGrant: 1 hasError: 0` and the question. Measured
   2026-10-30, macOS 27.0 26A428, Electron 43.8.1, in the tart VM above.
+- **A file put on the clipboard by a short-lived `osascript` is sometimes not there when it
+  returns.** Right after `osascript -e 'set the clipboard to (POSIX file "…")'` exited,
+  Electron's `clipboard.availableFormats()` in the app was `[]` in 6 of 40 runs, and a
+  real ⌘V 3 s later still pasted nothing (the paste event had no types); in the other 34
+  it held `text/uri-list` and the paste carried the file as `image/png`. JXA's
+  `NSPasteboard.generalPasteboard.writeObjects([NSURL])` from `osascript -l JavaScript`
+  did the same in 1 of 40 though it returned `true`.
+  Writing again until the app reads the file URL back, then pressing ⌘V, pasted every
+  time. Why it comes up empty was not probed. Measured 2026-11-27, GitHub's
+  `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7, in `real-window.spec.ts`.
 
 ## §53 An SSH remote sent over https, and a server that refuses https
 
@@ -3724,6 +3771,17 @@ server unless a line says so.
   is short. Three short runs on 2026-11-11 saw its pages on the background queue twice
   and compressed no sooner than an unlowered process's once; no run was made under real
   memory pressure.
+- **A thread that has just run reads below its priority for a moment.** `ps -M` shows the
+  thread's current priority, which macOS lowers while it uses CPU and gives back within
+  about a second once it stops; `nice` stays 0 the whole time. `ps -o pri` is no steadier:
+  it prints the highest priority any thread of the process has at that moment
+  (`distnoted`, main thread 31 and another at 37 under `ps -M`, printed 37). A `node`
+  that spun for 300 ms beside 30 busy loops on a 30-core Mac read 22, 25, 29 and then 31
+  under `ps -M`, 250 ms apart. A fake `codex app-server` that had just answered a Koloft
+  tab, read while `vitest run` loaded the Mac, read 30 or 28 in 6 of 23 runs, and the
+  one run that read again read 31 250 ms later. So a priority read right after a program
+  did work is read again until it holds. Measured 2026-11-23 on macOS 27.2.1, Apple
+  silicon, by node scripts from a Koloft Claude Code tab.
 
 Koloft dependents: `aboveItsTools` in `src/main/agentLift.ts`, which starts every agent
 program on this Mac through `taskpolicy -a`, and `ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE`
@@ -3921,11 +3979,30 @@ and which `mermaidRender` waits on before its first diagram.
   `KOLOFT_TAB_ID=pty-old-1`, one server still in the pane and one through
   `setsid nohup`; a scan for `pty-new-1` with the tmux name listed both, without it
   none, and a third server with another tab's id was never listed.
+- **`ps -A -o pid= -o ppid= -o etime= -o time=` runs on both, in two time formats.**
+  `etime` is `[[DD-]hh:]mm:ss` on both. `time` (CPU used) is `[DD-]hh:mm:ss` on Linux
+  procps, whole seconds only, and `mm:ss.cc` on macOS, its minutes going past 59
+  (`645:11.86`). Measured 2026-12-03 in `koloft-e2e-sshd` (Debian bookworm, procps) and
+  on macOS 27.2.
+- **What one look at a machine's tool shells, their programs and their listeners costs.**
+  Measured 2026-12-03 as the remote heartbeat runs it (20 runs each): in
+  `koloft-e2e-sshd` with 1,000 processes, 5 ms before and 7 ms after when no tool shell
+  ran, 16 ms before and 28 ms after with three (one with 40 children, one a listening
+  `python3 -m http.server`); with 300 processes 3 → 4 ms and 19 → 29 ms. On macOS 27.2
+  (about 950 processes, with live Claude Code sessions holding tool shells) 108 → 211 ms;
+  of the added time `ps -A` took 18 ms and `lsof -a -p <168 pids> -iTCP -sTCP:LISTEN`
+  57 ms, and each extra process about 3–5 ms (one `wc -c` per shell had cost 100 ms
+  more); with no tool shell found (about 900 processes, 30 runs) 31 → 39 ms, as only the
+  marker lines are added and neither `ps -A` nor `lsof` runs. GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
+  which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed. With
+  `ps` moved off `PATH` in the same image, the `/proc` look still listed both tool shells
+  and their output sizes, and printed no program of theirs.
 
 Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workbench `+`
 menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by
 `ptyManager.ts` and `remote/launch.ts` (Workbench shells) and
-`src/agents/codex/main/codexMachine.ts`.
+`src/agents/codex/main/codexMachine.ts`; `TOOL_SHELLS_IN_FLIGHT` in
+`src/agents/claude/main/machineToolShells.ts` (a remote tab's background commands).
 
 ## §68 The text of a selection: `Selection.toString()` against `Range.toString()`
 
@@ -4267,8 +4344,8 @@ not, ADR-0052.
 Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) reads `<tab>.env`
 into a shell variable and deletes it before the machine's setup, and writes it back
 only just before it starts tmux, whose new session's script reads and deletes it at once
-(a start that lands on a session already running leaves it until its own end); sending a
-tab deletes such files left over an hour ago whose tab has no script running.
+(a start that lands on a session already running deletes it itself, §78); sending a tab
+deletes such files left over an hour ago whose tab has no script running.
 
 ## §76 A tmux server shows the command line of the client that started it
 
@@ -4300,3 +4377,58 @@ for good.
 Koloft dependents: `launchLine` (`src/main/remote/launch.ts`) types into a tab's
 interactive login shell, and starts the ssh that clears a read ending from the machine
 inside a subshell before its `exit`.
+
+## §78 tmux: starting a session detached, then attaching, against `new-session -A`
+
+- **A name already taken makes `new-session -d` exit 1 and start nothing.** tmux 3.3a
+  (Debian 12) and 3.1c (Alpine 3.13): `new-session -d -s s1 …` a second time printed
+  `duplicate session: s1` and exited 1. `-P -F '#{session_id}'` printed the new session's
+  id (`$1`), and `has-session -t '$1'` still found it after `rename-session`.
+- **A width or height of 0 is refused the same way.** tmux 3.3a: `new-session -d -x 0 -y 24`
+  printed `width too small`, `-x 80 -y 0` `height too small`, each exiting 1 with no
+  session, and `has-session -t '=<name>'` then exited 1. A pty set to `stty cols 0 rows 0`
+  printed `0 0` for `stty size`.
+- **With `-x <cols> -y <rows>` from the outer terminal's `stty size`, the program in a
+  detached session starts at the client's size; without them at 80×24.** An outer python
+  pty of 120×40, Koloft's `tmux.conf`, tmux 3.3a: a program that prints `stty size` at
+  start and on SIGWINCH printed `40 120` once under `new-session -A -D` and under
+  `new-session -d -x 120 -y 40` then `attach -d`, and `24 80` then `40 120` under a bare
+  `new-session -d` then `attach -d`. Real Claude Code 2.1.336 (`"tui": "fullscreen"`) and
+  agy 1.5.23 (Linux arm64, a made-up key, no network) saw `40 120` first under both the
+  `-A` start and the `-d -x -y` start (agy two runs each, Claude Code six and seven), and
+  `24 80` under the bare one. Under both, the client got one clear screen and one
+  alternate-screen switch (Claude Code, three runs each), bytes that vary as much from run
+  to run under one as between the two (Claude Code 3.1–3.6 KB under `-A`, 2.9–4.4 KB under
+  `-d`; agy 2296 B every time), and the screen after 8 s was the same, line for line. Resizing the outer pty to
+  100×30 then made the pane 100×30 under both. A second client started the same way
+  detached the first under both (`-A -D`, and `attach -d`).
+- **The detached session has no client for at most about 5 ms.** Twenty `new-session -d`
+  then `attach -d` starts, `list-panes` and `list-clients` polled back to back: the client
+  was there at the first poll that saw the pane in 19, one poll (5.2 ms) later in one. A
+  frame sent through tmux while no client is attached is lost (`docs/claude-code-contract.md`
+  §12), but Claude Code's first status frame comes 0.8 s or more after its start (the same
+  section).
+- Measured 2026-12-03 in Docker (the `koloft-e2e-sshd` and `koloft-e2e-sshd-oldgit`
+  images, `--network none`), one run per line unless a count is given.
+
+Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) starts the
+agent's tmux session with `new-session -d -P` at the size `stty size` gives (none when
+either number is 0), then attaches with `attach -d` to the id that printed; when that
+start exits non-zero, it deletes the tab's account and pass files, and attaches to the
+session of that name only when `has-session` finds one running, whose script will never
+read those files; otherwise it ends with the error tmux printed.
+
+## §79 Ctrl-C or Ctrl-\ in an interactive zsh drops the rest of the typed line
+
+- **A foreground command killed by Ctrl-C or Ctrl-\ ends the whole `a; b; c` line in
+  zsh, not in bash.** On a pty (Python `pty.fork`), `zsh -i` and `bash -i` of the
+  system, the line `<installer that sleeps>; [ -x <missing> ] && exit; printf '<OSC mark>'`
+  was typed and the key sent a second later: bash went on and printed the mark, zsh
+  printed nothing more.
+- **Wrapping the command in `sh -c "trap 'exit 130' INT QUIT; <command>"` keeps the rest
+  of the line in both.** The command still stops on the key (its own signal is not
+  trapped), and `sh` then ends by `exit`, not by the signal, so the shell runs on.
+- Measured 2026-12-03, macOS 27.2.1, zsh 5.9, bash 3.2.57, one run of each of the eight.
+
+Koloft dependents: `installThen` (`src/main/toolInstall.ts`) runs an agent's
+installer in the tab's shell and needs its end mark to print however the installer ends.

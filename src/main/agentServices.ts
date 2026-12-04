@@ -4,16 +4,23 @@ import type {
   AccountView,
   BackendId,
   ProjectInfo,
+  SessionInfo,
   SignInCommand,
   SignInFolderKind,
+  SignInProgress,
   SignInStart
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentMain } from '@core/agent/agentsMain'
-import type { SessionBackend } from '@core/agent/sessionBackends'
+import type { CommandOutput } from '@core/agent/commandOutput'
+import type { ToolCall } from '@core/moment'
+import type { KeptInLayout } from '@core/agent/sessionRows'
+import type { SentNote, SessionBackend } from '@core/agent/sessionBackends'
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import type { PtyManager } from './ptyManager'
+import type { Hosts } from './host/hosts'
+import type { Host } from './host/host'
 import type { TreeIo } from './sessionWorktrees'
 import type { RealFilesOnMachine } from './realFiles'
 import type { ResumeProbes } from './resumePlan'
@@ -21,6 +28,8 @@ import type { Machine } from './host/machine'
 import type { LaunchIdentity } from './launchPrompt'
 import type { StatuslinePaths } from './statuslineParts'
 import type { SavedHomeUsageOf } from './savedHomeUsage'
+import type { OpenShim } from './openShimScript'
+import type { InstallTab, RunningInstall } from './toolInstall'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -59,11 +68,36 @@ export interface OpensSignInsWithoutATab {
 
 export interface KoloftForAgents {
   userData: string
+  appVersion: string
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
   isGitCheckout(dir: string): Promise<boolean>
   oneShotsEnded(): boolean
+  runtime: SessionRuntime
+  pty: PtyManager
+  pushAccounts(): void
+  notifyExpired(name: string, agentName: string): void
+  signInChanged(progress: SignInProgress): void
+  loginEnvReady(): Promise<void>
+  cronTestMs(name: string, dflt: number): number
+  setupLine(): string | undefined
+  installStarted(backend: BackendId, install: RunningInstall): void
+  installTabOf(backend: BackendId): InstallTab | null
+  signInsWithoutATab: OpensSignInsWithoutATab
+  dialogClosed(tabId: string): void
+}
+
+export interface KoloftWorkspaces {
+  pinnedPaths(): string[]
+  remoteTargets(): { host: string; paths: string[] }[]
+  kept: KeptInLayout
+  rereadRows(): void
+  rereadGrownRows(): void
+  runningBindings(): Map<string, string>
+  remoteRunning(host: string): Set<string>
+  sessionsOnDiskOrRunning(ids: ReadonlySet<string>): void
+  memberDropped(sessionId: string, why: string): void
 }
 
 export interface KoloftStoredSessions {
@@ -102,11 +136,38 @@ export interface KoloftMachines {
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
+  targets(): { host: string; paths: string[] }[]
+  realPath(host: string, pathOnMachine: string): string
+  heartbeatSaid(host: string, agent: BackendId): readonly string[]
+  controlDir: string
+}
+
+export interface ToolShimFolders {
+  openShimRoot: string
+  playwrightBin: string
+  gitBin: string | undefined
+  ghWrapper: string
+}
+
+export interface ToolShimAsk {
+  backend: BackendId
+  cannotWriteTheRequest: string
+  userZdotdir: string | undefined
+  open(target: string): void
+  agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  rules: string | undefined
+}
+
+export interface ToolShim {
+  shim: OpenShim
+  release(): void
 }
 
 export interface KoloftSessions {
   stored: KoloftStoredSessions
+  startToolShim(folders: ToolShimFolders, ask: ToolShimAsk): ToolShim
   machines: KoloftMachines
+  hosts: Hosts<Host & Machine>
   resumeProbes: ResumeProbes
   machineProbes(cwd: string): ResumeProbes
   removeUntouchedWorktree(owner: BackendId, resource: WorktreeResource): Promise<void>
@@ -115,17 +176,35 @@ export interface KoloftSessions {
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   browserEndpoint(tabId: string): string
+  noteKoloftSent(tabId: string, note: SentNote): Promise<void>
+  screenLines(tabId: string): Promise<string[] | undefined>
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined
+  docsSkillsFolder(): string | undefined
+  docsPluginFolder(): string | undefined
+  docsWritingOn(): boolean
   agentTools: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
+    skillsFolder(): string | undefined
+    pluginFolder(): string | undefined
   }
   gitAccounts: {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
+  projectPrompt(agent: BackendId, rules: string): string
+  projectPromptFile(agent: BackendId, folder: string, rules: string): string | undefined
+  pastedPicturesDir(): string
+  leftBehind(sessionId: string): boolean
+  sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
+  sessionRebound(prevId: string, nextId: string, source: string): void
+  messaged(tabId: string, fromSessionId: string): void
+  ptysChanged(): void
+  relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
+  toolDone(tabId: string, call: ToolCall): void
+  commandOutput(tabId: string, output: CommandOutput): void
 }
 
 export interface AgentSessions {
@@ -133,10 +212,18 @@ export interface AgentSessions {
   registered(): void
 }
 
+export interface KoloftAppReady {
+  hookDir: string
+  settingsDir: string
+  shimRegDir: string
+}
+
 export interface StartedAgent {
   main: AgentMain
-  appReady(): void
+  appReady(ready: KoloftAppReady): void
   sessions(koloft: KoloftSessions): AgentSessions
+  workspacesBuilt(workspaces: KoloftWorkspaces): void
+  workspacesRescanned(): void
   quitting(): void
 }
 

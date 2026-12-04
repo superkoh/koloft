@@ -89,7 +89,8 @@ export function agentsAsking(
         const backend = backendOf(t)
         return backend && byAgent[backend]
       },
-      everyAgent: () => Object.values(byAgent)
+      everyAgent: () => Object.values(byAgent),
+      queueDrained: () => true
     },
     given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook)
   }

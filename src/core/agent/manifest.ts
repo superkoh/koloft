@@ -50,12 +50,14 @@ export interface AgentFlags {
   questionToolTakesNoOptionDescriptions: boolean
   removesItsWorktreeAsItExits: boolean
   turnEndCanComeBeforeItsReplyIsWritten: boolean
+  writesWhatASlashCommandPrintsToItsTranscript: boolean
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
   aOneShotRunSometimesAnswersLate: boolean
+  aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
 }
 
 export interface SkillFolderNames {
@@ -79,6 +81,7 @@ export type SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]
   draftInItsInputBox(screen: string[]): string | undefined
+  refusedTheCommandLeftInItsBox(screen: string[], typed: string): boolean
   priceOf: PriceList
 }
 
@@ -107,17 +110,22 @@ export interface AgentManifest {
   wordsThatNameMe: AgentWords
   skillPrefix: string
   skillFolders: SkillFolders
+  subagentFolders: readonly string[]
+  memoryFoldersItsFileToolsWrite: readonly string[]
   questionToolName: string
   instructionFileNames: readonly string[]
+  instructionFolders: readonly string[]
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]
   tabFilesItsLaterProcessesRead: readonly string[]
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
+  envNameOfItsSessionIdInCommandsItRuns: string
   modelEveryAccountTakes?: string
   normalTaskFamilyEveryAccountHas?: string
   namedModels: readonly NamedModel[]
+  modelsSomeAccountsNoLongerList?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>
@@ -126,6 +134,7 @@ export interface AgentManifest {
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
   howToStopItsBackgroundTasks: string
+  flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags
   pureFunctions: AgentPureFunctions
   accountKinds: readonly AccountKindFacts[]

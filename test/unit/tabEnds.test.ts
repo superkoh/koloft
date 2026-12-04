@@ -50,7 +50,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { SessionEvent } from '@shared/sessionEvent'
-import { PLACEHOLDER_SESSION_TITLE } from '@shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
 import { SessionTracker } from '../../src/agents/claude/main/sessionTracker'

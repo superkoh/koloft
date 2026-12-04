@@ -2,6 +2,7 @@ import type { BackendId } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
+import type { AgentManifest } from '@core/agent/manifest'
 import { sleep } from '@core/sleep'
 import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
@@ -18,8 +19,8 @@ const CLOSE_THE_COMMAND_MENU = ESC
 // CC§11 CC§12
 const PANEL_CLOSES_WITHIN_MS = 500
 const ESC_PRESSES_AT_MOST = 3
-// AGY§23
-export const SCREEN_SHOWS_THE_OUTPUT_MS = 1500
+// CODEX§21 AGY§23
+export const SCREEN_SHOWS_THE_OUTPUT_MS = 1200
 export const AN_ENTER_LANDS_WITHIN_MS = 2000
 
 export interface SlashTarget {
@@ -37,10 +38,14 @@ export interface SlashDeps {
   panelOpen(tabId: string, screen?: string[]): Promise<boolean | undefined>
   screen(tabId: string): Promise<string[] | undefined>
   nextMirrorPull(tabId: string): Promise<void> | undefined
+  ownerPressedAKeySince(tabId: string, at: number): boolean
+  ownerPressedEnterSince(tabId: string, at: number): boolean
+  timesKoloftReached(tabId: string): number
+  ownerTypedWordsSince(tabId: string, at: number): boolean
+  ownerHasUnsentWords(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
-  typeNow(tabId: string, keys: string[]): Promise<void>
-  outputOnlyOnScreen(tabId: string): Promise<string | undefined> | undefined
+  typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
 }
 
 export interface SlashResult {
@@ -66,7 +71,9 @@ interface Pending {
   text: string
   to: SlashReplyTo
   typedAt: number
+  typing: number
   keyBefore?: string
+  koloftReachedBefore: number
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
@@ -74,6 +81,7 @@ interface Pending {
   newKey?: string
   pressedEsc: boolean
   screen?: string[]
+  screenBeforeTyping?: string
   timers: ReturnType<typeof setTimeout>[]
   settle?: ReturnType<typeof setTimeout>
   mirrorPull?: Promise<void>
@@ -92,14 +100,28 @@ export function commandKeys(text: string, backend: BackendId | undefined): strin
 
 const SCREEN_LINES_IN_A_RESULT = 40
 
+const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
+
+function screenBlock(shown: string[]): string {
+  return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+}
+
 // CODEX§21
 function screenShot(lines: string[] | undefined): string | undefined {
   const shown = withoutBlankEdges(lines ?? [])
   if (!shown.length) return undefined
-  return `It printed nothing Koloft can read, so here is its screen:\n\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+  return `It printed nothing Koloft can read, so here is its screen:\n${screenBlock(shown)}`
 }
 
-function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undefined {
+const NOTHING_READABLE =
+  'It printed nothing Koloft can read, and its screen could not be read either.'
+const NOTHING_BEFORE_THE_OWNERS_TURN = 'It printed nothing Koloft can read.'
+
+function resultOf(
+  p: Pending,
+  screen: string[] | undefined,
+  noScreen = NOTHING_READABLE
+): SlashResult | undefined {
   const details = p.outputs.filter((o) => o.kind === 'details').map((o) => o.text)
   const printed = p.outputs.filter((o) => o.kind !== 'details').map((o) => o.text)
   const said = details.length && !p.worked ? details : printed
@@ -109,11 +131,7 @@ function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undef
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
-  if (!body.length)
-    body.push(
-      screenShot(screen) ??
-        'It printed nothing Koloft can read, and its screen could not be read either.'
-    )
+  if (!body.length) body.push(screenShot(screen) ?? noScreen)
   if (p.pressedEsc)
     body.push(
       `Nothing came back within ${NOTHING_CAME_BACK_MS / 1000} seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? `, like ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}.`
@@ -127,6 +145,8 @@ function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undef
 
 export class SlashCommands {
   private pending = new Map<string, Pending>()
+  private typings = 0
+  private lastTyped = new Map<string, { typing: number; text: string; typedAt: number }>()
 
   constructor(private d: SlashDeps) {}
 
@@ -156,13 +176,22 @@ export class SlashCommands {
           `${target.name} did not finish its turn within ${WAITS_FOR_IDLE_MS / 60_000} minutes, so ${text} was not typed.`
         )
       let panel = false
+      let ownersWords = false
       const typed = await this.d.exclusive(tab, async () => {
         if (!idle()) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
+        const screenNeeded =
+          this.d.ownerHasUnsentWords(tab) || !this.itsTranscriptHoldsWhatItPrints(tab)
+        const lines = screenNeeded ? await this.d.screen(tab).catch(() => undefined) : undefined
+        ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
+        if (ownersWords) return false
+        const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
         const p = this.arm(target, text, to)
-        await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)))
+        p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
+        await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)), () => true)
         this.checkTheEnterLanded(tab, p)
+        this.readScreenSoon(tab, p)
         return true
       })
       if (typed) return
@@ -170,7 +199,24 @@ export class SlashCommands {
         throw new Error(
           `${target.name} shows a menu or a panel right now, so ${text} was not typed: it would land in that menu.`
         )
+      if (ownersWords)
+        throw new Error(
+          `${target.name} has words in its box that the owner has not sent, so ${text} was not typed: it would be mixed with them.`
+        )
     }
+  }
+
+  // CC§12 CODEX§21 AGY§23
+  private holdsTheOwnersUnsentWords(tab: string, lines: string[]): boolean {
+    if (!this.d.ownerHasUnsentWords(tab)) return false
+    const draft = this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines)
+    if (!draft) return false
+    const last = this.lastTyped.get(tab)
+    const koloftsOwnLeftover =
+      !!last &&
+      !this.d.ownerTypedWordsSince(tab, last.typedAt) &&
+      withoutSpaces(draft).includes(withoutSpaces(last.text))
+    return !koloftsOwnLeftover
   }
 
   private arm(target: SlashTarget, text: string, to: SlashReplyTo): Pending {
@@ -181,29 +227,39 @@ export class SlashCommands {
       text,
       to,
       typedAt: Date.now(),
+      typing: ++this.typings,
       keyBefore: this.d.keyOf(tab),
+      koloftReachedBefore: this.d.timesKoloftReached(tab),
       outputs: [],
       worked: false,
       turnEnded: false,
       pressedEsc: false,
       timers: []
     }
-    p.timers.push(setTimeout(() => void this.nothingCameBack(tab, p), NOTHING_CAME_BACK_MS))
+    p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))
     p.timers.push(setTimeout(() => this.finish(tab), RESULT_WITHIN_MS))
-    this.readScreenSoon(tab, p)
     this.pending.set(tab, p)
+    this.lastTyped.set(tab, { typing: p.typing, text, typedAt: p.typedAt })
     return p
   }
 
   private unanswered(tab: string, p: Pending): boolean {
-    return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !p.newKey
+    const switchedConversation = !!p.newKey && p.keyBefore !== undefined
+    return this.pending.get(tab) === p && !p.outputs.length && !p.worked && !switchedConversation
+  }
+
+  private manifestOf(tab: string): AgentManifest | undefined {
+    const backend = this.d.backendOf(tab)
+    return backend && agentManifest(backend)
+  }
+
+  // AGY§8
+  private noTurnRuns(tab: string): boolean {
+    return this.d.turnOver(tab) || this.d.takesTyping(tab)
   }
 
   private stillInTheBox(tab: string, text: string, lines: string[]): boolean {
-    const backend = this.d.backendOf(tab)
-    return (
-      !!backend && agentManifest(backend).pureFunctions.draftInItsInputBox(lines) === text.trim()
-    )
+    return this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines) === text.trim()
   }
 
   // CC§12 CODEX§21 AGY§23
@@ -212,69 +268,122 @@ export class SlashCommands {
       if (!this.unanswered(tab, p)) return
       const lines = await this.d.screen(tab).catch(() => undefined)
       if (!lines || !this.unanswered(tab, p)) return
-      if (this.stillInTheBox(tab, p.text, lines)) await this.press(tab, ['\r'])
+      const anotherEnterRunsIt =
+        this.stillInTheBox(tab, p.text, lines) &&
+        !this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(lines, p.text)
+      if (anotherEnterRunsIt) await this.press(tab, p, ['\r'])
       this.readScreenSoon(tab, p)
     }
     p.timers.push(setTimeout(() => void enterAgainIfStillTyped(), AN_ENTER_LANDS_WITHIN_MS))
   }
 
+  private itsTranscriptHoldsWhatItPrints(tab: string): boolean {
+    return this.manifestOf(tab)?.flags.writesWhatASlashCommandPrintsToItsTranscript ?? true
+  }
+
   private readScreenSoon(tab: string, p: Pending): void {
-    p.timers.push(setTimeout(() => void this.readScreen(tab, p), SCREEN_SHOWS_THE_OUTPUT_MS))
+    if (this.itsTranscriptHoldsWhatItPrints(tab)) return
+    p.timers.push(
+      setTimeout(() => void this.readTheScreen(tab, p, false), SCREEN_SHOWS_THE_OUTPUT_MS)
+    )
   }
 
-  // AGY§23
-  private async readScreen(tab: string, p: Pending): Promise<void> {
-    const reading = this.d.outputOnlyOnScreen(tab)
-    if (!reading) return
-    const text = await reading
-    if (this.pending.get(tab) !== p || p.outputs.length || p.worked || !text) return
-    if (this.stillInTheBox(tab, p.text, text.split('\n'))) return
-    p.outputs.push({ kind: 'printed', text })
-    await this.press(tab, [ESC])
-    this.settleSoon(tab, p)
+  // CC§2 CODEX§21 AGY§23
+  private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
+    const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
+    if (!quiet()) return
+    const lines = await this.d.screen(tab).catch(() => undefined)
+    const shown = withoutBlankEdges(lines ?? [])
+    const refused = !!this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(
+      shown,
+      p.text
+    )
+    const output =
+      shown.length > 0 &&
+      shown.join('\n') !== p.screenBeforeTyping &&
+      (refused || (!nothingCameBack && !this.stillInTheBox(tab, p.text, shown)))
+    if (!nothingCameBack && !output) return
+    let panel = await this.d.panelOpen(tab, lines)
+    if (!quiet()) return
+    if (output) {
+      p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
+      const leftover = this.manifestOf(tab)?.inputBoxKeys.clearALeftoverCommand ?? []
+      if (refused && leftover.length && !panel) {
+        await this.press(tab, p, [...leftover])
+        panel = false
+      }
+    } else p.screen = lines
+    await this.closeWhatItDrew(tab, p, panel, !output)
   }
 
-  private async nothingCameBack(tab: string, p: Pending): Promise<void> {
-    const quiet = (): boolean => this.unanswered(tab, p) && this.d.turnOver(tab)
-    if (!quiet()) return
-    p.screen = await this.d.screen(tab).catch(() => undefined)
-    let panel = await this.d.panelOpen(tab, p.screen)
-    if (!quiet()) return
-    if (panel !== false) {
-      p.pressedEsc = true
-      const backend = this.d.backendOf(tab)
-      await this.press(
+  private backToAnEmptyBox(tab: string): string[] {
+    return [...(this.manifestOf(tab)?.inputBoxKeys.backToAnEmptyBox ?? [ESC])]
+  }
+
+  private async closeWhatItDrew(
+    tab: string,
+    p: Pending,
+    panel: boolean | undefined,
+    noOutputRead: boolean
+  ): Promise<void> {
+    const koloftReachedTheTab = (): boolean =>
+      this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
+    const pressed =
+      panel !== false &&
+      (await this.press(
         tab,
-        backend ? [...agentManifest(backend).inputBoxKeys.backToAnEmptyBox] : [ESC]
-      )
-    }
-    for (let more = 1; panel && more < ESC_PRESSES_AT_MOST; more++) {
+        p,
+        this.backToAnEmptyBox(tab),
+        () => {
+          if (noOutputRead) p.pressedEsc = true
+        },
+        koloftReachedTheTab
+      ))
+    let stillPressing = pressed
+    for (let more = 1; stillPressing && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
+      if (this.aLaterCommandWasTyped(tab, p)) break
       panel = await this.d.panelOpen(tab)
-      if (panel) await this.press(tab, [ESC])
+      if (panel) stillPressing = await this.press(tab, p, [ESC], undefined, koloftReachedTheTab)
     }
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
 
-  private press(tab: string, keys: string[]): Promise<boolean> {
-    return this.d.exclusive(tab, async () => {
-      await this.d.typeNow(tab, keys)
+  private press(
+    tab: string,
+    p: Pending,
+    keys: string[],
+    firstKeyGoesOut: () => void = () => undefined,
+    alsoStopWhen: () => boolean = () => false
+  ): Promise<boolean> {
+    const stillWanted = (): boolean => {
+      if (
+        this.d.ownerPressedAKeySince(tab, p.typedAt) ||
+        alsoStopWhen() ||
+        this.aLaterCommandWasTyped(tab, p)
+      )
+        return false
+      firstKeyGoesOut()
+      firstKeyGoesOut = () => undefined
       return true
-    })
+    }
+    return this.d.exclusive(tab, () => this.d.typeNow(tab, keys, stillWanted))
+  }
+
+  private aLaterCommandWasTyped(tab: string, p: Pending): boolean {
+    return this.lastTyped.get(tab)?.typing !== p.typing
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
     clearTimeout(p.settle)
     p.settle = setTimeout(() => {
-      if (this.pending.get(tab) === p && !p.mirrorPull && this.d.turnOver(tab)) this.finish(tab)
+      if (this.pending.get(tab) === p && !p.mirrorPull && this.noTurnRuns(tab)) this.finish(tab)
     }, ms)
   }
 
   private settleOnceItsTurnEnds(tab: string, p: Pending): void {
-    const backend = this.d.backendOf(tab)
     const waitsForTheTurnEnd =
-      !!backend &&
-      agentManifest(backend).flags.turnEndCanComeBeforeItsReplyIsWritten &&
+      !!this.manifestOf(tab)?.flags.turnEndCanComeBeforeItsReplyIsWritten &&
       !p.turnEnded &&
       p.reply === undefined &&
       !p.outputs.length &&
@@ -310,6 +419,7 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p) return
     if (!over) {
+      if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
       p.worked = true
       clearTimeout(p.settle)
     } else if (p.worked) this.settleAfterMirrorPull(tab, p)
@@ -318,6 +428,7 @@ export class SlashCommands {
   turnEnded(tab: string, turn: Turn): void {
     const p = this.pending.get(tab)
     if (!p || turn.at < p.typedAt) return
+    if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
     if (turn.reply.trim()) p.reply = turn.reply
     if (!p.worked) return
     p.turnEnded = true
@@ -332,6 +443,7 @@ export class SlashCommands {
   }
 
   closed(tab: string): void {
+    this.lastTyped.delete(tab)
     const p = this.take(tab)
     if (p) p.to.say(`⌨️ ${p.target.name} closed before ${p.text} printed anything.`)
   }
@@ -346,6 +458,16 @@ export class SlashCommands {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)
     })
+  }
+
+  private theOwnersTurn(tab: string, p: Pending): boolean {
+    return !p.worked && this.d.ownerPressedEnterSince(tab, p.typedAt)
+  }
+
+  private finishBeforeTheOwnersTurn(tab: string): void {
+    const p = this.take(tab)
+    const result = p && resultOf(p, p.screen, NOTHING_BEFORE_THE_OWNERS_TURN)
+    if (result) p.to.result(result)
   }
 
   private take(tab: string): Pending | undefined {

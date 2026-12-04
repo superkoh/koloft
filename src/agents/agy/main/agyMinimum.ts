@@ -7,6 +7,8 @@ export const TESTED_AGY_LINE = '1.4'
 
 export const AGY_UPDATE_TIMEOUT_MS = 5 * 60_000
 
+export const AGY_VERSION_FILE = 'agy.version'
+
 // AGY§3
 export const ENSURE_AGY_MINIMUM_FN = ensureMinimumFn({
   tool: 'agy',

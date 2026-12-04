@@ -6,7 +6,7 @@ button.tbu [aria-label="1 account, highest 100%, 0 usable, 1 walled" aria-expand
       {display: block; position: relative; background-color: rgb(52, 52, 58); width: 4px; height: 16px; overflow-x: hidden; overflow-y: hidden; border-radius: 2px}
       i.tbu-fill.bad [style="height: 100%;"]
         {display: block; position: absolute; background-color: rgb(217, 119, 106); height: 100%; min-height: 4px; font-style: italic; border-radius: 2px; inset: auto 0px 0px 0px}
-    span.tbu-bar [title="Every subscription is walled — metered fallback active"]
+    span.tbu-bar [title="No subscription can be used right now — metered fallback active"]
       {display: block; position: relative; background-color: rgb(52, 52, 58); width: 4px; height: 16px; overflow-x: hidden; overflow-y: hidden; border-radius: 2px}
       i.tbu-fill.acc [style="height: 100%;"]
         {display: block; position: absolute; background-color: rgb(236, 150, 112); height: 100%; min-height: 4px; font-style: italic; border-radius: 2px; inset: auto 0px 0px 0px}

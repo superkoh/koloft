@@ -3,9 +3,8 @@
 **Constraint**: Codex reads `sandbox_workspace_write.network_access` once, when its
 app-server starts, and a running tab never gets new launch options (CODEX§26, CODEX§29).
 Without it, `git push` and anything else that needs the network fails inside the
-sandbox. A tab the owner opened before picking a git account for its repository, a
-remote tab (no Workbench browser there), and a tab with browser control off would stay
-offline until restarted; a tab that does not ask to rerun the command outside the
+sandbox. A tab the owner opened before picking a git account for its repository and a
+tab with browser control off would stay offline until restarted; a tab that does not ask to rerun the command outside the
 sandbox just fails.
 **Decision**: the owner chose that every Codex tab Koloft starts, on this Mac and on a
 remote machine, gets `sandbox_workspace_write.network_access=true`. The cost: a network command no longer stops to ask

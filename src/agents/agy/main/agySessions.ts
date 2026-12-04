@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
 import { promisify } from 'util'
+import { setTimeout as wait } from 'timers/promises'
 import {
   PLACEHOLDER_TITLES,
   type BackendSessionInfo,
@@ -17,7 +18,7 @@ import { costUsdOf } from '@shared/pricing'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
-import { startToolShim } from '../../../main/toolShim'
+import type { KoloftSessions } from '../../../main/agentServices'
 import { COULD_NOT_REACH_KOLOFT } from '@core/command'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { BACKGROUND_LABEL_CHARS, scheduleLabel } from '@core/scheduleLabel'
@@ -80,7 +81,14 @@ import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
-import { AgyApi, agentStateUpdate, type AgyBackgroundTask, type PendingInteraction } from './agyApi'
+import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
+import {
+  AgyApi,
+  agentStateUpdate,
+  CSRF_FLAG,
+  type AgyBackgroundTask,
+  type PendingInteraction
+} from './agyApi'
 import {
   AGY_HOOK_FILE,
   AGY_KEY_FROM_KOLOFT,
@@ -96,6 +104,7 @@ import {
 } from './agyTab'
 import { agyFoldersToMirror } from './agyMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
+import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
 import {
   agyConversations,
@@ -115,7 +124,13 @@ import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
 import { noteWrite, shellWrittenFiles, wroteEvent, type FileAcc } from '../../../main/touchedFiles'
 import { agySessionKey } from './agySessionKey'
-import { labelsOf, questionAnswers, yesOrNo, type Question } from '@core/agent/ask'
+import {
+  labelsOf,
+  questionAnswers,
+  refusesTheQuestions,
+  yesOrNo,
+  type Question
+} from '@core/agent/ask'
 import type {
   AnsweredInPlace,
   StoredApproval,
@@ -153,9 +168,11 @@ export interface AgySessionDeps extends StoredSessionDeps {
   scriptsDir: string
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
+  docsWritingOn(): boolean
   pickHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
+  startToolShim: KoloftSessions['startToolShim']
   browserEndpoint(tabId: string): string
   builtInStatusLine(account: string): StatuslinePaths | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
@@ -334,6 +351,9 @@ const CONTEXT_SUMMARY = 'context_summary'
 // AGY§8
 const LISTED_TITLE_AFTER_PROMPT_MS = 1000
 const LISTED_TITLE_REREADS_AFTER_A_TURN = 10
+// AGY§16
+const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
+const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
 // AGY§14 AGY§26
 const KEYS = { yes: '1', noCommand: '4', noEdit: '2', noCreateOrRead: '\x1b' } as const
 const TOOL_IN_BLOCKED_MESSAGE_RE = /^Approve (\w+):/
@@ -395,7 +415,7 @@ function withoutTheTerminalName(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // AGY§26
 function permissionFlags(permission: LaunchPermission): string[] {
-  if (permission === 'bypass') return ['--dangerously-skip-permissions']
+  if (permission === 'bypass') return [...agyManifest.flagsThatSkipItsPermissionPrompts]
   if (permission === 'acceptEdits') return ['--mode', 'accept-edits']
   return []
 }
@@ -905,15 +925,22 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       apiKey: !!apiKey,
       allowKoloft: !!agent,
       playwrightServers: ownersPlaywrightMcp(gemini),
-      workbenchBrowser: !!endpoint
+      workbenchBrowser: !!endpoint,
+      foldersToReadWithoutAsking: []
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
-    const tools = startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+    const tools = this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'agy',
         cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
+        userZdotdir: undefined,
         open: (target) => this.deps.events(tabId, { type: 'open', target }),
         agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
         rules
@@ -929,7 +956,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
         `--gemini_dir=${pick.home}`,
-        `--csrf_token=${token}`,
+        `${CSRF_FLAG}=${token}`,
         ...agyArgs(opts, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())
@@ -1043,7 +1070,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       apiKey: !!apiKey,
       allowKoloft: agentTools,
       playwrightServers: [],
-      workbenchBrowser: false
+      workbenchBrowser: false,
+      // AGY§26
+      foldersToReadWithoutAsking: [`${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`]
     })
     const hooks = mergedAgyHooks(
       config.ownersHooks,
@@ -1070,15 +1099,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: [
-          `--csrf_token=${randomBytes(24).toString('hex')}`,
-          ...agyArgs(opts, resumeId, permission, firstLine)
-        ],
+        args: agyArgs(opts, resumeId, permission, firstLine),
+        apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
         onboarding: readText(agyOnboardingFile(pick.home)),
         start: instructions ? sessionStartOutput(instructions) : undefined,
-        koloftSkill: agentTools
+        koloftSkill: agentTools,
+        docsSkill: this.deps.docsWritingOn()
       }),
       portOffset: resource ? portOffset(resource.worktreeName) : undefined
     })
@@ -2814,10 +2842,28 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     void this.renameInAgy(run, id, given).then(
       () => {
         if (run.givenTitle === given) run.givenTitle = undefined
-        if (run.remote) void this.deps.remote.nextPull(run.remote.host)
+        if (run.remote)
+          void this.relistOnceTheMachineListsIt(run.remote.host, id, given).catch((e) =>
+            this.deps.error(String(e))
+          )
       },
       (e) => this.deps.error(`could not give the Antigravity conversation ${id} its name: ${e}`)
     )
+  }
+
+  // AGY§16
+  private async relistOnceTheMachineListsIt(
+    host: string,
+    id: string,
+    title: string
+  ): Promise<void> {
+    const deadline = Date.now() + A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS
+    while (Date.now() < deadline) {
+      await wait(REREAD_THE_MACHINES_TITLE_EVERY_MS, undefined, { ref: false })
+      if (this.shuttingDown || !this.deps.remote.connected(host)) return
+      const listed = await this.readRemoteTitle(host, id).catch(() => undefined)
+      if (listed === title) return this.refreshHistoryStartedNow()
+    }
   }
 
   // AGY§16 AGY§29
@@ -3114,14 +3160,20 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
-      const answers = questionAnswers(ask.question.questions, reply)
-      const viaApi =
-        answers && ask.pending
-          ? await run.api?.answer(id, ask.pending, answers).then(
-              () => true,
-              () => false
-            )
-          : false
+      const { questions } = ask.question
+      const pending = ask.pending
+      const answers = questionAnswers(questions, reply)
+      const sent = !pending
+        ? undefined
+        : refusesTheQuestions(questions, reply)
+          ? run.api?.refuse(id, pending)
+          : answers && run.api?.answer(id, pending, answers)
+      const viaApi = sent
+        ? await sent.then(
+            () => true,
+            () => false
+          )
+        : false
       if (!viaApi) return false
       run.waiting = undefined
       return { taken: 'now' }

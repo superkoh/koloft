@@ -1,5 +1,4 @@
 import { describe, it, expect, afterAll, vi } from 'vitest'
-import { knowPluginStates } from '../../src/core/switches'
 import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
@@ -24,6 +23,7 @@ import {
 } from '../../src/main/remote/launch'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -701,10 +701,18 @@ panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
 case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
-case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
+pending=${JSON.stringify(path.join(logs, 'pane-to-start'))}
+case " $* " in *" attach "*)
+  ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}
+  [ -f "$pending" ] || exit 0
+  conf=$(sed -n 1p "$pending"); cmd=$(sed -n '2,$p' "$pending"); rm -f "$pending"
+  if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$cmd"; else "$SHELL" -c "$cmd"; fi
+  exit 0;;
+esac
 case " $* " in *" new-session "*) ;; *) exit 0;; esac
-[ -f ${JSON.stringify(path.join(logs, 'running'))} ] && { ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0; }
-if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$last"; else "$SHELL" -c "$last"; fi
+[ -f ${JSON.stringify(path.join(logs, 'running'))} ] && exit 1
+{ printf '%s\\n' "$conf"; printf '%s\\n' "$last"; } > "$pending"
+printf '$1\\n'
 exit 0
 `,
     { mode: 0o755 }
@@ -823,13 +831,13 @@ describe("Koloft's skills a Codex or Antigravity tab keeps in its home on the ma
     const run = (line: string): number | null =>
       spawnSync(PLAINEST_SHELL_THE_LINE_MUST_SURVIVE, ['-c', line]).status
     const read = (rel: string): string => fs.readFileSync(path.join(skills, rel), 'utf8')
-    expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: true }))).toBe(0)
     expect(read('koloft/SKILL.md')).toBe('NEW')
     expect(fs.readdirSync(path.join(skills, 'koloft'))).toEqual(['SKILL.md'])
     expect(read('koloft-docs/references/core.md')).toBe('NEW CORE')
     expect(fs.readdirSync(path.join(skills, 'koloft-docs', 'references'))).toEqual(['core.md'])
     const docsFolder = fs.statSync(path.join(skills, 'koloft-docs')).ino
-    expect(run(skillsFromMachineLine(skills, machineDir, false))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: false }))).toBe(0)
     expect(fs.existsSync(path.join(skills, 'koloft'))).toBe(false)
     expect(read('koloft-docs/SKILL.md')).toBe('NEW DOCS')
     expect(read('koloft-docs/references/core.md')).toBe('NEW CORE')
@@ -844,13 +852,8 @@ describe("Koloft's skills a Codex or Antigravity tab keeps in its home on the ma
     putSkillsInMachinePackage(machineDir)
     const run = (line: string): number | null =>
       spawnSync(PLAINEST_SHELL_THE_LINE_MUST_SURVIVE, ['-c', line]).status
-    expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
-    knowPluginStates({ 'docs-writing': { on: false } })
-    try {
-      expect(run(skillsFromMachineLine(skills, machineDir, true))).toBe(0)
-    } finally {
-      knowPluginStates({})
-    }
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: true, koloft: true }))).toBe(0)
+    expect(run(skillsFromMachineLine(skills, machineDir, { docs: false, koloft: true }))).toBe(0)
     expect(fs.readdirSync(skills).sort()).toEqual(['koloft'])
   })
 })
@@ -875,7 +878,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const res = b.run()
 
     expect(res.status).toBe(0)
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s k-sess1')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s k-sess1')
     const env = b.env()
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-remote')
     expect(env.ANT_ACCOUNT).toBe('bravo')
@@ -904,10 +907,12 @@ describe('U-TAB-*: the tab script on the machine', () => {
             program: agyTab({
               tabId: 'T',
               account: 'a',
-              args: ['--csrf_token=x'],
+              args: [],
+              apiToken: 'x',
               settings: '{}',
               hooks: '{}',
-              koloftSkill: false
+              koloftSkill: false,
+              docsSkill: true
             })
           })
         )
@@ -1084,7 +1089,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       '--append-system-prompt-file',
       `${m}/agent-plugin/koloft-prompt.md`
     ])
-    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
@@ -1102,7 +1107,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     const m = `${b.home}/.koloft/m-0000000000000000`
     const handed = b.env().PATH.split(':')
-    expect(handed.slice(0, 2)).toEqual([`${m}/claude-bin/`, `${m}/bin/`])
+    expect(handed.slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(handed.slice(-2)).toEqual(['/opt/rc only/bin', "/home/u/it's/bin"])
   })
 
@@ -1118,10 +1123,12 @@ describe('U-TAB-*: the tab script on the machine', () => {
       program: agyTab({
         tabId: 'T',
         account: "o'brien",
-        args: ['--csrf_token=x', 'say hi'],
+        args: ['say hi'],
+        apiToken: 'x',
         settings: tabFiles['T.settings.json'],
         hooks: tabFiles['T.hooks.json'],
-        koloftSkill: false
+        koloftSkill: false,
+        docsSkill: true
       })
     })
     const b = box(s)
@@ -1131,7 +1138,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       { mode: 0o755 }
     )
     expect(b.run().status).toBe(0)
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s m-T-t')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s m-T-t')
     const account = path.join(b.home, '.koloft', 'agy', "o'brien")
     expect(b.argv()).toEqual([`--gemini_dir=${account}`, '--csrf_token=x', 'say hi'])
     expect(b.env().GEMINI_API_KEY).toBe('koloft-key')
@@ -1163,9 +1170,11 @@ describe('U-TAB-*: the tab script on the machine', () => {
           tabId: 'T',
           account: 'a',
           args: [],
+          apiToken: 'x',
           settings: '{}',
           hooks: '{}',
-          koloftSkill: false
+          koloftSkill: false,
+          docsSkill: true
         })
       })
     )
@@ -1177,6 +1186,33 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.run().status).toBe(0)
     expect(b.env().GEMINI_API_KEY).toBeUndefined()
     expect(b.env().AGY_ADC_AUTH).toBeUndefined()
+  })
+
+  // AGY§25
+  it("agy on the machine finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: 'a',
+          args: [],
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\nenv > ${JSON.stringify(path.join(b.logs, 'env'))}\n`,
+      { mode: 0o755 }
+    )
+    expect(b.run().status).toBe(0)
+    const m = `${b.home}/.koloft/m-0000000000000000`
+    expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
+    expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
 
   // AGY§12 AGY§17
@@ -1192,10 +1228,12 @@ describe('U-TAB-*: the tab script on the machine', () => {
             tabId: 'T',
             account: 'a',
             args: [],
+            apiToken: 'x',
             settings: '{}',
             hooks: '{}',
             start: 'START TEXT',
-            koloftSkill: false
+            koloftSkill: false,
+            docsSkill: true
           })
         })
       )
@@ -1389,9 +1427,11 @@ cat "$p" >> "$L/prompt"
     expect(b.run().status).toBe(3)
     liveThere(b)
     resumedInTabX(b, 'k-sess1')
+    const attaches = (): number => b.tmux().filter((a) => a === 'attach').length
+    const attachedBefore = attaches()
     const reconnected = b.runTab('NEW', 'attach')
     expect(reconnected.status).toBe(3)
-    expect(b.tmux().filter((a) => a === 'attach')).toHaveLength(1)
+    expect(attaches()).toBe(attachedBefore)
   })
 
   // ADR-0044
@@ -1427,9 +1467,11 @@ cat "$p" >> "$L/prompt"
         tabId,
         account: 'a',
         args: [],
+        apiToken: 'x',
         settings: '{}',
         hooks: '{}',
-        koloftSkill: false
+        koloftSkill: false,
+        docsSkill: true
       })
       return spec({ tabId, tmuxName, program: { ...program, files: {} } })
     }
@@ -1577,7 +1619,7 @@ cat "$p" >> "$L/prompt"
     }
   })
 
-  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running leaves its account file there while attached, and takes it away when it ends', () => {
+  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running, whose script will never read it, leaves no account file there while attached', () => {
     const reconnect = box(withAccount())
     expect(reconnect.run('attach').status).toBe(0)
     expect(
@@ -1586,9 +1628,12 @@ cat "$p" >> "$L/prompt"
     const landed = box(withAccount())
     fs.writeFileSync(path.join(landed.logs, 'running'), '')
     expect(landed.run().status).toBe(0)
-    expect(fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')).toContain(
-      'T.env'
+    const whileAttached = fs.readFileSync(
+      path.join(landed.logs, 'tab-files-while-attached'),
+      'utf8'
     )
+    expect(whileAttached).not.toContain('T.env')
+    expect(whileAttached).not.toContain('T.pass')
     expect(accountFileLeft(landed)).toBe(false)
   })
 
@@ -1606,7 +1651,7 @@ cat "$p" >> "$L/prompt"
     const b = box(spec())
     expect(b.run('start', '120', '40').status).toBe(0)
     expect(b.standIn().join(' ')).toContain('stty cols 120 rows 40')
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s k-sess1')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s k-sess1')
     expect(b.env().TERM).toBe('xterm-256color')
 
     b.run('attach', '90', '30')
@@ -1816,7 +1861,9 @@ describe('remote commands under a fish login shell', () => {
     expect(kill.status).toBe(0)
     expect(fs.readFileSync(tmuxLog, 'utf8')).toContain('kill-session -t k-sess1')
 
-    const heartbeat = loginShell(heartbeatCmd([machineHome]))
+    const heartbeat = loginShell(
+      heartbeatCmd(everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces(), [machineHome])
+    )
     expect(heartbeat.stderr).toBe('')
     expect(heartbeat.status).toBe(0)
     expect(heartbeat.stdout).toContain(`== ${machineHome}`)

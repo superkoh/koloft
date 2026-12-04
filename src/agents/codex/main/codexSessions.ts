@@ -58,8 +58,6 @@ import {
   machineTrustedFolderFlags,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
-  permissionFlags,
-  PERMISSIONS,
   playwrightCacheRootOverride,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
@@ -68,6 +66,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
+import { permissionFlags, PERMISSIONS } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,
@@ -104,7 +103,7 @@ import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftove
 import { codexSessionKey } from './codexSessionKey'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
-import { startToolShim } from '../../../main/toolShim'
+import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import {
@@ -316,12 +315,14 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  replyLanguageScript: string
+  replyLanguageScript(): string
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
   playwrightBin: string
+  startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
+  docsWritingOn(): boolean
   agent: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
@@ -1034,7 +1035,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(!machine && { [TAB_PASS_ENV]: passOf(tabId) }),
         ...(!machine && browserControlEnv(tabId, endpoint)),
         ...(said && {
-          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript,
+          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript(),
           [CODEX_SAID_ENV]: said,
           ...(this.deps.hookRegDir && {
             [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId),
@@ -1142,7 +1143,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
-                loginPath
+                docsSkill: this.deps.docsWritingOn(),
+                loginPath,
+                browserControl: !!this.deps.browserEndpoint(tabId)
               })
             ]
           }
@@ -1283,8 +1286,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     agent?: (dir: string, name: string, raw: unknown) => void,
     rules?: string
   ): { shimDir: string; zdotDir: string; release(): void } {
-    const { shim, release } = startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+    const { shim, release } = this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,

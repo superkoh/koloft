@@ -7,7 +7,7 @@ import {
 } from './shared/agyBrain'
 import { agyEffortsAModelTakes } from './shared/agyEfforts'
 import { AGY_INSTALLER_URL } from './shared/agyInstaller'
-import { agyInputBoxDraft } from './shared/inputBox'
+import { agyInputBoxDraft, agyRefusedTheCommandLeftInItsBox } from './shared/inputBox'
 import { geminiPricing } from './shared/agyPrices'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
@@ -44,10 +44,16 @@ export const agent = {
     inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
     inTheHome: { skills: [], commands: [] }
   },
+  // AGY§31
+  subagentFolders: ['.agent/agents', '.agents/agents', '_agents/agents'],
+  // AGY§32
+  memoryFoldersItsFileToolsWrite: [],
   // AGY§13 AGY§14
   questionToolName: 'ask_question',
   // AGY§2 AGY§32
   instructionFileNames: ['AGENTS.md', 'GEMINI.md'],
+  // AGY§32
+  instructionFolders: [],
   // AGY§5
   trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8
@@ -64,27 +70,29 @@ export const agent = {
     named: [],
     startingWith: ['ANTIGRAVITY_', 'KOLOFT_AGY_']
   },
+  // AGY§25
+  envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
-  normalTaskFamilyEveryAccountHas: 'argon',
+  normalTaskFamilyEveryAccountHas: 'hydrogen',
   // AGY§21
   namedModels: [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon', notOnEveryAccount: true },
-    { id: 'gemini-4-argon', label: 'Gemini 4 Argon' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
-    { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro' }
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
   ],
   // AGY§21
+  modelsSomeAccountsNoLongerList: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'],
+  // AGY§21
   picksByTaskTier: {
-    'very simple': { model: 'flash', effort: 'low' },
+    'very simple': { model: 'hydrogen', effort: 'low' },
     normal: { model: 'neon', effort: 'medium' },
     'very hard': { model: 'carbon', effort: 'high' }
   },
   // AGY§21
   smallJobModels: {
-    smallAndQuick: { model: 'gemini-3.8-flash', effort: 'low' },
-    judgesAReply: { model: 'gemini-4-argon', effort: 'medium' },
-    picksFromAList: { model: 'gemini-3.8-flash', effort: 'low' }
+    smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },
+    judgesAReply: { model: 'gemini-4-hydrogen', effort: 'low' },
+    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,
@@ -98,6 +106,8 @@ export const agent = {
   // AGY§13
   howToStopItsBackgroundTasks:
     'Stop them in the Antigravity session (/tasks lists them) to free the resources.',
+  // AGY§26
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     // AGY§5
     resumeCanWaitOnAQuestionBeforeAnySign: false,
@@ -121,6 +131,8 @@ export const agent = {
     // AGY§35
     removesItsWorktreeAsItExits: false,
     turnEndCanComeBeforeItsReplyIsWritten: false,
+    // AGY§23
+    writesWhatASlashCommandPrintsToItsTranscript: false,
     // AGY§31
     typesASkillOnlyByTheNameInItsFile: true,
     // AGY§31
@@ -131,11 +143,14 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
-    aOneShotRunSometimesAnswersLate: false
+    aOneShotRunSometimesAnswersLate: false,
+    // AGY§30
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,
     draftInItsInputBox: agyInputBoxDraft,
+    refusedTheCommandLeftInItsBox: agyRefusedTheCommandLeftInItsBox,
     priceOf: geminiPricing
   },
   // AGY§5 AGY§6

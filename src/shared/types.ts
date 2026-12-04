@@ -403,7 +403,7 @@ export type SessionDefaultsRead =
   | {
       ok: true
       defaults: SessionDefaults
-      familyEfforts: Record<string, CronEffort[]>
+      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
     }
   | { ok: false; error: string }
 
@@ -773,8 +773,6 @@ export interface SessionUsage {
 
 export const PLACEHOLDER_TITLES = ofEachAgent((id) => `${agentManifest(id).name} session`)
 
-export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude
-
 const PLACEHOLDER_TITLE_SET = new Set<string>(Object.values(PLACEHOLDER_TITLES))
 
 export function isPlaceholderSessionTitle(title: string | undefined): boolean {
@@ -994,6 +992,9 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserJsDialog {
@@ -1004,6 +1005,7 @@ export interface BrowserJsDialog {
   defaultValue: string
   guestId: number
   overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserStripTarget {
@@ -1332,6 +1334,8 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done'
+  letTheNextRunGo?: true
+  sessionsItStartedOpen?: number
 }
 
 export interface CronFile {
@@ -1351,7 +1355,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
+  letTheNextRunGo?: true
   note?: string
 }
 

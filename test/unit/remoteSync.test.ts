@@ -61,6 +61,7 @@ function make(): RemoteSync {
       }
     },
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host),
     onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`)
   })
@@ -214,6 +215,7 @@ it('a wait for the git answer ends when the machine is no longer pinned, or when
     rsync: () => Promise.resolve(ok('')),
     listen: () => () => {},
     targets: () => pinned,
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   sync.start()
@@ -237,25 +239,81 @@ it('a wait for the git answer ends when the machine is no longer pinned, or when
   expect(stoppedAnswered).toBe(true)
 })
 
-// CC§8
-it("hands on the claude tool calls in flight the machine's heartbeat lists, and none once the heartbeat fails, so a call seen before the link dropped holds nothing", async () => {
-  const said: string[][] = []
+it("hands on each agent's lines of the machine's heartbeat, stamped with when that heartbeat was asked, and that it cannot tell once the heartbeat fails", async () => {
+  const said: [readonly string[] | null, number][] = []
   sync = new RemoteSync({
     run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
     rsync: () => Promise.resolve(rsyncAnswer),
     targets: () => [target],
+    heartbeatPieces: () => [
+      { id: 'claude', shell: ':', shellAfterTheShellTabs: ':', linesStartWith: ['late '] }
+    ],
     onChange: () => {},
-    onToolShells: (_host, outputs) => said.push(outputs),
+    onHeartbeat: (_host, saidByAgent, at) =>
+      said.push([saidByAgent && (saidByAgent.get('claude') ?? []), at]),
     listen: () => () => {}
   })
-  const output = '/tmp/claude-1000/-home-koh-api/sid/tasks/bfg.output'
-  answers.push(() => Promise.resolve(ok(`k-aaa\ntoolshell ${output}\n`)))
+  let askedAt = 0
+  answers.push(() => {
+    askedAt = Date.now()
+    return new Promise((resolve) => setTimeout(() => resolve(ok('k-aaa\nlate 4242\n')), 500))
+  })
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
   sync.start()
-  await tick(1)
-  expect(said).toEqual([[output]])
+  await tick(501)
+  expect(said).toEqual([[['late 4242'], askedAt]])
   await tick(2000)
-  expect(said.at(-1)).toEqual([])
+  expect(said.at(-1)?.[0]).toBeNull()
+})
+
+it('keeps the lines each agent asked the heartbeat for, never as a tmux session, until the next answered heartbeat, through a failed one, and forgets them once the machine is no longer a target', async () => {
+  let pinned = [target]
+  sync = new RemoteSync({
+    run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
+    rsync: () => Promise.resolve(rsyncAnswer),
+    targets: () => pinned,
+    heartbeatPieces: () => [
+      {
+        id: 'claude',
+        shell: 'echo "tmp /x"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['tmp ']
+      },
+      {
+        id: 'codex',
+        shell: 'echo "home /h"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['home ']
+      }
+    ],
+    onChange: () => {},
+    listen: () => () => {}
+  })
+  answers.push(
+    () => Promise.resolve(ok('tmp /x\nhome /h\nk-aaa\n')),
+    () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }),
+    () => Promise.resolve(ok('k-aaa\n'))
+  )
+  answerWhenQueueEmpty = () => Promise.resolve(ok('k-aaa\n'))
+  sync.start()
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  expect(sync.heartbeatSaid('devbox', 'codex')).toEqual(['home /h'])
+  expect(sync.heartbeatSaid('devbox', 'agy')).toEqual([])
+  expect([...sync.alive('devbox')]).toEqual(['aaa'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(false)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(true)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
+  answers.push(() => Promise.resolve(ok('tmp /y\n')))
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /y'])
+  pinned = []
+  await tick(2000)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
 })
 
 // CC§2
@@ -364,6 +422,7 @@ it('a machine that answers but whose sessions fail to copy says so, with the dot
     rsync: () =>
       Promise.resolve({ code: 1, stdout: '', stderr: 'rsync(1): error: unexpected tag 103\n' }),
     targets: () => [target],
+    heartbeatPieces: () => [],
     listen: () => () => {},
     onChange: (host) => changes.push(host)
   })
@@ -572,6 +631,7 @@ it('a quiet extra folder (usage history) that fails to copy, as a big first copy
       ),
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host)
   })
   target.extraPulls = [
@@ -631,6 +691,7 @@ it('copies the extra folders two at a time beside the transcripts, the hooks onl
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: () => {},
     onHooksPulled: (host) => followed.push(host)
   })
@@ -703,6 +764,7 @@ it('once a copy is refused by a full ssh master, that machine copies one folder 
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   target.extraPulls = [
@@ -751,6 +813,7 @@ it('stops polling a machine that is no longer pinned', async () => {
     rsync: () => Promise.resolve(ok('')),
     listen: () => () => {},
     targets: () => pinned,
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   sync.start()

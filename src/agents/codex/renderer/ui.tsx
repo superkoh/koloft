@@ -40,5 +40,6 @@ export const ui: AgentUi = {
   settings: {
     whatItRunsOn: 'a Codex account'
   },
-  usage
+  usage,
+  shimFindsNoAccount: { inItsSessionTab: false }
 }

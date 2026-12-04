@@ -6,13 +6,14 @@ import { ownerInstructionsPart } from '../../src/plugins/butler/prompts/role'
 import { DISCORD_BOUND } from '../../src/plugins/discord/api'
 import { todoMethod, TODO_NOTICE } from '../../src/plugins/todo/api'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
-import { agentPluginFiles, claudeProjectPrompt, docsPluginFiles } from '../../src/main/agentPlugin'
+import { agentPluginFiles, docsPluginFiles, projectPrompt } from '../../src/main/agentPlugin'
 import { DISCORD_SETUP_STEPS } from '../../src/plugins/discord/main/setupSteps'
 import {
   asksWhatKoloftCannotSee,
   inputNotProbed
 } from '../../src/plugins/sessions/main/sessionAsks'
 import { handoverPreamble } from '../../src/plugins/sessions/main/handoverPreamble'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const PINNED = './prompt-text'
 const RULES = 'Docs: sonnet, low.\nNever start a Codex session for work in src/renderer.'
@@ -34,7 +35,7 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
   )
 
   it('the prompt file a Claude session reads in a project with its own rules for picking a model', () =>
-    pin(claudeProjectPrompt(RULES), 'session/claude-project-prompt-file'))
+    pin(projectPrompt('claude', RULES), 'session/claude-project-prompt-file'))
 
   it('the part every session in a workspace gets last when the owner wrote instructions for it', () =>
     pin(workspaceInstructionsPart(OWNER_INSTRUCTIONS), 'session/workspace-owner-instructions'))
@@ -91,7 +92,7 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
   ] as const)(
     'every file of the %s, which holds its skill (and, for koloft, the prompt file every Claude session reads)',
     async (plugin, files) => {
-      const written = files()
+      const written = files(everyAgentWithItsOwnToolsAndMachinePackage())
       await pin(Object.keys(written).sort().join('\n'), `${plugin}/_files`)
       for (const [rel, text] of Object.entries(written)) await pin(text, `${plugin}/${rel}`)
     }

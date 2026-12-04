@@ -11,8 +11,10 @@ import { butlerHelperRole, butlerRole } from '../../src/plugins/butler/api'
 import { DISCORD_BOUND } from '../../src/plugins/discord/api'
 import { agentPluginFiles } from '../../src/main/agentPlugin'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const BUTLER = 'Alfred'
+const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
 const OPTIONAL = PLUGINS.filter((p) => !p.mandatory)
 const saved = (s: unknown): SavedSettings => s as SavedSettings
 
@@ -75,13 +77,13 @@ describe('the text an agent gets when optional plugins are turned off', () => {
     const before = {
       sessions: SESSION_BACKENDS.map((b) => koloftPrompt(b)),
       help: agentGuide(),
-      skill: agentPluginFiles()['skills/koloft/SKILL.md']
+      skill: agentPluginFiles(EVERY_AGENT)['skills/koloft/SKILL.md']
     }
     turnOff(['todo'])
     expect({
       sessions: SESSION_BACKENDS.map((b) => koloftPrompt(b)),
       help: agentGuide(),
-      skill: agentPluginFiles()['skills/koloft/SKILL.md']
+      skill: agentPluginFiles(EVERY_AGENT)['skills/koloft/SKILL.md']
     }).toEqual(before)
     await expect(butlerRole(BUTLER, 'claude', [DISCORD_BOUND])).toMatchFileSnapshot(
       './prompt-text/todo-off/butler-discord-bound.txt'
@@ -102,7 +104,7 @@ describe('the text an agent gets when optional plugins are turned off', () => {
       helper: butlerHelperRole(BUTLER)
     }).toEqual(before)
     await expect(agentGuide()).toMatchFileSnapshot('./prompt-text/passwords-off/koloft-help.txt')
-    await expect(agentPluginFiles()['skills/koloft/SKILL.md']).toMatchFileSnapshot(
+    await expect(agentPluginFiles(EVERY_AGENT)['skills/koloft/SKILL.md']).toMatchFileSnapshot(
       './prompt-text/passwords-off/koloft-skill.md'
     )
   })
@@ -114,7 +116,7 @@ describe('the text an agent gets when optional plugins are turned off', () => {
       before
     )
     await expect(agentGuide()).toMatchFileSnapshot('./prompt-text/github-off/koloft-help.txt')
-    const files = agentPluginFiles()
+    const files = agentPluginFiles(EVERY_AGENT)
     await expect(files['skills/koloft/SKILL.md']).toMatchFileSnapshot(
       './prompt-text/github-off/koloft-skill.md'
     )
@@ -139,7 +141,7 @@ describe('the text an agent gets when optional plugins are turned off', () => {
       './prompt-text/discord-off/helper.txt'
     )
     await expect(agentGuide()).toMatchFileSnapshot('./prompt-text/discord-off/koloft-help.txt')
-    const files = agentPluginFiles()
+    const files = agentPluginFiles(EVERY_AGENT)
     await expect(files['skills/koloft/SKILL.md']).toMatchFileSnapshot(
       './prompt-text/discord-off/koloft-skill.md'
     )

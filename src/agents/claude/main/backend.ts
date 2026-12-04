@@ -66,13 +66,14 @@ import type { ClaudeSessionStore } from './claudeSessionStore'
 import type { Hosts } from '../../../main/host/hosts'
 import type { Host, RemoteTab } from '../../../main/host/host'
 import type { Machine } from '../../../main/host/machine'
-import type { RemoteSync } from '../../../main/remote/sync'
+import type { KoloftMachines } from '../../../main/agentServices'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
+import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import {
   claudeRecordsFolder,
   END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH,
@@ -84,6 +85,7 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
+  readAnythingIn,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
   START_IN_STATUS_LOG,
@@ -171,7 +173,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  remoteSync(): RemoteSync | null
+  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow'>
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -457,7 +459,7 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.tracker.list().flatMap(({ tabId, sessionId: bound, alive }) => {
       const remote = this.d.tracker.remoteOf(tabId)
       const sessionId = remote && sessionIdOfTmux(remote.tmuxName)
-      if (!sessionId || !alive || !this.d.remoteSync()?.connected(remote.host)) return []
+      if (!sessionId || !alive || !this.d.machines.connected(remote.host)) return []
       return this.d.tracker.transcriptExists(bound) ? [] : [{ ...remote, sessionId }]
     })
   }
@@ -468,6 +470,10 @@ export class ClaudeBackend implements SessionBackend {
 
   showsPromptBeforeBind(): boolean {
     return false
+  }
+
+  queueDrained(): boolean {
+    return true
   }
 
   sessionGone(): boolean {
@@ -501,7 +507,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   goneFromTheMachine(host: string, sessionId: string): boolean {
-    return !this.d.remoteSync()?.alive(host).has(sessionId)
+    return !this.d.machines.alive(host).has(sessionId)
   }
 
   hasTab(tabId: string): boolean {
@@ -650,7 +656,7 @@ export class ClaudeBackend implements SessionBackend {
             `Could not stop ${which} on ${machine}: ${problem}. It is still running there.`
           )
         }
-        this.d.remoteSync()?.pokeNow(machine)
+        this.d.machines.pokeNow(machine)
       })
   }
 
@@ -1024,7 +1030,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private remoteSessionGone(host: string, sessionId: string): boolean {
-    return !!this.d.remoteSync()?.connected(host) && this.goneFromTheMachine(host, sessionId)
+    return this.d.machines.connected(host) && this.goneFromTheMachine(host, sessionId)
   }
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
@@ -1056,7 +1062,7 @@ export class ClaudeBackend implements SessionBackend {
     sid?: string,
     title?: string
   ): Promise<void> {
-    this.d.remoteSync()?.pokeNow(host)
+    this.d.machines.pokeNow(host)
     const hit = sid ? await this.remoteExitReport(mirrorDir, sid) : undefined
     if (hit && EVICTING_END_REASONS.has(hit.raw.reason ?? '')) {
       const stillBound = !!sid && this.d.tracker.list().some((t) => t.alive && t.sessionId === sid)
@@ -1427,7 +1433,7 @@ export class ClaudeBackend implements SessionBackend {
           sessionIdOfTmux(machine.tracking.tmuxName) ?? undefined
         )
       }
-      this.d.remoteSync()?.pokeNow(machine.tracking.host)
+      this.d.machines.pokeNow(machine.tracking.host)
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
@@ -1479,7 +1485,12 @@ export function machineHookSettings(
     quote: dq,
     dialogs: 'record-only'
   })
-  // CC§13
-  if (allowKoloft) settings.permissions = KOLOFT_ALLOW_RULE
+  // CC§13 CC§33
+  settings.permissions = {
+    allow: [
+      ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
+      readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`)
+    ]
+  }
   return settings
 }

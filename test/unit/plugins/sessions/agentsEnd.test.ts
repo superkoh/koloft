@@ -51,6 +51,7 @@ const NO_TAB_OPEN_AND_NO_OTHER_PART_ASKED = {
 const NO_RESUME_IS_PLANNED_HERE = {} as Parameters<typeof storedBackend>[1]
 const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   accountUsable: () => true,
+  queueDrained: () => true,
   trustsFolder: () => true,
   turns: async () => [],
   peerNames: () => async () => null,

@@ -58,6 +58,10 @@ only downloaded the public release.
   Stop fire as for a typed message; 7501 `idle` comes 30–50 ms before `working`).
   `agy "<text>"` exits 2: `Error: unexpected argument "<text>". Prompts are read only
   from -p/--print, -i/--prompt-interactive, or stdin…`.
+- The `-i` text is in the process's command line: `ps -eww` and `/proc/<pid>/cmdline`
+  both showed `agy --gemini_dir=… -i <text>` for the whole 8 s watched (2026-12-03,
+  agy 1.5.10 and 1.5.13 linux-arm64, Docker, no network, a scratch `HOME`, signed out,
+  so no turn ran). Whether it stays once a turn has run, and macOS: not probed.
 - No flag or environment variable adds a system prompt. `ANTIGRAVITY_CONVERSATION_ID`
   set at launch is ignored: there is no way to choose a new conversation's id.
 - `/exit` prints `Resume with -c (or command below):` and `agy --conversation=<id>`,
@@ -1195,6 +1199,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     above `N+1` opens nothing and the Esc then skips. Koloft does the same as for Codex
     instead: once the person pressed a key in a question since it was asked, it
     leaves it to them and presses nothing.
+  - The Connect API (§16) answers over whatever the person did on screen. agy 1.5.23
+    (build `1.5.23-4790387785728000`, Linux arm64 from the manifest), Docker `--network
+    none` (`koloft-probe-muse-agy`, tmux, 160×50), a fresh `--gemini_dir`, a fake Gemini
+    server, keys by `tmux send-keys`, `HandleCascadeUserInteraction` 1.5 s after the
+    keys, 2026-12-03; one run each. Two questions, `1` (Apple) pressed so the box showed
+    "Question 2/2": `selectedOptionIds: ["2"]` for both sent `A1: Banana\nA2: Large`,
+    and `cancelled: true` sent the `user cancelled ask_question` error of §16. One
+    question, `3` and `mango` typed into "Your answer:" and not sent: `["2"]` sent `A1:
+    Banana`. Each time `200 {}`, the box closed with "Answered from another device.",
+    and nothing the person pressed reached the model. So Koloft leaves a question the
+    person pressed a key in alone on this route too.
+- **Esc skips one question at a time; skipping the last sends them all as skipped, and
+  the turn goes on.** agy 1.5.23 (build `1.5.23-4790387785728000`, Linux arm64 from the
+  manifest, sha512 checked), Docker `--network none` (`koloft-probe-muse-agy`, tmux,
+  160×50, a plain user), a fresh `--gemini_dir` with onboarding and trust seeded, a
+  fake Gemini server answering with `ask_question`, keys by `tmux send-keys`,
+  2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
+  `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
+  "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
@@ -1283,6 +1306,40 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   makes its own random token, which it hands only to model commands
   (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`, §25); neither is in agy's own,
   a hook's or a title script's environment, or in any file.
+- **The token without the command line: `ANTIGRAVITY_SERVER_CSRF_TOKEN`.** An agy TUI
+  started with no `--csrf_token` and `ANTIGRAVITY_SERVER_CSRF_TOKEN=<value>` exported
+  takes that value: `GetStatus` with it → 200, with none → `missing CSRF token`, with
+  another → `invalid CSRF token`, the same as the flag. The value is then in no process's
+  command line. A second user on the machine (`nobody`) gets `Permission denied` on
+  `/proc/<agy pid>/environ` (mode `0400`, owned by agy's user), and finds the value in
+  neither `ps -A -ww -o args=` nor `ps e -A -ww -o args=` (0 lines each), where the
+  flag's value is in the first. Other ways measured: `ANTIGRAVITY_CSRF_TOKEN` at launch is
+  not taken (1.5.23; the API answers `invalid CSRF token` to it); one line on a piped
+  stdin, with no flag and no variable, is not taken either (1.5.10; agy's TUI reads its
+  terminal there anyway). The variable was run on both versions, the second-user check
+  on 1.5.23.
+  The binary also names `resolveStdinSecrets` and `readHostTokensFromReader`; what turns
+  them on was not probed. No flag or variable naming a token file was found in its
+  strings; not probed further. Not probed: agy 1.4.0 to 1.5.9 (no older build could be
+  fetched: the manifest gives only the newest, `agy update` takes no version, the bucket
+  refuses an anonymous listing); the macOS build (its 1.5.23 `darwin_arm64` binary has
+  the same `ANTIGRAVITY_SERVER_CSRF_TOKEN` string and `ResolveCsrfTokensFromEnv` symbol;
+  not run). A model command inherits it: a `run_command` of `env | grep -c
+  ANTIGRAVITY_SERVER_CSRF_TOKEN=` printed 1, beside agy's own `ANTIGRAVITY_CSRF_TOKEN`
+  and `ANTIGRAVITY_LS_ADDRESS`, which every model command gets anyway (§25; 1.5.23,
+  `--dangerously-skip-permissions`, a fake Gemini server answering with that command).
+  Hooks get agy's whole environment (§12), so the variable too (inferred, not checked).
+  With the network on, no `--bg-updater` came up within 18 s of start either. Started under a python
+  `pty.spawn` parent (as the status relay starts it) with the variable exported, the
+  variable was in the environment of that parent and of agy alone, agy the parent's
+  child and the one with listening sockets, at 2, 8 and 20 s after start (1.5.23, no
+  `--bg-updater` seen with the network off). 2026-12-03, agy
+  1.5.23 and 1.5.10, Linux arm64, Docker, tmux 3.3a, the API-key route with a made-up
+  key and the model address pointed at a closed port, onboarding and trust seeded, an
+  idle TUI. Koloft dependent: a remote tab on a machine with `/proc` whose agy the start's
+  `ensure.sh` measured at 1.5.10 or newer exports the variable in place of the flag, and
+  the send and rename script there reads it back from the topmost process holding it in
+  `/proc/<pid>/environ` under the tab's tmux pane, the status relay left out.
 - The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
   one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
@@ -1321,12 +1378,13 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | `"askQuestion":{"responses":[{"question":"…","selectedOptionIds":["2"]}]}` | the model gets `A1: Banana` |
   | `"askQuestion":{"responses":[{"question":"…","writeInResponse":"A ripe mango, please"}]}` | the model gets `A1: A ripe mango, please` (1.4.7, 2026-10-29; the field is `write_in_response` on `AskQuestionEntry` in the binary's strings) |
   | two `responses`, one `selectedOptionIds`, one `writeInResponse`, for a call of two questions | the model gets `A1: A ripe mango\nA2: Large` (same day) |
-  | `"askQuestion":{"cancelled":true}` | the question closes |
+  | `"askQuestion":{"cancelled":true}` | the question closes, of one question or two: the step goes `CORTEX_STEP_STATUS_ERROR`, the screen reads "❌ AskQuestion cancelled by user" and "Answered from another device.", and the model at once gets the function response `{"error": "Encountered error in tool execution: user cancelled ask_question"}` and the turn goes on (1.5.23, 2026-12-03, the setup of AGY§14's Esc bullet) |
   | a step not waiting | `500 "input not registered for step <n>"` |
 
   The TUI shows "Answered from another device."
 - `UpdateConversationAnnotations {"cascadeId","annotations":{"title":"…"},"mergeAnnotations":true}`
-  renames: the summaries `title`, the pbtxt and `/resume` change at once, also when
+  renames: the summaries `title`, the pbtxt and `/resume` change at once (on 1.5.24 the
+  summaries `title` about 5 s later, see "Renaming over ssh" below), also when
   sent to an idle agy for a conversation another process or nobody holds. A running
   agy in another process keeps the old `conversation_title` for its own scripts.
   `-p "/rename x"` is refused (exit 2, "print mode has no conversation manager").
@@ -1407,6 +1465,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `conversation_summaries.db` within 30 s (until then only its `-wal` had it); the title
   the model gave was in neither by then. Koloft's listing of that machine then read the new
   title, and kept it after Koloft's tab closed and after Koloft started again.
+  On agy 1.5.24 (2026-12-04, the same lab and route, 4 runs, both stores read with
+  `node:sqlite` `readOnly` before and after the tab closed) the summaries `title` lags:
+  the pbtxt held the new title at once, but a read of the db (its `-wal` included) half a
+  second before the tab closed still gave the model's title with `step_count` 0; the new
+  title landed about 5 s after the rename, with agy still running, or when the tab's close
+  ended agy, whichever came first. Koloft dependent: once the rename lands, Koloft reads the
+  machine's title again each second, for up to 30 s, until it is the new one, then lists
+  the machine again;
+  a listing done only at the rename or at the close kept the model's title on the closed row.
 
 ## §17 Compaction
 
@@ -1610,8 +1677,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   in 2.9 s (22 thinking tokens), and with no `--effort` in 5.8 s; `--effort max` exited 1 before any request: `gemini-4-neon
   has no "max" effort (available: low, medium, high, xhigh)`. Hydrogen's efforts are read
   off its ids only, not run. That an account without Neon lists Argon, as this one
-  still does, is inferred, not checked: Carbon was not open to every account (above),
-  so Koloft's normal tier runs Argon where Neon is missing.
+  still did that day, is inferred, not checked: Carbon was not open to every account
+  (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
   route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
   Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
@@ -1630,8 +1697,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `gemini-4-argon` `medium` 84 / 83 / 83 right, 2–3 asks read as news (two of them in
   every run), mean 10.3 s, 2–8 calls over 15 s; `gemini-3.8-flash` `medium` 81 / 80 / 81
   right, 1–2 asks read as news, mean 9.4 s, 5–7 over 15 s. So within Assist's 15 s the
-  default model answers about half the time; the turn judgement runs on
-  `gemini-4-argon` at `medium` and the other jobs on `gemini-3.8-flash` at `low`.
+  default model answered about half the time (the 1.5.21 entry below says what Assist
+  runs on now).
 - `-p --conversation <id> --model gemini-3.8-flash --effort low` continued a
   conversation a default-model `-p` had started in the same folder: `num_turns` 2, and
   the answer named the earlier turn's word (same day and build). Which model the second
@@ -1641,8 +1708,41 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;
   `gemini-4-neon` `medium` 81 / 82 / 83, 1–3 asks read as news, mean 14.3 s, 25–27
   over 15 s (about 1,000 thinking tokens a call); `gemini-4-neon` `low` 81 / 80 / 82,
-  2–3 asks read as news, mean 9.6 s, 2–4 over 15 s, one-tap replies on 22–24. So the
-  turn judgement stays on Argon at `medium` while Neon runs the normal session tier.
+  2–3 asks read as news, mean 9.6 s, 2–4 over 15 s, one-tap replies on 22–24.
+- **Argon and Flash gone from a signed-in account; Hydrogen runs Assist** (2026-12-01,
+  agy 1.5.21 on macOS, which had updated itself that night; the same copied-token route
+  and account). `agy models` prints 20 rows: `gemini-4-neon-{high,xhigh,medium,low}`,
+  `gemini-4-carbon-{medium,high,low}`, `gemini-4-hydrogen-{high,xhigh,medium,low}`,
+  `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` ("Orchestrator (Carbon)"),
+  `gemini-pro-orchestrator-argon`, `claude-opus-5-5-{low,medium,high}`,
+  `claude-sonnet-5-5-{low,medium,high}`; no `gemini-4-argon`, no `gemini-3.8-flash`, no
+  `gemini-3.1-pro`, no `gpt-oss-120b-medium`. `--model gemini-4-argon`,
+  `gemini-3.8-flash` and `gemini-3.1-pro` each exit 1 before any request
+  (`gpt-oss-120b` was not run): with `--effort`, `error: invalid model selection (--model "<m>" --effort
+  "<e>"): --effort is not supported for model "<m>"` (2.6 s for Flash at `low`, 7.0 s for
+  Argon at `medium`); without, the same `error: invalid model selection (--model "<m>"
+  --effort "")` start, then `model <m> is not recognized as a known model or custom model
+  in settings` and the list of labels (2.0–2.4 s). On the API-key route (a
+  throwaway `--gemini_dir` holding `{"modelProvider":"gemini"}`, a made-up
+  `GEMINI_API_KEY`, no network) the same 1.5.21 binary still lists 25 rows: Neon, Carbon,
+  Hydrogen, Argon, 3.8 / 3.7 / 3.6 Flash and 3.1 Pro. So Argon, Flash and 3.1 Pro left
+  the list the Google account is served, not the binary. Whether an older binary signed in to the same
+  account still gets them: not probed (no older binary on that Mac). That Hydrogen is on
+  every signed-in account, as Argon was taken to be, is inferred from its being on both
+  routes, not checked on a second account.
+  `-p "Reply with the single word OK."`: `gemini-4-hydrogen` `low` 4.5 s (0 thinking
+  tokens), `gemini-4-neon` `low` 5.6 s, no `--model` 6.4 s. Koloft's 24 ⌘P route lines
+  (`test/unit/sessionRoute.real.test.ts`, one at a time, Assist's 15 s): `gemini-3.8-flash`
+  `low` as shipped, 12 of 24 with no answer (the refusal, then the run with no `--model`,
+  outlast 15 s); `gemini-4-hydrogen` `low` 24 / 24, 151 s in all; `gemini-4-neon` `low`
+  22 / 24, 218 s, two over 15 s; `gemini-4-carbon` `low` 22 / 24, 234 s, two over 15 s. The
+  turn judgement bench above (three runs, four at a time): `gemini-4-hydrogen` `low`
+  82 / 82 / 84 right, 1 / 1 / 0 asks read as news, mean 5.3 s, none over 15 s, one-tap
+  replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
+  as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
+  on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
+  and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
+  from the three that left.
 
 ## §22 Errors and retries
 
@@ -1693,10 +1793,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   goes to the model as text; `-p /logout` and `-p /rename` exit 2.
 - `/usage` on the Google route reads `retrieveUserQuotaSummary {"project":…}` and
   prints `{description, groups[{name, description, buckets[{id, name, description,
-  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`).
-  Measured against a server answer made up from the binary's field names (the real
-  message also has `remainingAmount`, `window`, `disabled`); on the API-key route
-  `{groups:[]}`.
+  remaining_fraction, reset_time}]}]}` (text: `group\tbucket\t42%\t<UTC reset>`), and
+  `remaining_amount` in place of `remaining_fraction` when the server sent no
+  `remainingFraction`. Measured against a server answer made up from the binary's field
+  names (the real message also has `remainingAmount`, `window`, `disabled`). An empty
+  answer and the API-key route: "when there is little or nothing to list" below.
 - `/usage` on a real Google account on the Google AI Ultra plan (2026-10-18, agy 1.4.2,
   macOS, a fresh sign-in): two groups, "Gemini Models" and "Claude and GPT models", each with buckets
   `{id, name, window, remaining_fraction, reset_time}`: `gemini-weekly` /
@@ -1704,6 +1805,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **`-p /usage --output-format json` when there is little or nothing to list.** agy
+  1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
+  unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
+  `WSL_INTEROP` set, stdin closed, 2026-12-02:
+  - API-key route (`modelProvider: "gemini"`, a made-up `GEMINI_API_KEY`), no network
+    call: 1.5.22 exits 2 with `"status":"ERROR"` and `/usage failed: not available
+    with a Gemini API key; see https://aistudio.google.com/usage for the key's usage`;
+    1.5.10 exited 0 with `command.data` `{"groups":[]}`. The same folder with no key:
+    exit 1 and the `modelProvider is set …` line (§6).
+  - Google route (a token file, the fake Google sign-in): agy calls `loadCodeAssist`,
+    then `retrieveUserQuotaSummary {"project":…}`. A server answer `{}` prints
+    `{"groups":[]}`, exit 0. A bucket with `"remainingFraction":0` prints
+    `"remaining_fraction":0`. A bucket with no `remainingFraction` prints
+    `"remaining_amount":0` and no `remaining_fraction`, exit 0.
+  - A `GEMINI_API_KEY` in the environment with no `modelProvider` in `settings.json`
+    and a token file stays on the Google route.
+  - Whether real Google ever answers a signed-in account with no groups, or leaves out
+    `remainingFraction` on a bucket that is used up: not probed (needs a real account
+    with none, or one used up).
 - **The input box on screen.** 1.4.12 Linux arm64 from the manifest (sha512 checked),
   Docker `--network none`, tmux 3.3a 120×40, the API-key route against a fake Gemini
   server, keys by `tmux send-keys`, screen by `capture-pane`, 2026-11-01. The box is a
@@ -1717,6 +1837,23 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the menu, runs it and leaves a bare `>` with the output under the box. So the last two
   rules hold the draft, and a command whose Enter did not land is still there. macOS:
   not probed.
+- **An unknown command is shown in the box row, and its text stays in the box** (agy
+  1.5.10 Linux arm64, Docker `--network none`, tmux 120×40, the API-key route against a
+  stand-in Gemini server, 2026-12-03; two runs). `/stauts` then Enter drew
+  `> Unknown command: /stauts` between the two rules within 0.3 s, the same at 2 s; a
+  second Enter changed nothing, and the model got no call. A typed `x` then showed
+  `> /stautsx` with the completion menu's "No matches", so the command was still in
+  the box. `/stauts foo` (one run) was not refused: the box emptied and it went to the
+  model as a prompt (a `streamGenerateContent` call).
+- **A command typed after words already in the box joins them, and Enter sends the whole
+  line to the model** (agy 1.5.24 Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, tmux 120×40, the API-key route against a stand-in Gemini server,
+  2026-12-03; keys as Koloft sends them, `/help` then Enter; one run each). With `hello`
+  in the box the row read `> hello/help` and the Enter sent `hello/help` to the model as
+  a prompt; `hello there ` sent `hello there /help`. With an empty box `/help` made no
+  model call. Idle after a finished turn the box row is a bare `>`. A draft longer than
+  the screen is wide wraps onto a second row between the same two rules, indented two
+  spaces.
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop
@@ -1748,6 +1885,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `ANTIGRAVITY_PROJECT_ID`, `ANTIGRAVITY_SOURCE_METADATA` (JSON with
   `conversationId`, `stepIndex`, `toolCall`), `ANTIGRAVITY_LS_ADDRESS=localhost:<port>`,
   `ANTIGRAVITY_CSRF_TOKEN`, `ANTIGRAVITY_APP_DATA_DIR`, `ANTIGRAVITY_AGENTAPI_EXE`.
+- **A program that detaches from a `run_command` keeps `ANTIGRAVITY_CONVERSATION_ID`
+  after agy ends.** 2026-12-02, agy 1.5.10 Linux arm64, Docker with no network, a fake
+  Gemini server answering one `run_command` that double-forks, calls `setsid` and execs a
+  sleeping program, `-p --dangerously-skip-permissions --output-format json`: once agy had
+  exited (no agy process left), the program was running with ppid 1, and its
+  `/proc/<pid>/environ` and `ps eww` held `ANTIGRAVITY_CONVERSATION_ID=<the
+  conversation_id the JSON printed>`, `ANTIGRAVITY_TRAJECTORY_ID`, `ANTIGRAVITY_AGENT=1` and
+  the launch environment's `KOLOFT_TAB_ID`. macOS: not probed, as no macOS virtual machine
+  was at hand and agy is not run on a working Mac. That it is the same there is inferred,
+  not checked: agy itself adds the variable to the command's environment, and on macOS
+  `ps eww` shows the environment of a program that is not Apple's own (PLATFORM§3).
 - `!cmd` runs `/bin/bash -c` with the TUI's own environment: `PATH` unchanged, no
   `ANTIGRAVITY_*`.
 - Without `--sandbox`, commands could write `/tmp`, `$TMPDIR`, the workspace and the
@@ -1784,6 +1932,31 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   server answering one `run_command` `command -v rconly-tool`: not found on both, the
   command's PATH agy's own with only `<geminiDir>/antigravity-cli/bin` in front. With the
   user's `zsh -lic` PATH appended to agy's own, 1.5.9 found it.
+- **On a machine Koloft reaches over ssh, a `run_command` runs Koloft's machine
+  `playwright-cli` and drives a browser through an `ssh -R` port on 127.0.0.1, and
+  what it starts outlives the command.** 2026-12-02, agy 1.5.22 Linux arm64 (installed by
+  Koloft's own `ensure.sh agy`, which also put the official Node 22.12.0 with its `npm`
+  at `~/.koloft/node`), the e2e SSH lab's no-node image in Docker with network, user
+  `kuser`; Koloft's tab script for an agy tab run as `sh <tab>.sh run` in tmux 160×50
+  (its status relay too), `--dangerously-skip-permissions`, the API-key route against a
+  stand-in Gemini server answering with `run_command`s; Koloft's machine `playwright-cli`
+  in `$M/bin/`, a folder the tab script puts first on PATH (Koloft now ships it in
+  `$M/browser-bin/`, which the tab script puts in front of `$M/bin/`; the e2e case E-SSH-A16 of
+  `test/e2e/agy-ssh-lab.spec.ts` runs that layout); an `ssh -O forward -R
+  0:127.0.0.1:<port>` on an ssh master into the same
+  container, to a headless Chromium's CDP port, its address in `~/.koloft/tabs/<tab>.cdp`.
+  The command saw `KOLOFT_TAB_ID`, a PATH of agy's own bin, then the tab script's `$M/bin/`,
+  then `~/.local/bin` and `~/.koloft/node/bin`, and found `playwright-cli`, `node` and
+  `npm` there. The first `playwright-cli open` fetched `@playwright/cli` with that npm in
+  about 1 s and opened the page in the Chromium through the forwarded port (its daemon,
+  `cliDaemon.js`, held a connection to it); the command ended inside agy's 10 s wait, so
+  the model got the output at once. That daemon leads a session of its own (parent 1, no
+  terminal), so it outlived the command's pty: the next two `playwright-cli` commands in
+  that turn (`eval`, `snapshot`), and one in the next turn, used the same page. With the
+  forward cancelled, the next command printed the wrapper's "not held by Koloft's ssh
+  connection" line and still ran, over the daemon's connection already open. A first
+  fetch longer than 10 s was not run; any command that long becomes a background task
+  whose exit and output agy sends the model when it ends (the pty bullet above).
 
 ## §26 Approval modes
 
@@ -1900,6 +2073,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   did the same: with no rule `browser_navigate` asked on both of its calls in one
   conversation and `browser_snapshot` and `probe/ping` asked too; with
   `mcp(playwright/*)` only `probe/ping` asked; with the flag nothing asked.
+- **A page snapshot outside the workspace: the read asks, a `read_file(<folder>)` rule
+  stops it, and `~` and `/**` in the rule do not** (1.5.24, build
+  `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, a plain user, `onboarding.json` and the folder trusted, a fake Gemini
+  server calling `read_file {Path: "/home/<user>/.koloft/playwright-output/tab1/page-1.yml"}`,
+  the TUI in tmux read with `capture-pane` and `-p --output-format json`, 2026-12-03, one
+  run per case). In the default mode and with `--mode=accept-edits` it asked ("File access
+  / Read: <path> / Reason: outside workspace / Allow access to this file? 1. Yes, allow
+  access / 2. Yes, and always allow non-workspace access / 3. No, deny access"; `-p`:
+  `denied_actions: [{action: "read_file"}]` and "Add an allow-rule under
+  permissions.allow in settings.json (e.g. read_file(<target>))"). With `settings.json`
+  `permissions.allow` `["read_file(/home/<user>/.koloft/playwright-output)"]` — the folder
+  above the file's own — the read ran with no ask, TUI and `-p`.
+  `read_file(/home/<user>/.koloft/playwright-output/**)` and
+  `read_file(~/.koloft/playwright-output)` still asked. `--add-dir=<that folder>` also
+  read with no ask. `/tmp/koloft-playwright/<tab>/page-1.yml` read with no ask and no rule
+  (`/tmp` counts as inside, above). The macOS build reading `$TMPDIR` (`/var/folders/…/T`)
+  was not probed.
+- **`playwright-cli open …` asks like any command** (same setup, the fake server's
+  `run_command`, only `command(koloft)` allowed, default mode): "Requesting permission
+  for: playwright-cli open https://example.com / Run this command? 1. Yes, run command /
+  2. Yes, and always allow in this conversation for commands that start with
+  'playwright-cli' / 3. … (Persist to settings.json) / 4. No, cancel".
 
 ## §27 Terminal modes
 
@@ -2151,7 +2347,10 @@ fake Gemini server with MCP servers that logged their start.
 
 Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
-rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`).
+rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag
+`aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected`, `false`
+(`src/agents/agy/agent.ts`), so the Workbench browser keeps its client when a new
+conversation takes over the tab.
 
 ## §31 Skills
 
@@ -2254,6 +2453,17 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   every morning</USER_REQUEST>` with the `agy-customizations` skill's body, with and
   without a `Picture:` line after it (1 run each). Why the name changed (the slash popup's
   top entry taking the Enter is a guess) was not probed.
+- **Custom agents (`<name>/agent.md`) are read from the same six places as skills.**
+  2026-12-02, agy 1.5.22 on macOS, a throwaway `HOME` and `--gemini_dir=<gd>` with no
+  sign-in (`GEMINI_API_KEY` made up, `WSL_INTEROP=koloft`), the workspace in
+  `trustedWorkspaces`; `agy --gemini_dir=<gd> agents` lists them with no model call. An
+  `agent.md` (frontmatter `name`, `description`, then an H1 and a prompt) in each of
+  `<workspace>/.agents/agents/<n>/`, `<workspace>/.agent/agents/<n>/`,
+  `<workspace>/_agents/agents/<n>/`, `<gd>/config/agents/<n>/`,
+  `<gd>/antigravity-cli/agents/<n>/` and `<gd>/agents/<n>/` was listed; one in
+  `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
+  `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
+  beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
 
 ## §32 The folder's AGENTS.md as a memory
 
@@ -2300,6 +2510,13 @@ repository, like the butler's.
   user-role message after the prompt (§12), the file a rule in `systemInstruction`.
 - Not probed for the memory lines above: the macOS build, `--mode accept-edits`, the
   Google sign-in route, and the owner's own `~/.gemini/GEMINI.md` beside it.
+- **No `rules` folder reaches the model.** 2026-12-03, agy 1.5.10 linux-arm64, Docker
+  (`--network none`), a fake Gemini server writing down each request,
+  `agy --gemini_dir=<gd> -p hi --output-format json` in a trusted folder; a codeword in
+  each file. The request held the cwd's `AGENTS.md` as its `<RULE[…]>`. It held none of
+  `<workspace>/{.agents,.agent,_agents}/rules/r.md`, `<gd>/config/rules/r.md`,
+  `<gd>/rules/r.md` and `<gd>/antigravity-cli/rules/r.md`, nor any path to them, nor the
+  control `<workspace>/.agents/notes/x.md`. Not probed: the macOS build and the TUI.
 
 Koloft dependents: the butler's folder gets that `AGENTS.md` when an Antigravity butler
 starts, as a Codex one does (`src/main/assistMemory.ts`); the Session defaults dialog says
