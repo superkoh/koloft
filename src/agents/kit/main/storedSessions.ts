@@ -57,7 +57,7 @@ import {
   type TurnOverEdge
 } from '@core/agent/sessionRuntime'
 import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
-import { couldNotStopThere } from './stopFailedThere'
+import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
 
 const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
@@ -462,8 +462,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const workspace = member?.workspacePath ?? (entry ? this.workspaceFor(entry.cwd) : undefined)
     return workspace ? this.rows(workspace).find((row) => row.id === key) : undefined
   }
-  protected stillRunningOn(host: string, problem: string, key: string | undefined): void {
-    this.deps.error(couldNotStopThere(host, problem, key ? this.findRow(key)?.title : undefined))
+  protected shownTitleOf(
+    info: { sessionId: string; title?: string } | undefined
+  ): string | undefined {
+    if (!info) return undefined
+    return isStandInTitle(info.title) ? this.findRow(info.sessionId)?.title : info.title
+  }
+  protected stillRunningOn(host: string, problem: string, title: string | undefined): void {
+    this.deps.error(couldNotStopThere(host, problem, title))
   }
   hasHistoryOn(host: string): boolean {
     for (const key of this.history.keys()) if (hostOfKey(key) === host) return true

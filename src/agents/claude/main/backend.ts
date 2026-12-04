@@ -645,13 +645,13 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
-    const id = sessionIdOfTmux(tmuxName)
-    const title = id && this.d.store()?.findRow(id)?.title
+    const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
+    const title = id ? this.d.store()?.findRow(id)?.title : undefined
     void this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
-        if (problem) this.d.error(couldNotStopThere(machine, problem, title || undefined))
+        if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
       })
   }

@@ -744,13 +744,13 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const { id } = await boundRemoteSession(page, 'agy')
       const [tabId] = await termIds(page)
-      const title = (await row.locator('.ws-tab-title').textContent())?.trim() ?? ''
+      await expect(row.locator('.ws-tab-title')).toHaveText('keep remote')
 
       breakConnection(env)
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect(page.locator('.toast .toast-msg')).toHaveText(
-        `Could not stop “${title}” on devbox: ssh exited with 255. It is still running there.`,
+        'Could not stop “keep remote” on devbox: ssh exited with 255. It is still running there.',
         { timeout: 30_000 }
       )
       await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)

@@ -959,16 +959,12 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await addRemoteWorkspace(page, env)
       const server = await startRemoteCodex(page, env)
       const [tabId] = await termIds(page)
-      const title =
-        (
-          await wsRows(page, REMOTE_WS_NAME).first().locator('.ws-tab-title').textContent()
-        )?.trim() ?? ''
 
       breakConnection(env)
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect(page.locator('.toast .toast-msg')).toHaveText(
-        `Could not stop “${title}” on devbox: ssh exited with 255. It is still running there.`
+        'Could not stop “Codex fixture session” on devbox: ssh exited with 255. It is still running there.'
       )
       await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
       expect(serverAlive(env, server.tabId!)).toBe(true)
