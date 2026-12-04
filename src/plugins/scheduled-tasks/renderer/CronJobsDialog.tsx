@@ -297,10 +297,16 @@ export function CronJobsDialog({
       )
     const last = lastRunOf(job, cron.live, new Date())
     if (!last) return <>never run{foldersPart}</>
+    const run = (r: { lead: string; words: string; done: boolean }): JSX.Element => (
+      <>
+        {r.lead}
+        {r.done ? <span className="g">{r.words}</span> : r.words}
+      </>
+    )
     return (
       <>
-        {last.lead}
-        {last.done ? <span className="g">{last.words}</span> : last.words}
+        {run(last)}
+        {last.earlier && <> · {run(last.earlier)}</>}
         {foldersPart}
       </>
     )

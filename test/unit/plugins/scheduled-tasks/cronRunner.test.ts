@@ -1010,7 +1010,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('with "Close it" on, a finished run held only by sessions it started stays open, says once why, lets the next run start, and closes for good once the last of them is closed', async () => {
+  it('with "Close it" on, a finished run held only by sessions it started stays open, says once why, lets the next run start, stays named on the last-run line as an earlier run, and closes for good once the last of them is closed', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.startedOpen = 2
     await h.runner.runNow('j1')
@@ -1033,10 +1033,20 @@ describe('CronRunner — a live run growing up', () => {
 
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
     h.runner.onBound('tab-2', 'sess-2')
+    const card = (): string => {
+      const last = lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))
+      return `${last?.words} · ${last?.earlier?.lead}${last?.earlier?.words}`
+    }
+    expect(card()).toBe(
+      'working · earlier run today 10:00 · done — 1 session it started is still open'
+    )
     h.flags.startedOpen = 0
     h.runner.onStatus('tab-2', 'working', 'waiting')
     await flush()
     expect(h.runner.state().live.map((l) => l.tabId)).toEqual(['tab-1'])
+    expect(card()).toBe(
+      'done — closed itself · earlier run today 10:00 · done — 1 session it started is still open'
+    )
 
     await h.fireTimers(T0 + 3 * MIN)
     expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-2', 'tab-1'])
@@ -1045,6 +1055,28 @@ describe('CronRunner — a live run growing up', () => {
       ['finished', 'sess-1']
     ])
     expect(h.runner.state().live).toEqual([])
+  })
+
+  it('the last-run line counts the earlier runs still held open by sessions they started once there are two or more, and names the newest of them', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.startedOpen = 1
+    for (const n of [1, 2]) {
+      h.setClock(T0 + n * MIN)
+      await h.runner.runNow('j1')
+      h.runner.onBound(`tab-${n}`, `sess-${n}`)
+      h.runner.onStatus(`tab-${n}`, 'working', 'waiting')
+      await flush()
+    }
+    h.setClock(T0 + 3 * MIN)
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-3', 'sess-3')
+
+    const last = lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))
+    expect([last?.words, last?.earlier?.lead, last?.earlier?.words]).toEqual([
+      'working',
+      '2 earlier runs still open, newest today 10:02 · ',
+      'done — 1 session it started is still open'
+    ])
   })
 
   it('with "Close it" on, a finished run held by work it would lose or by its own background work still holds the next run, whether or not sessions it started are open too', async () => {
@@ -1429,17 +1461,26 @@ describe('CronRunner — quitting', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('with "Close it" on, a run held only by sessions it started is still held after a relaunch: it does not hold the next run while its tab is reopened or after, and is not announced again', async () => {
+  async function relaunchedAfterQuittingOnARunHeldBySessionsItStarted(
+    open: number,
+    { workingAgainAtQuit = false } = {}
+  ): Promise<ReturnType<typeof makeHarness>> {
     const before = makeHarness([makeJob({ autoClose: true })])
-    before.flags.startedOpen = 1
+    before.flags.startedOpen = open
     await before.runner.runNow('j1')
     before.runner.onBound('tab-1', 's1')
     before.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
+    if (workingAgainAtQuit) before.runner.onStatus('tab-1', 'waiting', 'working')
     before.runner.quitSweep()
     const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
     const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
-    h.flags.startedOpen = 1
+    h.flags.startedOpen = open
+    return h
+  }
+
+  it('with "Close it" on, a run held only by sessions it started is still held after a relaunch: it does not hold the next run while its tab is reopened or after, and is not announced again', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(1)
     h.runner.expectReopened(['s1'])
     h.setClock(T0 + 1 * MIN)
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
@@ -1451,6 +1492,35 @@ describe('CronRunner — quitting', () => {
     expect(h.runner.state().live.find((l) => l.tabId === 'tab-back')).toMatchObject({
       closing: 'after-sessions-it-started',
       letTheNextRunGo: true
+    })
+  })
+
+  it('with "Close it" on, a run held only by sessions it started reads how many still hold it the moment the relaunch reopens its tab, and closes at a later check once none is left', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(2)
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2
+    })
+
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledWith('tab-back', '/ws/a', 'nightly-report-260902-1000')
+  })
+
+  it('with "Close it" on, a run held by sessions it started that Koloft quit on while it worked again reads how many still hold it the moment the telling to carry on is over', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(2, {
+      workingAgainAtQuit: true
+    })
+    h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'undelivered')
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    await flush()
+    expect(h.runner.state().live[0]).toMatchObject({
+      state: 'done',
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2
     })
   })
 

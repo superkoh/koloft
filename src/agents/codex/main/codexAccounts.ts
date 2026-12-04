@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { AUTO_PROBE_MS, launchLine } from '@shared/accountUsage'
+import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
 import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
@@ -181,6 +181,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     viewKey
   } = deps
   const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
+  const codexReadTriedAt = new Map<string, number>()
 
   // CODEX§15
   function pickCodexHome(
@@ -196,9 +197,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
-      a.apiKey ? !!a.probeError : !a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS
-    if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a)))
-      void probeCodexAccounts()
+      a.probeError
+        ? Date.now() - (codexReadTriedAt.get(a.name) ?? 0) > FAILED_READ_RETRY_MS
+        : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
+    const due = views.filter((a) => a.kind === 'codex-home' && a.enabled && stale(a))
+    if (due.length > 0) void probeCodexAccounts(new Set(due.map((a) => a.name)))
     const home = codexHomeOf(app.getPath('userData'), picked.name)
     prepareCodexHome(home, codexSharedConfig())
     return {
@@ -213,6 +216,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const codexSessions = deps.codexSessions()
     const acct = findAccount(name, 'codex-home')
     if (!acct || !codexSessions) return
+    codexReadTriedAt.set(name, Date.now())
     const key = viewKey(name, 'codex-home')
     try {
       const r = await codexSessions.readAccount(codexHomeOf(app.getPath('userData'), name))
@@ -227,6 +231,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
             }
       )
     } catch {
+      codexReadTriedAt.set(name, Date.now())
       usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
     }
     pushHomeAccount(name, 'codex-home')
@@ -244,10 +249,10 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   let codexProbeRound: Promise<void> | null = null
 
-  function probeCodexAccounts(): Promise<void> {
+  function probeCodexAccounts(only?: Set<string>): Promise<void> {
     codexProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'codex-home' && a.enabled)
+        .filter((a) => a.kind === 'codex-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeCodexAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Codex account ${a.name}:`, err)

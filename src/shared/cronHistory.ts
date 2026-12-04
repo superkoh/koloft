@@ -123,17 +123,49 @@ export function openRunOf(live: LiveRun[], jobId: string): LiveRun | undefined {
   return liveRunsOf(live, jobId).find(holdsTheNextRun)
 }
 
+interface RunWords {
+  lead: string
+  words: string
+  done: boolean
+}
+
+function earlierRunsStillOpen(job: CronJob, runs: LiveRun[], now: Date): RunWords | null {
+  const [run] = runs
+  if (!run) return null
+  const when = describeWhen(new Date(run.dueAt), now)
+  return {
+    lead:
+      runs.length === 1
+        ? `earlier run ${when} · `
+        : `${runs.length} earlier runs still open, newest ${when} · `,
+    words: liveWords(job, run),
+    done: run.state === 'done'
+  }
+}
+
 export function lastRunOf(
   job: CronJob,
   live: LiveRun[],
   now: Date
-): { lead: string; words: string; done: boolean } | null {
-  const run = liveRunsOf(live, job.id)[0]
+): (RunWords & { earlier: RunWords | null }) | null {
+  const runs = liveRunsOf(live, job.id)
   const h: HistoryLine | undefined = job.history[0]
   const hAt = h ? histEnd(h) : 0
   const lead = (dueAt: number): string => `last run ${describeWhen(new Date(dueAt), now)} · `
+  const [run] = runs
   if (run && (!h || run.dueAt >= hAt)) {
-    return { lead: lead(run.dueAt), words: liveWords(job, run), done: run.state === 'done' }
+    return {
+      lead: lead(run.dueAt),
+      words: liveWords(job, run),
+      done: run.state === 'done',
+      earlier: earlierRunsStillOpen(job, runs.slice(1), now)
+    }
   }
-  return h ? { lead: lead(hAt), words: HIST_WORDS[h.state], done: h.state === 'finished' } : null
+  if (!h) return null
+  return {
+    lead: lead(hAt),
+    words: HIST_WORDS[h.state],
+    done: h.state === 'finished',
+    earlier: earlierRunsStillOpen(job, runs, now)
+  }
 }
