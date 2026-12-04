@@ -639,6 +639,44 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
+  test('T-OB-14e: Install Claude and sign in clicked while Claude’s card install still runs brings back that tab in place of the browser sign-in, and starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+    env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = FAKE_INSTALLER
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      await agentCard(page, 'Claude Code').locator('button', { hasText: 'Install' }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
+        'claude\n'
+      )
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expect(primary(page)).toHaveText(/Show the sign-in tab/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, Install runs it again', async ({
     env
   }) => {
