@@ -417,7 +417,6 @@ describe('a slash command typed into a session', () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      panelOpen: async () => false,
       typeNow: async (_t, keys) => void typed.push(...keys),
       screen: async () =>
         !typed.length
@@ -435,6 +434,20 @@ describe('a slash command typed into a session', () => {
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
     expect(typed.slice(4)).toEqual(['\x05\x15'])
     expect(posts).toHaveLength(1)
+  })
+
+  it('in Antigravity, whose box row shows the refusal of an unknown command, the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied with the keys that close what it drew', async () => {
+    const { slash, typed, posts } = setup({ backendOf: () => 'agy' }, [
+      RULE,
+      '> Unknown command: /stauts',
+      RULE
+    ])
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/stauts', 'agy'), '\x1b', '\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${RULE}\n> Unknown command: /stauts\n${RULE}\n\`\`\``
+    ])
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {

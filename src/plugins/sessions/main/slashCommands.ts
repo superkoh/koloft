@@ -265,12 +265,15 @@ export class SlashCommands {
       shown.join('\n') !== p.screenBeforeTyping &&
       (refused || !this.stillInTheBox(tab, p.text, shown))
     if (!nothingCameBack && !output) return
-    const panel = await this.d.panelOpen(tab, lines)
+    let panel = await this.d.panelOpen(tab, lines)
     if (!quiet()) return
     if (output) {
       p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
       const leftover = this.manifestOf(tab)?.inputBoxKeys.clearALeftoverCommand ?? []
-      if (refused && leftover.length) await this.press(tab, [...leftover])
+      if (refused && leftover.length) {
+        await this.press(tab, [...leftover])
+        panel = false
+      }
     } else {
       p.screen = lines
       p.pressedEsc = panel !== false
