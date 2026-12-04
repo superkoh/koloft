@@ -1306,6 +1306,40 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   makes its own random token, which it hands only to model commands
   (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`, §25); neither is in agy's own,
   a hook's or a title script's environment, or in any file.
+- **The token without the command line: `ANTIGRAVITY_SERVER_CSRF_TOKEN`.** An agy TUI
+  started with no `--csrf_token` and `ANTIGRAVITY_SERVER_CSRF_TOKEN=<value>` exported
+  takes that value: `GetStatus` with it → 200, with none → `missing CSRF token`, with
+  another → `invalid CSRF token`, the same as the flag. The value is then in no process's
+  command line. A second user on the machine (`nobody`) gets `Permission denied` on
+  `/proc/<agy pid>/environ` (mode `0400`, owned by agy's user), and finds the value in
+  neither `ps -A -ww -o args=` nor `ps e -A -ww -o args=` (0 lines each), where the
+  flag's value is in the first. Other ways measured: `ANTIGRAVITY_CSRF_TOKEN` at launch is
+  not taken (1.5.23; the API answers `invalid CSRF token` to it); one line on a piped
+  stdin, with no flag and no variable, is not taken either (1.5.10; agy's TUI reads its
+  terminal there anyway). The variable was run on both versions, the second-user check
+  on 1.5.23.
+  The binary also names `resolveStdinSecrets` and `readHostTokensFromReader`; what turns
+  them on was not probed. No flag or variable naming a token file was found in its
+  strings; not probed further. Not probed: agy 1.4.0 to 1.5.9 (no older build could be
+  fetched: the manifest gives only the newest, `agy update` takes no version, the bucket
+  refuses an anonymous listing); the macOS build (its 1.5.23 `darwin_arm64` binary has
+  the same `ANTIGRAVITY_SERVER_CSRF_TOKEN` string and `ResolveCsrfTokensFromEnv` symbol;
+  not run). A model command inherits it: a `run_command` of `env | grep -c
+  ANTIGRAVITY_SERVER_CSRF_TOKEN=` printed 1, beside agy's own `ANTIGRAVITY_CSRF_TOKEN`
+  and `ANTIGRAVITY_LS_ADDRESS`, which every model command gets anyway (§25; 1.5.23,
+  `--dangerously-skip-permissions`, a fake Gemini server answering with that command).
+  Hooks get agy's whole environment (§12), so the variable too (inferred, not checked).
+  With the network on, no `--bg-updater` came up within 18 s of start either. Started under a python
+  `pty.spawn` parent (as the status relay starts it) with the variable exported, the
+  variable was in the environment of that parent and of agy alone, agy the parent's
+  child and the one with listening sockets, at 2, 8 and 20 s after start (1.5.23, no
+  `--bg-updater` seen with the network off). 2026-12-03, agy
+  1.5.23 and 1.5.10, Linux arm64, Docker, tmux 3.3a, the API-key route with a made-up
+  key and the model address pointed at a closed port, onboarding and trust seeded, an
+  idle TUI. Koloft dependent: a remote tab on a machine with `/proc` whose agy the start's
+  `ensure.sh` measured at 1.5.10 or newer exports the variable in place of the flag, and
+  the send and rename script there reads it back from the topmost process holding it in
+  `/proc/<pid>/environ` under the tab's tmux pane, the status relay left out.
 - The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
   one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
