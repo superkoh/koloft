@@ -718,6 +718,30 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(0)
   })
 
+  // CODEX§39
+  it('keeps the run-state through a model error: a turn Codex retries is still working, a failed turn ends and the next one works, and neither marks the status unavailable', () => {
+    const f = fixture()
+    const degraded = () => f.events.filter((e) => e.type === 'degraded')
+    const error = (turnId: string, willRetry: boolean) =>
+      f.server('error', { error: { message: 'Reconnecting... 1/2' }, willRetry, turnId })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'retried' } })
+    error('retried', true)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'retried', status: 'completed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    error('failed', false)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'failed', status: 'failed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('thread/status/changed', { status: { type: 'active', activeFlags: [] } })
+    f.server('turn/started', { turn: { id: 'next' } })
+    expect(f.status()).toBe('working')
+    expect(degraded()).toEqual([])
+  })
+
   it('does not misreport a snapshot waiting for user input as work in progress', () => {
     const f = fixture()
     f.bind()

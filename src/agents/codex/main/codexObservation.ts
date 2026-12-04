@@ -159,8 +159,7 @@ const SERVER_METHODS_OBSERVED = [
   'turn/started',
   'turn/completed',
   'thread/name/updated',
-  'thread/tokenUsage/updated',
-  'error'
+  'thread/tokenUsage/updated'
 ]
 
 // CODEX§3
@@ -567,8 +566,6 @@ export class CodexObservation {
           model: this.model
         }
       })
-    } else if (method === 'error') {
-      this.degraded(String(record(p.error).message ?? 'Codex reported an error.'))
     }
   }
 
@@ -641,6 +638,7 @@ export class CodexObservation {
     this.emit({ type: 'degraded', message })
   }
 
+  // CODEX§39
   private status(raw: unknown): void {
     const s = record(raw),
       flags = Array.isArray(s.activeFlags) ? s.activeFlags : []
@@ -652,11 +650,8 @@ export class CodexObservation {
       this.mainTurn = 'approval'
     else if (this.approvals.size || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
     else if (s.type === 'active') this.mainTurn = 'working'
-    else if (s.type === 'idle' || s.type === 'notLoaded') this.mainTurn = 'ended'
-    else if (s.type === 'systemError') {
-      this.degraded('Codex session state is unavailable.')
-      return
-    }
+    else if (s.type === 'idle' || s.type === 'notLoaded' || s.type === 'systemError')
+      this.mainTurn = 'ended'
     this.publishActivity()
   }
 
