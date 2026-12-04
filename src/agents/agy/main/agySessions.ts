@@ -457,6 +457,10 @@ function agyQuestion(question: string, raw: unknown, multiSelect: boolean): Ques
 }
 
 // AGY§8
+function callKey(hook: AgyHook): string {
+  return `${hook.conversationId}:${String(hook.input.stepIdx)}`
+}
+
 function argOf(args: Record<string, unknown>, name: string): string | undefined {
   const value = args[name]
   if (typeof value !== 'string') return undefined
@@ -2393,7 +2397,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const call = record(input.toolCall)
         const name = String(call.name ?? '')
         const args = record(call.args)
-        const key = `${hook.conversationId}:${String(input.stepIdx)}`
+        const key = callKey(hook)
         if (name === 'swarm_wait') {
           child.isSwarm = true
           this.rememberChild(run, child)
@@ -2437,7 +2441,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const call = record(input.toolCall)
         const name = String(call.name ?? '')
         const args = record(call.args)
-        const key = `${hook.conversationId}:${String(input.stepIdx)}`
+        const key = callKey(hook)
         // AGY§12 AGY§29
         run.lastTool = {
           name,
@@ -2456,8 +2460,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
       case 'PostToolUse':
         // AGY§13
-        if (run.lastTool?.key === `${hook.conversationId}:${String(input.stepIdx)}`)
-          run.lastTool = undefined
+        if (run.lastTool?.key === callKey(hook)) run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
       case 'Stop':

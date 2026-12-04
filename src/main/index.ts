@@ -4221,10 +4221,6 @@ function touchesADialog(tabId: string, data: string): boolean {
 
 const promptSentAt = new Map<string, number>()
 
-function ownerTouchedTheScreen(tabId: string, at: number): void {
-  ownerTouchedAt.set(tabId, at)
-}
-
 function enterPressed(tabId: string, at: number): void {
   enterPressedAt.set(tabId, at)
   const status = runtime.statusOf(tabId)
@@ -4524,7 +4520,7 @@ function registerIpc(): void {
       enterPressed(live, now)
     }
     if (ownerTyped(data)) ownerTouched(live)
-    if (touchesADialog(id, data)) ownerTouchedTheScreen(live, now)
+    if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
     if (typesWords(data)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
@@ -4543,7 +4539,7 @@ function registerIpc(): void {
       enterPressed(live, now)
     }
     ownerTouched(live)
-    ownerTouchedTheScreen(live, now)
+    ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
     wordsTypedAt.set(live, now)
     if (sleepers.heldPaste(id, text, typedAfter)) return

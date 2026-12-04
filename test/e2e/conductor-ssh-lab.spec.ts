@@ -292,7 +292,12 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await newSessionInWith(page, 'kt-key', 'Antigravity')
         let tabId = ''
         await expect
-          .poll(async () => (tabId = (await termIds(page)).find((t) => !before.includes(t)) ?? ''))
+          .poll(
+            async () => (tabId = (await termIds(page)).find((t) => !before.includes(t)) ?? ''),
+            {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            }
+          )
           .not.toBe('')
         const list = () => page.evaluate(() => window.api.sessions.list())
         await expect
