@@ -155,6 +155,11 @@ describe('parseRoute: an answer is checked before anything uses it', () => {
       kind: 'new',
       name: 'fix-the-very-long-sidebar-titl'
     })
+    expect(tree({ new: '_scratch-notes' })).toEqual({ kind: 'new', name: 'scratch-notes' })
+    expect(tree({ new: 'bump-electron-to-version-35.0.1-now' })).toEqual({
+      kind: 'new',
+      name: 'bump-electron-to-version-35.0'
+    })
     expect(tree({ new: '../x' })).toBeNull()
     expect(tree({ new: 'main' })).toBeNull()
     expect(tree({ existing: 'redis-cache' })).toBeNull()
