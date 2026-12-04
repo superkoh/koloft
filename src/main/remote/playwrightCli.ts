@@ -10,6 +10,7 @@ export const PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER =
 
 const CLI_DIR = `${REMOTE_HOME}/${PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME}`
 const CLI_JS = `${CLI_DIR}/${PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER}`
+const OUTPUT_DIR = `${REMOTE_HOME}/playwright-output`
 const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
@@ -27,6 +28,10 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
+o="${OUTPUT_DIR}"
+(umask 077; mkdir -p "$o")
+find "$o" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"
 tcp="\${KOLOFT_TEST_PROC_NET_TCP:-/proc/net/tcp}"

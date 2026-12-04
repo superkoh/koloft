@@ -347,6 +347,31 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(taken.stderr).toContain('not held by Koloft')
   })
 
+  it('writes its page snapshots and logs into a folder of its tab under ~/.koloft, not the project, behind a folder no other account on the machine can enter', () => {
+    const mc = machine({ installed: true, address: relay(40001, PATH_A) })
+    const r = mc.run()
+    const outputs = path.join(mc.home, '.koloft', 'playwright-output')
+    expect(r.env).toContain(`PLAYWRIGHT_MCP_OUTPUT_DIR=${path.join(outputs, 'tab1')}\n`)
+    expect(fs.statSync(outputs).mode & 0o777).toBe(0o700)
+  })
+
+  it('removes the files a day old or more from every tab’s output folder, and keeps newer files and every folder', () => {
+    const mc = machine({ installed: true })
+    const outputs = path.join(mc.home, '.koloft', 'playwright-output')
+    const old = path.join(outputs, 'closed-tab', 'page-old.yml')
+    const fresh = path.join(outputs, 'open-tab', 'page-new.yml')
+    for (const f of [old, fresh]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      fs.writeFileSync(f, '')
+    }
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600 * 1000)
+    fs.utimesSync(old, twoDaysAgo, twoDaysAgo)
+    mc.run()
+    expect(fs.existsSync(old)).toBe(false)
+    expect(fs.existsSync(path.dirname(old))).toBe(true)
+    expect(fs.existsSync(fresh)).toBe(true)
+  })
+
   it('with no address says why, and still runs', () => {
     const r = machine({ installed: true }).run()
     expect(r.env).not.toContain('PLAYWRIGHT_MCP_CDP_ENDPOINT')
