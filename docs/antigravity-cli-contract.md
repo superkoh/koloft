@@ -1774,6 +1774,14 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the menu, runs it and leaves a bare `>` with the output under the box. So the last two
   rules hold the draft, and a command whose Enter did not land is still there. macOS:
   not probed.
+- **An unknown command is shown in the box row, and its text stays in the box** (agy
+  1.5.10 Linux arm64, Docker `--network none`, tmux 120×40, the API-key route against a
+  stand-in Gemini server, 2026-12-03; two runs). `/stauts` then Enter drew
+  `> Unknown command: /stauts` between the two rules within 0.3 s, the same at 2 s; a
+  second Enter changed nothing, and the model got no call. A typed `x` then showed
+  `> /stautsx` with the completion menu's "No matches", so the command was still in
+  the box. `/stauts foo` (one run) was not refused: the box emptied and it went to the
+  model as a prompt (a `streamGenerateContent` call).
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop

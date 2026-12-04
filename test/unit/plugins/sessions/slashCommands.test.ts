@@ -410,20 +410,23 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/context', '\x1b', '\r', '\x1b'])
   })
 
-  it('in Codex, an unknown command left in the box is not taken for its output; once nothing comes back Koloft closes a pager, empties the box and posts the screen as it was before those keys', async () => {
+  const CODEX_REFUSED_STAUTS =
+    '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
+
+  it('in Codex, an unknown command left in the box gets no second Enter and is not taken for its output; once nothing comes back Koloft closes a pager, empties the box and posts the screen as it was before those keys', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
       typeNow: async (_t, keys) => void typed.push(...keys),
       screen: async () =>
-        typed.includes('q') ? ['›'] : ['', "Unrecognized command '/stauts'", '› /stauts', '']
+        typed.includes('q') ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
     })
     await slash.typeWhenIdle(child, '/stauts', CALLER)
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
-    expect(typed.slice(4)).toEqual(['\r', '\x1b', 'q', '\x05\x15'])
+    expect(typed.slice(4)).toEqual(['\x1b', 'q', '\x05\x15'])
     await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
     expect(posts[0]).toContain(
-      "here is its screen:\n```\nUnrecognized command '/stauts'\n› /stauts\n```\n\nNothing came back within 8 seconds"
+      `here is its screen:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\`\n\nNothing came back within 8 seconds`
     )
   })
 

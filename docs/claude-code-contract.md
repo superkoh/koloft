@@ -3044,6 +3044,12 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `/compact <args>` and `/model haiku` with Esc before Enter ran as typed. With no menu
   open (a command with arguments), that Esc only shows "Esc again to clear"; one Esc at
   an empty box does nothing, a second one opens the rewind menu.
+  **An unknown command empties the box** (2026-12-03, CC 2.1.336 Linux arm64 from npm,
+  tmux 120×40 in a Docker container with no network, a scratch `HOME` with a fake
+  `apiKeyHelper`; `/stauts`, Esc, Enter 0.3 s apart; one run): within 0.3 s the screen
+  showed `● Unknown command: /stauts. Did you mean /status?` above a bare `❯`, the same
+  at 2 s; a typed `x` then read `❯ x`. The transcript got the `system`/`informational`
+  record of §1 with the same text.
 - **That Esc and the Enter after it must reach claude in two reads, or the Enter is
   lost.** Measured 2026-10-19, CC 2.1.303, real claude in a python pty (120×40) in a
   scratch `HOME`, logged in with `CLAUDE_CODE_OAUTH_TOKEN`, `--dangerously-skip-permissions`,

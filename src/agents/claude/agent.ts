@@ -145,6 +145,8 @@ export const agent = {
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
     draftInItsInputBox: inputBoxDraft,
+    // CC§12
+    refusedTheCommandLeftInItsBox: () => false,
     priceOf: claudePriceOf
   },
   // CC§7 CC§10
