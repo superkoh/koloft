@@ -184,6 +184,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
   protected binary?: string
+  protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
   private warnedVersion?: string
   private refreshing?: Promise<void>
@@ -290,10 +291,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     try {
       const runtime = await this.resolveRuntime()
       this.binary = runtime.binary
+      this.binaryVersion = runtime.version
       this.processEnv = this.withShippedTools(runtime.env)
       return { id: this.id, available: true, version: runtime.version, verified: runtime.verified }
     } catch (error) {
       this.binary = undefined
+      this.binaryVersion = undefined
       this.processEnv = undefined
       return {
         id: this.id,
@@ -374,6 +377,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected forgetProbe(): void {
     this.forgetAvailability()
     this.binary = undefined
+    this.binaryVersion = undefined
     this.processEnv = undefined
   }
 

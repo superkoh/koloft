@@ -82,10 +82,13 @@ import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
+import { isNewer } from '../../../main/releaseNotes'
 import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
   agentStateUpdate,
+  CSRF_ENV,
+  CSRF_ENV_TAKEN_SINCE,
   CSRF_FLAG,
   type AgyBackgroundTask,
   type PendingInteraction
@@ -202,6 +205,7 @@ export interface AgyRemoteDeps {
 
 interface AgyLaunch {
   binary: string
+  takesTokenFromEnv: boolean
   pick: AgyHomePick
   env: NodeJS.ProcessEnv
 }
@@ -844,7 +848,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const pick = this.deps.pickHome(opts.resumeSessionId)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
-    return { binary: this.binary!, pick, env: agyEnvironment(this.processEnv ?? process.env) }
+    return {
+      binary: this.binary!,
+      // AGY§16
+      takesTokenFromEnv: !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
+      pick,
+      env: agyEnvironment(this.processEnv ?? process.env)
+    }
   }
 
   protected launchAccount({ pick }: AgyLaunch): string {
@@ -890,7 +900,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   private async startLocalRun(
     ctx: StartContext,
-    { binary, pick, env }: AgyLaunch
+    { binary, takesTokenFromEnv, pick, env }: AgyLaunch
   ): Promise<AgyRun> {
     const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
@@ -967,7 +977,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
         `--gemini_dir=${pick.home}`,
-        `${CSRF_FLAG}=${token}`,
+        ...(takesTokenFromEnv ? [] : [`${CSRF_FLAG}=${token}`]),
         ...agyArgs(opts, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())
@@ -997,6 +1007,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           ...(this.deps.hookRegDir && { [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId) }),
           ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {}),
           ANT_ACCOUNT: pick.account,
+          ...(takesTokenFromEnv ? { [CSRF_ENV]: token } : {}),
           // AGY§30
           ...browserControlEnv(tabId, endpoint)
         },
