@@ -581,6 +581,20 @@ describe('a slash command typed into a session', () => {
     expect(typed.slice(3)).toEqual(['\x1b', '\x1b'])
   })
 
+  it('the Esc that closes one command’s panel is not pressed on the panel of a command typed after it', async () => {
+    let panel = false
+    const { slash, typed } = setup({ panelOpen: async () => panel })
+    await slash.typeWhenIdle(child, '/config', CALLER)
+    panel = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+    panel = false
+    await slash.typeWhenIdle(child, '/model', CALLER)
+    panel = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+    expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
+  })
+
   it('no Esc at all when Claude says nothing is open, since a second Esc at an empty prompt opens the rewind menu', async () => {
     const { slash, typed, posts } = setup({ panelOpen: async () => false })
     await slash.typeWhenIdle(child, '/unknown-thing', CALLER)

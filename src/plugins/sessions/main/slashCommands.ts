@@ -308,12 +308,18 @@ export class SlashCommands {
     firstKeyGoesOut: () => void = () => undefined
   ): Promise<boolean> {
     const stillWanted = (): boolean => {
-      if (this.d.ownerPressedAKeySince(tab, p.typedAt)) return false
+      if (this.d.ownerPressedAKeySince(tab, p.typedAt) || this.aLaterCommandWasTyped(tab, p))
+        return false
       firstKeyGoesOut()
       firstKeyGoesOut = () => undefined
       return true
     }
     return this.d.exclusive(tab, () => this.d.typeNow(tab, keys, stillWanted))
+  }
+
+  private aLaterCommandWasTyped(tab: string, p: Pending): boolean {
+    const now = this.pending.get(tab)
+    return !!now && now !== p
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
