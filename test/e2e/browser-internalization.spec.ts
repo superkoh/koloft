@@ -8,6 +8,7 @@ import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
   BROWSER_MENU_IDS,
+  closeBrowser,
   downloadedFiles,
   globeIcon,
   guestByUrl,
@@ -770,7 +771,8 @@ window.__goFull = function () {
     app: ElectronApplication,
     page: Page,
     env: E2EEnv,
-    url: string
+    url: string,
+    opts: { shutTheWorkbenchInA?: boolean } = {}
   ): Promise<{ guest: Page; rowA: Locator }> {
     gitInit(env.workspaces.a)
     gitInit(env.workspaces.b)
@@ -778,12 +780,13 @@ window.__goFull = function () {
     await browserSession(page)
     await typeInAddressBar(page, url)
     const guest = await guestByUrl(app, url)
+    if (opts.shutTheWorkbenchInA) await closeBrowser(page)
     await startSessionIn(page, 'ws-b')
     await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
     return { guest, rowA: wsRows(page, 'ws-a').first() }
   }
 
-  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen', async ({
+  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut', async ({
     app,
     page,
     env
@@ -795,7 +798,8 @@ window.__goFull = function () {
         app,
         page,
         env,
-        server.page('/asks-off-screen', ASKS_WHEN_TOLD)
+        server.page('/asks-off-screen', ASKS_WHEN_TOLD),
+        { shutTheWorkbenchInA: true }
       )
       await guest.evaluate(() => (window as unknown as { __askMic(): void }).__askMic())
 

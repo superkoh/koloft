@@ -768,6 +768,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     setPageAsks(waitingIn.map((tabId) => ({ tabId })))
     return () => setPageAsks([])
   }, [waitingIn.join('\n')])
+  const permissionAskWaitsHere = !!pagePerms.shown
+  useEffect(() => {
+    if (!permissionAskWaitsHere || !ownerTab) return
+    const st = useStore.getState()
+    if (!st.workbenchOpen[ownerTab]) st.setWorkbenchOpen(ownerTab, true)
+  }, [permissionAskWaitsHere, ownerTab])
   const pageAsk = usePageAsk(ownerTab)
   const secretBarAsk =
     pageAsk &&
