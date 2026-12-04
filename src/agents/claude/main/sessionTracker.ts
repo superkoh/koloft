@@ -878,6 +878,7 @@ export class SessionTracker extends EventEmitter<{
       (task) =>
         task.type === 'shell' &&
         !t.ledger.isMonitor(task.id) &&
+        !!t.procs?.shells.has(task.id) &&
         (t.shellActivity.get(task.id)?.programStartsSeenAt.length ?? 0) >=
           PROGRAM_STARTS_SEEN_BY_A_JOB
     )
@@ -1413,9 +1414,9 @@ export class SessionTracker extends EventEmitter<{
     }
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
       if (s === 'working' || s === 'approval') return
-      if (t.caughtUp && this.aReportedShellRunsAJob(t))
-        this.applyStatus(t, 'ended', this.judgeReported(t))
-      else this.judgeReported(t, false)
+      const startingProgramsAgain = t.caughtUp && this.aReportedShellRunsAJob(t)
+      if (this.judgeReported(t, startingProgramsAgain) && startingProgramsAgain)
+        this.applyStatus(t, 'ended', true)
       return
     }
     // CC§8

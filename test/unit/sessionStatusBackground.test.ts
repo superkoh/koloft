@@ -1580,6 +1580,45 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(edges).toEqual(['waiting', 'idle', 'working', 'waiting'])
   }, 20_000)
 
+  it('program starts seen before the process table became unreadable never bring a resting tab back to working', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL14', cwd, initialLines(cwd))
+    tracker.setStatus('tabL14', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_blind', cwd, 'npm run serve-then-test'),
+      shellAckRec('toolu_blind', cwd)
+    ])
+    const edges: SessionStatus[] = []
+    runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
+    const cpuMsByPid = new Map([[1, 100]])
+    let phase: 'quiet' | 'testing' | 'unreadable' = 'quiet'
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      if (phase === 'unreadable') return null
+      if (phase === 'testing') cpuMsByPid.set(100 + scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_blind',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes: 0 }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL14', [{ id: 'btoolu_blind', type: 'shell' }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'waiting', SCAN_MS * 8)
+    phase = 'testing'
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'working', SCAN_MS * 8)
+    phase = 'unreadable'
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'waiting', SILENCE_MS * 3)
+    await sleep(IDLE_MS + SILENCE_MS)
+    expect(edges).toEqual(['waiting', 'working', 'waiting', 'idle'])
+  }, 20_000)
+
   it('a server that restarts its program after each of two edits (a dev server reloading) is parked as soon as it goes quiet again', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
