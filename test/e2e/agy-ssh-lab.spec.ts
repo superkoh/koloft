@@ -82,7 +82,10 @@ const SESSIONS_ON_KOLOFTS_TMUX =
   "tmux -L koloft list-sessions -F '#{session_name}' 2>/dev/null || true"
 // AGY§3 AGY§16
 const AGY_AND_ITS_RELAY_BUT_NOT_AGYS_OWN_UPDATER =
-  "ps -eo pid=,args= | grep -e '[-]-csrf_token=' || true"
+  "ps -eo pid=,args= | grep -e '[-]-gemini_dir=' | grep -v -e '--bg-updater' || true"
+const ANOTHER_USER_ON_THE_MACHINE = 'nuser'
+const LOCAL_API_TOKENS_ANY_USER_SEES =
+  "ps -A -ww -o args= | grep -o -e '[-]-csrf_token=\\S*' || true"
 const KEY_HOLDERS = (key: string): string =>
   `grep -rl -e '${key}' .koloft .gemini 2>/dev/null || true`
 
@@ -818,6 +821,9 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         expect(runOnTarget(lab, 'kuser', '.local/bin/agy --version').trim()).toMatch(
           /^\d+\.\d+\.\d+$/
         )
+        expect(
+          lines(runOnTarget(lab, ANOTHER_USER_ON_THE_MACHINE, LOCAL_API_TOKENS_ANY_USER_SEES))
+        ).toEqual([])
         const row = rowOfTab(page, tabId)
         await promptShowsWorkingThenDone(page, row, 'say the word')
         await expect(row).toContainText(STAND_IN_TITLE, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })

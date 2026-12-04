@@ -10,7 +10,8 @@ import {
 } from './agyAccounts'
 import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
-import { CSRF_HEADER, SERVICE } from './agyApi'
+import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { AGY_VERSION_FILE } from './agyMinimum'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
 import {
@@ -95,6 +96,7 @@ export interface AgyTabSpec {
   account: string
   banner?: string
   args: string[]
+  apiToken: string
   settings: string
   hooks: string
   onboarding?: string
@@ -104,6 +106,9 @@ export interface AgyTabSpec {
 }
 
 const START_OF_THIS_RUN = '"$T.start.$$.json"'
+
+const VERSION_AT_LEAST_AWK =
+  'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
 
 // AGY§31
 export const AGY_SKILLS = `${AGY_APP_DIR}/skills`
@@ -141,7 +146,14 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `${AGY_STATUS_FRAMES_ENV}=off`,
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
-    `set -- agy --gemini_dir=${remoteAgyHome(s.account)} ${s.args.map(shq).join(' ')}`,
+    // AGY§16
+    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; [ -d /proc ] && awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
+    [
+      'set -- agy',
+      `--gemini_dir=${remoteAgyHome(s.account)}`,
+      '${c:+"$c"}',
+      ...s.args.map(shq)
+    ].join(' '),
     // AGY§29
     ...EXEC_ARGS_THROUGH_THE_STATUS_RELAY
   ]
@@ -289,9 +301,20 @@ for (let size = 0; size !== tree.size; ) {
   for (const p of procs) if (tree.has(p.ppid)) tree.add(p.pid)
 }
 const isTheRelay = (args) => args.includes('/${STATUS_RELAY_FILE} ')
-const agy = procs.find((p) => tree.has(p.pid) && /--csrf_token=\\S+/.test(p.args) && !isTheRelay(p.args))
+const tokenOf = (p) => {
+  const flag = /${CSRF_FLAG}=(\\S+)/.exec(p.args)
+  if (flag) return flag[1]
+  try {
+    const env = fs.readFileSync('/proc/' + p.pid + '/environ', 'utf8').split('\\0')
+    return env.find((e) => e.startsWith('${CSRF_ENV}='))?.slice(${CSRF_ENV.length + 1})
+  } catch {
+    return undefined
+  }
+}
+const holders = procs.filter((p) => tree.has(p.pid) && !isTheRelay(p.args) && tokenOf(p))
+const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
 if (!agy) process.exit(1)
-const token = /--csrf_token=(\\S+)/.exec(agy.args)[1]
+const token = tokenOf(agy)
 function ports() {
   const listed = out('lsof', ['-nP', '-a', '-p', agy.pid, '-iTCP', '-sTCP:LISTEN', '-Fn'])
     .split('\\n')
