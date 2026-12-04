@@ -557,7 +557,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-14b: Install clicked again while its installer still runs brings back that installer’s tab and starts no second one; once that installer has ended without installing, Install runs it again', async ({
+  test('T-OB-14b: Install clicked again while its installer still runs brings back that installer’s tab and starts no second one; once Ctrl-C has stopped that installer, Install runs it again', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -589,7 +589,8 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
 
       fs.rmSync(stalls)
-      process.kill(installer)
+      await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
+      await expect.poll(() => isRunning(installer), { timeout: 10_000 }).toBe(false)
       await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
       await expect
         .poll(() => terminalText(page, tabId), { timeout: 20_000 })

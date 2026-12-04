@@ -18,22 +18,34 @@ export function pathWithDirLast(pathVar: string | undefined, dir: string): strin
   return [...(pathVar ?? '').split(':').filter((d) => d && d !== dir), dir].join(':')
 }
 
+function installer(
+  backend: BackendId,
+  testInstaller: string | undefined
+): { run: string; binary: string } {
+  const { command, installCommand } = agentManifest(backend)
+  return {
+    run: testInstaller ? `${shq(testInstaller)} ${command}` : installCommand,
+    binary: `"$HOME/.local/bin/${command}"`
+  }
+}
+
 export function installThen(
   backend: BackendId,
   then: (binary: string) => string,
   testInstaller?: string
 ): string {
-  const { command, installCommand } = agentManifest(backend)
-  const run = testInstaller ? `${shq(testInstaller)} ${command}` : installCommand
-  const binary = `"$HOME/.local/bin/${command}"`
+  const { run, binary } = installer(backend, testInstaller)
   return `${run}; [ -x ${binary} ] && ${then(binary)}`
 }
 
 const INSTALL_ENDED = ']7600;koloft-install-ended'
 const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
 
+// PLATFORM§78
 export function installThenExit(backend: BackendId, testInstaller?: string): string {
-  return `${installThen(backend, () => 'exit', testInstaller)}; printf '\\033${INSTALL_ENDED}\\007'`
+  const { run, binary } = installer(backend, testInstaller)
+  const endsEvenOnCtrlC = `sh -c ${shq(`trap 'exit 130' INT; ${run}`)}`
+  return `${endsEvenOnCtrlC}; [ -x ${binary} ] && exit; printf '\\033${INSTALL_ENDED}\\007'`
 }
 
 interface InstallTab {

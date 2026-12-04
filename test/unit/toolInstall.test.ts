@@ -22,6 +22,7 @@ describe('RunningInstalls', () => {
         env: { ...process.env, HOME: home },
         encoding: 'utf8'
       })
+      fs.rmSync(home, { recursive: true, force: true })
       const running = new RunningInstalls()
       running.started('codex', tab)
       for (const byte of printed.slice(0, -1)) running.said(tab.tabId, byte)

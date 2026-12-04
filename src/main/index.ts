@@ -2064,7 +2064,7 @@ const runningInstalls = new RunningInstalls()
 
 function installTool(backend: BackendId): { tabId: string; cwd: string } {
   const running = runningInstalls.of(backend)
-  if (running) return running
+  if (running && ptyMgr.get(running.tabId)?.alive) return running
   const tab = homeShellTab(installThenExit(backend, process.env.KOLOFT_TEST_TOOL_INSTALLER))
   toolInstallPtys.add(tab.tabId)
   runningInstalls.started(backend, tab)
