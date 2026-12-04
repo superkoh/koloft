@@ -4,6 +4,7 @@ import {
   type AccountKind,
   type AccountMeta,
   type AccountView,
+  type BackendId,
   type SignInCommand,
   type SignInFolderKind,
   type SignInProgress,
@@ -12,7 +13,7 @@ import {
 import { shq } from '@shared/shellQuote'
 import { MARK_OUTPUT_START, SignInOutput } from './signInOutput'
 import { findAccount, keychainDelete, validateNewAccount } from './accounts'
-import { installThen } from './toolInstall'
+import { installThen, type InstallTab, type RunningInstall } from './toolInstall'
 
 interface OwnTerminalSignIn {
   homeLogin(name: string): Promise<SignInCommand>
@@ -33,7 +34,8 @@ export interface TerminalSignInDeps {
   forgetAccount(name: string, kind: AccountKind): void
   noteHomeAccount(name: string, kind: SignInFolderKind): void
   homeShellTab(launchCommand: string): { tabId: string; cwd: string }
-  toolInstallPtys: { add(id: string): unknown }
+  installStarted(backend: BackendId, install: RunningInstall): void
+  installTabOf(backend: BackendId): InstallTab | null
   signInChanged(progress: SignInProgress): void
   heldSignInFailure(): SignInProgress | null
   forgetHeldSignInFailure(): void
@@ -46,7 +48,8 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     forgetAccount,
     noteHomeAccount,
     homeShellTab,
-    toolInstallPtys,
+    installStarted,
+    installTabOf,
     signInChanged,
     heldSignInFailure,
     forgetHeldSignInFailure
@@ -83,10 +86,19 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
         : 'invalid-name'
       : validateNewAccount(name, kind)
     if (v !== 'ok') return { ok: false, error: v }
+    const backend = BACKEND_OF_SIGN_IN_FOLDER[kind]
+    const runningInstallBroughtForward = (tab: InstallTab): SignInStart => ({
+      ok: true,
+      progress: { kind, name, again, phase: 'inATab', tab }
+    })
+    const installingBefore = installTabOf(backend)
+    if (installingBefore) return runningInstallBroughtForward(installingBefore)
     if (!again && keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name)))
       return { ok: false, error: 'keychain' }
     if (heldSignInFailure()) forgetHeldSignInFailure()
     const login = await own.homeLogin(name)
+    const installingSince = login.binary ? null : installTabOf(backend)
+    if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
     const envChanges = [
       ...login.envThatWouldSignItInAsAnotherAccount.map((k) => `-u ${k}`),
@@ -100,11 +112,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       `${MARK_OUTPUT_START}; ` +
         (login.binary
           ? signIn(shq(login.binary))
-          : installThen(
-              BACKEND_OF_SIGN_IN_FOLDER[kind],
-              signIn,
-              process.env.KOLOFT_TEST_TOOL_INSTALLER
-            ))
+          : installThen(backend, signIn, process.env.KOLOFT_TEST_TOOL_INSTALLER))
     )
     signInPtys.set(tab.tabId, {
       kind,
@@ -113,7 +121,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       output: new SignInOutput(),
       probeHomeAccount: own.probeHomeAccount
     })
-    if (!login.binary) toolInstallPtys.add(tab.tabId)
+    if (!login.binary) installStarted(backend, { tab, shown: true })
     const progress: SignInProgress = { kind, name, again, phase: 'inATab', tab }
     signInChanged(progress)
     return { ok: true, progress }

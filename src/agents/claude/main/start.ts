@@ -91,7 +91,8 @@ export const start: StartAgent = (koloft) => {
     setupLine: koloft.setupLine,
     PLAIN_KOLOFT_SHIM: plainShim,
     installThen,
-    toolInstallPtys: { add: koloft.toolInstalling },
+    installStarted: koloft.installStarted,
+    installTabOf: koloft.installTabOf,
     signInsWithoutATab: koloft.signInsWithoutATab
   })
 
