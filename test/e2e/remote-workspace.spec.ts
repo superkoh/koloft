@@ -1437,7 +1437,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§5
-  test('E-RW-28: a remote turn that ends while its reported background work still runs shows breathing green with ↻ until the work drains', async ({
+  test('E-RW-28: a remote turn that ends while its reported background work still runs shows the working lamp with ↻ until the work drains', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1451,7 +1451,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await runIn(page, centerTerm(page), '/bg-reported')
       const running = oneStillRunning(row)
       await expect(running).toBeVisible({ timeout: 60_000 })
-      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(row).toHaveClass(/\bst-bg-run\b/)
       await expect(running).toHaveCount(0, { timeout: 90_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/)
@@ -1462,7 +1462,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§8
-  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows breathing green with ↻ past the silence cap, until the command ends', async ({
+  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows the working lamp with ↻ past the silence cap, until the command ends', async ({
     env
   }) => {
     test.setTimeout(300_000)

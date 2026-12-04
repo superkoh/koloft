@@ -1236,7 +1236,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex turn that ends while its child agent still runs shows breathing green with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
+  test('a Codex turn that ends while its child agent still runs shows the working lamp with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
     env
   }) => {
     installCodex(env)
@@ -1255,7 +1255,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(row.locator('.ws-tab-act')).toHaveText(
         'Last: Started a helper: Check the lint config'
       )
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await expect(row).toHaveClass(/\bst-bg-run\b/)
       expect(await pendingAttention(page)).toHaveLength(0)
       expect((await osOutlets(app)).notifications).toHaveLength(notifiedBefore)

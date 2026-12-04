@@ -512,7 +512,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§11 AGY§13
-  test('a command or subagent agy leaves running in the background on the machine shows on its row breathing green with ↻, named by its command line or subagent role, until it ends', async ({
+  test('a command or subagent agy leaves running in the background on the machine shows on its row the working lamp with ↻, named by its command line or subagent role, until it ends', async ({
     env
   }) => {
     setUp(env)

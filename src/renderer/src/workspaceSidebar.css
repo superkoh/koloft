@@ -222,9 +222,7 @@
   background: var(--good);
 }
 .ws-tab.st-working::before,
-.ws-tab.st-bg-run::before,
-.ob-bar.st-working,
-.ob-bar.st-bg-run {
+.ob-bar.st-working {
   animation: barBreathe 2.4s var(--ease) infinite;
 }
 .ws-tab.st-approval::before,
