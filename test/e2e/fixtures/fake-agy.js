@@ -844,7 +844,9 @@ function statusInput() {
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
     terminal_width: process.stdout.columns || 80,
-    tool_confirmation_pending: Boolean(pendingAsk),
+    // AGY§11
+    tool_confirmation_pending:
+      !!pendingAsk && pendingAsk.waitingStep.type !== TOOL_STEP_TYPES.ask_question,
     ...(taskCount ? { task_count: taskCount } : {}),
     transcript_path: c
       ? path.join(
@@ -1153,13 +1155,14 @@ function askUser(turn, ask) {
         resolve(answer)
       }
     }
+    // AGY§14
+    sendFrame('blocked', ask.frame[0], ask.frame[1])
     say(ask.screen)
     updateSummary(c.id, { status: RUNNING, not_fully_idle: 1 })
     streamPush(c, {
       mainTrajectoryUpdate: { stepsUpdate: { indices: [position], steps: [waitingStep] } }
     })
     setAgentState('tool_use')
-    sendFrame('blocked', ask.frame[0], ask.frame[1])
   })
 }
 async function useTool(turn, tool) {

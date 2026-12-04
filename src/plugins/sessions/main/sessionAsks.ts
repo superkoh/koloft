@@ -43,7 +43,6 @@ export interface SessionAskDeps {
   awaitsInput(tabId: string): boolean
   turnOver(tabId: string): boolean
   type(tabId: string, keys: string[], stillWanted?: () => boolean): Promise<boolean>
-  touchedSinceAsked(tabId: string): boolean
   ownerTouchedSince(tabId: string, at: number): boolean
   agents: AgentsWithAsks
 }
@@ -91,7 +90,6 @@ export class SessionAsks {
       turnOver: () => this.d.turnOver(tab),
       type: (keys, stillWanted) => this.d.type(tab, keys, stillWanted),
       ownerTouchedSince: (at) => this.d.ownerTouchedSince(tab, at),
-      ownerTouchedSinceAsked: () => this.d.touchedSinceAsked(tab),
       answered: (reply) => this.emit('answered', tab, reply),
       goingIn: () => this.emit('answerGoingIn', tab)
     }

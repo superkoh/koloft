@@ -26,6 +26,7 @@ export interface StoredApproval {
 export interface StoredQuestion {
   id: string | number
   questions: Question[]
+  shownBy: number
 }
 
 export type StoredAsk = StoredApproval | StoredQuestion
@@ -102,8 +103,9 @@ export class KeyAnswers {
     const asked = openAsk()
     if (anotherAsk(asked)) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    const startedOn = (q: StoredQuestion): boolean => s.ownerTouchedSince(q.shownBy)
     // AGY§14 AGY§16
-    if (asked && 'questions' in asked && s.ownerTouchedSinceAsked())
+    if (asked && 'questions' in asked && startedOn(asked))
       return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
@@ -127,7 +129,7 @@ export class KeyAnswers {
     const answers = refuses ? [] : questionAnswers(ask.questions, reply)
     if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
     // CODEX§20 AGY§14
-    if (s.ownerTouchedSinceAsked()) return { refused: 'started-in-the-terminal' }
+    if (startedOn(ask)) return { refused: 'started-in-the-terminal' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     // AGY§14
     const ticks = ask.questions.some((q) => q.picksSeveral)
@@ -140,7 +142,7 @@ export class KeyAnswers {
     const keys = refuses
       ? this.keys.refuse(ask.questions)
       : answerKeys(this.keys, ask.questions, answers)
-    const stillWanted = (): boolean => !s.ownerTouchedSinceAsked()
+    const stillWanted = (): boolean => !startedOn(ask)
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }
