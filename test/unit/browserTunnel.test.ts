@@ -389,6 +389,33 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(r.stderr).not.toContain('playwright-cli.js')
   })
 
+  it('an attach, or an open after an option that takes its value as the next word, is stopped the same way, as both start a browser', () => {
+    const attach = machine({ installed: true, readOnly: [CACHES] }).run('attach', 'ws://x')
+    expect(attach.status).toBe(1)
+    expect(attach.stderr).toContain(CANNOT_START)
+    const open = machine({ installed: true, readOnly: [CACHES] }).run('-s', 'koloft-tab1', 'open')
+    expect(open.status).toBe(1)
+    expect(open.stderr).toContain(CANNOT_START)
+  })
+
+  it.skipIf(process.platform === 'darwin')(
+    'on Linux, an open with XDG_CACHE_HOME pointed at a folder it can write is still stopped while the home cache folder cannot be written, as its browser would die with the command',
+    () => {
+      const mc = machine({ installed: true, readOnly: [CACHES] })
+      const r = spawnSync('/bin/sh', [path.join(dir, 'playwright-cli'), 'open'], {
+        encoding: 'utf8',
+        env: {
+          HOME: mc.home,
+          PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin`,
+          KOLOFT_TAB_ID: 'tab1',
+          XDG_CACHE_HOME: path.join(dir, 'writable-cache')
+        }
+      })
+      expect(r.status).toBe(1)
+      expect(r.stderr).toContain(`${CANNOT_START} ${path.join(mc.home, CACHES, 'ms-playwright')}`)
+    }
+  )
+
   it('the first open on a machine, with no cli cache folder yet, runs', () => {
     const r = machine({ installed: true }).run('-s=koloft-tab1', 'open', 'https://example.com')
     expect(r.stderr).not.toContain(CANNOT_START)

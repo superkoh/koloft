@@ -2490,7 +2490,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       'playwright-cli close',
       `playwright-cli open ${url}`,
       `playwright-cli open ${url} && echo opened`,
-      'playwright-cli eval document.title'
+      'playwright-cli eval document.title',
+      'playwright-cli close'
     ]
     const config = Buffer.from(
       STAND_IN_MODEL_CONFIG.replace(
