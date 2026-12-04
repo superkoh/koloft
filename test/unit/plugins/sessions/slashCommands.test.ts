@@ -339,9 +339,19 @@ describe('a slash command typed into a session', () => {
     slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
     setStatus('waiting')
     await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
-    expect(posts).toEqual([
-      '⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read before the owner started a turn of their own there.'
-    ])
+    expect(posts).toEqual(['⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read.'])
+  })
+
+  it('a turn the owner starts after the command whose end reaches Koloft before its start, as a remote tab’s can, is not taken as its result either', async () => {
+    let ownerPressed = false
+    const { slash, posts, setStatus } = setup({ ownerPressedAKeySince: () => ownerPressed })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerPressed = true
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('working')
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read.'])
   })
 
   it('a turn the owner starts after the command printed hands back what it printed, not the owner’s reply', async () => {

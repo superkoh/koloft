@@ -107,8 +107,7 @@ function screenShot(lines: string[] | undefined): string | undefined {
 }
 
 const NOTHING_READABLE = 'It printed nothing Koloft can read, and its screen could not be read either.'
-const NOTHING_BEFORE_THE_OWNERS_TURN =
-  'It printed nothing Koloft can read before the owner started a turn of their own there.'
+const NOTHING_BEFORE_THE_OWNERS_TURN = 'It printed nothing Koloft can read.'
 
 function resultOf(
   p: Pending,
@@ -377,8 +376,7 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p) return
     if (!over) {
-      if (!p.worked && this.d.ownerPressedAKeySince(tab, p.typedAt))
-        return this.finishBeforeTheOwnersTurn(tab)
+      if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
       p.worked = true
       clearTimeout(p.settle)
     } else if (p.worked) this.settleAfterMirrorPull(tab, p)
@@ -387,6 +385,7 @@ export class SlashCommands {
   turnEnded(tab: string, turn: Turn): void {
     const p = this.pending.get(tab)
     if (!p || turn.at < p.typedAt) return
+    if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
     if (turn.reply.trim()) p.reply = turn.reply
     if (!p.worked) return
     p.turnEnded = true
@@ -416,6 +415,10 @@ export class SlashCommands {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)
     })
+  }
+
+  private theOwnersTurn(tab: string, p: Pending): boolean {
+    return !p.worked && this.d.ownerPressedAKeySince(tab, p.typedAt)
   }
 
   private finishBeforeTheOwnersTurn(tab: string): void {
