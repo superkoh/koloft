@@ -284,6 +284,17 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
     15 on 2.1.334; without the key, none). Under `-p`, 2.1.334 prints the warning on
     stderr and exits 0; 2.1.293 prints nothing. Koloft's settings do not name it (issue
     #2847). A user or project `settings.json` naming it was not tried.
+- **2.1.336 keeps 2.1.335's 35 hook events.** `strings` of the darwin-arm64 and
+  linux-arm64 builds beside 2.1.335's (2026-12-04): the same 35 names in the same order,
+  the same SessionEnd reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`
+  and SessionStart sources `startup`, `resume`, `clear`, `compact`, `fork`; no
+  `CLAUDE_CODE_*` or `ANTHROPIC_*` name gone; 16 `CLAUDE_CODE_` names new (among them
+  `RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS`, `RELAUNCH_FOLDERS_LEFT_OUT`,
+  `OWNER_TYPING_WAKE_AT`) and `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, none spelled in
+  `src/`. All 90 `--help` pages (the root and every subcommand two levels down,
+  darwin-arm64) are byte-identical to 2.1.335's. Under `claude -p --output-format
+  stream-json --verbose` against a stand-in API the init record names the same 44
+  `slash_commands`, 4 `terminal_slash_commands`, 22 tools, 5 agents and 16 skills on both.
 - **Since 2.1.304 the hooks a skill declares in its `SKILL.md` front matter register
   only while the skills of one source stay within 1,024 hooks and 16,384 matcher
   characters per session**; past that, none of that skill's hooks register and its
@@ -1177,6 +1188,26 @@ file with the field kept carries on both builds.
   line as a removal that did not happen (the row comes back, the line shows in the "did not
   remove" toast), but the removal they finish after Koloft quits does not check for another
   session (issue #2343).
+- **Since 2.1.336 a slow `git status` at exit asks instead of waiting.** Measured
+  2026-12-04 on 2.1.336 beside 2.1.335 (darwin-arm64, python pty with `pyte`, 120
+  columns, scratch `HOME` and `CLAUDE_CONFIG_DIR`, a stand-in Messages API, a one-commit
+  throwaway repo, `claude -w wtp`, one turn, then `/exit`; one run per case). A clean
+  exit, a dirty one answered `2`, and a clean one with 30,000 ignored files wrote the same
+  bytes on both from the empty title on (`ESC ] 0 ; BEL`, the 119-byte resume hint,
+  `Removing worktree…`, then `Worktree removed (no changes)` or `Worktree removed.
+  Uncommitted changes were discarded.`), folder first, branch next, process last (30,000
+  files: 1.63 / 1.64 / 1.69 s on 2.1.336, 1.64 / 1.65 / 1.71 s on 2.1.335). With a `git`
+  first on `PATH` that slept 20 s on every `status` once `/exit` was typed, on a clean
+  worktree, 2.1.335 showed nothing for 20.9 s and then removed it silently (`Worktree
+  removed (no changes)`); 2.1.336 drew the exit page after 15.8 s, its second line `You
+  have an unknown number of uncommitted files, perhaps none (git took too long to list
+  them). These will be lost if you remove the worktree.`, Keep still option 1 and
+  pre-selected, and after `2` printed `Worktree removed. Any uncommitted changes were
+  discarded.` So a clean worktree whose git is slow now waits on the page for a key.
+  Which limit sets the ~16 s was not read (5,000 ms and 15,000 ms constants sit beside
+  the exit check; inferred, not checked). Linux not run; the exit texts appear as often
+  in the linux-arm64 `strings` as in darwin-arm64's. The new result line still starts
+  with `Worktree removed`, the text the removal watch matches.
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
@@ -1471,6 +1502,19 @@ ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
   changelog: "Removed the `subagentStatusLine` setting"). (`strings`, 2026-11-13.)
   2.1.325's builder is the same as 2.1.323's apart from the version stamp (`strings`,
   darwin-arm64, 2026-11-14; not run).
+- **Since 2.1.336 `context_window.used_percentage` and `remaining_percentage` count
+  against the auto-compact window, not `context_window_size`.** Measured 2026-12-04 on
+  2.1.336 beside 2.1.335 (darwin-arm64, python pty, scratch `HOME`, a stand-in Messages
+  API whose replies reported `input_tokens: 100000`, `--model haiku` = `claude-haiku-5-5`,
+  one turn, one run each): both sent `context_window_size: 1000000` and
+  `total_input_tokens: 100000`; 2.1.335 sent `used_percentage: 10`,
+  `remaining_percentage: 90`, 2.1.336 `25` and `75`, as `/context` showed on both
+  (`100k/400k tokens (25%)`, `Auto-compact window: auto (400k tokens)`). The changelog:
+  "for the full window, use `total_input_tokens / context_window_size`". The
+  `context-percentage` widget of ccstatusline 2.2.34, which Koloft's built-in status line
+  runs, prints `used_percentage` as given, so it rendered the two as `10.0%` and
+  `25.0%`: on 2.1.336 the status line says how near the next auto-compaction is, as
+  `/context` does. Other models and Linux not run.
 
 Evidence: binary reading, the CLI reference and two local experiments, 2026-08-07, CC
 2.1.224; render latency measured in live testing (date and CC version not recorded).
@@ -3264,6 +3308,14 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `--settings` with Koloft's hooks and `permissions.allow: ["Bash(koloft *)"]`,
   `--plugin-dir`, `--append-system-prompt-file`, `--session-id` and `--model haiku`;
   the other row shapes the 2.1.306 strings name were not run.
+- **Since 2.1.336 `/help`'s Commands tab has a one-line search field.** 2026-12-04,
+  2.1.336 beside 2.1.335, python pty 120×40 through `pyte`, one run each: right arrow on
+  `/help` showed `⌕ type to search` above the list on 2.1.336 (2.1.335: no search line,
+  each command on two lines), with no `─` rule above or below it, and `inputBoxDraft`
+  read no draft from either screen. Typed text was not seen in the field.
+  `CLAUDE_CODE_FORCE_SYNC_OUTPUT` appears as often in 2.1.336's `strings` (darwin-arm64
+  and linux-arm64) as in 2.1.335's, and a fullscreen scroll in a hidden Koloft window
+  drew 0 torn paints on 2.1.336 (median 37 synchronized frames), 36 with the fix taken out.
 - **An idle claude process holds a lot of memory**: measured 185–350 MB each for idle
   processes about two days old (date and CC version not recorded). On 2026-09-24, CC
   2.1.281, four live sessions (not idle, 20 min to 4 h old) held 196–403 MB each
@@ -3810,6 +3862,17 @@ below was one run.
   (scratch `HOME`, haiku, `--permission-mode default`, a hook that logged its start and
   any SIGTERM and then waited): `1` on a `Bash` dialog ran the command, and 15 s later the
   hook was still alive with no SIGTERM logged.
+- **A late `allow` from the hook after a terminal answer did not run the tool again on
+  2.1.335 or 2.1.336, with a 6 MB transcript.** 2026-12-04, darwin-arm64, python pty,
+  scratch `HOME`, stand-in API, `--permission-mode default`, a resumed session whose
+  transcript was padded to 6.17 MB with `file-history-snapshot` records, a
+  `PermissionRequest` hook that waited; `1` typed at a Bash dialog, then the hook
+  released with `allow` and `updatedInput` 1 s later (command still running) or after
+  Stop: the command ran once (one marker line, one `tool_use`, one `tool_result`) in all
+  four runs, and once with a 155 KB transcript on 2.1.335. So this path is not the one
+  2.1.336's changelog fixed ("a finished tool call running again when its permission
+  answer was repeated in a session whose transcript is over 5 MB"); where that fix sits
+  was not found in `strings` (inferred, not checked: the `control_response` channel).
 - **A hook still waiting when the session ends can make claude skip every SessionEnd
   hook.** 2026-10-06, CC 2.1.291, a pty, haiku, `--dangerously-skip-permissions`,
   Koloft's hook settings with the `.answerable` marker present: an `AskUserQuestion`
@@ -4693,6 +4756,21 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   the same question before any request, with plain words and with
   `--dangerously-skip-permissions`, and none when the pictures folder or a folder
   above it was trusted.
+- **Since 2.1.336 "No" at that question starts without the folder unless a prompt or
+  another case keeps the old exit.** 2026-12-04, python pty, scratch `HOME`, stand-in
+  API, an untrusted folder outside the launch folder, one run each. With `-- "<prompt>"`
+  (Koloft's shape) both builds show `❯ No, exit` / `Yes, add it`, Enter exits with code 1
+  and fires SessionEnd `other` (no SessionStart), and print `To go on, start again with
+  the same flags but without --add-dir <folder>. Add --resume …` (2.1.335: `To go on
+  without it, start again …`); the footer reads `Esc to exit` (2.1.335: `Esc to
+  cancel`). Without a prompt, 2.1.335 still exits; 2.1.336 offers `No, start without it`,
+  and Enter restarts claude without the folder (`ℹ Started without --add-dir <folder> ·
+  use /add-dir to add a directory`, SessionStart `startup`, `workspace.added_dirs: []`
+  in the status JSON); Esc exits with the same line. The cases that keep the exit, read in
+  `whyAddedFoldersCannotBeLeftOut`, not run: a prompt given (also `-p`, non-TTY stdin), an
+  agent chosen, a worktree session, a remote session, a restart already made, first-run
+  onboarding, or the flag `tengu_curious_valley` off. That the restarted claude is a child
+  of the first process is inferred, not checked.
 
 ## §19 The PostToolUse hook adds text after every tool result
 
