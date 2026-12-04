@@ -52,6 +52,8 @@ export const agent = {
   questionToolName: 'ask_question',
   // AGY§2 AGY§32
   instructionFileNames: ['AGENTS.md', 'GEMINI.md'],
+  // AGY§32
+  instructionFolders: [],
   // AGY§5
   trustQuestion: 'Do you trust the contents of this project?',
   // AGY§8

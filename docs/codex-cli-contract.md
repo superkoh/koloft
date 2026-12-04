@@ -2627,6 +2627,13 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   commands starting with \`touch\``) and no file appeared. So a home Koloft makes per
   account sees the owner's own global instructions, skills and command rules only if it
   links them from the owner's home.
+- **No folder of Markdown files is read as instructions.** 2026-12-03, Codex CLI 0.169.0
+  (Homebrew, macOS), `codex exec --skip-git-repo-check hi` with `env -i`, a throwaway
+  `HOME` and `CODEX_HOME`, and a custom provider pointed at a fake Responses server that
+  wrote down each request and answered 400; a codeword in each file. In the request: the
+  cwd's `AGENTS.md` and `$CODEX_HOME/AGENTS.md`. Not in it: `<cwd>/.codex/rules/r.md`,
+  `<cwd>/.agents/rules/r.md`, `$CODEX_HOME/rules/r.md`, and the control
+  `<cwd>/.codex/notes/x.md`.
 - **Developer instructions do not count as the owner asking for sub-agents.** Codex
   ships sub-agents on (`codex features list`: `multi_agent stable true`) but tells the
   model, last in its developer message, `Do not spawn sub-agents unless the user or
