@@ -73,6 +73,7 @@ import { errorText } from '@core/errorText'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
+import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import {
   claudeRecordsFolder,
   END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH,
@@ -84,6 +85,7 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
+  readAnythingIn,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
   START_IN_STATUS_LOG,
@@ -1483,7 +1485,12 @@ export function machineHookSettings(
     quote: dq,
     dialogs: 'record-only'
   })
-  // CC§13
-  if (allowKoloft) settings.permissions = KOLOFT_ALLOW_RULE
+  // CC§13 CC§33
+  settings.permissions = {
+    allow: [
+      ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
+      readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`)
+    ]
+  }
   return settings
 }

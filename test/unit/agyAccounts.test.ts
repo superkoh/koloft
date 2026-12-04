@@ -91,7 +91,8 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     apiKey: false,
     allowKoloft: false,
     playwrightServers: [],
-    workbenchBrowser: false
+    workbenchBrowser: false,
+    foldersToReadWithoutAsking: []
   }
 
   it("starts from the owner's own settings and puts Koloft's title script, status line and trusted folders on top", () => {

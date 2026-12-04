@@ -139,6 +139,10 @@ it("the read of a machine's agy settings brings every Koloft account's trust lis
   expect(config.accountsSettings).toContainEqual({ trustedWorkspaces: ['/home/me/proj'] })
 })
 
+it("the read of a machine's agy settings brings that machine's home folder, for the rule that lets agy read page snapshots there, since agy takes no ~ in it (AGY§26)", () => {
+  expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).home).toBe(home)
+})
+
 it('the pull of a machine’s agy brain brings each conversation’s artifacts, their sidecars and its transcript, and nothing else, so a plan waiting for review can be read on the Mac (AGY§8 AGY§19)', () => {
   const src = path.join(home, 'brain')
   for (const f of [
