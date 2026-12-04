@@ -1530,11 +1530,11 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 20_000)
 
-  it('a shell already parked as a server brings the tab back to working once it starts programs again and again, never for CPU or output alone, and the tab rests once the shell is gone (a test run that sat quiet before its tests began)', async () => {
+  it('a shell already parked as a server brings the tab back to working once it starts programs again and again, and only for that: CPU or output alone neither brings it back nor keeps it working once the starts stop (a test run beside a server that sat quiet before its tests began)', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL13', cwd, initialLines(cwd))
-    tracker.setStatus('tabL13', 'working')
+    const file = await bindCaughtUp(tracker, 'tabL15', cwd, initialLines(cwd))
+    tracker.setStatus('tabL15', 'working')
     appendJsonl(file, [
       commandUseRec('toolu_late', cwd, 'npm run serve-then-test'),
       shellAckRec('toolu_late', cwd)
@@ -1542,13 +1542,12 @@ describe('run-state from the typed task list: each task judged by what it is, an
     const edges: SessionStatus[] = []
     runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
     const cpuMsByPid = new Map([[1, 100]])
-    let phase: 'quiet' | 'served' | 'testing' | 'gone' = 'quiet'
+    let phase: 'quiet' | 'served' | 'testing' = 'quiet'
     let outputBytes = 0
     let scan = 0
     tracker.pidOf = () => 4242
     tracker.inspect = async () => {
       scan++
-      if (phase === 'gone') return { at: Date.now(), shells: new Map() }
       if (phase === 'served') {
         cpuMsByPid.set(1, cpuMsByPid.get(1)! + 60_000)
         outputBytes += 100
@@ -1564,21 +1563,34 @@ describe('run-state from the typed task list: each task judged by what it is, an
         ])
       }
     }
-    await tracker.reportTurnEnd('tabL13', [{ id: 'btoolu_late', type: 'shell' }])
-    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'idle', IDLE_MS * 3)
+    await tracker.reportTurnEnd('tabL15', [{ id: 'btoolu_late', type: 'shell' }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'idle', IDLE_MS * 3)
     phase = 'served'
     await sleep(SERVER_QUIET_MS * 5 + SCAN_MS * 2)
-    expect(status(tracker, 'tabL13')).toBe('idle')
+    expect(status(tracker, 'tabL15')).toBe('idle')
     expect(edges).toEqual(['waiting', 'idle'])
     phase = 'testing'
-    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'working', SCAN_MS * 8)
-    expect(parked(tracker, 'tabL13')).toEqual([
+    await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'working', SCAN_MS * 8)
+    expect(parked(tracker, 'tabL15')).toEqual([
       { id: 'btoolu_late', kind: 'command', label: 'npm run serve-then-test', state: 'working' }
     ])
-    phase = 'gone'
-    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'waiting', HOLD_MS * 4)
+    phase = 'served'
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL15' && s.status === 'waiting',
+      JOB_PAUSE_MS + SCAN_MS * 8
+    )
     expect(edges).toEqual(['waiting', 'idle', 'working', 'waiting'])
-  }, 20_000)
+    expect(parked(tracker, 'tabL15')).toEqual([
+      {
+        id: 'btoolu_late',
+        kind: 'server',
+        label: 'npm run serve-then-test',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 30_000)
 
   it('program starts seen before the process table became unreadable never bring a resting tab back to working', async () => {
     const cwd = makeWorkspace()

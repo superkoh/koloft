@@ -478,6 +478,7 @@ interface Tracked {
       quiet: boolean
       listened: boolean
       programStartsSeenAt: number[]
+      parkedAsServer: boolean
     }
   >
   procsAt: number
@@ -832,9 +833,11 @@ export class SessionTracker extends EventEmitter<{
           const activity = t.shellActivity.get(task.id)
           if (
             sh.listening &&
-            activity?.quiet &&
+            activity &&
+            (activity.quiet || activity.parkedAsServer) &&
             activity.programStartsSeenAt.length < PROGRAM_STARTS_SEEN_BY_A_JOB
           ) {
+            activity.parkedAsServer = true
             parked.push({
               id: task.id,
               kind: 'server',
@@ -929,7 +932,8 @@ export class SessionTracker extends EventEmitter<{
           at: now,
           quiet: false,
           listened: sh.listening,
-          programStartsSeenAt: []
+          programStartsSeenAt: [],
+          parkedAsServer: false
         })
         continue
       }
