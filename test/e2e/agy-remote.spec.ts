@@ -352,11 +352,10 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
       await agyReady(page)
       await runIn(page, centerTerm(page), 'first turn')
-      await expect(wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'first turn' })).toHaveClass(
-        /st-waiting/,
-        { timeout: 60_000 }
-      )
       const agy = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => machineTranscriptOf(env, agy.id), { timeout: 60_000 })
+        .toContain('Answer to: first turn')
       await koloftSessionCommandFromAClaudeTabReadsAgysScreen(page, env, agy, () =>
         machineTranscriptOf(env, agy.id)
       )

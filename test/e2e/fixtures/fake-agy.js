@@ -2001,10 +2001,14 @@ function refuseUnknownCommand(text) {
   typed = text
   drawInputBox(`> Unknown command: ${text}`)
 }
+function redrawOnceTheRefusedTextChanged() {
+  if (!refusedCommand || typed === refusedCommand) return
+  refusedCommand = null
+  drawInputBox(typed ? `> ${typed}` : '>')
+}
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
-  if (text === refusedCommand) return
   if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
@@ -2188,7 +2192,7 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
-  if (key === ESC && refusedCommand) return
+  if (key === ESC && refusedCommand && !turnRunning) return
   if (key === ESC) {
     typed = ''
     if (turnRunning) cancelTurn()
@@ -2196,7 +2200,9 @@ function onKey(key) {
   }
   if (key === ENTER) {
     const line = typed
-    typed = line === refusedCommand ? line : ''
+    if (line === refusedCommand) return
+    refusedCommand = null
+    typed = ''
     return submit(line)
   }
   // AGY§15
@@ -2204,10 +2210,7 @@ function onKey(key) {
   else if (key === CLEAR_THE_LINE)
     typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
-  if (refusedCommand && typed !== refusedCommand) {
-    refusedCommand = null
-    if (!typed) drawInputBox('>')
-  }
+  redrawOnceTheRefusedTextChanged()
 }
 function feed(chunk) {
   let text = chunk
@@ -2226,6 +2229,7 @@ function feed(chunk) {
       }
       // AGY§15
       typed += (pasteBuffer + text.slice(i, end)).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+      redrawOnceTheRefusedTextChanged()
       pasteBuffer = null
       i = end + PASTE_END.length
       continue
