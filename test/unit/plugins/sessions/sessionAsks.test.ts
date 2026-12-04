@@ -138,6 +138,33 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§14
+  it('a held question of several parts takes one line per part; a reply of any other line count is refused, answers nothing and leaves the question open', async () => {
+    const { asks, asksChanged, answered } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const options = [{ label: 'Red' }, { label: 'Green' }]
+    drop(hookFile(MANAGED, 'ask'), {
+      tool_name: 'AskUserQuestion',
+      tool_input: {
+        questions: [
+          { question: 'Which colour?', options },
+          { question: 'Which size?', options: [{ label: 'Small' }, { label: 'Large' }] }
+        ]
+      }
+    })
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
+    for (const reply of ['2', '2\n1\n1'])
+      expect(await asks.answerSession(MANAGED, reply)).toBe(ONE_LINE_PER_QUESTION)
+    expect(fs.existsSync(hookFile(MANAGED, 'answer'))).toBe(false)
+    expect(answered).toEqual([])
+    expect(await asks.answerSession(MANAGED, '2\nlarge')).toBeUndefined()
+    expect(
+      JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8')).hookSpecificOutput.decision
+        .updatedInput.answers
+    ).toEqual({ 'Which colour?': 'Green', 'Which size?': 'Large' })
+    watcher()
+  })
+
+  // CC§14
   it('a newer dialog on the same tab lets the older hook, answered at the Mac, go; a result of another call leaves the open one alone', async () => {
     const { asks, asksChanged } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)

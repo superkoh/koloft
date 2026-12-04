@@ -89,7 +89,7 @@ export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
 export const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
 export const NO = /^(n|no|deny|3)[.!]?$/i
-export const REFUSAL = /^(no|deny)\b/i
+export const REFUSAL = /^(no|deny)[.!]?$/i
 
 export const ESC = '\x1b'
 

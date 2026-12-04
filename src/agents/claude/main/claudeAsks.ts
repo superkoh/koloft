@@ -15,7 +15,6 @@ import {
   NO,
   picksFor,
   REFUSAL,
-  replyLines,
   YES,
   type AgentAsks,
   type AnswerOutcome,
@@ -95,24 +94,29 @@ function decision(d: Record<string, unknown>): Record<string, unknown> {
   return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: d } }
 }
 
+type Refusal = Extract<AnswerOutcome, { refused: string }>
+
 // CC§14
-export function hookAnswer(p: AskPayload, reply: string): Record<string, unknown> {
+export function hookAnswer(
+  p: AskPayload,
+  reply: string
+): { output: Record<string, unknown> } | Refusal {
   const text = reply.trim()
   const input = p.tool_input ?? {}
+  const output = (d: Record<string, unknown>): { output: Record<string, unknown> } => ({
+    output: decision(d)
+  })
   if (p.tool_name === 'AskUserQuestion') {
     const qs = questionsOf(p)
-    const lines = linesPerQuestion(qs, text) ?? replyLines(text)
-    const isLabel = qs.some((q) =>
-      q.options.some((o) => o.label.toLowerCase() === lines[0]?.toLowerCase())
-    )
-    if (REFUSAL.test(text) && !isLabel) return decision({ behavior: 'deny', message: text })
-    const answers = Object.fromEntries(
-      qs.map((q, i) => [q.question, answerOf(q, lines[Math.min(i, lines.length - 1)] ?? text)])
-    )
-    return decision({ behavior: 'allow', updatedInput: { ...input, answers } })
+    const lines = linesPerQuestion(qs, text)
+    const picksAnOption = qs.length === 1 && !!lines && !!picksFor(qs[0]!, lines[0]!)
+    if (REFUSAL.test(text) && !picksAnOption) return output({ behavior: 'deny', message: text })
+    if (!lines) return { refused: 'does-not-fit-the-questions', questions: qs }
+    const answers = Object.fromEntries(qs.map((q, i) => [q.question, answerOf(q, lines[i]!)]))
+    return output({ behavior: 'allow', updatedInput: { ...input, answers } })
   }
-  if (YES.test(text)) return decision({ behavior: 'allow', updatedInput: input })
-  return decision({ behavior: 'deny', message: text })
+  if (YES.test(text)) return output({ behavior: 'allow', updatedInput: input })
+  return output({ behavior: 'deny', message: text })
 }
 
 // CC§14
@@ -187,7 +191,7 @@ function emptyThePlanFeedbackRowFromAnyRow(): string[] {
   ]
 }
 
-type KeysOrRefusal = { keys: string[] } | Extract<AnswerOutcome, { refused: string }>
+type KeysOrRefusal = { keys: string[] } | Refusal
 
 // CC§14
 export function claudeKeysFor(
@@ -406,7 +410,9 @@ export class ClaudeAsks implements AgentAsks {
       }
     if (askId !== undefined && ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
-      this.answerHook(tab, hookAnswer(ask.payload, reply))
+      const held = hookAnswer(ask.payload, reply)
+      if ('refused' in held) return held
+      this.answerHook(tab, held.output)
       s.answered(reply)
       return { taken: 'now' }
     }
