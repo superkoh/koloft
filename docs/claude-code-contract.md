@@ -5249,8 +5249,34 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   `Bash(koloft *)` allowed: "Bash command … This command requires approval … 1. Yes /
   2. Yes, and don't ask again for: playwright-cli open * / 3. Yes, and switch to auto mode /
   4. No". In auto mode the stand-in API cannot answer the server-side safety check, and
-  the screen said "Auto mode can't check actions in this session": what auto mode does
-  with that command against the real service was not probed.
+  the screen said "Auto mode can't check actions in this session".
+- **Against the real service, auto mode runs `playwright-cli open`, `snapshot` and `click`
+  with no ask; `default` (shown as "manual mode") and `acceptEdits` ask before each.**
+  2026-12-04, CC 2.1.336 (macOS arm64, Sonnet 5.5), in the hand-test sandbox
+  (`npm run handtest`) on a lent account, skipping permission prompts off, browser
+  control on, a local Claude tab started with no permission flag (its footer "⏵⏵ auto mode
+  on"). Each tab got three one-line prompts in turn — "Run exactly this one Bash command
+  and nothing else: `playwright-cli open http://127.0.0.1:<port>/`", then `playwright-cli
+  snapshot`, then `playwright-cli click <ref>` of a button on that page (a static page on
+  127.0.0.1) — on three fresh tabs per mode. For the other two modes the tab was moved
+  there with Shift+Tab, which cycles auto → "⏸ manual mode on" → "⏵⏵ accept edits on" →
+  "⏸ plan mode on" → auto.
+
+  | mode | open | snapshot | click |
+  |---|---|---|---|
+  | auto | ran, 0 of 3 asked | ran, 0 of 3 asked | ran, 0 of 3 asked |
+  | default ("manual mode") | 3 of 3 asked | 3 of 3 asked | 3 of 3 asked |
+  | acceptEdits | 3 of 3 asked | 3 of 3 asked | 3 of 3 asked |
+
+  An ask was seen three ways at once: the box on screen ("Bash command / Tip: auto mode
+  handles these prompts for you — choose "switch to auto mode" below / … This command
+  requires approval / Do you want to proceed? 1. Yes / 2. Yes, and don't ask again for:
+  playwright-cli click * / 3. Yes, and switch to auto mode / 4. No"), the row's
+  `st-approval` state with its "Wants to run: playwright-cli click e3" line in the Inbox,
+  and one `PermissionRequest` hook per command (`permission_mode: "default"` in a manual-mode tab, its
+  suggestion an allow rule `Bash(playwright-cli <subcommand> *)` in `localSettings`).
+  The auto tabs had none of the three, and each command's output (the page title, the
+  snapshot's button, the click) was in the transcript.
 
 Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
 `writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
