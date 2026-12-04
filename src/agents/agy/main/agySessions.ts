@@ -117,7 +117,13 @@ import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
 import { noteWrite, shellWrittenFiles, wroteEvent, type FileAcc } from '../../../main/touchedFiles'
 import { agySessionKey } from './agySessionKey'
-import { labelsOf, questionAnswers, yesOrNo, type Question } from '@core/agent/ask'
+import {
+  labelsOf,
+  questionAnswers,
+  refusesTheQuestions,
+  yesOrNo,
+  type Question
+} from '@core/agent/ask'
 import type {
   AnsweredInPlace,
   StoredApproval,
@@ -3128,14 +3134,20 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
-      const answers = questionAnswers(ask.question.questions, reply)
-      const viaApi =
-        answers && ask.pending
-          ? await run.api?.answer(id, ask.pending, answers).then(
-              () => true,
-              () => false
-            )
-          : false
+      const { questions } = ask.question
+      const pending = ask.pending
+      const answers = questionAnswers(questions, reply)
+      const sent = !pending
+        ? undefined
+        : refusesTheQuestions(questions, reply)
+          ? run.api?.refuse(id, pending)
+          : answers && run.api?.answer(id, pending, answers)
+      const viaApi = sent
+        ? await sent.then(
+            () => true,
+            () => false
+          )
+        : false
       if (!viaApi) return false
       run.waiting = undefined
       return { taken: 'now' }

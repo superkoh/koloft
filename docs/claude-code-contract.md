@@ -3953,6 +3953,20 @@ below was one run.
   declined the question on 2.1.293 (1 run) and 2.1.328 (2 of 2) and did either on 2.1.327
   (1 each). The changelog: "in terminals that send Alt as Esc and a key, an unused Alt
   or Option key now declines there".
+- **One Esc declines an `AskUserQuestion` from wherever its highlight is, and the turn
+  stops.** 2026-12-03, CC 2.1.336 (the native binary), a python pty 120×40 drawn
+  through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`, a local fake Messages API
+  answering one canned `AskUserQuestion`, keys 0.3 s apart; one run each: a one-pick
+  question untouched; the same with `hello` typed in its own-words row (`❯ 3. hello`);
+  two questions with the first answered by `1` and the highlight on tab 2; a many-pick
+  question with `hello` typed in its own-words row (`❯ 4. [✔] hello`). Each time one
+  Esc closed the dialog, the screen read `Declined to answer Claude's questions:` and
+  every question, OSC 7501 went `idle` 60–70 ms after the key, and no request went to
+  the model. The transcript got a `tool_result` with `is_error: true`, "The user
+  doesn't want to proceed with this tool use. The tool use was rejected … STOP what you
+  are doing and wait for the user to tell you how to proceed.", which the model reads
+  with the next prompt. A held question denied by the hook instead hands the model the
+  reply as the message and the turn goes on (above).
 - **A digit picks only while the highlight is on a numbered option; where the highlight
   goes.** 2026-11-05, CC 2.1.318 (the native binary), a python pty 120×40 drawn through
   `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`, no hook, a local fake Messages API

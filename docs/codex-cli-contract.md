@@ -3081,6 +3081,20 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `{answers: {colour: {answers: ["None of the above", "user_note: Purple with dots"]}}}`,
   as on a non-blocking one, and the model repeated the words. Not probed: Esc on it, and
   whether a non-null `autoResolutionMs` counts down on its own.
+- **Esc on a question's list stops the turn, and the model is told the question was
+  aborted; the answer frame has no way to decline.** 2026-12-03, codex-cli 0.169.0, the
+  full-screen `codex --no-daemon` in a python pty (120×40, `pyte`), a throwaway `HOME`
+  and `CODEX_HOME` whose `config.toml` points `model_provider` at a fake Responses
+  server on localhost (`wire_api = "responses"`, a made-up key, model `probe-model`),
+  `features.default_mode_request_user_input=true`; the fake answered the first turn with
+  a `request_user_input` call; one run each. The footer read "tab to add notes | enter
+  to submit answer | esc to interrupt". One Esc on question 1/1, and one on question 2/2
+  after `1` answered question 1, drew "■ Conversation interrupted", and OSC 7501 went
+  `working` then `idle` 10 ms later. The next turn's request carried the call's
+  `function_call_output` `"aborted by user after 5.0s"` and a user message
+  `<turn_aborted> The user interrupted the previous turn on purpose. …`. `codex
+  app-server generate-json-schema` on 0.169.0: `ToolRequestUserInputResponse` is only
+  `{answers: {<id>: {answers: string[]}}}`, no field that declines.
 - **Several questions by keys: one answer per question, the last one sends them all.**
   2026-10-29, codex-cli 0.162.0, the full-screen `codex --no-daemon` in a python pty
   (120×40, screen read through `pyte`), a throwaway `CODEX_HOME` whose `config.toml` points
@@ -3289,6 +3303,41 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   a custom provider and typed `/status` while `hello`'s turn still ran, so it does not
   show Codex skips the call; `/mcp` with real MCP servers; a remote machine over a real
   network.
+- **On a slow link `/compact` stays in the composer until its answer comes back, and an
+  Esc before then cancels nothing.** Measured 2026-12-03 with Codex CLI 0.173.0, Linux
+  arm64 from npm, in a Docker container with no network:
+  - The setup was the one above (`codex app-server --listen unix://…`, a `codex --remote
+    unix://…` TUI in tmux at 120×40). The Node relay held every frame 800 ms or 2000 ms
+    each way, standing in for the SSH leg of a remote tab.
+  - A stand-in Responses API held every model answer 6 s.
+  - Typed as Koloft does: empty the box, `/compact`, Esc, Enter, 0.3 s apart. The
+    screen was read every 50 ms for 20 s.
+  - 22 runs: 13 at 800 ms, 9 at 2000 ms.
+
+  Results:
+  - `/compact` stayed in the composer until the `thread/compact/start` answer reached
+    the relay (1.61 s at 800 ms, 4.01 s at 2000 ms). The box emptied 0–50 ms after it,
+    and `turn/started` came 0–7 ms after the answer.
+  - Esc, `q`, Ctrl-E Ctrl-U pressed at 1.2 s, while the box still held `/compact`
+    (8 runs), sent no `turn/interrupt`. Every compaction `completed`, and the box ended
+    empty.
+  - One Esc 0.3 s after `turn/started` did cancel: `turn/interrupt`, then the turn ended
+    `interrupted` (1 run, no delay).
+  - A second Enter at 2.0 s with `/compact` still in the box (3 runs at 2000 ms) sent no
+    second `thread/compact/start` and drew no refusal line.
+  - Not probed: an Esc in the few milliseconds between the answer and `turn/started`,
+    and a round trip over 8 s.
+- **With a real ChatGPT login, `/status` draws its limits at once.** Measured
+  2026-12-03 with Codex CLI 0.169.0 on macOS, a paid ChatGPT login lent by the hand-test
+  sandbox, in a local Koloft tab:
+  - Typed as Koloft does; the screen was read every 50 ms for 8 s.
+  - 28 runs: right as the tab bound, 3 s after it, and after one turn.
+  - Every run was fully drawn 0.053–0.057 s after the Enter, and the screen did not
+    change after that.
+  - In the 14 runs whose rows were read, `Weekly limit: […] N% left (resets …)` and
+    `Credits: N credits` were filled in the first drawn screen. None said "data not
+    available yet".
+  - Not probed: a remote tab with a ChatGPT login, and 0.173.0 with a ChatGPT login.
 - **Esc at an idle prompt**: one shows "esc again to edit previous message"; a second
   one opens "Browsing transcript", where Enter rewinds.
 - **From 0.167.0 a bare `/resume` opens its picker on the TUI's own connection**
