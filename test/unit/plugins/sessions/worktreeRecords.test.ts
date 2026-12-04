@@ -175,9 +175,15 @@ describe('what each agent says about worktrees', () => {
         probes,
         () => probes,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
-      agyBackend(agy, probes, () => probes)
+      agyBackend(
+        agy,
+        probes,
+        () => probes,
+        () => false
+      )
     ]
     expect(backends.map((backend) => backend.id)).toEqual(SESSION_BACKENDS)
     const kept = recordOf('one')
