@@ -1,7 +1,7 @@
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
-import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
+import { UNAVAILABLE, type SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
 import { hasAnAccountOf } from '@shared/accountUsage'
@@ -402,9 +402,7 @@ export default function App(): JSX.Element {
       (list) => {
         if (alive) setProbed(ofEachAgent((b) => backendAvailable(list, b)))
       },
-      () => {
-        if (alive) setProbed(ofEachAgent(() => false))
-      }
+      () => {}
     )
     return () => {
       alive = false
@@ -1378,8 +1376,8 @@ export default function App(): JSX.Element {
     listed: launchable[host].listed,
     lead: launchable[host].sole,
     defaultBackend: sessionMethods.defaultBackend,
-    issue: () => '',
-    note: () => ''
+    issue: (b) => (launchable[host].unavailable.includes(b) ? UNAVAILABLE : ''),
+    note: (b) => (launchable[host].unavailable.includes(b) ? UNAVAILABLE : '')
   })
   const fileTreeRoot = selectionRoot(
     hasWorkbench(landedTab) ? landedTab : undefined,

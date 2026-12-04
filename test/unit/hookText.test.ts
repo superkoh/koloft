@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { app } from 'electron'
 
@@ -99,6 +100,7 @@ const withoutThisMachinesPaths = (text: string): string =>
     .replaceAll(process.execPath, '<the program Koloft runs as>')
     .replaceAll(KOLOFTS_OWN_FOLDER, "<Koloft's own folder>")
     .replaceAll(app.getPath('userData'), '<userData>')
+    .replaceAll(path.join(os.tmpdir(), 'koloft-playwright'), '<temp folder>/koloft-playwright')
     .replaceAll(perInstallHash(), '<hash of this install>')
 
 const part = (title: string, text: string | undefined): string =>

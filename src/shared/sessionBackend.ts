@@ -172,15 +172,10 @@ export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boole
 export function listedBackends(
   methods: SessionMethods,
   installed: ((backend: BackendId) => boolean) | null,
-  host: HostId,
   hasAnAccount: (backend: BackendId) => boolean
 ): BackendId[] {
   const listed = installed
-    ? SESSION_BACKENDS.filter(
-        (b) =>
-          methods.enabled[b] &&
-          (installed(b) || (!runsItsProgramOnThisMac(b, host) && hasAnAccount(b)))
-      )
+    ? SESSION_BACKENDS.filter((b) => methods.enabled[b] && (installed(b) || hasAnAccount(b)))
     : []
   return listed.length ? listed : [methods.defaultBackend]
 }
@@ -189,6 +184,7 @@ export interface LaunchMenu {
   listed: BackendId[]
   named: BackendId[] | null
   sole: BackendId
+  unavailable: BackendId[]
 }
 
 export function launchMenus(
@@ -196,16 +192,25 @@ export function launchMenus(
   installed: ((backend: BackendId) => boolean) | null,
   hasAnAccount: (backend: BackendId) => boolean
 ): Record<HostId, LaunchMenu> {
+  const listed = listedBackends(methods, installed, hasAnAccount)
   const on = (host: HostId): LaunchMenu => {
-    const listed = listedBackends(methods, installed, host, hasAnAccount)
-    const { defaultBackend } = methods
+    const unavailable = installed
+      ? listed.filter((b) => !installed(b) && runsItsProgramOnThisMac(b, host) && hasAnAccount(b))
+      : []
+    const sole = effectiveBackend(methods, new Set(listed.filter((b) => !unavailable.includes(b))))
     return {
       listed,
       named:
-        listed.length < 2 || !listed.includes(defaultBackend)
+        listed.length < 2 || !listed.includes(sole)
           ? null
-          : backendsFrom(defaultBackend).filter((b) => listed.includes(b)),
-      sole: effectiveBackend(methods, new Set(listed))
+          : [
+              sole,
+              ...backendsFrom(methods.defaultBackend).filter(
+                (b) => b !== sole && listed.includes(b)
+              )
+            ],
+      sole,
+      unavailable
     }
   }
   return { local: on('local'), ssh: on('ssh') }

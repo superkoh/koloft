@@ -4417,3 +4417,18 @@ either number is 0), then attaches with `attach -d` to the id that printed; when
 start exits non-zero, it deletes the tab's account and pass files, and attaches to the
 session of that name only when `has-session` finds one running, whose script will never
 read those files; otherwise it ends with the error tmux printed.
+
+## §79 Ctrl-C or Ctrl-\ in an interactive zsh drops the rest of the typed line
+
+- **A foreground command killed by Ctrl-C or Ctrl-\ ends the whole `a; b; c` line in
+  zsh, not in bash.** On a pty (Python `pty.fork`), `zsh -i` and `bash -i` of the
+  system, the line `<installer that sleeps>; [ -x <missing> ] && exit; printf '<OSC mark>'`
+  was typed and the key sent a second later: bash went on and printed the mark, zsh
+  printed nothing more.
+- **Wrapping the command in `sh -c "trap 'exit 130' INT QUIT; <command>"` keeps the rest
+  of the line in both.** The command still stops on the key (its own signal is not
+  trapped), and `sh` then ends by `exit`, not by the signal, so the shell runs on.
+- Measured 2026-12-03, macOS 27.2.1, zsh 5.9, bash 3.2.57, one run of each of the eight.
+
+Koloft dependents: `installThenExit` (`src/main/toolInstall.ts`) runs an agent's
+installer in the tab's shell and needs its end mark to print however the installer ends.

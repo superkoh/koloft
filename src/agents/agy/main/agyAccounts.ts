@@ -146,6 +146,7 @@ export interface KoloftSettings {
   allowKoloft: boolean
   playwrightServers: string[]
   workbenchBrowser: boolean
+  foldersToReadWithoutAsking: string[]
 }
 
 const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
@@ -158,6 +159,8 @@ const strings = (list: unknown): string[] =>
 
 // ADR-0048 AGY§26
 const allowEveryToolOf = (server: string): string => `mcp(${server}/*)`
+// AGY§26
+const readAnythingIn = (folder: string): string => `read_file(${folder})`
 const namesServer = (rule: string, server: string): boolean =>
   rule === `mcp(${server})` || rule.startsWith(`mcp(${server}/`)
 
@@ -214,7 +217,8 @@ export function mergedAgySettings(
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
     ...(k.workbenchBrowser ? k.playwrightServers : [])
       .filter((s) => !usersRules.some((r) => namesServer(r, s)))
-      .map(allowEveryToolOf)
+      .map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
   for (const rule of ours) if (!allow.includes(rule)) allow.push(rule)
   if (allow.length) permissions.allow = allow
