@@ -81,7 +81,7 @@ export type SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]
   draftInItsInputBox(screen: string[]): string | undefined
-  linesSayingItDoesNotKnowTheCommand(screen: string[], typed: string): number
+  saysItDoesNotKnowTheCommand(screen: string[], typed: string): boolean
   priceOf: PriceList
 }
 

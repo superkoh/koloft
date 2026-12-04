@@ -9,9 +9,10 @@ export function codexComposerDraft(lines: string[]): string | undefined {
 }
 
 // CODEX§21
-export function codexLinesSayingItDoesNotKnowTheCommand(lines: string[], typed: string): number {
+export function codexSaysItDoesNotKnowTheCommand(lines: string[], typed: string): boolean {
   const name = typed.trim().split(/\s+/)[0]
-  return lines.filter((line) => line.includes(`Unrecognized command '${name}'`)).length
+  const withoutWrapsOrSpaces = lines.join('').replace(/\s/g, '')
+  return withoutWrapsOrSpaces.includes(`Unrecognizedcommand'${name}'`)
 }
 
 const CODEX_PANEL_KEY_HINT = /\b(esc (back|close|exit)|q close)\b/

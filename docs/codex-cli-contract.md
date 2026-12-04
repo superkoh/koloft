@@ -3192,7 +3192,9 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   the screen showed `• Unrecognized command '/stauts'. Type "/" for a list of supported
   commands.` above `› /stauts`, unchanged at 2 s. `/stauts foo` quotes only the name
   (`'/stauts'`). Each further Enter adds one more such line and leaves the text in the
-  box; earlier refusal lines stay on screen above it.
+  box; earlier refusal lines stay on screen above it. At 40 columns the line wraps with
+  no indent, and a name too long for the row is cut mid-name: `• Unrecognized command
+  '/some-very-long-` then `unknown-command-name'. Type "/" for a`.
 - **Menus**: `/model` with no argument sends `model/list` and opens a picker; one Esc
   closes it with nothing changed. Text typed into the open picker is lost and its CR
   picks the highlighted row. `/mention` opens a picker that one Esc closes, leaving `@` in

@@ -223,22 +223,16 @@ export class SlashCommands {
     return this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines) === text.trim()
   }
 
-  private saidItDoesNotKnowIt(tab: string, p: Pending, lines: string[]): boolean {
-    const said = (screen: string[]): number =>
-      this.manifestOf(tab)?.pureFunctions.linesSayingItDoesNotKnowTheCommand(screen, p.text) ?? 0
-    return (
-      p.screenBeforeTyping !== undefined && said(lines) > said(p.screenBeforeTyping.split('\n'))
-    )
-  }
-
   // CC§12 CODEX§21 AGY§23
   private checkTheEnterLanded(tab: string, p: Pending): void {
     const enterAgainIfStillTyped = async (): Promise<void> => {
       if (!this.unanswered(tab, p)) return
       const lines = await this.d.screen(tab).catch(() => undefined)
       if (!lines || !this.unanswered(tab, p)) return
-      if (this.stillInTheBox(tab, p.text, lines) && !this.saidItDoesNotKnowIt(tab, p, lines))
-        await this.press(tab, ['\r'])
+      const anotherEnterRunsIt =
+        this.stillInTheBox(tab, p.text, lines) &&
+        !this.manifestOf(tab)?.pureFunctions.saysItDoesNotKnowTheCommand(lines, p.text)
+      if (anotherEnterRunsIt) await this.press(tab, ['\r'])
       this.readScreenSoon(tab, p)
     }
     p.timers.push(setTimeout(() => void enterAgainIfStillTyped(), AN_ENTER_LANDS_WITHIN_MS))

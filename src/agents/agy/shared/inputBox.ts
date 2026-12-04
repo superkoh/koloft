@@ -10,7 +10,7 @@ export function agyInputBoxDraft(lines: string[]): string | undefined {
 const AGY_UNKNOWN_COMMAND = 'Unknown command: '
 
 // AGY§23
-export function agyLinesSayingItDoesNotKnowTheCommand(lines: string[], typed: string): number {
+export function agySaysItDoesNotKnowTheCommand(lines: string[], typed: string): boolean {
   const name = typed.trim().split(/\s+/)[0]
-  return lines.filter((line) => line.split(AGY_UNKNOWN_COMMAND)[1]?.trim() === name).length
+  return lines.some((line) => line.split(AGY_UNKNOWN_COMMAND)[1]?.trim() === name)
 }

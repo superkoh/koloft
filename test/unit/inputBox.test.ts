@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  codexLinesSayingItDoesNotKnowTheCommand,
+  codexSaysItDoesNotKnowTheCommand,
   codexShowsAPanel,
   codexShowsAPanelOnItsScreen
 } from '../../src/agents/codex/shared/inputBox'
-import { linesSayingItDoesNotKnowTheCommand } from '../../src/agents/claude/shared/inputBox'
-import { agyLinesSayingItDoesNotKnowTheCommand } from '../../src/agents/agy/shared/inputBox'
+import { saysItDoesNotKnowTheCommand } from '../../src/agents/claude/shared/inputBox'
+import { agySaysItDoesNotKnowTheCommand } from '../../src/agents/agy/shared/inputBox'
 
 const FOOTER = ['', '  GPT-6.1-Sol default · ~/work', '  ? for shortcuts', '', '']
 const COMPOSER = ['› Ask Codex to do anything', ...FOOTER]
@@ -89,22 +89,30 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
 })
 
 // CC§12 CODEX§21 AGY§23
-describe('the lines that say an agent does not know a typed command, counted from its own refusal and only for that command', () => {
+describe('an agent says it does not know a typed command: its own refusal, naming only that command', () => {
   it.each([
     [
       'codex',
-      codexLinesSayingItDoesNotKnowTheCommand,
+      codexSaysItDoesNotKnowTheCommand,
       '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
     ],
-    [
-      'claude',
-      linesSayingItDoesNotKnowTheCommand,
-      '● Unknown command: /stauts. Did you mean /status?'
-    ],
-    ['agy', agyLinesSayingItDoesNotKnowTheCommand, '> Unknown command: /stauts']
-  ] as const)('%s', (_agent, count, refusal) => {
-    expect(count([refusal, refusal, '› /stauts foo'], '/stauts foo')).toBe(2)
-    expect(count([refusal], '/stau')).toBe(0)
-    expect(count([refusal], '/status')).toBe(0)
+    ['claude', saysItDoesNotKnowTheCommand, '● Unknown command: /stauts. Did you mean /status?'],
+    ['agy', agySaysItDoesNotKnowTheCommand, '> Unknown command: /stauts']
+  ] as const)('%s', (_agent, says, refusal) => {
+    expect(says(['', refusal, '› /stauts foo'], '/stauts foo')).toBe(true)
+    expect(says([refusal], '/stau')).toBe(false)
+    expect(says([refusal], '/status')).toBe(false)
+  })
+
+  it('in Codex, also when a narrow tab wraps the refusal in the middle of the command’s name', () => {
+    const wrapped = [
+      "• Unrecognized command '/some-very-long-",
+      'unknown-command-name\'. Type "/" for a',
+      'list of supported commands.',
+      '› /some-very-long-unknown-command-name'
+    ]
+    expect(codexSaysItDoesNotKnowTheCommand(wrapped, '/some-very-long-unknown-command-name')).toBe(
+      true
+    )
   })
 })

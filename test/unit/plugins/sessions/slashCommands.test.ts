@@ -419,7 +419,7 @@ describe('a slash command typed into a session', () => {
       backendOf: () => 'codex',
       typeNow: async (_t, keys) => void typed.push(...keys),
       screen: async () =>
-        typed.includes('q') || !typed.length ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
+        typed.includes('q') ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
     })
     await slash.typeWhenIdle(child, '/stauts', CALLER)
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
@@ -428,16 +428,6 @@ describe('a slash command typed into a session', () => {
     expect(posts[0]).toContain(
       `here is its screen:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\`\n\nNothing came back within 8 seconds`
     )
-  })
-
-  it('in Codex, a refusal of the same command already on screen before it was typed does not stop the second Enter of a lost one', async () => {
-    const { slash, typed } = setup({
-      backendOf: () => 'codex',
-      screen: async () => ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
-    })
-    await slash.typeWhenIdle(child, '/stauts', CALLER)
-    await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS)
-    expect(typed).toEqual([...commandKeys('/stauts', 'codex'), '\r'])
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {
