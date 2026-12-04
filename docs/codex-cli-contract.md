@@ -2176,9 +2176,10 @@ real account, Assist's argv (`exec --skip-git-repo-check --ephemeral --ignore-us
   non-interactively and immediately rejects approval requests it receives.` plus three
   hint lines. Stdout (`ROUTED`) and exit code 0 were the same; 0.174.0 used 3,145 tokens
   against 2,409. With `-c approval_policy="never"` added, 0.174.0 printed `approval:
-  never`, no warning, and used 2,410 tokens, so Assist's argv now gives it. That the
-  same `-c` changes nothing on builds before 0.174.0, whose one-shot already ran
-  `never`, is **inferred, not checked**.
+  never`, no warning, and used 2,410 tokens, so Assist's argv now gives it. With that
+  `-c` and an empty `config.toml`, 0.173.0 printed `approval: never` and used 2,409
+  tokens, and the minimum, 0.161.0, `approval: never` and 2,052, each with `ROUTED` and
+  exit code 0 (one real run each).
 
 **A ChatGPT login refreshes only within 5 minutes of its access token's expiry, and a
 refresh token works once.** Read 2026-11-19 from the 0.169.0 source
@@ -2873,8 +2874,11 @@ Codex's own full-screen screen from one that prints and exits.
   `codex -i a.png b.png` reads as a prompt, which opens the TUI anyway.
 - **0.174.0 adds `--cloud` and `--env <ENV_ID>`** to `codex`, `resume`, `fork` and
   `agents`, the only change to `codex --help` (2026-12-04, `--help` of 0.173.0 and
-  0.174.0). `--cloud` takes no value ("Open the session on Codex Cloud") and opens the
-  TUI there (not run). `--env` takes one ("Use this saved Cloud environment when starting
+  0.174.0). `--cloud` takes no value ("Open the session on Codex Cloud"); a session it
+  opens was not run, but before `exec` it is refused by Codex itself: `codex --cloud exec
+  "say hi"` exited 1 with `Error: --cloud supports interactive sessions, agents, and
+  resume`, and `codex --cloud exec --help` printed `exec`'s help (2026-12-04, a throwaway
+  home with no login). `--env` takes one ("Use this saved Cloud environment when starting
   a thread with --cloud"), so before it was on the list above `codex --env <id> exec …`
   read as a line that opens the TUI and `codex --env exec` as `exec`.
 - That `login` opens no full-screen screen is read off its help text ("Manage login"),
