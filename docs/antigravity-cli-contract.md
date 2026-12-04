@@ -1199,6 +1199,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     above `N+1` opens nothing and the Esc then skips. Koloft does the same as for Codex
     instead: once the person pressed a key in a question since it was asked, it
     leaves it to them and presses nothing.
+  - The Connect API (§16) answers over whatever the person did on screen. agy 1.5.23
+    (build `1.5.23-4790387785728000`, Linux arm64 from the manifest), Docker `--network
+    none` (`koloft-probe-muse-agy`, tmux, 160×50), a fresh `--gemini_dir`, a fake Gemini
+    server, keys by `tmux send-keys`, `HandleCascadeUserInteraction` 1.5 s after the
+    keys, 2026-12-03; one run each. Two questions, `1` (Apple) pressed so the box showed
+    "Question 2/2": `selectedOptionIds: ["2"]` for both sent `A1: Banana\nA2: Large`,
+    and `cancelled: true` sent the `user cancelled ask_question` error of §16. One
+    question, `3` and `mango` typed into "Your answer:" and not sent: `["2"]` sent `A1:
+    Banana`. Each time `200 {}`, the box closed with "Answered from another device.",
+    and nothing the person pressed reached the model. So Koloft leaves a question the
+    person pressed a key in alone on this route too.
 - **Esc skips one question at a time; skipping the last sends them all as skipped, and
   the turn goes on.** agy 1.5.23 (build `1.5.23-4790387785728000`, Linux arm64 from the
   manifest, sha512 checked), Docker `--network none` (`koloft-probe-muse-agy`, tmux,
