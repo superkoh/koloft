@@ -688,15 +688,17 @@ describe('AgySessions launch', () => {
   // AGY§26
   it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
     agentTools = false
-    const realTemp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'real-temp-')))
-    const linkedTemp = `${realTemp}-link`
+    const realTemp = path.join(home, 'real-temp')
+    const linkedTemp = path.join(home, 'linked-temp')
+    fs.mkdirSync(realTemp)
     fs.symlinkSync(realTemp, linkedTemp)
     const tmpdirBefore = process.env.TMPDIR
     process.env.TMPDIR = linkedTemp
     try {
       await launch()
     } finally {
-      process.env.TMPDIR = tmpdirBefore
+      if (tmpdirBefore === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmpdirBefore
     }
     expect(
       JSON.parse(
