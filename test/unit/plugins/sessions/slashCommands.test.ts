@@ -436,6 +436,44 @@ describe('a slash command typed into a session', () => {
     expect(posts).toHaveLength(1)
   })
 
+  it('in Codex, a refusal first seen when nothing came back in 8 seconds is still posted as its answer, with no word of Esc', async () => {
+    const typed: string[] = []
+    let readable = false
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      typeNow: async (_t, keys) => void typed.push(...keys),
+      screen: async () => {
+        if (!typed.length) return SCREEN_BEFORE_TYPING
+        if (!readable) throw new Error('no screen')
+        return typed.length > 4 ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
+      }
+    })
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+    readable = true
+    await vi.advanceTimersByTimeAsync(1 + MORE_OUTPUT_SETTLES_MS)
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\``
+    ])
+  })
+
+  it('in Codex, a command still in the box when nothing came back in 8 seconds gets the keys that close a pager and empty the box, and the screen as it was before those keys is posted with the word of Esc', async () => {
+    const typed: string[] = []
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      typeNow: async (_t, keys) => void typed.push(...keys),
+      screen: async () =>
+        !typed.length ? SCREEN_BEFORE_TYPING : typed.includes('q') ? ['›'] : ['', '› /status', '']
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed.slice(4)).toEqual(['\r', '\x1b', 'q', '\x05\x15'])
+    expect(posts[0]).toContain(
+      'here is its screen:\n```\n› /status\n```\n\nNothing came back within 8 seconds'
+    )
+  })
+
   it('in Antigravity, whose box row shows the refusal of an unknown command, the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied with the keys that close what it drew', async () => {
     const { slash, typed, posts } = setup({ backendOf: () => 'agy' }, [
       RULE,
