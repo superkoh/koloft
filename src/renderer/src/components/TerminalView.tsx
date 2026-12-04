@@ -38,18 +38,6 @@ const COMMAND_KEY_LINE_EDITS = new Map([
   ['Backspace', CLEAR_TO_LINE_START]
 ])
 
-const inputMethodHandBacks = new Set<() => void>()
-let listeningForHandBacks = false
-
-function whenAPageFieldLosesTheCaret(handBack: () => void): () => void {
-  if (!listeningForHandBacks) {
-    listeningForHandBacks = true
-    window.api.browser.onTakeInputMethodBack(() => inputMethodHandBacks.forEach((f) => f()))
-  }
-  inputMethodHandBacks.add(handBack)
-  return () => void inputMethodHandBacks.delete(handBack)
-}
-
 function commandKeyLineEdit(e: KeyboardEvent): string | undefined {
   if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return undefined
   return COMMAND_KEY_LINE_EDITS.get(e.key)
@@ -399,36 +387,7 @@ function LiveTerminal({
       clearTimer = setTimeout(() => {
         if (!composing && ta) ta.value = ''
       }, 0)
-      if (!owedTheInputMethod) return
-      owedTheInputMethod = false
-      owedTimer = setTimeout(handItBackNextFrame, 0)
     }
-
-    let owedTheInputMethod = false
-    let owedTimer: ReturnType<typeof setTimeout> | undefined
-    let handingTheKeysBack = false
-    let handBackFrame = 0
-    // PLATFORM§10
-    const handTheInputMethodBack = (): void => {
-      handBackFrame = 0
-      if (!ta || document.activeElement !== ta) return
-      if (composing) {
-        owedTheInputMethod = true
-        return
-      }
-      const stand = document.createElement('textarea')
-      stand.style.cssText = 'position:fixed;left:-9999px'
-      document.body.appendChild(stand)
-      handingTheKeysBack = true
-      stand.focus({ preventScroll: true })
-      ta.focus({ preventScroll: true })
-      handingTheKeysBack = false
-      stand.remove()
-    }
-    const handItBackNextFrame = (): void => {
-      handBackFrame ||= requestAnimationFrame(handTheInputMethodBack)
-    }
-    const offFieldLeft = whenAPageFieldLosesTheCaret(handItBackNextFrame)
     ta?.addEventListener('compositionstart', onCompStart)
     ta?.addEventListener('compositionend', onCompEnd)
 
@@ -487,9 +446,9 @@ function LiveTerminal({
       onOutputRef.current?.()
     })
     window.api.terminal.attach(id)
-    // PLATFORM§22 PLATFORM§10 CC§12
+    // PLATFORM§22
     const inputSub = term.onData((data) => {
-      if (composing || commitGrace || handingTheKeysBack) return
+      if (composing || commitGrace) return
       window.api.terminal.write(id, data)
     })
 
@@ -540,9 +499,6 @@ function LiveTerminal({
       inputSub.dispose()
       stopWaitingForSyncFrame()
       cancelAnimationFrame(clampRaf)
-      cancelAnimationFrame(handBackFrame)
-      clearTimeout(owedTimer)
-      offFieldLeft()
       clearTimeout(clearTimer)
       clearTimeout(fitTimer)
       offDragEnd()
