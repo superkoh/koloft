@@ -29,11 +29,11 @@ fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
 o="${OUTPUT_DIR}"
-(umask 077; mkdir -p "$o")
+(umask 077; mkdir -p "$o") 2>/dev/null
 for d in "$o"/*; do
   [ -d "$d" ] && [ ! -f "${REMOTE_TABS_DIR}/\${d##*/}.sh" ] || continue
   find "$d" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
-  rmdir "$d" 2>/dev/null
+  find "$d" -depth -type d -empty -delete 2>/dev/null
 done
 PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION

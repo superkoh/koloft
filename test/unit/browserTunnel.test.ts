@@ -358,7 +358,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
   it('removes the files a day old or more from the output folder of a tab whose script is gone from the machine, then that folder once empty, and leaves a tab that still has its script alone', () => {
     const mc = machine({ installed: true })
     const outputs = path.join(mc.home, '.koloft', 'playwright-output')
-    const closedOld = path.join(outputs, 'closed-tab', 'page-old.yml')
+    const closedOld = path.join(outputs, 'closed-tab', 'traces', 'trace-old.zip')
     const closedAgainOld = path.join(outputs, 'closed-again', 'page-old.yml')
     const closedAgainFresh = path.join(outputs, 'closed-again', 'page-new.yml')
     const openOld = path.join(outputs, 'open-tab', 'console-old.log')
@@ -370,7 +370,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
       if (f !== closedAgainFresh) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
     }
     mc.run()
-    expect(fs.existsSync(path.dirname(closedOld))).toBe(false)
+    expect(fs.existsSync(path.join(outputs, 'closed-tab'))).toBe(false)
     expect(fs.readdirSync(path.dirname(closedAgainOld))).toEqual(['page-new.yml'])
     expect(fs.existsSync(openOld)).toBe(true)
   })
