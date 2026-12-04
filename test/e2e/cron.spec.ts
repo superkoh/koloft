@@ -290,7 +290,7 @@ function startAKidOnlyInTheFirstRun(env: E2EEnv): string {
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'
 const KEPT_FOR_THE_SESSION_IT_STARTED =
-  'with "Close it" on, a run whose own turn has ended stays open and says why while a session it started is still in the list, even once that session’s turn has ended; it does not hold the next run, and it closes for good once that session is closed for good'
+  'with "Close it" on, a run whose own turn has ended stays open and says why while a session it started is still in the list, even once that session’s turn has ended; it does not hold the next run, the job card keeps naming it as an earlier run meanwhile, and it closes for good once that session is closed for good'
 
 async function histStates(page: Page): Promise<string[]> {
   return (await histLines(page)).map((l) => l.state)
@@ -363,6 +363,7 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
     .poll(() => histStates(page), { timeout: 120_000 })
     .toEqual(['Done — 1 session it started is still open', 'Done — closed itself'])
   await expect(cronRows(page, wsName)).toHaveCount(1)
+  await expect(last).toContainText(HELD_BY_THE_KID)
 
   await closeCron(page)
   await openMenu(page, kidRow)
