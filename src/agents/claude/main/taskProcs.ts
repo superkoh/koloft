@@ -3,14 +3,9 @@ import path from 'path'
 import { descendants, type ProcessTable } from '../../../main/processTable'
 import { makeExec, type Exec } from '../../../main/taskProcs'
 import { looksLikeClaude } from './claudeLiveness'
+import type { ToolShellOnMachine } from '@core/agent/agentsMain'
 
-export interface ShellProc {
-  pid: number
-  ageMs: number
-  listening: boolean
-  cpuMsByPid: Map<number, number>
-  outputBytes: number
-}
+export type ShellProc = Omit<ToolShellOnMachine, 'output'>
 
 export interface TaskProcs {
   at: number
