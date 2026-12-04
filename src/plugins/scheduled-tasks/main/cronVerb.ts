@@ -258,7 +258,9 @@ export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
 
 function lastText(job: CronJob, live: LiveRun[], now: Date): string {
   const last = lastRunOf(job, live, now)
-  return last ? `${last.lead}${last.words}` : 'never run'
+  if (!last) return 'never run'
+  const earlier = last.earlier ? ` · ${last.earlier.lead}${last.earlier.words}` : ''
+  return `${last.lead}${last.words}${earlier}`
 }
 
 function nextText(job: CronJob, live: LiveRun[], now: Date): string {
