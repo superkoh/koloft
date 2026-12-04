@@ -353,7 +353,13 @@ import {
   writeAgentPlugin,
   writeDocsPlugin
 } from './agentPlugin'
-import { installThen, pathWithDirFirst, pathWithDirLast, pathWithInstallDir } from './toolInstall'
+import {
+  RunningInstalls,
+  installThenExit,
+  pathWithDirFirst,
+  pathWithDirLast,
+  pathWithInstallDir
+} from './toolInstall'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -2054,12 +2060,14 @@ function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
 }
 
 const toolInstallPtys = new Set<string>()
+const runningInstalls = new RunningInstalls()
 
 function installTool(backend: BackendId): { tabId: string; cwd: string } {
-  const tab = homeShellTab(
-    installThen(backend, () => 'exit', process.env.KOLOFT_TEST_TOOL_INSTALLER)
-  )
+  const running = runningInstalls.of(backend)
+  if (running && ptyMgr.get(running.tabId)?.alive) return running
+  const tab = homeShellTab(installThenExit(backend, process.env.KOLOFT_TEST_TOOL_INSTALLER))
   toolInstallPtys.add(tab.tabId)
+  runningInstalls.started(backend, tab)
   return tab
 }
 
@@ -2449,6 +2457,7 @@ app.whenReady().then(() => {
     if (kind && kind !== 'shell') agentsMain.terminalSaid(kind, d.id, d.data)
     signInsWithoutATab.said(d.id, d.data)
     if (signInPtys.size) signInPtys.get(d.id)?.output.feed(d.data)
+    runningInstalls.said(d.id, d.data)
     worktreeExits.watchForWorktreeRemoval(d.id, d.data)
     terminalOutput.push(d.id, d.data)
   })
@@ -2504,6 +2513,7 @@ app.whenReady().then(() => {
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
     const signInNobodyOpened =
       signInsWithoutATab.terminalEnded(e.id) && !terminalOutput.isAttached(e.id)
+    runningInstalls.ended(e.id)
     if (toolInstallPtys.delete(e.id)) {
       sessionBackends.forgetAvailability()
       pushToSessions.toolsChanged()
