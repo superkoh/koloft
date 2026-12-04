@@ -724,7 +724,11 @@ promise nobody handled to the same log, with no toast.
   swap works in a field inside such an iframe too (hidden e2e window, the same day). A
   `<webview>` whose page crashed while it held the caret stays the host's active
   element, and sending to its frames (`mainFrame.framesInSubtree`, then `frame.send`)
-  throws "Render frame was disposed before WebFrameMain could be accessed". With the
+  throws "Render frame was disposed before WebFrameMain could be accessed". A
+  cross-site iframe whose own process was killed while its page lives on is another
+  matter: it stays in `framesInSubtree`, `detached` and `isDestroyed()` both true, and
+  `send` to it does nothing and throws nothing (reading its `url` or `osProcessId`
+  throws that error; hidden e2e window, the same day). With the
   app in the background (Finder in front) the guest that held the caret hears no `blur`
   either and still answers `hasFocus()` true; the swap done then gave the word back
   once the app was in front again, 3 of 3, as the host's swap did for the terminal. The
@@ -735,7 +739,8 @@ promise nobody handled to the same log, with no toast.
   then hears only `change`, when the field's text changed since it got the caret; a
   selected range in an `<input>` and the caret in the middle of a `contenteditable`
   stay where they were, and no `selectionchange` fires (the hidden-`<textarea>` swap
-  fires one).
+  fires one). A mouse drag that is selecting text in the field when the swap runs goes
+  on to its end (CDP mouse, hidden e2e window, 2 of 2).
 - **A word half typed inside a guest ends when any other guest moves its focus.** Same
   day and setup: with "nihao" open in a page's `<input>`, another session's hidden
   guest getting a Playwright `click` on a field, or a `focus()` from a field to a
