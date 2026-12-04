@@ -27,5 +27,5 @@ export const PARTS_THE_TEST_DOES_NOT_USE = {
   terminalEnded: () => {},
   hookSettingsInAnyTab: () => undefined,
   machineChanged: () => {},
-  toolShellsOnMachineSaid: () => {}
+  heartbeatAnswered: () => {}
 }

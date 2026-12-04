@@ -61,7 +61,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {

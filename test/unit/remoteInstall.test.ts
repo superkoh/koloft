@@ -20,13 +20,19 @@ import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
-import type { ToolShellOnMachine } from '../../src/core/agent/agentsMain'
+import {
+  toolShellsSaid,
+  type ToolShellOnMachine,
+  type ToolShellsOnMachine
+} from '../../src/agents/claude/main/machineToolShells'
 
 const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
 const EVERY_AGENTS_ENSURE = EVERY_AGENT.ensuresOnTheMachine()
 const PIECES = EVERY_AGENT.heartbeatPieces()
 const claudesTmp = (parsed: ReturnType<typeof parseHeartbeat>): MachineTmp | undefined =>
   machineTmpFrom(parsed.saidByAgent.get('claude') ?? [])
+const claudesToolShells = (parsed: ReturnType<typeof parseHeartbeat>): ToolShellsOnMachine | null =>
+  toolShellsSaid(parsed.saidByAgent.get('claude') ?? [])
 const ENSURE_SH = ensureSh(EVERY_AGENTS_ENSURE)
 
 const CLAUDE_PROJECTS_OF_API = [{ folder: REMOTE_CLAUDE_PROJECTS, subfolders: ['-home-koh-api'] }]
@@ -722,7 +728,7 @@ describe('the heartbeat question', () => {
       ].join('\n'),
       PIECES
     )
-    expect(parsed.toolShells).toEqual({
+    expect(claudesToolShells(parsed)).toEqual({
       outputs: [output],
       shells: [
         {
@@ -743,15 +749,18 @@ describe('the heartbeat question', () => {
 
   it('a heartbeat whose scan for tool calls did not run says nothing about them; one that found shells but could not list programs (no ps) names the shells and says nothing of their programs; a shell gone before ps ran is left out; one that found none says there are none', () => {
     const output = '/t/tasks/b1.output'
-    expect(parseHeartbeat('k-aaa\n', PIECES).toolShells).toBeNull()
-    expect(parseHeartbeat(`toolscan\ntoolshell 4242 ${output}\n`, PIECES).toolShells).toEqual({
+    const toolShells = (stdout: string): ToolShellsOnMachine | null =>
+      claudesToolShells(parseHeartbeat(stdout, PIECES))
+    expect(toolShells('k-aaa\n')).toBeNull()
+    expect(toolShells(`toolscan\ntoolshell 4242 ${output}\n`)).toEqual({
       outputs: [output],
       shells: null
     })
-    expect(
-      parseHeartbeat(`toolscan\ntoolshell 4242 ${output}\ntoolps\n`, PIECES).toolShells
-    ).toEqual({ outputs: [output], shells: [] })
-    expect(parseHeartbeat('k-aaa\ntoolscan\n', PIECES).toolShells).toEqual({
+    expect(toolShells(`toolscan\ntoolshell 4242 ${output}\ntoolps\n`)).toEqual({
+      outputs: [output],
+      shells: []
+    })
+    expect(toolShells('k-aaa\ntoolscan\n')).toEqual({
       outputs: [],
       shells: []
     })
@@ -775,7 +784,7 @@ describe('the heartbeat question', () => {
     const runsItsPerl = (pid: number): boolean =>
       spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
     const mine = (): ToolShellOnMachine[] =>
-      (ask([]).toolShells?.shells ?? [])
+      (claudesToolShells(ask([]))?.shells ?? [])
         .filter((s) => s.output.startsWith(tasks))
         .sort((a, b) => a.output.localeCompare(b.output))
     try {

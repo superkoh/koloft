@@ -1172,7 +1172,17 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   Bash sandbox (`sandbox.enabled`, CC 2.1.310) `open` fails before any of this, with
   `EPERM` on its daemon file under `~/Library/Caches/ms-playwright/daemon/`, whether the
   variable is set or not. (Measured 2026-10-25 with @playwright/cli 0.1.22 as Koloft
-  0.54.0 ships it.)
+  0.54.0 ships it.) On a Linux machine over SSH (Docker lab, Debian, @playwright/cli
+  0.1.23 through Koloft's machine wrapper, 2026-12-03) it is the same: unset, a remote
+  tab's first `open` put `page-<time>.yml` and two `console-<time>.log` into
+  `.playwright-cli/` of the project; set, they went to that folder and the project got
+  nothing. The folder it makes takes the process's umask (under 022: the folder 0755, the
+  files 0644). So a fixed name under `/tmp` is one account's: a second account's `mkdir`
+  of its own folder under `/tmp/koloft-playwright` made by the first failed with
+  "Permission denied", and that account could read the first one's snapshot. `~/.koloft`
+  there was 0755 too; only a parent folder made 0700 keeps the snapshots from other
+  accounts. The snapshot path `open` prints is relative to the working folder
+  (`../.koloft/…` from the project).
 - **Two installs of playwright-cli share a daemon only through a `.playwright`
   folder.** Without one, each install's own root names its bucket, so the same session
   name in the same folder gave two daemons, each reading its own page. With a
@@ -3976,7 +3986,7 @@ Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workben
 menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by
 `ptyManager.ts` and `remote/launch.ts` (Workbench shells) and
 `src/agents/codex/main/codexMachine.ts`; `TOOL_SHELLS_IN_FLIGHT` in
-`src/main/remote/install.ts` (a remote tab's background commands).
+`src/agents/claude/main/machineToolShells.ts` (a remote tab's background commands).
 
 ## §68 The text of a selection: `Selection.toString()` against `Range.toString()`
 
