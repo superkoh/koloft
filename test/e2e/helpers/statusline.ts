@@ -10,7 +10,7 @@ const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 
 export const FAKE_CLAUDES_EFFORT = 'xhigh'
 
-export const CACHE_SEGMENT = /\bcache (\d+m|cold)\b/
+export const CACHE_SEGMENT = /\bcache\s(\d+m|cold)\b/
 
 const AGYS_OWN_EFFORT = /\blow\b/
 

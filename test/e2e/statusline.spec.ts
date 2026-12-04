@@ -128,14 +128,14 @@ test.describe('built-in statusline', () => {
     await runIn(page, centerTerm(page), 'a reply that warms the cache')
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
-      .toMatch(/\bcache 5[23]m\b/)
+      .toMatch(/\bcache\s5[23]m\b/)
 
     promptCacheAfterAReply(now() - 60)
     fs.rmSync(out)
     await runIn(page, centerTerm(page), 'a reply after the cache expired')
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
-      .toContain('cache cold')
+      .toMatch(/\bcache\scold\b/)
   })
 
   test('an existing install’s theme is replaced by the current default on start', async ({

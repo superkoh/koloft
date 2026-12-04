@@ -260,13 +260,14 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect.poll(() => remoteStatuslineOut(env), { timeout: 60_000 }).toBeTruthy()
       expect(remoteStatuslineOut(env)).not.toMatch(CACHE_SEGMENT)
 
+      await runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
+      await expect(rows.first()).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
+      await expect(rows.first()).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
       fs.writeFileSync(
         path.join(machineHome(env), 'fake-claude-prompt-cache'),
         JSON.stringify({ warm: true, caching_observed: true, ttl: '1h', expires_at: 1 })
       )
-      await runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
-      await expect(rows.first()).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
-      await expect(rows.first()).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      await runIn(page, centerTerm(page), 'a reply that leaves a prompt cache')
       await expect
         .poll(() => remoteStatuslineOut(env) ?? '', { timeout: 60_000 })
         .toMatch(CACHE_SEGMENT)
