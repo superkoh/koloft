@@ -3672,6 +3672,12 @@ by Koloft), a stand-in model, a made-up API key, the thread in `workspace-write`
 Koloft's prefix rule) put its page snapshot under `~/.koloft/playwright-output/<tab>/`, the
 next command, `cat ../.koloft/playwright-output/*/page-*.yml` from the project, ran inside
 the sandbox and printed the page text (E-SSH-58 of `test/e2e/remote-ssh-lab.spec.ts`).
+With the browser open, `playwright-cli` piped or redirected (`snapshot | head`,
+`snapshot > snap.txt`, `screenshot | cat`, `eval … | cat`) is not matched by the prefix
+rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command failed with
+"Read-only file system"), yet each still worked: the client only talks to the daemon over
+its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
+written by the daemon outside the sandbox.
 
 **What Koloft builds on, checked 2026-10-10** with Codex CLI 0.162.0, `@playwright/mcp`
 0.0.83 (installed into a scratch folder), Node 24.13.0, a fresh temporary `CODEX_HOME` and
