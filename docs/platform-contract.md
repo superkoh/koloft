@@ -673,7 +673,9 @@ promise nobody handled to the same log, with no toast.
   text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
   form sent with Enter that reloads the page — the next "nihao" typed in the host
   terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
-  in the same session's tab and in another's. Moving the caret field to field, a
+  in the same session's tab and in another's. A host `<textarea>` that is no terminal
+  breaks the same way: with "你好" already typed in the workspace note, the next word
+  left it as "你好n i好". Moving the caret field to field, a
   screenshot, a new tab, and typing into the already-focused field left it whole.
   What gave the word back, 3 of 3 each: in the host, focusing another hidden
   `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
@@ -683,6 +685,19 @@ promise nobody handled to the same log, with no toast.
   guest nor the host gets an event at that moment, so the guest's own `focusout` is
   the only signal. In Claude Code's fullscreen mode the terminal reports focus
   (`ESC[I`/`ESC[O`, CC§12), so a focus swap there types those unless dropped.
+  The swap gives the word back even when no listener in the host hears it (same day and
+  setup): with its `blur`, `focusout`, `focus` and `focusin` stopped at `window` in the
+  capture phase (`stopImmediatePropagation`), the next word came out whole in the
+  terminal, in the note's `<textarea>` and in the Workbench address bar's `<input>`,
+  and each field kept its caret after the text already there (a React `onBlur` or
+  `onFocus` on the field does not run). xterm then sends no focus report: in the hidden
+  e2e window a terminal with `?1004h` on wrote `ESC[O` `ESC[I` for a plain blur and
+  click, and nothing for the swap. What else the swap does to the field (Chrome
+  158.0.8127.108 headless, the same day): a selected range stays selected in an
+  `<input>` and in a `<textarea>`; a `<textarea>` scrolled 3000 px away from its caret
+  stays there; a mouse drag that is selecting text goes on selecting; and a field whose
+  text changed since it got the caret fires `change` at the swap, after which the real
+  blur fires none.
 
 ## §11 `<webview>` guests: permissions
 
