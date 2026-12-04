@@ -655,7 +655,10 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   Gemini server, `--dangerously-skip-permissions`, the frames read through `tmux
   pipe-pane`. macOS: not probed. Koloft dependent: a local tab shows working again on the
   stream's `RUNNING` after the bare `IDLE` that ended its turn, while 7501 has sent nothing
-  since. `!cmd` sends no `working`. No OSC 9, OSC 777 or bare BEL was seen; no OSC 0/2
+  since. A turn agy starts by itself once a subagent reports back was seen to send
+  `working` then `done` (agy 1.5.10, 2026-11-20, the setup of the bullet above); not probed
+  again, and the same note's claim for a finished background command did not hold here.
+  `!cmd` sends no `working`. No OSC 9, OSC 777 or bare BEL was seen; no OSC 0/2
   unless a title script is set (§11).
 
 ## §11 Status line and window title scripts

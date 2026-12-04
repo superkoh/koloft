@@ -3017,6 +3017,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (update.fullyIdle === true && idleNow) {
         this.endCompaction(run)
         run.mainTurnActive = false
+        run.stoppedWithWorkLeft = false
         run.exitedAskToIdle = false
         run.unattributedBackground = false
         run.pendingSpawns = undefined
