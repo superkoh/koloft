@@ -24,6 +24,7 @@ import { useInstalledBackends } from '../../useInstalledBackends'
 import { ACCOUNT_KINDS_OF, needsSignInAgain } from '@shared/accountUsage'
 import { ageLabel } from '../accountMeter'
 import { PaneBadges, PaneUsage, usageOf } from '../usageFromShape'
+import { InstallChoice } from '../InstallChoice'
 import { GitAccountsSection } from './GitAccountsSection'
 import { Switch } from './Switch'
 import { useEscConsumer } from './escScope'
@@ -64,6 +65,7 @@ export function AccountsPane(): JSX.Element {
   const [form, setForm] = useState<PaneForm | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [removeFailed, setRemoveFailed] = useState<string | null>(null)
+  const { installed, answeredSinceMount } = useInstalledBackends()
   const [refresh, setRefresh] = useState<'idle' | 'busy' | 'done'>('idle')
   const refreshBeat = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(refreshBeat.current), [])
@@ -157,6 +159,11 @@ export function AccountsPane(): JSX.Element {
     const signInKind = signInKindOf(agent).id as AccountKind
     return (
       <div className="acct-section">
+        {answeredSinceMount && installed && !backendAvailable(installed, agent) && (
+          <div className="ob-choices">
+            <InstallChoice backend={agent} />
+          </div>
+        )}
         {list.length === 0 ? (
           <div className="acct-empty">{words.emptyLine}</div>
         ) : (
