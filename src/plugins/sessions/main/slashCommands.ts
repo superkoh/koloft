@@ -106,7 +106,15 @@ function screenShot(lines: string[] | undefined): string | undefined {
   return `It printed nothing Koloft can read, so here is its screen:\n${screenBlock(shown)}`
 }
 
-function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undefined {
+const NOTHING_READABLE = 'It printed nothing Koloft can read, and its screen could not be read either.'
+const NOTHING_BEFORE_THE_OWNERS_TURN =
+  'It printed nothing Koloft can read before the owner started a turn of their own there.'
+
+function resultOf(
+  p: Pending,
+  screen: string[] | undefined,
+  noScreen = NOTHING_READABLE
+): SlashResult | undefined {
   const details = p.outputs.filter((o) => o.kind === 'details').map((o) => o.text)
   const printed = p.outputs.filter((o) => o.kind !== 'details').map((o) => o.text)
   const said = details.length && !p.worked ? details : printed
@@ -116,11 +124,7 @@ function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undef
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
-  if (!body.length)
-    body.push(
-      screenShot(screen) ??
-        'It printed nothing Koloft can read, and its screen could not be read either.'
-    )
+  if (!body.length) body.push(screenShot(screen) ?? noScreen)
   if (p.pressedEsc)
     body.push(
       `Nothing came back within ${NOTHING_CAME_BACK_MS / 1000} seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? `, like ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}.`
@@ -373,6 +377,8 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p) return
     if (!over) {
+      if (!p.worked && this.d.ownerPressedAKeySince(tab, p.typedAt))
+        return this.finishBeforeTheOwnersTurn(tab)
       p.worked = true
       clearTimeout(p.settle)
     } else if (p.worked) this.settleAfterMirrorPull(tab, p)
@@ -410,6 +416,12 @@ export class SlashCommands {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)
     })
+  }
+
+  private finishBeforeTheOwnersTurn(tab: string): void {
+    const p = this.take(tab)
+    const result = p && resultOf(p, p.screen, NOTHING_BEFORE_THE_OWNERS_TURN)
+    if (result) p.to.result(result)
   }
 
   private take(tab: string): Pending | undefined {

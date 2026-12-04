@@ -326,6 +326,49 @@ describe('a slash command typed into a session', () => {
     expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
   })
 
+  it('a turn the owner starts after the command, before it printed anything, is not taken as its result, and no screen of the owner’s turn is posted', async () => {
+    let ownerPressed = false
+    const { slash, posts, setStatus } = setup(
+      { ownerPressedAKeySince: () => ownerPressed },
+      [RULE, '❯ what the owner asked', RULE]
+    )
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerPressed = true
+    setStatus('working')
+    expect(slash.running(TAB)).toBe(false)
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toEqual([
+      '⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read before the owner started a turn of their own there.'
+    ])
+  })
+
+  it('a turn the owner starts after the command printed hands back what it printed, not the owner’s reply', async () => {
+    let ownerPressed = false
+    const { slash, posts, setStatus } = setup({ ownerPressedAKeySince: () => ownerPressed })
+    await slash.typeWhenIdle(child, '/cost', CALLER)
+    slash.output(TAB, { kind: 'printed', text: 'Total cost: $0.01' })
+    ownerPressed = true
+    setStatus('working')
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /cost:\nTotal cost: $0.01'])
+  })
+
+  it('a turn the command started still hands back its reply when the owner types while it runs', async () => {
+    let ownerPressed = false
+    const { slash, posts, setStatus } = setup({ ownerPressedAKeySince: () => ownerPressed })
+    await slash.typeWhenIdle(child, '/review', CALLER)
+    setStatus('working')
+    ownerPressed = true
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
+  })
+
   it('does not take the reply of the turn before it, whose end Koloft learns only after the command was typed', async () => {
     const { slash, posts, setStatus } = setup()
     const before = Date.now()
