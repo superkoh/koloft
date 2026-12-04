@@ -21,6 +21,8 @@ export interface StoredApproval {
   file?: string
   read?: true
   plan?: true
+  tool?: { name: string; nameWithoutItsServer: string }
+  input?: string
 }
 
 export interface StoredQuestion {
@@ -38,7 +40,9 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
       ? { command: a.command }
-      : {}
+      : a.tool
+        ? { tool: a.tool, ...(a.input !== undefined && { input: a.input }) }
+        : {}
   return {
     id,
     what: {

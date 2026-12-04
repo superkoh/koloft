@@ -630,6 +630,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   | First key after `done` | `idle` | — |
   | Command ask | `blocked:kind=permission` | "Approve RunCommand: <cmd…>", cut near 100 characters |
   | File create / edit ask | `blocked:kind=permission` | "Approve WriteToFile: Write: <path>", "Approve ReplaceFileContent: Write: <path>" |
+  | MCP tool ask (§26) | `blocked:kind=permission` | "Approve McpTool: <server>/<tool>", no arguments |
   | Plan waiting for review (§19) | `blocked:kind=permission` | "Approve plan" |
   | Model question | `blocked:kind=question` | the question |
   | No sign-in | `blocked:kind=auth` | "Sign in required" |
@@ -2006,6 +2007,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | edit a file, inside or outside, "Approve EditFile: Write: <path>" ("ReplaceFileContent" on 1.4.2) | 1 Yes, accept / 2 No, reject | declines | nothing | — | nothing: "Esc disabled during file edits — press 1 to accept or 2 to reject." |
   | read a file outside it, "Approve ReadFile: Read: <path>" ("ViewFile" on 1.4.2) | 1 Yes / 2 Yes, and always allow non-workspace access / 3 No, deny access | not pressed | declines | nothing | declines |
   | run a command, "Approve RunCommand: <cmd>" | 1 Yes / 2, 3 Yes, and always allow… / 4 No, cancel | not pressed | not pressed | declines | declines |
+  | call an MCP tool, "Approve McpTool: <server>/<tool>" (1.5.24, the bullet "What an MCP tool ask shows" below) | 1 Yes / 2, 3 Yes, and always allow… / 4–6 No… | not pressed | not pressed | declines | declines |
 
   A digit's "declines" leaves the step `ERROR` and the screen "User declined the tool
   call"; Esc leaves it `CANCELED` with only "Interrupted · What should Antigravity CLI do
@@ -2073,6 +2075,32 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   did the same: with no rule `browser_navigate` asked on both of its calls in one
   conversation and `browser_snapshot` and `probe/ping` asked too; with
   `mcp(playwright/*)` only `probe/ping` asked; with the flag nothing asked.
+- **What an MCP tool ask shows, and what answers it** (1.5.24, build
+  `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, a plain user, default mode, `--gemini_dir` with `modelProvider`,
+  `onboarding.json` and the folder trusted, one stdio MCP server `probe` with a tool `ping
+  {url, count}` and no rule, a fake Gemini server answering the prompt with `call_mcp_tool
+  {ServerName: "probe", ToolName: "ping", Arguments: {url, count}}`, PreToolUse,
+  PostToolUse and Stop hooks appending their stdin to a file, the TUI in a python3 pty
+  answering the terminal and 7501 queries, `--csrf_token`, 2026-12-04, one run per way of
+  answering). Only the PreToolUse hook carries the arguments: its `toolCall` is `{name:
+  "call_mcp_tool", args: {ServerName, ToolName, Arguments: {…}}}`. The 7501 frame is
+  `blocked:kind=permission` with msg "Approve McpTool: probe/ping"; the box reads "MCP /
+  probe/ping / Allow calling this tool? 1. Yes, allow tool call / 2. Yes, and always allow
+  tool 'probe/ping' in this conversation / 3. … (Persist to settings.json) / 4. No, deny tool
+  call / 5. No, and always deny tool 'probe/ping' in this conversation / 6. … (Persist to
+  settings.json)"; `GetCascadeTrajectory`'s waiting step has `requestedInteraction:
+  {permission: {resource: {action: "mcp", target: "probe/ping"}, triggerSource: {type:
+  "TYPE_DEFAULT_FALLBACK"}}}`, no arguments. `1`: the server got `tools/call`, the model got
+  `{output: "pong"}`, PostToolUse fired. `4`: "User declined the tool call", 7501 `idle`
+  with no `done`, no `tools/call`, no model request, no PostToolUse. Esc: "Interrupted",
+  `idle`, nothing sent. Through the Connect API, `HandleCascadeUserInteraction` with
+  `permission: {allow: true}` on that step: `200 {}`, the screen "Answered from another
+  device.", the server got `tools/call` and the turn went on to `done`; `{allow: false}`:
+  `200 {}`, no `tools/call`, and the model got "permission check failed for mcp
+  \"probe/ping\": user denied permission for mcp(probe/ping)" and replied, the turn ending
+  on `done`. `2`, `3`, `5` and `6` were not pressed; the macOS build and a tab on a machine
+  were not probed.
 - **A page snapshot outside the workspace: the read asks, a `read_file(<folder>)` rule
   stops it, and `~` and `/**` in the rule do not** (1.5.24, build
   `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker

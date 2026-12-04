@@ -369,6 +369,16 @@ function noKeyFor(blockedMessage: string | undefined, toolFromHook: string | und
   if (EDITS_RE.test(asking)) return KEYS.noEdit
   return CREATES_OR_READS_RE.test(asking) ? KEYS.noCreateOrRead : KEYS.noCommand
 }
+// AGY§26
+const MCP_CALL = 'call_mcp_tool'
+function mcpCallOf(args: Record<string, unknown>): Pick<StoredApproval, 'tool' | 'input'> {
+  const server = argOf(args, 'ServerName')
+  const name = argOf(args, 'ToolName') ?? 'a tool'
+  return {
+    tool: { name: server ? `${server}/${name}` : name, nameWithoutItsServer: name },
+    input: JSON.stringify(args.Arguments ?? {})
+  }
+}
 // AGY§9 AGY§24
 const HELD_ELSEWHERE =
   'This Antigravity session is open in another agy window. Close it there first: two windows on one conversation lose each other’s turns.'
@@ -3099,6 +3109,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           argOf(tool.args, 'Path') ??
           argOf(tool.args, 'AbsolutePath'))
         : undefined
+    const mcp = tool?.name === MCP_CALL ? mcpCallOf(tool.args) : undefined
     return {
       fromTool: tool,
       noKey: noKeyFor(status.msg, tool?.name),
@@ -3106,7 +3117,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         id,
         command: commandLine ?? file,
         ...(file ? { file, ...(READING_TOOLS.has(tool!.name) && { read: true as const }) } : {}),
-        ...(!commandLine && !file && status.msg && { reason: status.msg })
+        ...mcp,
+        ...(!commandLine && !file && !mcp && status.msg && { reason: status.msg })
       }
     }
   }
