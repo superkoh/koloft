@@ -7,10 +7,7 @@ export function agyInputBoxDraft(lines: string[]): string | undefined {
   return draftBetweenTheLastTwoRules(lines, AGY_INPUT_ROW_MARK)
 }
 
-const AGY_UNKNOWN_COMMAND = 'Unknown command: '
-
 // AGY§23
-export function agySaysItDoesNotKnowTheCommand(lines: string[], typed: string): boolean {
-  const name = typed.trim().split(/\s+/)[0]
-  return lines.some((line) => line.split(AGY_UNKNOWN_COMMAND)[1]?.trim() === name)
+export function agyRefusedTheCommandLeftInItsBox(lines: string[], typed: string): boolean {
+  return agyInputBoxDraft(lines) === `Unknown command: ${typed.trim()}`
 }

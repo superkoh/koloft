@@ -9,10 +9,13 @@ export function codexComposerDraft(lines: string[]): string | undefined {
 }
 
 // CODEX§21
-export function codexSaysItDoesNotKnowTheCommand(lines: string[], typed: string): boolean {
+export function codexRefusedTheCommandLeftInItsComposer(lines: string[], typed: string): boolean {
   const name = typed.trim().split(/\s+/)[0]
-  const withoutWrapsOrSpaces = lines.join('').replace(/\s/g, '')
-  return withoutWrapsOrSpaces.includes(`Unrecognizedcommand'${name}'`)
+  const composerRow = lines.findLastIndex((line) => line.startsWith(CODEX_COMPOSER_MARK))
+  const above = lines.slice(0, composerRow).filter((line) => line.trim())
+  const newestNotice = above.slice(above.findLastIndex((line) => line.startsWith('•')))
+  const withoutWrapsOrSpaces = newestNotice.join('').replace(/\s/g, '')
+  return withoutWrapsOrSpaces.startsWith(`•Unrecognizedcommand'${name}'`)
 }
 
 const CODEX_PANEL_KEY_HINT = /\b(esc (back|close|exit)|q close)\b/

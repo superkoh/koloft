@@ -1776,7 +1776,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `> Unknown command: /stauts` between the two rules within 0.3 s, the same at 2 s; a
   second Enter changed nothing, and the model got no call. A typed `x` then showed
   `> /stautsx` with the completion menu's "No matches", so the command was still in
-  the box.
+  the box. `/stauts foo` (one run) was not refused: the box emptied and it went to the
+  model as a prompt (a `streamGenerateContent` call).
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop

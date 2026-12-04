@@ -231,7 +231,7 @@ export class SlashCommands {
       if (!lines || !this.unanswered(tab, p)) return
       const anotherEnterRunsIt =
         this.stillInTheBox(tab, p.text, lines) &&
-        !this.manifestOf(tab)?.pureFunctions.saysItDoesNotKnowTheCommand(lines, p.text)
+        !this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(lines, p.text)
       if (anotherEnterRunsIt) await this.press(tab, ['\r'])
       this.readScreenSoon(tab, p)
     }

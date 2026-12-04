@@ -7,7 +7,7 @@ import {
 } from './shared/agyBrain'
 import { agyEffortsAModelTakes } from './shared/agyEfforts'
 import { AGY_INSTALLER_URL } from './shared/agyInstaller'
-import { agyInputBoxDraft, agySaysItDoesNotKnowTheCommand } from './shared/inputBox'
+import { agyInputBoxDraft, agyRefusedTheCommandLeftInItsBox } from './shared/inputBox'
 import { geminiPricing } from './shared/agyPrices'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
@@ -148,7 +148,7 @@ export const agent = {
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,
     draftInItsInputBox: agyInputBoxDraft,
-    saysItDoesNotKnowTheCommand: agySaysItDoesNotKnowTheCommand,
+    refusedTheCommandLeftInItsBox: agyRefusedTheCommandLeftInItsBox,
     priceOf: geminiPricing
   },
   // AGY§5 AGY§6

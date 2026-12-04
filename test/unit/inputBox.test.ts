@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  codexSaysItDoesNotKnowTheCommand,
+  codexRefusedTheCommandLeftInItsComposer,
   codexShowsAPanel,
   codexShowsAPanelOnItsScreen
 } from '../../src/agents/codex/shared/inputBox'
-import { saysItDoesNotKnowTheCommand } from '../../src/agents/claude/shared/inputBox'
-import { agySaysItDoesNotKnowTheCommand } from '../../src/agents/agy/shared/inputBox'
+import { agyRefusedTheCommandLeftInItsBox } from '../../src/agents/agy/shared/inputBox'
 
 const FOOTER = ['', '  GPT-6.1-Sol default · ~/work', '  ? for shortcuts', '', '']
 const COMPOSER = ['› Ask Codex to do anything', ...FOOTER]
@@ -88,31 +87,51 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
   })
 })
 
-// CC§12 CODEX§21 AGY§23
-describe('an agent says it does not know a typed command: its own refusal, naming only that command', () => {
-  it.each([
-    [
-      'codex',
-      codexSaysItDoesNotKnowTheCommand,
-      '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
-    ],
-    ['claude', saysItDoesNotKnowTheCommand, '● Unknown command: /stauts. Did you mean /status?'],
-    ['agy', agySaysItDoesNotKnowTheCommand, '> Unknown command: /stauts']
-  ] as const)('%s', (_agent, says, refusal) => {
-    expect(says(['', refusal, '› /stauts foo'], '/stauts foo')).toBe(true)
-    expect(says([refusal], '/stau')).toBe(false)
-    expect(says([refusal], '/status')).toBe(false)
+const CODEX_REFUSED = (name: string): string =>
+  `• Unrecognized command '${name}'. Type "/" for a list of supported commands.`
+
+// CODEX§21
+describe('Codex refused the command left in its composer: its newest notice, right above the composer, names that command', () => {
+  it('reads the name alone, whatever followed it, and only that name', () => {
+    const refused = ['', CODEX_REFUSED('/stauts'), '', '› /stauts foo', ...FOOTER]
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/stauts foo')).toBe(true)
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/stau')).toBe(false)
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/status')).toBe(false)
   })
 
-  it('in Codex, also when a narrow tab wraps the refusal in the middle of the command’s name', () => {
+  it('reads it when a narrow tab wraps the notice in the middle of the name', () => {
     const wrapped = [
       "• Unrecognized command '/some-very-long-",
       'unknown-command-name\'. Type "/" for a',
       'list of supported commands.',
       '› /some-very-long-unknown-command-name'
     ]
-    expect(codexSaysItDoesNotKnowTheCommand(wrapped, '/some-very-long-unknown-command-name')).toBe(
+    expect(
+      codexRefusedTheCommandLeftInItsComposer(wrapped, '/some-very-long-unknown-command-name')
+    ).toBe(true)
+  })
+
+  it('does not take an older refusal, or a reply quoting one, for the newest notice', () => {
+    const quoted = [
+      CODEX_REFUSED('/review'),
+      "• The test expects Unrecognized command '/review' here.",
+      '› /review',
+      ...FOOTER
+    ]
+    expect(codexRefusedTheCommandLeftInItsComposer(quoted, '/review')).toBe(false)
+  })
+})
+
+// AGY§23
+describe('Antigravity refused the command left in its box: its box row shows the refusal of exactly that text', () => {
+  it('sees a bare unknown command, and nothing else', () => {
+    const box = (row: string): string[] => [RULE, row, RULE]
+    expect(agyRefusedTheCommandLeftInItsBox(box('> Unknown command: /stauts'), '/stauts')).toBe(
       true
+    )
+    expect(agyRefusedTheCommandLeftInItsBox(box('> /stauts'), '/stauts')).toBe(false)
+    expect(agyRefusedTheCommandLeftInItsBox(box('> Unknown command: /stauts'), '/status')).toBe(
+      false
     )
   })
 })
