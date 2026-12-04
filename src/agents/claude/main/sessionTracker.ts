@@ -62,6 +62,9 @@ const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 const SERVER_QUIET_WINDOW_MS = envMs('KOLOFT_SERVER_QUIET_MS', 2 * 60_000)
 const IDLE_SERVER_CPU_MS_PER_MINUTE = 3000
 // CC§8
+const LONGEST_PAUSE_INSIDE_A_JOB_MS = envMs('KOLOFT_JOB_PAUSE_MS', 5 * 60_000)
+const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
+// CC§8
 const TEAMMATE_QUIET_MS = envMs('KOLOFT_TEAMMATE_QUIET_MS', 60_000)
 const PROCS_SCAN_MS = envMs('KOLOFT_PROCS_SCAN_MS', 5000)
 // CC§2
@@ -473,6 +476,8 @@ interface Tracked {
       printed: boolean
       at: number
       quiet: boolean
+      listened: boolean
+      programStartsSeenAt: number[]
     }
   >
   procsAt: number
@@ -824,7 +829,12 @@ export class SessionTracker extends EventEmitter<{
             }
             continue
           }
-          if (sh.listening && t.shellActivity.get(task.id)?.quiet) {
+          const activity = t.shellActivity.get(task.id)
+          if (
+            sh.listening &&
+            activity?.quiet &&
+            activity.programStartsSeenAt.length < PROGRAM_STARTS_SEEN_BY_A_JOB
+          ) {
             parked.push({
               id: task.id,
               kind: 'server',
@@ -906,10 +916,17 @@ export class SessionTracker extends EventEmitter<{
           outputBytes: sh.outputBytes,
           printed: false,
           at: now,
-          quiet: false
+          quiet: false,
+          listened: sh.listening,
+          programStartsSeenAt: []
         })
         continue
       }
+      if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
+        prev.programStartsSeenAt.push(now)
+      const starts = prev.programStartsSeenAt
+      while (starts.length && now - starts[0] >= LONGEST_PAUSE_INSIDE_A_JOB_MS) starts.shift()
+      prev.listened ||= sh.listening
       prev.spentMs += cpuSpentSince(prev.seen, sh.cpuMsByPid)
       prev.seen = sh.cpuMsByPid
       prev.printed ||= sh.outputBytes > prev.outputBytes

@@ -2001,6 +2001,27 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   (PLATFORM§3); summing only the live ones gave −0.7, 0.9 and 1.1. A second run gave
   27.3, 4.5 and 2.2 (live only: −1.7, 0.7, 0.7), and its output file grew in all three
   windows, by appending: the whole run's lines were still in it at the end.
+- **A test run can sit fully quiet for longer than a window, but once it has listened it
+  is seen starting programs sample after sample; an idle server starts none, and a
+  reloading one starts one per edit.** Measured 2026-12-03, CC 2.1.336,
+  macOS 27.2: a background `npx playwright test test/e2e/cron.spec.ts --reporter=line >
+  <file> 2>&1; tail -40 <file>` (67 tests, 16.5 min, Electron relaunched per test) sampled
+  every 5 s with Koloft's own `inspectTaskProcs` over 940 of its 985 s. Its `tasks/*.output`
+  stayed 0 bytes the whole run (the output went to `<file>`), and one 2-minute window used
+  0.3 s of CPU per minute with no new program and no growth in any file: one test waiting
+  about 145 s for the app to go idle. Every other window used 3.6–15.9 s per minute, and in at
+  least 132 samples a program appeared under the shell after it had first listened; the longest
+  gap between two such samples was 150 s. The third such sample came 15 s in, and from a
+  minute in to the end every 5 minutes held at least 15 of them, through the wait too.
+  Some of its samples had nothing listening. Four idle servers (`npm run dev` of vite and
+  `vite build && vite preview`, sampled from a few seconds after launch, already
+  listening; `python3 -m http.server` and vite, sampled once up) over three 2-minute
+  windows each: no program started after the shell first listened, 0–40 ms of CPU per
+  minute. A background `node --watch server.js` (listening) whose file was edited twice
+  15 s apart showed each restart in one 5 s sample only: a new child and one printed line,
+  10 ms of CPU, then nothing new for the 4 minutes after. In the 14 days of transcripts
+  on the dev Mac, 741 background test runs: 293 sent their output to a file, 33 through a
+  pipe (`| tail`), and both leave `tasks/*.output` empty until the end.
 - **A background subagent's own background shell stays in the MAIN session's Stop list
   after the subagent ends — in interactive mode.** Measured 2026-10-08 on CC 2.1.295,
   interactive TUI driven through a pty, with Stop/SubagentStop hooks that saved their input:
