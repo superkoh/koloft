@@ -336,7 +336,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await expect(page.locator(BROWSER.modal)).toHaveCount(0)
 
         await runIn(page, centerTerm(page), '/answer still here')
-        await expect(centerTerm(page)).toContainText('Answer to: still here', { timeout: 30_000 })
+        await expect(centerTerm(page)).toContainText('answered: still here', { timeout: 30_000 })
         await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
         await expect(page.locator('.ws .ws-tab.cold')).toHaveCount(0)
         await expect(page.locator('.modal-backdrop')).toHaveCount(0)
