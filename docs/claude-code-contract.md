@@ -2261,6 +2261,11 @@ other bullets of §9 were not re-measured on this build.
   the project skill and wrote the same
   `<command-message>…</command-message><command-name>/probe-proj</command-name>`
   record that typing it produces.
+- **That text stays in the process's command line.** 2026-12-03, CC 2.1.330
+  linux-arm64, Docker with no network, a scratch `HOME`, a made-up `ANTHROPIC_API_KEY`
+  and an unreachable `ANTHROPIC_BASE_URL`: `claude --session-id <uuid> -- "<text>"` in a
+  pty sat at the folder-trust question, and `/proc/<pid>/cmdline` read `claude
+  --session-id <uuid> -- <text>` the whole 8 s watched. macOS: not probed.
 - **`--permission-mode bypassPermissions` starts on its own ONLY on a machine that has
   already accepted the bypass warning** — the session then opens straight at the prompt
   with the footer `⏵⏵ bypass permissions on (shift+tab to cycle)` and answers

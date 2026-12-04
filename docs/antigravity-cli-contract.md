@@ -58,6 +58,10 @@ only downloaded the public release.
   Stop fire as for a typed message; 7501 `idle` comes 30–50 ms before `working`).
   `agy "<text>"` exits 2: `Error: unexpected argument "<text>". Prompts are read only
   from -p/--print, -i/--prompt-interactive, or stdin…`.
+- The `-i` text stays in the process's command line for as long as agy runs: `ps -eww`
+  and `/proc/<pid>/cmdline` both showed `agy --gemini_dir=… -i <text>` after 5 s and
+  for the whole 8 s watched (2026-12-03, agy 1.5.10 and 1.5.13 linux-arm64, Docker, no
+  network, a scratch `HOME`, signed out). macOS: not probed.
 - No flag or environment variable adds a system prompt. `ANTIGRAVITY_CONVERSATION_ID`
   set at launch is ignored: there is no way to choose a new conversation's id.
 - `/exit` prints `Resume with -c (or command below):` and `agy --conversation=<id>`,
