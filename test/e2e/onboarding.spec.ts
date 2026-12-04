@@ -557,7 +557,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-14b: Install clicked again while its installer still runs brings back that installer’s tab and starts no second one', async ({
+  test('T-OB-14b: Install clicked again while its installer still runs brings back that installer’s tab and starts no second one; once that installer has ended without installing, Install runs it again', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -565,6 +565,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     codexInstalledOnlyLater(env)
     const stalls = path.join(env.home, 'fake-tool-installer-stalls')
     fs.writeFileSync(stalls, '')
+    let installer = 0
 
     const app = await launchApp(env)
     try {
@@ -575,6 +576,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
 
       await install.click()
       await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      installer = Number(fs.readFileSync(stalls, 'utf8'))
       await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
       const [tabId] = await termIds(page)
       await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
@@ -584,11 +586,22 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
       expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
+
+      fs.rmSync(stalls)
+      process.kill(installer)
+      await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 20_000 })
+        .toMatch(/^shell-is-back$/m)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expectStep(page, 1)
+      await install.click()
+      await expect(agentCard(page, 'Codex')).toHaveClass(/\bready\b/, { timeout: 30_000 })
       expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
-        'codex\n'
+        'codex\ncodex\n'
       )
     } finally {
-      const installer = Number(fs.readFileSync(stalls, 'utf8'))
       if (installer && isRunning(installer)) process.kill(installer)
       await quitAndClose(app)
     }

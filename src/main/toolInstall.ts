@@ -28,3 +28,41 @@ export function installThen(
   const binary = `"$HOME/.local/bin/${command}"`
   return `${run}; [ -x ${binary} ] && ${then(binary)}`
 }
+
+const INSTALL_ENDED = ']7600;koloft-install-ended'
+const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
+
+export function installThenExit(backend: BackendId, testInstaller?: string): string {
+  return `${installThen(backend, () => 'exit', testInstaller)}; printf '\\033${INSTALL_ENDED}\\007'`
+}
+
+interface InstallTab {
+  tabId: string
+  cwd: string
+}
+
+export class RunningInstalls {
+  private running = new Map<BackendId, { tab: InstallTab; carry: string }>()
+
+  of(backend: BackendId): InstallTab | null {
+    return this.running.get(backend)?.tab ?? null
+  }
+
+  started(backend: BackendId, tab: InstallTab): void {
+    this.running.set(backend, { tab, carry: '' })
+  }
+
+  said(tabId: string, data: string): void {
+    for (const [backend, install] of this.running) {
+      if (install.tab.tabId !== tabId) continue
+      const seen = install.carry + data
+      if (seen.includes(INSTALL_ENDED_SEEN)) this.running.delete(backend)
+      else install.carry = seen.slice(1 - INSTALL_ENDED_SEEN.length)
+    }
+  }
+
+  ended(tabId: string): void {
+    for (const [backend, install] of this.running)
+      if (install.tab.tabId === tabId) this.running.delete(backend)
+  }
+}
