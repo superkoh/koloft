@@ -3966,7 +3966,8 @@ and which `mermaidRender` waits on before its first diagram.
   (about 950 processes, with live Claude Code sessions holding tool shells) 108 → 211 ms;
   of the added time `ps -A` took 18 ms and `lsof -a -p <168 pids> -iTCP -sTCP:LISTEN`
   57 ms, and each extra process about 3–5 ms (one `wc -c` per shell had cost 100 ms
-  more). GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
+  more); with no tool shell found (about 900 processes, 30 runs) 31 → 39 ms, as only the
+  marker lines are added and neither `ps -A` nor `lsof` runs. GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
   which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed. With
   `ps` moved off `PATH` in the same image, the `/proc` look still listed both tool shells
   and their output sizes, and printed no program of theirs.
