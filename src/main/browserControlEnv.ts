@@ -1,3 +1,4 @@
+import { realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 import { PLAYWRIGHT_OUTPUT_FOLDER, playwrightCliSession } from '@shared/browserTabEnv'
@@ -16,6 +17,9 @@ export const runsPlaywrightMcp = (command: unknown, args: unknown): boolean =>
 
 export const playwrightOutputDir = (tabId: string): string =>
   join(tmpdir(), PLAYWRIGHT_OUTPUT_FOLDER, tabId)
+
+export const everyTabsPlaywrightOutputRealPath = (): string =>
+  join(realpathSync(tmpdir()), PLAYWRIGHT_OUTPUT_FOLDER)
 
 // PLATFORM§17
 export const browserControlEnv = (tabId: string, endpoint: string): Record<string, string> => ({

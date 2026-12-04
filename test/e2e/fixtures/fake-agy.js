@@ -16,7 +16,6 @@ process.emitWarning = function (warning, ...rest) {
 }
 const { DatabaseSync } = require('node:sqlite')
 
-const VERSION = '1.4.0'
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const ESC = '\x1b'
 const BEL = '\x07'
@@ -222,10 +221,16 @@ const printMode = flag('-p', '--print') !== undefined
 const skipPermissions = flags['--dangerously-skip-permissions'] === true
 const planMode = flag('--mode') === 'plan'
 let acceptEdits = flag('--mode') === 'accept-edits'
-const csrfToken = typeof flags['--csrf_token'] === 'string' ? flags['--csrf_token'] : undefined
+const csrfToken =
+  typeof flags['--csrf_token'] === 'string'
+    ? flags['--csrf_token']
+    : process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
+const VERSION = fs.existsSync(sentinel('fake-agy-version'))
+  ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
+  : '1.4.0'
 const readSentinel = (name, fallback) => {
   try {
     return fs.readFileSync(sentinel(name), 'utf8').trim()
@@ -324,6 +329,7 @@ appendJsonl(sentinel('fake-agy-calls.jsonl'), {
       )
     ),
     GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+    ANTIGRAVITY_SERVER_CSRF_TOKEN: Boolean(process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN),
     pathHead: (process.env.PATH || '').split(':')[0]
   },
   geminiDir
@@ -844,7 +850,9 @@ function statusInput() {
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
     terminal_width: process.stdout.columns || 80,
-    tool_confirmation_pending: Boolean(pendingAsk),
+    // AGY§11
+    tool_confirmation_pending:
+      !!pendingAsk && pendingAsk.waitingStep.type !== TOOL_STEP_TYPES.ask_question,
     ...(taskCount ? { task_count: taskCount } : {}),
     transcript_path: c
       ? path.join(
@@ -1153,13 +1161,14 @@ function askUser(turn, ask) {
         resolve(answer)
       }
     }
+    // AGY§14
+    sendFrame('blocked', ask.frame[0], ask.frame[1])
     say(ask.screen)
     updateSummary(c.id, { status: RUNNING, not_fully_idle: 1 })
     streamPush(c, {
       mainTrajectoryUpdate: { stepsUpdate: { indices: [position], steps: [waitingStep] } }
     })
     setAgentState('tool_use')
-    sendFrame('blocked', ask.frame[0], ask.frame[1])
   })
 }
 async function useTool(turn, tool) {

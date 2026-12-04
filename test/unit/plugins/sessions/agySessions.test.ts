@@ -11,6 +11,8 @@ import {
   type AgyHomePick,
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
+import { AGY_ANSWER_KEYS } from '../../../../src/agents/agy/main/backend'
+import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
@@ -128,6 +130,7 @@ let machine: {
   tmuxThere: string | null
 }
 let mirror: string
+let mirrorLookedBefore: number
 
 let server: http.Server
 let apiAnswers: boolean
@@ -203,6 +206,9 @@ function hook(tabId: string, event: string, input: Record<string, unknown> = {})
   })
 }
 
+const snapshotsHere = (): string =>
+  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`
+
 function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
@@ -251,6 +257,7 @@ beforeEach(() => {
   browserEndpoint = ''
   picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
   apiKey = undefined
+  mirrorLookedBefore = 0
   skipPermissions = false
   assist = undefined
   apiAnswers = false
@@ -361,6 +368,7 @@ beforeEach(() => {
       alive: () => machine.alive,
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => mirrorLookedBefore,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -420,6 +428,28 @@ describe('AgySessions launch', () => {
       'hello'
     ])
   })
+
+  // AGY§16
+  it.each([
+    { version: '1.5.10', inEnv: true },
+    { version: '1.5.9', inEnv: false }
+  ])(
+    "hands agy $version its API token in its environment, out of the Mac's process list, only once it is new enough to take it there, and on the command line before",
+    async ({ version, inEnv }) => {
+      mocks.runtime.mockResolvedValue({
+        binary: '/fixture/agy',
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        version,
+        verified: true
+      })
+      await launch()
+      const flag = created[0].argv.find((a) => a.startsWith('--csrf_token='))
+      const env = created[0].setForTab.ANTIGRAVITY_SERVER_CSRF_TOKEN
+      expect(flag === undefined).toBe(inEnv)
+      expect(env === undefined).toBe(!inEnv)
+      expect(env ?? flag?.slice('--csrf_token='.length)).toMatch(/^[0-9a-f]{48}$/)
+    }
+  )
 
   it('a first prompt that starts with / is typed into the tab once agy shows its prompt, not given with -i, so agy sends the skill it names; until then nobody else is told the tab takes typing', async () => {
     const { id } = await launch({ firstPrompt: '/review do X' })
@@ -669,13 +699,13 @@ describe('AgySessions launch', () => {
       ).permissions
     agentTools = true
     await launch()
-    expect(allowHere()).toEqual({ allow: ['command(koloft)'] })
+    expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
     agentTools = false
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
     machine.config = { ...machine.config, ownSettings: there }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
     const after = JSON.parse(machine.launches[1].program.files['pty-r2.settings.json'])
@@ -683,8 +713,25 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26
-  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there", async () => {
+  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
     agentTools = false
+    const realTemp = path.join(home, 'real-temp')
+    const linkedTemp = path.join(home, 'linked-temp')
+    fs.mkdirSync(realTemp)
+    fs.symlinkSync(realTemp, linkedTemp)
+    const tmpdirBefore = process.env.TMPDIR
+    process.env.TMPDIR = linkedTemp
+    try {
+      await launch()
+    } finally {
+      if (tmpdirBefore === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmpdirBefore
+    }
+    expect(
+      JSON.parse(
+        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions
+    ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
     machine.config = { ...machine.config, home: '/home/someone' }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
@@ -706,11 +753,11 @@ describe('AgySessions launch', () => {
     )
     browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
-    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)'] })
+    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
     expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(browserEndpoint)
     browserEndpoint = ''
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
   })
 
   // AGY§31
@@ -3311,7 +3358,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
           takesOwnWords: true,
           picksSeveral: false
         }
-      ]
+      ],
+      shownBy: expect.any(Number)
     }
     expect(sessions.openQuestion(id)).toEqual(open)
     expect(await sessions.answer(id, 'A ripe mango')).toBe(false)
@@ -3591,6 +3639,114 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { type: 'notify', need: 'approval' },
       { type: 'prompt' },
       { type: 'stop' }
+    ])
+  })
+
+  // AGY§11 AGY§29
+  it('a question agy asks there, whose title line says tool_use with no confirmation pending, waits for an answer; a key the owner pressed since the mirror pull before the one that brought it, up to 2 s before Koloft read it, leaves it to the owner, an earlier key does not', async () => {
+    const asks = storedAgentAsks({
+      openAsk: (tabId) => sessions.openAsk(tabId),
+      keys: AGY_ANSWER_KEYS,
+      answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      askWentUnanswered: () => false
+    })
+    for (const keyBeforeRead of [1500, 2500]) {
+      vi.mocked(sessions['deps'].events).mockClear()
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const readAt = Date.now()
+      mirrorLookedBefore = readAt - 2000
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        {
+          event: 'PreToolUse',
+          input: {
+            conversationId: A,
+            toolCall: {
+              name: 'ask_question',
+              args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
+            }
+          }
+        },
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+      )
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'input' }])
+      const keyAt = readAt - keyBeforeRead
+      const typed: string[] = []
+      const outcome = await asks.answer(id, undefined, 'Green', {
+        status: () => runtime.statusOf(id),
+        awaitsInput: () => runtime.awaitsInput(id),
+        turnOver: () => runtime.turnOver(id),
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      if (keyBeforeRead <= 2000) {
+        expect(outcome).toEqual({ refused: 'started-in-the-terminal' })
+        expect(typed).toEqual([])
+      } else {
+        expect(outcome).toEqual({ taken: 'watch' })
+        expect(typed).toEqual(['2'])
+      }
+      await sessions.stop(id)
+    }
+  })
+
+  // AGY§11 AGY§13
+  it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const call = (stepIdx: number, name: string, args: Record<string, unknown>) => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: { name, args }
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'PreToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      {
+        event: 'PreToolUse',
+        input: call(2, 'ask_question', { questions: [{ question: 'Which colour?' }] })
+      },
+      { event: 'PostToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+    )
+  })
+
+  // AGY§11 AGY§12
+  it('a tool_use title line there after its question was answered, with no new tool call before it, is no question', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const asked = {
+      event: 'PreToolUse',
+      input: {
+        conversationId: A,
+        toolCall: { name: 'ask_question', args: { questions: [{ question: 'Which colour?' }] } }
+      }
+    }
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      asked,
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working' },
+      { event: 'PostToolUse', input: { ...asked.input } },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    expect(sessions.openQuestion(id)).toBeUndefined()
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'notify', need: 'input' },
+      { type: 'prompt' }
     ])
   })
 

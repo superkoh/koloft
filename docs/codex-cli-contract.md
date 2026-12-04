@@ -3281,6 +3281,12 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   message to edit." (the "esc again …" hint below needs a sent message, not raised
   here). An empty composer draws its placeholder as text (`› Ask Codex to do anything`),
   so the screen does not tell an empty composer from one holding a leftover command.
+  On 0.174.0 (2026-12-03, Linux arm64 from npm, Docker `--network none`, tmux 120×40, a
+  stand-in Responses API with a made-up key; one run) the composer sits between two
+  full-width `─` rules, and its row read `› Ask Codex to do anything` both before the
+  first turn and idle after a finished one; the binary of 0.169.0 also holds "Ask a
+  follow-up question" next to it, which these runs never showed. A draft longer than the
+  screen is wide wraps onto a second row, indented two spaces, between the same rules.
   So "a panel is open" is read as one of those key hints below the last row that starts
   with `›` (the whole screen when none does), never from a missing `›` row, and no hint
   is not read as "no panel".
@@ -3750,6 +3756,19 @@ rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command f
 "Read-only file system"), yet each still worked: the client only talks to the daemon over
 its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
 written by the daemon outside the sandbox.
+
+**With the network and the Playwright cache folder open to the sandbox, `playwright-cli
+open`, `snapshot` and `click` on a page at 127.0.0.1 ran with no ask.** 2026-12-04, Codex
+CLI 0.169.0 (macOS arm64, the Homebrew build installed on that Mac), a real ChatGPT
+login, in the hand-test sandbox (`npm run handtest`), skipping permission prompts off.
+The app-server ran with `-c sandbox_workspace_write.network_access=true` and
+`~/Library/Caches/ms-playwright` in `sandbox_workspace_write.writable_roots`, and no
+`prefix_rule` for `playwright-cli`; the thread's approval policy and sandbox mode were not
+read back. Three fresh tabs, each given three one-line prompts in turn ("Run exactly this
+one Bash command and nothing else: `playwright-cli open http://127.0.0.1:<port>/`", then
+`snapshot`, then `click <ref>` of a button on that page): 9 of 9 commands ran, none
+showed an approval box, and each printed its result (the page title, the snapshot,
+"Clicked"). Not probed: a remote machine's tab, an outside page.
 
 **`view_image` reads a picture outside the project with no ask.** 2026-12-03, Codex CLI
 0.174.0 (linux-arm64 from `npm pack @openai/codex@0.174.0-linux-arm64`), Docker

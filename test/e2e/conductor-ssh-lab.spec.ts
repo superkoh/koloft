@@ -2,16 +2,32 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { seedSettings, type E2EEnv } from './helpers/env'
+import { installAgy, seedSettings, type E2EEnv } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { ownerSays } from '../../src/shared/agentGuide'
-import { addWorkspace, openMenu, startSessionIn, waitBooted, wsGroup } from './helpers/p1'
+import { STARTED_IN_THE_TERMINAL } from '../../src/plugins/sessions/main/sessionAsks'
 import {
+  addWorkspace,
+  newSessionInWith,
+  openMenu,
+  startSessionIn,
+  terminalText,
+  termIds,
+  waitBooted,
+  wsGroup
+} from './helpers/p1'
+import {
+  FAKE_GEMINI_PORT,
   HAVE_LINUX_CLAUDE,
   NEEDS_LINUX_CLAUDE,
+  agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
+  everyLoginOnTargetGets,
+  installCurlOnTarget,
   installLabSsh,
   remoteKeyFor,
+  runOnTarget,
+  startFakeGeminiOnTarget,
   startSshLab,
   stopSshLab,
   transcriptOnTarget,
@@ -29,6 +45,10 @@ const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
 const PAST_THE_PASTE_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1000
+const A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
+const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
+const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
+const ARROW_DOWN = '\x1b[B'
 
 test.describe.configure({ timeout: 420_000 })
 test.beforeAll(() =>
@@ -245,6 +265,100 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         expect(fake.posted.filter((p) => p.card).map((p) => p.content.split('\n')[0])).toEqual([
           `⌨️ **Alfred** ran /koloft session send ${remote.sessionId} hello from Discord:`
         ])
+      }
+    )
+  })
+
+  // AGY§11 AGY§29
+  test('E-SSH-C4: a REAL agy on the machine asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; one the owner already pressed a key on in its tab is left to the owner, who answers it there; and one is answered on its Inbox card (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    await withRemoteWorkspaceConductor(
+      env,
+      (lab) => {
+        installAgy(env)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(lab, { title: 'Lab', reply: 'Done' }, STAND_IN_LOG, 0)
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      },
+      async ({ page, lab, fake }) => {
+        const before = await termIds(page)
+        await newSessionInWith(page, 'kt-key', 'Antigravity')
+        let tabId = ''
+        await expect
+          .poll(
+            async () => (tabId = (await termIds(page)).find((t) => !before.includes(t)) ?? ''),
+            {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            }
+          )
+          .not.toBe('')
+        const list = () => page.evaluate(() => window.api.sessions.list())
+        await expect
+          .poll(() => terminalText(page, tabId), {
+            timeout: A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS
+          })
+          .toContain(HINT_UNDER_REAL_AGYS_INPUT_BOX)
+        const row = async (): Promise<{ status?: string; sessionId?: string } | undefined> =>
+          (await list()).find((s) => s.tabId === tabId)
+        const answers = (): string[] =>
+          runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG}`)
+            .split('\n')
+            .filter(Boolean)
+            .flatMap((l) => (JSON.parse(l) as { ran?: string }).ran ?? [])
+        const asks = async (question: string): Promise<string> => {
+          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+          await expect
+            .poll(async () => (await row())?.status, {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toBe('approval')
+          return (await row())!.sessionId!
+        }
+        const doneWith = async (pick: string): Promise<void> => {
+          await expect
+            .poll(() => answers().some((a) => a.includes(pick)), {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toBe(true)
+          await expect
+            .poll(async () => (await row())?.status, {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toMatch(/^(waiting|idle)$/)
+        }
+
+        const id = await asks('Which colour?|Red|Green')
+        fake.say(OWNER, `/koloft session answer ${id} Green`)
+        await doneWith('Green')
+
+        await asks('Which size?|Small|Large')
+        await page.evaluate(([t, key]) => window.api.terminal.write(t, key), [tabId, ARROW_DOWN])
+        fake.say(OWNER, `/koloft session answer ${id} Small`)
+        await expect
+          .poll(() => said(fake).join('').replace(/\n/g, ''), {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toContain(STARTED_IN_THE_TERMINAL)
+        expect(answers().some((a) => a.includes('Small'))).toBe(false)
+        await page.evaluate((t) => window.api.terminal.write(t, '\r'), tabId)
+        await doneWith('Large')
+
+        await asks('Which drink?|Tea|Coffee')
+        await page.locator('.ibx-entry').click()
+        await page
+          .locator('.inbox-page .ibx-item', {
+            has: page.locator('.ibx-q', { hasText: 'Which drink?' })
+          })
+          .locator('.ibx-choice', { hasText: 'Coffee' })
+          .click({ timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+        await doneWith('Coffee')
       }
     )
   })

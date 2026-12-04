@@ -40,6 +40,9 @@ export interface SlashDeps {
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
+  timesKoloftReached(tabId: string): number
+  ownerTypedWordsSince(tabId: string, at: number): boolean
+  ownerHasUnsentWords(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -70,6 +73,7 @@ interface Pending {
   typedAt: number
   typing: number
   keyBefore?: string
+  koloftReachedBefore: number
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
@@ -95,6 +99,8 @@ export function commandKeys(text: string, backend: BackendId | undefined): strin
 }
 
 const SCREEN_LINES_IN_A_RESULT = 40
+
+const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
 
 function screenBlock(shown: string[]): string {
   return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
@@ -140,7 +146,7 @@ function resultOf(
 export class SlashCommands {
   private pending = new Map<string, Pending>()
   private typings = 0
-  private lastTyping = new Map<string, number>()
+  private lastTyped = new Map<string, { typing: number; text: string; typedAt: number }>()
 
   constructor(private d: SlashDeps) {}
 
@@ -170,13 +176,17 @@ export class SlashCommands {
           `${target.name} did not finish its turn within ${WAITS_FOR_IDLE_MS / 60_000} minutes, so ${text} was not typed.`
         )
       let panel = false
+      let ownersWords = false
       const typed = await this.d.exclusive(tab, async () => {
         if (!idle()) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
-        const before = this.itsTranscriptHoldsWhatItPrints(tab)
-          ? undefined
-          : await this.d.screen(tab).catch(() => undefined)
+        const screenNeeded =
+          this.d.ownerHasUnsentWords(tab) || !this.itsTranscriptHoldsWhatItPrints(tab)
+        const lines = screenNeeded ? await this.d.screen(tab).catch(() => undefined) : undefined
+        ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
+        if (ownersWords) return false
+        const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
         const p = this.arm(target, text, to)
         p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
         await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)), () => true)
@@ -189,7 +199,24 @@ export class SlashCommands {
         throw new Error(
           `${target.name} shows a menu or a panel right now, so ${text} was not typed: it would land in that menu.`
         )
+      if (ownersWords)
+        throw new Error(
+          `${target.name} has words in its box that the owner has not sent, so ${text} was not typed: it would be mixed with them.`
+        )
     }
+  }
+
+  // CC§12 CODEX§21 AGY§23
+  private holdsTheOwnersUnsentWords(tab: string, lines: string[]): boolean {
+    if (!this.d.ownerHasUnsentWords(tab)) return false
+    const draft = this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines)
+    if (!draft) return false
+    const last = this.lastTyped.get(tab)
+    const koloftsOwnLeftover =
+      !!last &&
+      !this.d.ownerTypedWordsSince(tab, last.typedAt) &&
+      withoutSpaces(draft).includes(withoutSpaces(last.text))
+    return !koloftsOwnLeftover
   }
 
   private arm(target: SlashTarget, text: string, to: SlashReplyTo): Pending {
@@ -202,6 +229,7 @@ export class SlashCommands {
       typedAt: Date.now(),
       typing: ++this.typings,
       keyBefore: this.d.keyOf(tab),
+      koloftReachedBefore: this.d.timesKoloftReached(tab),
       outputs: [],
       worked: false,
       turnEnded: false,
@@ -211,7 +239,7 @@ export class SlashCommands {
     p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))
     p.timers.push(setTimeout(() => this.finish(tab), RESULT_WITHIN_MS))
     this.pending.set(tab, p)
-    this.lastTyping.set(tab, p.typing)
+    this.lastTyped.set(tab, { typing: p.typing, text, typedAt: p.typedAt })
     return p
   }
 
@@ -298,17 +326,25 @@ export class SlashCommands {
     panel: boolean | undefined,
     noOutputRead: boolean
   ): Promise<void> {
+    const koloftReachedTheTab = (): boolean =>
+      this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
     const pressed =
       panel !== false &&
-      (await this.press(tab, p, this.backToAnEmptyBox(tab), () => {
-        if (noOutputRead) p.pressedEsc = true
-      }))
+      (await this.press(
+        tab,
+        p,
+        this.backToAnEmptyBox(tab),
+        () => {
+          if (noOutputRead) p.pressedEsc = true
+        },
+        koloftReachedTheTab
+      ))
     let stillPressing = pressed
     for (let more = 1; stillPressing && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
       if (this.aLaterCommandWasTyped(tab, p)) break
       panel = await this.d.panelOpen(tab)
-      if (panel) stillPressing = await this.press(tab, p, [ESC])
+      if (panel) stillPressing = await this.press(tab, p, [ESC], undefined, koloftReachedTheTab)
     }
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
@@ -317,10 +353,15 @@ export class SlashCommands {
     tab: string,
     p: Pending,
     keys: string[],
-    firstKeyGoesOut: () => void = () => undefined
+    firstKeyGoesOut: () => void = () => undefined,
+    alsoStopWhen: () => boolean = () => false
   ): Promise<boolean> {
     const stillWanted = (): boolean => {
-      if (this.d.ownerPressedAKeySince(tab, p.typedAt) || this.aLaterCommandWasTyped(tab, p))
+      if (
+        this.d.ownerPressedAKeySince(tab, p.typedAt) ||
+        alsoStopWhen() ||
+        this.aLaterCommandWasTyped(tab, p)
+      )
         return false
       firstKeyGoesOut()
       firstKeyGoesOut = () => undefined
@@ -330,7 +371,7 @@ export class SlashCommands {
   }
 
   private aLaterCommandWasTyped(tab: string, p: Pending): boolean {
-    return this.lastTyping.get(tab) !== p.typing
+    return this.lastTyped.get(tab)?.typing !== p.typing
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
@@ -402,7 +443,7 @@ export class SlashCommands {
   }
 
   closed(tab: string): void {
-    this.lastTyping.delete(tab)
+    this.lastTyped.delete(tab)
     const p = this.take(tab)
     if (p) p.to.say(`⌨️ ${p.target.name} closed before ${p.text} printed anything.`)
   }

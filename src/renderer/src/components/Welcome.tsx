@@ -340,8 +340,9 @@ export function Welcome({
       return
     }
     const tab = r.progress.tab
-    if (!inATab || !tab) return
-    setSigningIn({ agent: agentNow, inATab })
+    if (!tab) return
+    if (!inATab) clearLogin()
+    setSigningIn({ agent: agentNow, inATab: true })
     setPeek(false)
     openSignInTab(
       { tabId: tab.tabId, cwd: tab.cwd ?? '' },

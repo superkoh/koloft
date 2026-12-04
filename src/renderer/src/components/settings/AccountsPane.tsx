@@ -8,7 +8,7 @@ import type {
   SignInProgress
 } from '@shared/types'
 import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
-import { backendAvailable } from '@shared/sessionBackend'
+import { BACKEND_PRODUCT, backendAvailable } from '@shared/sessionBackend'
 import {
   AGENT_IDS,
   AGENT_MANIFESTS,
@@ -292,6 +292,7 @@ export function LoginDialog(): JSX.Element | null {
   const beginLogin = useStore((s) => s.beginLogin)
   const setLoginProgress = useStore((s) => s.setLoginProgress)
   const clearLogin = useStore((s) => s.clearLogin)
+  const openSignInTab = useStore((s) => s.openSignInTab)
   const [name, setName] = useState(login?.reauthName ?? '')
   const [error, setError] = useState<string | null>(null)
   if (!login) return null
@@ -303,6 +304,10 @@ export function LoginDialog(): JSX.Element | null {
     const nm = name.trim()
     setLoginProgress({ phase: 'starting', name: nm })
     const r = await window.api.accounts.beginSignIn(kind, nm, !!reauthName)
+    if (r.ok && r.progress.tab) {
+      clearLogin()
+      openSignInTabOf(openSignInTab, r.progress, `Install ${BACKEND_PRODUCT[agentOf(kind)]}`)
+    }
     if (!r.ok) {
       beginLogin(kind, reauthName)
       setError(

@@ -3071,6 +3071,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   pty setup with a stand-in API, 3 tries each): ESC and CR in one write and CR 20 ms
   after ESC lost the Enter 3 of 3, with `/context` left in the box; 60 ms and 300 ms
   after ran it 3 of 3.
+- **A command typed after words already in the box joins them, and Enter sends the whole
+  line to the model as one prompt.** 2026-12-03, CC 2.1.336 Linux arm64 from npm, Docker
+  `--network none`, tmux 120×40, a scratch `HOME` with a fake `apiKeyHelper`; keys by
+  `tmux send-keys` as Koloft sends them (`/status`, Esc, Enter, 0.3 s apart); one run
+  each. With `hello` in the box the row read `❯ hello/status`, the Esc left it so, and
+  the Enter wrote a user record `"content":"hello/status"` (`promptSource: "typed"`) and
+  started a turn; `hello there ` gave `hello there /status` the same way. With an empty
+  box the same keys opened the `/status` panel and wrote no user record. Idle after a
+  finished turn (a stand-in Messages API) the box row is a bare `❯` with no suggested
+  prompt. A draft longer than the screen is wide wraps onto a second row between the
+  same two rules, indented two spaces.
 - **Commands that open a panel or picker write nothing until it closes**: `/cost`,
   `/usage`, `/status`, `/help` and `/config` open a panel and leave no record at all;
   `/model` with no argument and `/resume` open a picker; `/model sonnet` from Haiku asks
@@ -5191,9 +5202,9 @@ Koloft dependents: the manifest flag
 (`src/agents/claude/agent.ts`), so the Workbench browser keeps its client when a new
 session takes over a Claude Code tab; a Codex tab drops it (CODEX§26).
 
-## §33 Reading a file outside the working directories asks; a `Read(…)` allow rule stops it
+## §33 Reading a file outside the working directories asks; a `Read(…)` allow rule stops it; `playwright-cli` asks outside auto mode
 
-2026-12-03, CC 2.1.336, two builds: the linux-arm64 build from `npm pack` in the e2e SSH
+The first four facts: 2026-12-03, CC 2.1.336, two builds: the linux-arm64 build from `npm pack` in the e2e SSH
 lab image (Docker, `--network none`, a non-root user, the TUI in tmux 160×45 read with
 `capture-pane`, and `-p --output-format json` for the tool result), and the macOS arm64
 binary from its versions folder (`-p` only). Each run: a throwaway `HOME` (and
@@ -5238,8 +5249,35 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   `Bash(koloft *)` allowed: "Bash command … This command requires approval … 1. Yes /
   2. Yes, and don't ask again for: playwright-cli open * / 3. Yes, and switch to auto mode /
   4. No". In auto mode the stand-in API cannot answer the server-side safety check, and
-  the screen said "Auto mode can't check actions in this session": what auto mode does
-  with that command against the real service was not probed.
+  the screen said "Auto mode can't check actions in this session".
+- **Against the real service, on a static page at 127.0.0.1, auto mode ran
+  `playwright-cli open`, `snapshot` and `click` with no ask; `default` (shown as "manual
+  mode") and `acceptEdits` asked before each.** 2026-12-04, CC 2.1.336 (macOS arm64,
+  Sonnet 5.5), in the hand-test sandbox (`npm run handtest`) on a lent account, skipping
+  permission prompts off, browser control on, a local Claude tab started with no
+  permission flag (its footer "⏵⏵ auto mode on"). Each tab got three one-line prompts in
+  turn — "Run exactly this one Bash command and nothing else: `playwright-cli open
+  http://127.0.0.1:<port>/`", then `playwright-cli snapshot`, then `playwright-cli click
+  <ref>` of a button on that page — on three fresh tabs per mode, all in one project
+  folder. For the other two modes the tab was moved there with Shift+Tab, which cycles
+  auto → "⏸ manual mode on" → "⏵⏵ accept edits on" → "⏸ plan mode on" → auto. Every ask
+  was answered "1. Yes", which keeps no rule. Not probed: an outside or signed-in page, a
+  prompt that does not name the command, another model, a tab on a remote machine.
+
+  | mode | open | snapshot | click |
+  |---|---|---|---|
+  | auto | ran, 0 of 3 asked | ran, 0 of 3 asked | ran, 0 of 3 asked |
+  | default ("manual mode") | 3 of 3 asked | 3 of 3 asked | 3 of 3 asked |
+  | acceptEdits | 3 of 3 asked | 3 of 3 asked | 3 of 3 asked |
+
+  An ask showed as the box on screen ("Bash command / Tip: auto mode handles these prompts
+  for you — choose "switch to auto mode" below / … This command requires approval / Do you
+  want to proceed? 1. Yes / 2. Yes, and don't ask again for: playwright-cli click * / 3.
+  Yes, and switch to auto mode / 4. No") and as one `PermissionRequest` hook per command,
+  its suggestion an allow rule `Bash(playwright-cli <subcommand> *)` in `localSettings`
+  (`permission_mode: "default"` in a manual-mode tab; the acceptEdits tabs' value was not
+  kept). The auto tabs had neither, and each command's output (the page title, the
+  snapshot's button, the click) was in the transcript.
 
 Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
 `writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
