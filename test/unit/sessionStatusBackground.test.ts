@@ -5,6 +5,7 @@ import os from 'os'
 import type { SessionStatus } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
+import type { ToolShellOnMachine } from '@core/agent/agentsMain'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -1163,6 +1164,22 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
   }, 10_000)
 })
 
+function machineShell(
+  id: string,
+  sh: Partial<ToolShellOnMachine> = {},
+  sessionId = SID
+): ToolShellOnMachine {
+  return {
+    output: `/tmp/claude-1000/-home-u-proj/${sessionId}/tasks/${id}.output`,
+    pid: 1,
+    ageMs: 0,
+    outputBytes: 0,
+    listening: false,
+    cpuMsByPid: new Map([[1, 0]]),
+    ...sh
+  }
+}
+
 type StagedShell = { ageMs?: number; listening?: boolean; cpuMs?: number }
 
 function stageProcs(tracker: SessionTracker, shells: Record<string, StagedShell>): void {
@@ -1753,19 +1770,107 @@ describe('run-state from the typed task list: each task judged by what it is, an
     tracker.bindSession('tabL18r', file, SID, cwd)
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.title === 'do some work')
     writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
-    tracker.toolShellsOnMachineSaid('devbox', [
-      `/tmp/claude-1000/-home-u-proj/${SID}/tasks/bfg.output`,
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
+    tracker.toolShellsOnMachineSaid(
+      'devbox',
+      [machineShell('bfg'), machineShell('bzz', {}, 'another-session')],
+      Date.now()
+    )
     tracker.setStatus('tabL18r', 'working')
     await tracker.reportTurnEnd('tabL18r', [{ id: 'a1', type: 'subagent' }])
     await sleep(SILENCE_MS + SCAN_MS + 200)
     expect(status(tracker, 'tabL18r')).toBe('working')
-    tracker.toolShellsOnMachineSaid('devbox', [
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
+    tracker.toolShellsOnMachineSaid(
+      'devbox',
+      [machineShell('bzz', {}, 'another-session')],
+      Date.now()
+    )
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
     expect(parked(tracker, 'tabL18r')).toBeUndefined()
+  }, 12_000)
+
+  async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
+    const file = writeJsonl(cwd, SID, initialLines(cwd))
+    tracker.bindSession(tabId, file, SID, cwd)
+    await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
+    appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
+    return tracker
+  }
+
+  function heartbeats(
+    tracker: SessionTracker,
+    says: () => ToolShellOnMachine[] | null
+  ): () => void {
+    const beat = setInterval(
+      () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
+      PROCS_SCAN_MS / 2
+    )
+    return () => clearInterval(beat)
+  }
+
+  it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once a heartbeat no longer finds it", async () => {
+    const tracker = await remoteTabWithAShell('tabR1', 'npm test')
+    tracker.toolShellsOnMachineSaid('devbox', [], Date.now())
+    await sleep(5)
+    tracker.setStatus('tabR1', 'working')
+    await tracker.reportTurnEnd('tabR1', [{ id: 'btoolu_r', type: 'shell' }])
+    expect(status(tracker, 'tabR1')).toBe('working')
+    let running = true
+    const stop = heartbeats(tracker, () => (running ? [machineShell('btoolu_r')] : []))
+    try {
+      await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
+      expect(status(tracker, 'tabR1')).toBe('working')
+      expect(parked(tracker, 'tabR1')).toEqual([
+        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working' }
+      ])
+      running = false
+      await waitFor(tracker, (s) => s.tabId === 'tabR1' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabR1')).toBeUndefined()
+    } finally {
+      stop()
+    }
+  }, 12_000)
+
+  it('on a remote tab, a reported shell that listens on a port and has gone quiet is a server: parked, and the turn-end lands, as on a local tab', async () => {
+    const tracker = await remoteTabWithAShell('tabR2', 'python3 -m http.server 4179')
+    const stop = heartbeats(tracker, () => [
+      machineShell('btoolu_r', { listening: true, cpuMsByPid: new Map([[1, 100]]) })
+    ])
+    try {
+      await sleep(PROCS_SCAN_MS)
+      tracker.setStatus('tabR2', 'working')
+      await tracker.reportTurnEnd('tabR2', [{ id: 'btoolu_r', type: 'shell' }])
+      expect(status(tracker, 'tabR2')).toBe('working')
+      await waitFor(tracker, (s) => s.tabId === 'tabR2' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabR2')).toEqual([
+        {
+          id: 'btoolu_r',
+          kind: 'server',
+          label: 'python3 -m http.server 4179',
+          state: 'waiting',
+          ageMs: 0
+        }
+      ])
+    } finally {
+      stop()
+    }
+  }, 12_000)
+
+  it('on a remote tab, heartbeats that could not reach the machine do not end a reported shell: it is held until the silence cap, as before the machine could be asked', async () => {
+    const tracker = await remoteTabWithAShell('tabR3', 'npm test')
+    tracker.toolShellsOnMachineSaid('devbox', [machineShell('btoolu_r')], Date.now())
+    const stop = heartbeats(tracker, () => null)
+    try {
+      tracker.setStatus('tabR3', 'working')
+      await tracker.reportTurnEnd('tabR3', [{ id: 'btoolu_r', type: 'shell' }])
+      await sleep(SCAN_MS * 3)
+      expect(status(tracker, 'tabR3')).toBe('working')
+      await waitFor(tracker, (s) => s.tabId === 'tabR3' && s.status === 'waiting', SILENCE_MS * 3)
+    } finally {
+      stop()
+    }
   }, 12_000)
 
   it('a fresh teammate spawn counts as activity before its transcript exists', async () => {

@@ -10,7 +10,8 @@ import { TurnLog, type SaidLine, type Turn as TalkTurn } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
-import { inspectTaskProcs, type TaskProcs } from './taskProcs'
+import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
+import type { ToolShellOnMachine } from '@core/agent/agentsMain'
 import { sharedProcessTable } from '../../../main/processTable'
 import { envMs, turnOf, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
 import type { ToolCall } from '@core/moment'
@@ -823,7 +824,7 @@ export class SessionTracker extends EventEmitter<{
         } else {
           const sh = procs.shells.get(task.id)
           if (!sh) {
-            if ((task.since ?? 0) > t.procsAt) {
+            if (Math.max(task.since ?? 0, t.reportedAt) > t.procsAt) {
               observed = true
               run(task, 'command', label)
             }
@@ -1030,13 +1031,21 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void {
+  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void {
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
       const folder = `/${t.info.sessionId}/tasks/`
-      t.toolShellsOnMachine = outputs
-        .filter((o) => t.info.sessionId && o.includes(folder))
-        .map((o) => path.posix.basename(o, '.output'))
+      const mine = (shells ?? []).flatMap(({ output, ...sh }): [string, ShellProc][] =>
+        t.info.sessionId && output.includes(folder)
+          ? [[path.posix.basename(output, '.output'), sh]]
+          : []
+      )
+      t.toolShellsOnMachine = mine.map(([id]) => id)
+      if (!shells) t.procs = null
+      if (!shells || at - t.procsAt < PROCS_SCAN_MS) continue
+      t.procs = { at, shells: new Map(mine) }
+      t.procsAt = at
+      this.sampleShellActivity(t, t.procs, at)
     }
   }
 

@@ -1457,6 +1457,41 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§8
+  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows breathing green with ↻ past the silence cap, until the command ends', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const SILENCE_CAP_MS = 4000
+    const COMMAND_OUTLASTING_THE_CAP_MS = 25_000
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_CAP_MS)
+      )
+      await runIn(page, centerTerm(page), '/bg-shell')
+      const running = oneStillRunning(row)
+      await expect(running).toBeVisible({ timeout: 60_000 })
+      const seenFrom = Date.now()
+      while (Date.now() - seenFrom < SILENCE_CAP_MS * 3) {
+        await expect(running).toBeVisible({ timeout: 1 })
+        await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 1 })
+        await page.waitForTimeout(500)
+      }
+      await expect(running).toHaveCount(0, { timeout: 90_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CC§8
   test('a wakeup Claude on the machine scheduled for itself (a /loop) shows on the row as its schedule and prompt, and goes once a turn-end lists none', async ({
     env
   }) => {

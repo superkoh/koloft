@@ -20,6 +20,7 @@ import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
+import type { ToolShellOnMachine } from '../../src/core/agent/agentsMain'
 
 const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
 const EVERY_AGENTS_ENSURE = EVERY_AGENT.ensuresOnTheMachine()
@@ -705,19 +706,50 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('reads a toolshell line as the output file of a claude tool call in flight, never a tmux session name', () => {
-    const output = '/tmp/claude-1000/-home-node-proj/5110b36f/tasks/b356kj9de.output'
-    const parsed = parseHeartbeat(`k-aaa\ntoolshell ${output}\n`, PIECES)
-    expect(parsed.toolShells).toEqual([output])
+  it('reads a claude tool call in flight from its toolshell, toolsize, toolproc and toollisten lines, in the time formats of Linux and macOS ps, never as a tmux session name', () => {
+    const output = '/tmp/claude-1000/-home-node-proj/5110b36f/tasks/b356 kj9de.output'
+    const parsed = parseHeartbeat(
+      [
+        'k-aaa',
+        'toolscan',
+        `toolshell 4242 ${output}`,
+        `toolsize ${output}:1764750000.123456789:120`,
+        'toolproc 4242 4242 1-02:03:04 00:00:05',
+        'toolproc 4242 4250 01:05 1:02.25',
+        'toollisten 4250',
+        ''
+      ].join('\n'),
+      PIECES
+    )
+    expect(parsed.toolShells).toEqual([
+      {
+        output,
+        pid: 4242,
+        ageMs: ((26 * 60 + 3) * 60 + 4) * 1000,
+        outputBytes: 120,
+        listening: true,
+        cpuMsByPid: new Map([
+          [4242, 5000],
+          [4250, 62_250]
+        ])
+      }
+    ])
     expect(parsed.alive).toEqual(['k-aaa'])
   })
 
+  it('a heartbeat whose scan for tool calls did not run says nothing about them, where one that ran and found none says there are none', () => {
+    expect(parseHeartbeat('k-aaa\n', PIECES).toolShells).toBeNull()
+    expect(parseHeartbeat('k-aaa\ntoolscan\n', PIECES).toolShells).toEqual([])
+  })
+
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const shellOut = path.join(tasks, 'bshell.output')
+    const serverOut = path.join(tasks, 'bserver.output')
     const strayOut = path.join(tasks, 'bstray.output')
+    fs.writeFileSync(shellOut, 'twelve bytes')
     const started: number[] = []
     const holding = (file: string | null, script: string): void => {
       const fd = file ? fs.openSync(file, 'a') : 'ignore'
@@ -727,13 +759,32 @@ describe('the heartbeat question', () => {
     }
     const runsItsPerl = (pid: number): boolean =>
       spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
+    const mine = (): ToolShellOnMachine[] =>
+      (ask([]).toolShells ?? [])
+        .filter((s) => s.output.startsWith(tasks))
+        .sort((a, b) => a.output.localeCompare(b.output))
     try {
       holding(shellOut, 'snap=shell-snapshots; perl -e "sleep 60"; :')
+      holding(
+        serverOut,
+        'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
+      )
       holding(strayOut, 'perl -e "sleep 60"; :')
       holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
       await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
-      const mine = ask([]).toolShells.filter((o) => o.startsWith(tasks))
-      expect(mine).toEqual([shellOut])
+      await expect
+        .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
+        .toEqual([
+          [serverOut, true],
+          [shellOut, false]
+        ])
+      const shell = mine()[1]
+      expect(shell.pid).toBe(started[0])
+      expect(shell.outputBytes).toBe(12)
+      const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
+      expect([...shell.cpuMsByPid.keys()].sort()).toEqual(
+        [started[0], Number(perl.stdout.trim())].sort()
+      )
     } finally {
       for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
       for (const pid of started) spawnSync('kill', [String(pid)])

@@ -78,6 +78,15 @@ export interface HeartbeatPiece extends AgentHeartbeat {
   id: AgentId
 }
 
+export interface ToolShellOnMachine {
+  output: string
+  pid: number
+  ageMs: number
+  outputBytes: number
+  listening: boolean
+  cpuMsByPid: Map<number, number>
+}
+
 export const NO_SUCH_ACTION = 'noSuchAction'
 
 export interface StartAsk {
@@ -119,7 +128,7 @@ export interface AgentMain {
   terminalEnded(tabId: string): void
   hookSettingsInAnyTab(tabId: string): string | undefined
   machineChanged(host: string): void
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void
+  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void
 }
 
 export class AgentsMain {
@@ -153,8 +162,8 @@ export class AgentsMain {
     for (const agent of this.inListOrder()) agent.machineChanged(host)
   }
 
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void {
-    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, outputs)
+  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void {
+    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, shells, at)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {
