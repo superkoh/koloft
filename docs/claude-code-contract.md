@@ -5190,3 +5190,60 @@ Koloft dependents: the manifest flag
 `aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected` is `false`
 (`src/agents/claude/agent.ts`), so the Workbench browser keeps its client when a new
 session takes over a Claude Code tab; a Codex tab drops it (CODEX§26).
+
+## §33 Reading a file outside the working directories asks; a `Read(…)` allow rule stops it
+
+2026-12-03, CC 2.1.336, two builds: the linux-arm64 build from `npm pack` in the e2e SSH
+lab image (Docker, `--network none`, a non-root user, the TUI in tmux 160×45 read with
+`capture-pane`, and `-p --output-format json` for the tool result), and the macOS arm64
+binary from its versions folder (`-p` only). Each run: a throwaway `HOME` (and
+`CLAUDE_CONFIG_DIR` on the Mac) with `apiKeyHelper` giving a made-up key and the project
+folder trusted in `.claude.json`; a stand-in Messages API on localhost that answers the
+first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `Bash
+{command: "playwright-cli open https://example.com"}` with a stub `playwright-cli` on
+`PATH` — and logs the `tool_result`. One run per case.
+
+- **A `Read` outside the working directories asks, in every mode Koloft starts a tab in
+  short of skipping permission prompts.** Read: `~/.koloft/playwright-output/<tab>/page-1.yml`
+  and `/tmp/koloft-playwright/<tab>/page-1.yml` (Linux), `$TMPDIR/koloft-playwright/<tab>/page-1.yml`
+  under `/var/folders/…/T/` (Mac); a file in the project read with no ask.
+  - With no permission flag CC 2.1.336 starts in auto mode (the screen: "Auto mode is now
+    Claude Code's default permission mode"), and the read stops on a box "Read outside the
+    working directories" asking once for a lasting choice: "1. Yes, and keep allowing any
+    reads outside the working directories / 2. No, and block reads outside the working
+    directories from now on / 3. No, and ask again next time / 4. Yes, but ask again next
+    time".
+  - `--permission-mode default` and `acceptEdits`: "Read file … Do you want to proceed?
+    1. Yes / 2. Yes, allow reading from `<that folder>` during this session / 3. No".
+  - `-p` (any of these modes): the `tool_result` is the error "Claude requested
+    permissions to read from <path>, but you haven't granted it yet."
+- **`permissions.allow: ["Read(<folder>/**)"]` in a `--settings` file reads it with no ask
+  and no other box**, TUI and `-p`. On Linux both `Read(~/.koloft/playwright-output/**)` and
+  `Read(//home/<user>/.koloft/playwright-output/**)` worked. On the Mac
+  `Read(//var/folders/…/T/koloft-playwright/**)` worked and
+  `Read(//private/var/folders/…/T/koloft-playwright/**)` did not: the rule must spell the
+  folder as the path does (`$TMPDIR` names `/var/folders/…`), not its real path.
+  The path the agent reads keeps that spelling: `@playwright/cli` 0.1.23 on the Mac, with
+  `PLAYWRIGHT_MCP_OUTPUT_DIR=$TMPDIR/koloft-playwright/<tab>` and its working folder under
+  `/private/tmp/…`, printed the snapshot link after `open` as
+  `../../…/../var/folders/…/T/koloft-playwright/<tab>/page-….yml`, relative to the working
+  folder and resolving to `/var/folders/…`, not `/private/var/…` (2026-12-03, one run, a
+  throwaway `HOME`, headless).
+- **`--add-dir <folder>` reads it with no ask under `-p`, but the TUI first shows
+  "Adding a new directory: <folder> … Is this a directory you created or one you trust?
+  … ❯ No, exit / Yes, add it"** for a folder not trusted yet, and grants read, edit and
+  execute there. `--add-dir` takes every word after it as a folder: a prompt written after
+  it is read as one ("was read as a value of --add-dir, not as a prompt").
+- **`playwright-cli open …` as a `Bash` call asks in `default` and `acceptEdits`** with only
+  `Bash(koloft *)` allowed: "Bash command … This command requires approval … 1. Yes /
+  2. Yes, and don't ask again for: playwright-cli open * / 3. Yes, and switch to auto mode /
+  4. No". In auto mode the stand-in API cannot answer the server-side safety check, and
+  the screen said "Auto mode can't check actions in this session": what auto mode does
+  with that command against the real service was not probed.
+
+Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
+`writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
+`src/main/browserControlEnv.ts`) and `machineHookSettings` in
+`src/agents/claude/main/backend.ts` (a tab on a machine, `PLAYWRIGHT_OUTPUT_IN_HOME` of
+`src/main/remote/playwrightCli.ts`) put in each tab's settings for that tab's own page
+snapshot folder.
