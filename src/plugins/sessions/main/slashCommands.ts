@@ -229,7 +229,10 @@ export class SlashCommands {
       if (!this.unanswered(tab, p)) return
       const lines = await this.d.screen(tab).catch(() => undefined)
       if (!lines || !this.unanswered(tab, p)) return
-      if (this.stillInTheBox(tab, p.text, lines)) await this.press(tab, ['\r'])
+      const anotherEnterRunsIt =
+        this.stillInTheBox(tab, p.text, lines) &&
+        !this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(lines, p.text)
+      if (anotherEnterRunsIt) await this.press(tab, ['\r'])
       this.readScreenSoon(tab, p)
     }
     p.timers.push(setTimeout(() => void enterAgainIfStillTyped(), AN_ENTER_LANDS_WITHIN_MS))

@@ -8,6 +8,16 @@ export function codexComposerDraft(lines: string[]): string | undefined {
     .trim()
 }
 
+// CODEX§21
+export function codexRefusedTheCommandLeftInItsComposer(lines: string[], typed: string): boolean {
+  const name = typed.trim().split(/\s+/)[0]
+  const composerRow = lines.findLastIndex((line) => line.startsWith(CODEX_COMPOSER_MARK))
+  const above = lines.slice(0, composerRow).filter((line) => line.trim())
+  const newestNotice = above.slice(above.findLastIndex((line) => line.startsWith('•')))
+  const withoutWrapsOrSpaces = newestNotice.join('').replace(/\s/g, '')
+  return withoutWrapsOrSpaces.startsWith(`•Unrecognizedcommand'${name}'`)
+}
+
 const CODEX_PANEL_KEY_HINT = /\b(esc (back|close|exit)|q close)\b/
 
 // CODEX§21

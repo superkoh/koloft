@@ -3192,6 +3192,16 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   "Unrecognized command '…'" and sends nothing, and the text stays in the box with the
   cursor at its start. Esc leaves it there; Ctrl-E then Ctrl-U empties the box; Ctrl-U
   alone does not, and the next typed line is joined to the leftover.
+  The same on 0.173.0 (2026-12-03, Linux arm64 from npm, `codex --no-daemon` in tmux
+  120×40 in a Docker container with no network, a throwaway `HOME`/`CODEX_HOME` whose
+  provider was a made-up key on a closed localhost port; typed as Koloft does: Ctrl-E
+  Ctrl-U, the command, Esc, Enter, 0.3 s apart; one run each). Within 0.1 s of the Enter
+  the screen showed `• Unrecognized command '/stauts'. Type "/" for a list of supported
+  commands.` above `› /stauts`, unchanged at 2 s. `/stauts foo` quotes only the name
+  (`'/stauts'`). Each further Enter adds one more such line and leaves the text in the
+  box; earlier refusal lines stay on screen above it. At 40 columns the line wraps with
+  no indent, and a name too long for the row is cut mid-name: `• Unrecognized command
+  '/some-very-long-` then `unknown-command-name'. Type "/" for a`.
 - **Menus**: `/model` with no argument sends `model/list` and opens a picker; one Esc
   closes it with nothing changed. Text typed into the open picker is lost and its CR
   picks the highlighted row. `/mention` opens a picker that one Esc closes, leaving `@` in
