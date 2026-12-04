@@ -1,10 +1,12 @@
+import { session } from 'electron'
 import type { MainIpc } from '@core/ipc'
-import type {
-  BrowserDialogAnswer,
-  BrowserOpenRequest,
-  BrowserPagesInUse,
-  ExtensionPermissionRequest,
-  ExtensionPopupAnchor
+import {
+  BROWSER_PARTITION,
+  type BrowserDialogAnswer,
+  type BrowserOpenRequest,
+  type BrowserPagesInUse,
+  type ExtensionPermissionRequest,
+  type ExtensionPopupAnchor
 } from '@shared/types'
 import { CHANNELS } from '../shared/ipc'
 import {
@@ -49,6 +51,11 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   })
   ipc.on(CHANNELS.overlayReady, () => pageRouting.overlayReady())
   ipc.on(CHANNELS.hostComposing, (on: unknown) => hostComposing(on === true))
+  // PLATFORM§10
+  ipc.onEvent(CHANNELS.pageFieldLeft, (e) => {
+    if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
+    ipc.push(CHANNELS.takeInputMethodBack)
+  })
   ipc.on(CHANNELS.openExternal, (url: string) => {
     if (typeof url === 'string') deps.openExternal(url)
   })

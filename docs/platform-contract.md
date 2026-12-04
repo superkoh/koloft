@@ -667,6 +667,22 @@ promise nobody handled to the same log, with no toast.
   `webContents.getFocusedWebContents()` named that guest the whole time, while the
   host's xterm textarea held the caret. A guest page's own script moving focus has the
   same effect and no host-side hook can stop it.
+- **A guest field losing the caret breaks the host's next input-method word, even with
+  no word open at the time.** Measured 2026-12-03, Electron 43.8.7, macOS 27 Pinyin
+  (cirruslabs golden-gate tart image) through real keys: once a `<webview>` page's
+  text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
+  form sent with Enter that reloads the page — the next "nihao" typed in the host
+  terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
+  in the same session's tab and in another's. Moving the caret field to field, a
+  screenshot, a new tab, and typing into the already-focused field left it whole.
+  What gave the word back, 3 of 3 each: in the host, focusing another hidden
+  `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
+  `blur()` then `focus()` of the terminal's textarea a frame or a `setTimeout(0)`
+  apart. What did not: `blur(); focus()` in one go, toggling `inputmode`, nudging the
+  selection or the value, and main's `webContents.focus()` on the host. Neither the
+  guest nor the host gets an event at that moment, so the guest's own `focusout` is
+  the only signal. In Claude Code's fullscreen mode the terminal reports focus
+  (`ESC[I`/`ESC[O`, CC§12), so a focus swap there types those unless dropped.
 
 ## §11 `<webview>` guests: permissions
 
@@ -4401,3 +4417,18 @@ either number is 0), then attaches with `attach -d` to the id that printed; when
 start exits non-zero, it deletes the tab's account and pass files, and attaches to the
 session of that name only when `has-session` finds one running, whose script will never
 read those files; otherwise it ends with the error tmux printed.
+
+## §79 Ctrl-C or Ctrl-\ in an interactive zsh drops the rest of the typed line
+
+- **A foreground command killed by Ctrl-C or Ctrl-\ ends the whole `a; b; c` line in
+  zsh, not in bash.** On a pty (Python `pty.fork`), `zsh -i` and `bash -i` of the
+  system, the line `<installer that sleeps>; [ -x <missing> ] && exit; printf '<OSC mark>'`
+  was typed and the key sent a second later: bash went on and printed the mark, zsh
+  printed nothing more.
+- **Wrapping the command in `sh -c "trap 'exit 130' INT QUIT; <command>"` keeps the rest
+  of the line in both.** The command still stops on the key (its own signal is not
+  trapped), and `sh` then ends by `exit`, not by the signal, so the shell runs on.
+- Measured 2026-12-03, macOS 27.2.1, zsh 5.9, bash 3.2.57, one run of each of the eight.
+
+Koloft dependents: `installThenExit` (`src/main/toolInstall.ts`) runs an agent's
+installer in the tab's shell and needs its end mark to print however the installer ends.

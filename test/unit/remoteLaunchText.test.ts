@@ -207,7 +207,11 @@ interface AgyTab {
 function agyWith(
   machine: Partial<MachineSetup> = {},
   setup: Partial<AgySetup> = {},
-  ssh = recordingSsh()
+  ssh = recordingSsh((cmd) =>
+    cmd.includes('antigravity-cli/settings.json')
+      ? { stdout: Buffer.from('\u0001\u0001\u0001\u0001/home/me') }
+      : {}
+  )
 ): AgyTab {
   const { started, pty } = recordingPty(TAB)
   const sessions = agySessionsIn(world, pty, {
