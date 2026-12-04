@@ -67,6 +67,7 @@ interface Pending {
   text: string
   to: SlashReplyTo
   typedAt: number
+  typing: number
   keyBefore?: string
   outputs: CommandOutput[]
   worked: boolean
@@ -133,7 +134,8 @@ function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undef
 
 export class SlashCommands {
   private pending = new Map<string, Pending>()
-  private lastTyped = new Map<string, Pending>()
+  private typings = 0
+  private lastTyping = new Map<string, number>()
 
   constructor(private d: SlashDeps) {}
 
@@ -193,6 +195,7 @@ export class SlashCommands {
       text,
       to,
       typedAt: Date.now(),
+      typing: ++this.typings,
       keyBefore: this.d.keyOf(tab),
       outputs: [],
       worked: false,
@@ -203,7 +206,7 @@ export class SlashCommands {
     p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))
     p.timers.push(setTimeout(() => this.finish(tab), RESULT_WITHIN_MS))
     this.pending.set(tab, p)
-    this.lastTyped.set(tab, p)
+    this.lastTyping.set(tab, p.typing)
     return p
   }
 
@@ -298,6 +301,7 @@ export class SlashCommands {
     let stillPressing = pressed
     for (let more = 1; stillPressing && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
+      if (this.aLaterCommandWasTyped(tab, p)) break
       panel = await this.d.panelOpen(tab)
       if (panel) stillPressing = await this.press(tab, p, [ESC])
     }
@@ -321,7 +325,7 @@ export class SlashCommands {
   }
 
   private aLaterCommandWasTyped(tab: string, p: Pending): boolean {
-    return this.lastTyped.get(tab) !== p
+    return this.lastTyping.get(tab) !== p.typing
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
@@ -391,7 +395,7 @@ export class SlashCommands {
   }
 
   closed(tab: string): void {
-    this.lastTyped.delete(tab)
+    this.lastTyping.delete(tab)
     const p = this.take(tab)
     if (p) p.to.say(`⌨️ ${p.target.name} closed before ${p.text} printed anything.`)
   }
