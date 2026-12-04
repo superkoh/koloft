@@ -10,7 +10,9 @@ import {
 } from './agyAccounts'
 import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
-import { CSRF_HEADER, SERVICE } from './agyApi'
+import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { AGY_VERSION_FILE } from './agyMinimum'
+import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
 import {
@@ -95,6 +97,7 @@ export interface AgyTabSpec {
   account: string
   banner?: string
   args: string[]
+  apiToken: string
   settings: string
   hooks: string
   onboarding?: string
@@ -141,7 +144,14 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `${AGY_STATUS_FRAMES_ENV}=off`,
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
-    `set -- agy --gemini_dir=${remoteAgyHome(s.account)} ${s.args.map(shq).join(' ')}`,
+    // AGY§16
+    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; [ -d /proc ] && awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
+    [
+      'set -- agy',
+      `--gemini_dir=${remoteAgyHome(s.account)}`,
+      '${c:+"$c"}',
+      ...s.args.map(shq)
+    ].join(' '),
     // AGY§29
     ...EXEC_ARGS_THROUGH_THE_STATUS_RELAY
   ]
@@ -173,7 +183,8 @@ export function readAgyConfigCmd(account: string): string {
       f(`${REMOTE_GEMINI}/${AGY_APP_DIR}/settings.json`),
       f(`${REMOTE_GEMINI}/config/hooks.json`),
       f(`$A/${AGY_APP_DIR}/settings.json`),
-      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`
+      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
+      `printf '${CONFIG_SPLIT}%s' "$HOME"`
     ].join('\n')
   )
 }
@@ -183,6 +194,7 @@ export interface RemoteAgyConfig {
   ownersHooks: Record<string, unknown>
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
+  home: string
 }
 
 export function parseAgyConfig(stdout: string): RemoteAgyConfig {
@@ -193,12 +205,14 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = ''] = stdout.split(CONFIG_SPLIT)
+  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = ''] =
+    stdout.split(CONFIG_SPLIT)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
-    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed)
+    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
+    home
   }
 }
 
@@ -289,9 +303,20 @@ for (let size = 0; size !== tree.size; ) {
   for (const p of procs) if (tree.has(p.ppid)) tree.add(p.pid)
 }
 const isTheRelay = (args) => args.includes('/${STATUS_RELAY_FILE} ')
-const agy = procs.find((p) => tree.has(p.pid) && /--csrf_token=\\S+/.test(p.args) && !isTheRelay(p.args))
+const tokenOf = (p) => {
+  const flag = /${CSRF_FLAG}=(\\S+)/.exec(p.args)
+  if (flag) return flag[1]
+  try {
+    const env = fs.readFileSync('/proc/' + p.pid + '/environ', 'utf8').split('\\0')
+    return env.find((e) => e.startsWith('${CSRF_ENV}='))?.slice(${CSRF_ENV.length + 1})
+  } catch {
+    return undefined
+  }
+}
+const holders = procs.filter((p) => tree.has(p.pid) && !isTheRelay(p.args) && tokenOf(p))
+const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
 if (!agy) process.exit(1)
-const token = /--csrf_token=(\\S+)/.exec(agy.args)[1]
+const token = tokenOf(agy)
 function ports() {
   const listed = out('lsof', ['-nP', '-a', '-p', agy.pid, '-iTCP', '-sTCP:LISTEN', '-Fn'])
     .split('\\n')

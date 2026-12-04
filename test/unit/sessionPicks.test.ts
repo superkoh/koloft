@@ -10,7 +10,7 @@ import {
 import { NAMED_MODELS, effortsFor } from '../../src/shared/cronModels'
 import { CRON_EFFORTS } from '../../src/shared/efforts'
 import { TASK_TIERS, type ModelPick } from '../../src/core/agent/manifest'
-import { AGENT_IDS, type AgentId } from '../../src/core/agent/registry'
+import { AGENT_IDS, agentManifest, type AgentId } from '../../src/core/agent/registry'
 import { codexListedModels } from '../../src/agents/codex/main/codexSessions'
 import { agyListedModels } from '../../src/agents/agy/main/agyAccounts'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
@@ -145,6 +145,34 @@ describe('the models an account lists', () => {
       { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-3.8-flash', efforts: ['high'] }
     ])
+  })
+
+  // AGY§21
+  it('runs every Antigravity tier and every Assist small job on a model that a signed-in account listed under agy 1.5.21', () => {
+    const efforts = (family: string, list: string[]): string[] =>
+      list.map((e) => `gemini-4-${family}-${e}\tGemini 4 ${family} (${e})`)
+    const listed = agyListedModels(
+      [
+        ...efforts('neon', ['high', 'xhigh', 'medium', 'low']),
+        ...efforts('carbon', ['medium', 'high', 'low']),
+        ...efforts('hydrogen', ['high', 'xhigh', 'medium', 'low']),
+        'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+        'gemini-pro-orchestrator\tOrchestrator (Carbon)',
+        'claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)',
+        '',
+        'Fetching available models...'
+      ].join('\n')
+    )
+    for (const tier of TASK_TIERS) {
+      const asked = TIER_PICKS.agy[tier]
+      const ran = resolvePick('agy', asked, { standInForTheVeryHardModel: null, listed })
+      expect(ran, tier).toMatchObject({ ok: true, pick: { effort: asked.effort } })
+      expect(ran, tier).not.toHaveProperty('note')
+    }
+    for (const job of Object.values(agentManifest('agy').smallJobModels)) {
+      const model = listed.find((m) => m.id === job.model)
+      expect(model?.efforts, job.model).toContain(job.effort)
+    }
   })
 
   it('takes the highest version of a family, 6.1 over 6 and 3.10 over 3.8', () => {

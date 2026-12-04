@@ -57,8 +57,12 @@ const plan = {
   tool_input: { plan: 'Create plan-ok.txt.', planFilePath: '/tmp/plan.md' }
 }
 
-function decisionOf(out: Record<string, unknown>): Record<string, unknown> {
-  const h = out.hookSpecificOutput as { hookEventName: string; decision: Record<string, unknown> }
+function decisionOf(held: ReturnType<typeof hookAnswer>): Record<string, unknown> {
+  if ('refused' in held) throw new Error(`refused: ${held.refused}`)
+  const h = held.output.hookSpecificOutput as {
+    hookEventName: string
+    decision: Record<string, unknown>
+  }
   expect(h.hookEventName).toBe('PermissionRequest')
   return h.decision
 }
@@ -135,16 +139,35 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('"no" refuses the question with the owner’s words, unless "No" is one of its options', () => {
+  it('a reply of only "no" or "deny" refuses the question, by the hook or by Esc, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+    const twoParts = {
+      tool_name: 'AskUserQuestion',
+      tool_input: {
+        questions: [colour.tool_input.questions[0], { question: 'Size?', options: [] }]
+      }
+    }
+    expect(decisionOf(hookAnswer(twoParts, 'no'))).toEqual({ behavior: 'deny', message: 'no' })
     const own = { ...colour, tool_input: { questions: [{ question: 'Go?', options: [] }] } }
-    expect(decisionOf(hookAnswer(own, 'no, stop here'))).toEqual({
-      behavior: 'deny',
-      message: 'no, stop here'
+    for (const reply of ['no', 'No.', 'deny!'])
+      expect(decisionOf(hookAnswer(own, reply))).toEqual({ behavior: 'deny', message: reply })
+    expect(decisionOf(hookAnswer(own, 'no, use the blue one'))).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Go?': 'no, use the blue one' } }
     })
     expect(decisionOf(hookAnswer(colour, 'no'))).toMatchObject({
       behavior: 'allow',
       updatedInput: { answers: { 'Which colour?': 'No' } }
     })
+    expect(claudeKeysFor(twoParts, 'deny')).toEqual({ ok: true, value: ['\x1b'] })
+    expect(claudeKeysFor(own, 'No.', false)).toEqual({ ok: true, value: ['\x1b'] })
+    expect(decisionOf(hookAnswer(colour, 'No.'))).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which colour?': 'No.' } }
+    })
+    for (const reply of ['no', 'No.']) {
+      const pickNo = claudeKeysFor(colour, reply, false)
+      expect(pickNo.ok && pickNo.value).not.toContain('\x1b')
+    }
   })
 
   // CC§14

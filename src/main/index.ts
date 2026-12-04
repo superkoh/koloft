@@ -298,7 +298,7 @@ import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
 import { within } from '@core/within'
-import { clicksTheMouse, pressesAKey, typeKeys } from '@core/typeKeys'
+import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import type { McpServer } from '@shared/types'
@@ -353,7 +353,15 @@ import {
   writeAgentPlugin,
   writeDocsPlugin
 } from './agentPlugin'
-import { installThen, pathWithDirFirst, pathWithDirLast, pathWithInstallDir } from './toolInstall'
+import {
+  RunningInstalls,
+  installThen,
+  type InstallTab,
+  type RunningInstall,
+  pathWithDirFirst,
+  pathWithDirLast,
+  pathWithInstallDir
+} from './toolInstall'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -514,11 +522,15 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     const host = remoteHostOfTab(tabId)
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
+  ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
+  ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
+  timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
+  ownerTypedWordsSince: (tabId, at) => (wordsTypedAt.get(tabId) ?? 0) >= at,
+  ownerHasUnsentWords: (tabId) => (wordsTypedAt.get(tabId) ?? 0) > (enterPressedAt.get(tabId) ?? 0),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
-  typeNow: async (tabId, keys) => {
-    await typeKeys((data) => ptyMgr.write(tabId, data), keys)
-  }
+  typeNow: (tabId, keys, stillWanted) =>
+    typeKeys((data) => ptyMgr.write(tabId, data), keys, stillWanted)
 }
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
@@ -2024,7 +2036,8 @@ const { signInPtys, endHomeSignIn, signInToHome } = terminalSignInsOf({
   forgetAccount,
   noteHomeAccount,
   homeShellTab,
-  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
+  installStarted,
+  installTabOf,
   signInChanged: (progress) => agentsMain.signInChanged(progress),
   heldSignInFailure: () => agentsMain.heldSignInFailure(),
   forgetHeldSignInFailure: () => agentsMain.forgetHeldSignInFailure()
@@ -2054,12 +2067,30 @@ function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
 }
 
 const toolInstallPtys = new Set<string>()
+const runningInstalls = new RunningInstalls()
 
-function installTool(backend: BackendId): { tabId: string; cwd: string } {
+function runningInstallOf(backend: BackendId): RunningInstall | null {
+  const running = runningInstalls.of(backend)
+  return running && ptyMgr.get(running.tab.tabId)?.alive ? running : null
+}
+
+function installTabOf(backend: BackendId): InstallTab | null {
+  const running = runningInstallOf(backend)
+  return running?.shown ? running.tab : null
+}
+
+function installStarted(backend: BackendId, install: RunningInstall): void {
+  toolInstallPtys.add(install.tab.tabId)
+  runningInstalls.started(backend, install)
+}
+
+function installTool(backend: BackendId): InstallTab | null {
+  const running = runningInstallOf(backend)
+  if (running) return running.shown ? running.tab : null
   const tab = homeShellTab(
     installThen(backend, () => 'exit', process.env.KOLOFT_TEST_TOOL_INSTALLER)
   )
-  toolInstallPtys.add(tab.tabId)
+  installStarted(backend, { tab, shown: true })
   return tab
 }
 
@@ -2449,6 +2480,7 @@ app.whenReady().then(() => {
     if (kind && kind !== 'shell') agentsMain.terminalSaid(kind, d.id, d.data)
     signInsWithoutATab.said(d.id, d.data)
     if (signInPtys.size) signInPtys.get(d.id)?.output.feed(d.data)
+    runningInstalls.said(d.id, d.data)
     worktreeExits.watchForWorktreeRemoval(d.id, d.data)
     terminalOutput.push(d.id, d.data)
   })
@@ -2497,12 +2529,16 @@ app.whenReady().then(() => {
       markAttached(e.id, false)
     }
     ownerTouchedAt.delete(e.id)
+    keyPressedAt.delete(e.id)
+    enterPressedAt.delete(e.id)
+    wordsTypedAt.delete(e.id)
     questionSeen.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
     const signInNobodyOpened =
       signInsWithoutATab.terminalEnded(e.id) && !terminalOutput.isAttached(e.id)
+    runningInstalls.ended(e.id)
     if (toolInstallPtys.delete(e.id)) {
       sessionBackends.forgetAvailability()
       pushToSessions.toolsChanged()
@@ -3044,7 +3080,7 @@ app.whenReady().then(() => {
     onShells: (host, shells) => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
-    onToolShells: (host, outputs) => agentsMain.toolShellsOnMachineSaid(host, outputs),
+    onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
     onConnected: (host) => void freshness?.machineUp(host),
     onConnectedRound: (host) => {
       void pageForwards.checkMaster(host)
@@ -3103,8 +3139,9 @@ app.whenReady().then(() => {
     ready: () => rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
-    stillWorking: runOrASessionItStartedStillWorks,
+    stillWorking: (tabId) => runtime.stillWorking(tabId),
     whatIsLeft: whatClosingTheRunWouldLose,
+    sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
       if (attention.outlivesKoloft(tabId)) return 'outlived'
@@ -3889,19 +3926,13 @@ async function whatClosingTheRunWouldLose(
   )
 }
 
-async function runOrASessionItStartedStillWorks(tabId: string): Promise<boolean> {
-  if (await runtime.stillWorking(tabId)) return true
+async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
   const runSession = sessionOfTab(tabId)
-  if (!runSession?.sessionId) return false
-  const started = allSessions().filter(
-    (s) =>
-      s.alive &&
-      s.tabId !== tabId &&
-      !asksTheOwner(s.tabId) &&
-      startedSessions.startedBy(s, runSession)
-  )
-  const working = await Promise.all(started.map((s) => runtime.stillWorking(s.tabId)))
-  return working.some(Boolean)
+  if (!runSession?.sessionId) return 0
+  await workspaceMgr?.firstScan
+  return closableSessions().filter(
+    (s) => s.sessionId !== runSession.sessionId && startedSessions.startedBy(s, runSession)
+  ).length
 }
 
 const A_RESTART_CUT_THE_RUN_OFF =
@@ -4183,6 +4214,9 @@ function askUnreadablySoon(tabId: string): void {
 }
 
 const touchedAt = new Map<string, number>()
+const keyPressedAt = new Map<string, number>()
+const enterPressedAt = new Map<string, number>()
+const wordsTypedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { askId: string; at: number }>()
 
@@ -4494,10 +4528,16 @@ function registerIpc(): void {
 
   ipcMain.on(CH.terminal.write, (_e, id: string, data: string) => {
     const live = sleepers.liveTabOf(id)
+    const now = Date.now()
     if (ownerTyped(data)) void guard?.free(live)
-    if (ownerTyped(data) && data.includes('\r')) ownerCameBack()
+    if (ownerTyped(data) && data.includes('\r')) {
+      ownerCameBack()
+      enterPressedAt.set(live, now)
+    }
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
+    if (pressesAKey(data)) keyPressedAt.set(live, now)
+    if (typesWords(data)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -4507,10 +4547,16 @@ function registerIpc(): void {
   ipcMain.handle(CH.machine.now, () => guard?.state() ?? null)
   ipcMain.handle(CH.terminal.paste, (_e, id: string, text: string, typedAfter?: string) => {
     const live = sleepers.liveTabOf(id)
+    const now = Date.now()
     void guard?.free(live)
-    if (typedAfter?.includes('\r')) ownerCameBack()
+    if (typedAfter?.includes('\r')) {
+      ownerCameBack()
+      enterPressedAt.set(live, now)
+    }
     ownerTouched(live)
     ownerTouchedTheScreen(live)
+    keyPressedAt.set(live, now)
+    wordsTypedAt.set(live, now)
     if (sleepers.heldPaste(id, text, typedAfter)) return
     return ptyMgr.paste(live, text, typedAfter)
   })
@@ -5327,9 +5373,8 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     loginEnvReady,
     cronTestMs,
     setupLine: () => setupLine(),
-    toolInstalling: (tabId) => {
-      toolInstallPtys.add(tabId)
-    },
+    installStarted,
+    installTabOf,
     signInsWithoutATab,
     dialogClosed: (tabId) => {
       askEnded(tabId)

@@ -89,7 +89,7 @@ export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
 export const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
 export const NO = /^(n|no|deny|3)[.!]?$/i
-export const REFUSAL = /^(no|deny)\b/i
+const REFUSAL = /^(no|deny)[.!]?$/i
 
 export const ESC = '\x1b'
 
@@ -167,9 +167,15 @@ export function questionAnswers(qs: Question[], reply: string): QuestionAnswer[]
   return answers.every((a): a is QuestionAnswer => a !== undefined) ? answers : undefined
 }
 
+export function refusesTheQuestions(qs: Question[], reply: string): boolean {
+  const word = REFUSAL.exec(reply.trim())?.[1]
+  return !!word && !(qs.length === 1 && picksFor(qs[0]!, word))
+}
+
 export interface AnswerKeys {
   yes: string
   no: string
+  refuse(qs: Question[]): string[]
   ticks(q: Question, picks: number[]): string[]
   words(q: Question, text: string): string[]
 }

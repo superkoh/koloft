@@ -26,7 +26,7 @@ import {
   histText,
   histWhen,
   lastRunOf,
-  liveOf,
+  liveRunsOf,
   liveWords,
   oncePassed,
   whenLine
@@ -297,10 +297,16 @@ export function CronJobsDialog({
       )
     const last = lastRunOf(job, cron.live, new Date())
     if (!last) return <>never run{foldersPart}</>
+    const run = (r: { lead: string; words: string; done: boolean }): JSX.Element => (
+      <>
+        {r.lead}
+        {r.done ? <span className="g">{r.words}</span> : r.words}
+      </>
+    )
     return (
       <>
-        {last.lead}
-        {last.done ? <span className="g">{last.words}</span> : last.words}
+        {run(last)}
+        {last.earlier && <> · {run(last.earlier)}</>}
         {foldersPart}
       </>
     )
@@ -701,11 +707,11 @@ export function CronJobsDialog({
     const waiting: Row[] = []
     const past: Row[] = []
     for (const job of selected ? [selected] : jobs) {
-      const live = liveOf(cron.live, job.id)
-      if (live?.state === 'done') {
+      for (const live of liveRunsOf(cron.live, job.id)) {
+        if (live.state !== 'done') continue
         const words = liveWords(job, live)
         waiting.push({
-          key: `${job.id}-live`,
+          key: `${job.id}-live-${live.tabId}`,
           job: job.name,
           at: live.dueAt,
           when: describeWhen(new Date(live.dueAt), now),

@@ -63,7 +63,11 @@ export interface RemoteSyncDeps {
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
@@ -384,6 +388,7 @@ export class RemoteSync {
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
       const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
@@ -406,7 +411,7 @@ export class RemoteSync {
         this.noticeStamps(host, watched, parsed.stamps)
         st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -418,7 +423,7 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)

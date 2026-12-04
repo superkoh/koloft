@@ -48,6 +48,8 @@ import {
   waitBooted,
   worktreeDialog,
   wsMenuTexts,
+  openMenu,
+  closeMenu,
   wsRows
 } from './helpers/p1'
 import {
@@ -249,7 +251,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§29
-  test('with no agy on this Mac, a local workspace offers no Antigravity session while a remote one does; it runs agy on the machine, its turn goes working then done, and after its tab closes its cold row resumes the same conversation there', async ({
+  test('with no agy on this Mac, a local workspace shows "New Antigravity session" shut while a remote one offers it; it runs agy on the machine, its turn goes working then done, and after its tab closes its cold row resumes the same conversation there', async ({
     env
   }) => {
     addAgyAccount(env)
@@ -265,7 +267,11 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      expect((await wsMenuTexts(page, 'ws-a')).join(' | ')).not.toContain('Antigravity')
+      await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      await expect(page.locator('.menu .mi', { hasText: 'New Antigravity session' })).toHaveClass(
+        /\bdisabled\b/
+      )
+      await closeMenu(page)
       await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
       await agyReady(page)
       await runIn(page, centerTerm(page), 'with no agy here')

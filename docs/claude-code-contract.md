@@ -2042,6 +2042,27 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   (PLATFORM§3); summing only the live ones gave −0.7, 0.9 and 1.1. A second run gave
   27.3, 4.5 and 2.2 (live only: −1.7, 0.7, 0.7), and its output file grew in all three
   windows, by appending: the whole run's lines were still in it at the end.
+- **A test run can sit fully quiet for longer than a window, but once it has listened it
+  is seen starting programs sample after sample; an idle server starts none, and a
+  reloading one starts one per edit.** Measured 2026-12-03, CC 2.1.336,
+  macOS 27.2: a background `npx playwright test test/e2e/cron.spec.ts --reporter=line >
+  <file> 2>&1; tail -40 <file>` (67 tests, 16.5 min, Electron relaunched per test) sampled
+  every 5 s with Koloft's own `inspectTaskProcs` over 940 of its 985 s. Its `tasks/*.output`
+  stayed 0 bytes the whole run (the output went to `<file>`), and one 2-minute window used
+  0.3 s of CPU per minute with no new program and no growth in any file: one test waiting
+  about 145 s for the app to go idle. Every other window used 3.6–15.9 s per minute, and in at
+  least 132 samples a program appeared under the shell after it had first listened; the longest
+  gap between two such samples was 150 s. The third such sample came 15 s in, and from a
+  minute in to the end every 5 minutes held at least 15 of them, through the wait too.
+  Some of its samples had nothing listening. Four idle servers (`npm run dev` of vite and
+  `vite build && vite preview`, sampled from a few seconds after launch, already
+  listening; `python3 -m http.server` and vite, sampled once up) over three 2-minute
+  windows each: no program started after the shell first listened, 0–40 ms of CPU per
+  minute. A background `node --watch server.js` (listening) whose file was edited twice
+  15 s apart showed each restart in one 5 s sample only: a new child and one printed line,
+  10 ms of CPU, then nothing new for the 4 minutes after. In the 14 days of transcripts
+  on the dev Mac, 741 background test runs: 293 sent their output to a file, 33 through a
+  pipe (`| tail`), and both leave `tasks/*.output` empty until the end.
 - **A background subagent's own background shell stays in the MAIN session's Stop list
   after the subagent ends — in interactive mode.** Measured 2026-10-08 on CC 2.1.295,
   interactive TUI driven through a pty, with Stop/SubagentStop hooks that saved their input:
@@ -2281,6 +2302,12 @@ other bullets of §9 were not re-measured on this build.
   the project skill and wrote the same
   `<command-message>…</command-message><command-name>/probe-proj</command-name>`
   record that typing it produces.
+- **That text is in the process's command line.** 2026-12-03, CC 2.1.330 linux-arm64,
+  Docker with no network, a scratch `HOME`, a made-up `ANTHROPIC_API_KEY` and an
+  unreachable `ANTHROPIC_BASE_URL`: `claude --session-id <uuid> -- "<text>"` in a pty
+  sat at the folder-trust question, and `/proc/<pid>/cmdline` read `claude
+  --session-id <uuid> -- <text>` the whole 8 s watched. Whether it stays once the text
+  has been sent as a turn, and macOS: not probed.
 - **`--permission-mode bypassPermissions` starts on its own ONLY on a machine that has
   already accepted the bypass warning** — the session then opens straight at the prompt
   with the footer `⏵⏵ bypass permissions on (shift+tab to cycle)` and answers
@@ -3073,6 +3100,12 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   effort, and the box was empty with no menu open). With no menu
   open (a command with arguments), that Esc only shows "Esc again to clear"; one Esc at
   an empty box does nothing, a second one opens the rewind menu.
+  **An unknown command empties the box** (2026-12-03, CC 2.1.336 Linux arm64 from npm,
+  tmux 120×40 in a Docker container with no network, a scratch `HOME` with a fake
+  `apiKeyHelper`; `/stauts`, Esc, Enter 0.3 s apart; one run): within 0.3 s the screen
+  showed `● Unknown command: /stauts. Did you mean /status?` above a bare `❯`, the same
+  at 2 s; a typed `x` then read `❯ x`. The transcript got the `system`/`informational`
+  record of §1 with the same text.
 - **That Esc and the Enter after it must reach claude in two reads, or the Enter is
   lost.** Measured 2026-10-19, CC 2.1.303, real claude in a python pty (120×40) in a
   scratch `HOME`, logged in with `CLAUDE_CODE_OAUTH_TOKEN`, `--dangerously-skip-permissions`,
@@ -3093,6 +3126,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   pty setup with a stand-in API, 3 tries each): ESC and CR in one write and CR 20 ms
   after ESC lost the Enter 3 of 3, with `/context` left in the box; 60 ms and 300 ms
   after ran it 3 of 3.
+- **A command typed after words already in the box joins them, and Enter sends the whole
+  line to the model as one prompt.** 2026-12-03, CC 2.1.336 Linux arm64 from npm, Docker
+  `--network none`, tmux 120×40, a scratch `HOME` with a fake `apiKeyHelper`; keys by
+  `tmux send-keys` as Koloft sends them (`/status`, Esc, Enter, 0.3 s apart); one run
+  each. With `hello` in the box the row read `❯ hello/status`, the Esc left it so, and
+  the Enter wrote a user record `"content":"hello/status"` (`promptSource: "typed"`) and
+  started a turn; `hello there ` gave `hello there /status` the same way. With an empty
+  box the same keys opened the `/status` panel and wrote no user record. Idle after a
+  finished turn (a stand-in Messages API) the box row is a bare `❯` with no suggested
+  prompt. A draft longer than the screen is wide wraps onto a second row between the
+  same two rules, indented two spaces.
 - **Commands that open a panel or picker write nothing until it closes**: `/cost`,
   `/usage`, `/status`, `/help` and `/config` open a panel and leave no record at all;
   `/model` with no argument and `/resume` open a picker; `/model sonnet` from Haiku asks
@@ -4013,6 +4057,20 @@ below was one run.
   declined the question on 2.1.293 (1 run) and 2.1.328 (2 of 2) and did either on 2.1.327
   (1 each). The changelog: "in terminals that send Alt as Esc and a key, an unused Alt
   or Option key now declines there".
+- **One Esc declines an `AskUserQuestion` from wherever its highlight is, and the turn
+  stops.** 2026-12-03, CC 2.1.336 (the native binary), a python pty 120×40 drawn
+  through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`, a local fake Messages API
+  answering one canned `AskUserQuestion`, keys 0.3 s apart; one run each: a one-pick
+  question untouched; the same with `hello` typed in its own-words row (`❯ 3. hello`);
+  two questions with the first answered by `1` and the highlight on tab 2; a many-pick
+  question with `hello` typed in its own-words row (`❯ 4. [✔] hello`). Each time one
+  Esc closed the dialog, the screen read `Declined to answer Claude's questions:` and
+  every question, OSC 7501 went `idle` 60–70 ms after the key, and no request went to
+  the model. The transcript got a `tool_result` with `is_error: true`, "The user
+  doesn't want to proceed with this tool use. The tool use was rejected … STOP what you
+  are doing and wait for the user to tell you how to proceed.", which the model reads
+  with the next prompt. A held question denied by the hook instead hands the model the
+  reply as the message and the turn goes on (above).
 - **A digit picks only while the highlight is on a numbered option; where the highlight
   goes.** 2026-11-05, CC 2.1.318 (the native binary), a python pty 120×40 drawn through
   `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`, no hook, a local fake Messages API
@@ -5159,7 +5217,7 @@ remote machine turn the advisor off for each Fable launch and back on for each o
 tab or nested, and read a resumed session's model from its transcript
 (`src/agents/claude/main/advisorOnFable.ts`).
 
-## §30 Which of a folder's `CLAUDE.md` and `AGENTS.md` CC reads
+## §30 Which of a folder's instruction files CC reads
 
 2026-11-20, CC 2.1.330, measured: `claude -p hello` in a throwaway `HOME`, against a fake
 Messages API that wrote down each request body and answered 400, one folder (not a git
@@ -5177,8 +5235,17 @@ request.
   session): refused — "it is a symbolic link. Write to the link's target path instead" —
   so it never replaces the link with a plain file.
 
+- **`CLAUDE.local.md` and `.claude/rules/`** (2026-12-03, CC 2.1.336 from
+  `~/.local/share/claude/versions`, the same method run with `env -i`): read are the
+  folder's `CLAUDE.local.md`, `.claude/rules/top.md`, `.claude/rules/deep/inner.md` (a
+  subfolder of `rules` counts) and the home's `~/.claude/rules/h.md`; not read is the
+  control `.claude/notes/x.md`.
+- **A folder under CC's own temp folder reads nothing**: with the project or `HOME` under
+  `/private/tmp/claude-<uid>/`, not even the folder's `CLAUDE.md` reached the request; the
+  same files under `/private/tmp/<other>` did. A probe keeps both outside it.
+
 Not probed: a subfolder's file loaded later in a session that started at the repo root;
-a git repo's parent folders.
+a git repo's parent folders; rules files with `paths:` frontmatter.
 
 Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks to the
 `AGENTS.md` beside them (`test/unit/devRules.test.ts`, ADR-0053).
@@ -5227,3 +5294,60 @@ Koloft dependents: the manifest flag
 `aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected` is `false`
 (`src/agents/claude/agent.ts`), so the Workbench browser keeps its client when a new
 session takes over a Claude Code tab; a Codex tab drops it (CODEX§26).
+
+## §33 Reading a file outside the working directories asks; a `Read(…)` allow rule stops it
+
+2026-12-03, CC 2.1.336, two builds: the linux-arm64 build from `npm pack` in the e2e SSH
+lab image (Docker, `--network none`, a non-root user, the TUI in tmux 160×45 read with
+`capture-pane`, and `-p --output-format json` for the tool result), and the macOS arm64
+binary from its versions folder (`-p` only). Each run: a throwaway `HOME` (and
+`CLAUDE_CONFIG_DIR` on the Mac) with `apiKeyHelper` giving a made-up key and the project
+folder trusted in `.claude.json`; a stand-in Messages API on localhost that answers the
+first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `Bash
+{command: "playwright-cli open https://example.com"}` with a stub `playwright-cli` on
+`PATH` — and logs the `tool_result`. One run per case.
+
+- **A `Read` outside the working directories asks, in every mode Koloft starts a tab in
+  short of skipping permission prompts.** Read: `~/.koloft/playwright-output/<tab>/page-1.yml`
+  and `/tmp/koloft-playwright/<tab>/page-1.yml` (Linux), `$TMPDIR/koloft-playwright/<tab>/page-1.yml`
+  under `/var/folders/…/T/` (Mac); a file in the project read with no ask.
+  - With no permission flag CC 2.1.336 starts in auto mode (the screen: "Auto mode is now
+    Claude Code's default permission mode"), and the read stops on a box "Read outside the
+    working directories" asking once for a lasting choice: "1. Yes, and keep allowing any
+    reads outside the working directories / 2. No, and block reads outside the working
+    directories from now on / 3. No, and ask again next time / 4. Yes, but ask again next
+    time".
+  - `--permission-mode default` and `acceptEdits`: "Read file … Do you want to proceed?
+    1. Yes / 2. Yes, allow reading from `<that folder>` during this session / 3. No".
+  - `-p` (any of these modes): the `tool_result` is the error "Claude requested
+    permissions to read from <path>, but you haven't granted it yet."
+- **`permissions.allow: ["Read(<folder>/**)"]` in a `--settings` file reads it with no ask
+  and no other box**, TUI and `-p`. On Linux both `Read(~/.koloft/playwright-output/**)` and
+  `Read(//home/<user>/.koloft/playwright-output/**)` worked. On the Mac
+  `Read(//var/folders/…/T/koloft-playwright/**)` worked and
+  `Read(//private/var/folders/…/T/koloft-playwright/**)` did not: the rule must spell the
+  folder as the path does (`$TMPDIR` names `/var/folders/…`), not its real path.
+  The path the agent reads keeps that spelling: `@playwright/cli` 0.1.23 on the Mac, with
+  `PLAYWRIGHT_MCP_OUTPUT_DIR=$TMPDIR/koloft-playwright/<tab>` and its working folder under
+  `/private/tmp/…`, printed the snapshot link after `open` as
+  `../../…/../var/folders/…/T/koloft-playwright/<tab>/page-….yml`, relative to the working
+  folder and resolving to `/var/folders/…`, not `/private/var/…` (2026-12-03, one run, a
+  throwaway `HOME`, headless).
+- **`--add-dir <folder>` reads it with no ask under `-p`, but the TUI first shows
+  "Adding a new directory: <folder> … Is this a directory you created or one you trust?
+  … ❯ No, exit / Yes, add it"** for a folder not trusted yet, and grants read, edit and
+  execute there. `--add-dir` takes every word after it as a folder: a prompt written after
+  it is read as one ("was read as a value of --add-dir, not as a prompt").
+- **`playwright-cli open …` as a `Bash` call asks in `default` and `acceptEdits`** with only
+  `Bash(koloft *)` allowed: "Bash command … This command requires approval … 1. Yes /
+  2. Yes, and don't ask again for: playwright-cli open * / 3. Yes, and switch to auto mode /
+  4. No". In auto mode the stand-in API cannot answer the server-side safety check, and
+  the screen said "Auto mode can't check actions in this session": what auto mode does
+  with that command against the real service was not probed.
+
+Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
+`writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
+`src/main/browserControlEnv.ts`) and `machineHookSettings` in
+`src/agents/claude/main/backend.ts` (a tab on a machine, `PLAYWRIGHT_OUTPUT_IN_HOME` of
+`src/main/remote/playwrightCli.ts`) put in each tab's settings for that tab's own page
+snapshot folder.

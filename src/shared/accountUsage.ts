@@ -233,6 +233,7 @@ export function launchUsageProbe(
 }
 
 export const AUTO_PROBE_MS = 5 * 60_000
+export const FAILED_READ_RETRY_MS = 30_000
 
 export function autoProbeDue(
   views: AccountView[],
@@ -246,7 +247,7 @@ export function autoProbeDue(
   let oldest = Infinity
   for (const a of rows) {
     const at = measuredAt(a)
-    if (at === undefined) return true
+    if (at === undefined || a.probeError) return true
     if (at < oldest) oldest = at
   }
   return nowMs - oldest > AUTO_PROBE_MS

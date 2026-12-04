@@ -992,6 +992,9 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserJsDialog {
@@ -1002,6 +1005,7 @@ export interface BrowserJsDialog {
   defaultValue: string
   guestId: number
   overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserStripTarget {
@@ -1330,6 +1334,8 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done'
+  letTheNextRunGo?: true
+  sessionsItStartedOpen?: number
 }
 
 export interface CronFile {
@@ -1349,7 +1355,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
+  letTheNextRunGo?: true
   note?: string
 }
 

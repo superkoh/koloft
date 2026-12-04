@@ -1620,9 +1620,12 @@ function handleLine(line) {
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
     const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const toolShell = cp.spawn('/bin/sh', ['-c', 'eval "sleep 5"; true'], {
-      stdio: ['ignore', outputFd, 'ignore']
-    })
+    const seconds = reportedBackgroundMs() / 1000
+    const toolShell = cp.spawn(
+      '/bin/sh',
+      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
+      { stdio: ['ignore', outputFd, 'ignore'] }
+    )
     fs.closeSync(outputFd)
     fireHook('stop', {
       hook_event_name: 'Stop',

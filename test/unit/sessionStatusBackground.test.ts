@@ -5,6 +5,10 @@ import os from 'os'
 import type { SessionStatus } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
+import type {
+  ToolShellOnMachine,
+  ToolShellsOnMachine
+} from '../../src/agents/claude/main/machineToolShells'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -21,6 +25,8 @@ const RESUME_MS = 300
 const SERVER_QUIET_MS = 300
 const TEAMMATE_QUIET_MS = 500
 const PROCS_SCAN_MS = 100
+const JOB_PAUSE_MS = 5000
+const MACHINE_ANSWER_TRUSTED_MS = 3000
 const IDLE_MS = 2000
 const IDLE_CLOSE_MS = 400
 const ACK_AGE_PAST_THE_TRUNCATION_TICK_YET_INSIDE_ITS_SILENCE_CAP_MS = SILENCE_MS - 400
@@ -42,6 +48,8 @@ beforeAll(async () => {
   process.env.KOLOFT_SERVER_QUIET_MS = String(SERVER_QUIET_MS)
   process.env.KOLOFT_TEAMMATE_QUIET_MS = String(TEAMMATE_QUIET_MS)
   process.env.KOLOFT_PROCS_SCAN_MS = String(PROCS_SCAN_MS)
+  process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
+  process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(MACHINE_ANSWER_TRUSTED_MS)
   process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
   process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
   projectsRoot = path.join(home, '.claude', 'projects')
@@ -57,6 +65,8 @@ afterAll(() => {
   delete process.env.KOLOFT_SERVER_QUIET_MS
   delete process.env.KOLOFT_TEAMMATE_QUIET_MS
   delete process.env.KOLOFT_PROCS_SCAN_MS
+  delete process.env.KOLOFT_JOB_PAUSE_MS
+  delete process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS
   delete process.env.KOLOFT_IDLE_MS
   delete process.env.KOLOFT_IDLE_CLOSE_MS
   fs.rmSync(home, { recursive: true, force: true })
@@ -1160,6 +1170,26 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
   }, 10_000)
 })
 
+function machineSaid(shells: ToolShellOnMachine[], programsListed = true): ToolShellsOnMachine {
+  return { outputs: shells.map((s) => s.output), shells: programsListed ? shells : null }
+}
+
+function machineShell(
+  id: string,
+  sh: Partial<ToolShellOnMachine> = {},
+  sessionId = SID
+): ToolShellOnMachine {
+  return {
+    output: `/tmp/claude-1000/-home-u-proj/${sessionId}/tasks/${id}.output`,
+    pid: 1,
+    ageMs: 0,
+    outputBytes: 0,
+    listening: false,
+    cpuMsByPid: new Map([[1, 0]]),
+    ...sh
+  }
+}
+
 type StagedShell = { ageMs?: number; listening?: boolean; cpuMs?: number }
 
 function stageProcs(tracker: SessionTracker, shells: Record<string, StagedShell>): void {
@@ -1467,6 +1497,263 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 10_000)
 
+  it('a shell seen starting programs again and again since it first listened is work through a quiet pause longer than the quiet window, even when nothing listens between its programs, and reads as a server only once the pause outlasts the longest a job takes (an e2e run relaunching its app per test, waiting inside one test, its output sent to a file)', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL10', cwd, initialLines(cwd))
+    tracker.setStatus('tabL10', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_job', cwd, 'npx playwright test > e2e.txt 2>&1'),
+      shellAckRec('toolu_job', cwd)
+    ])
+    const cpuMsByPid = new Map([[1, 100]])
+    let starting = true
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      const betweenTests = starting && scan % 2 === 0
+      if (starting && !betweenTests) cpuMsByPid.set(100 + scan, 2_000)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_job',
+            {
+              pid: 1,
+              ageMs: 0,
+              listening: !betweenTests,
+              cpuMsByPid: new Map(cpuMsByPid),
+              outputBytes: 0
+            }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL10', [{ id: 'btoolu_job', type: 'shell' }])
+    const SCANS_GIVING_FOUR_PROGRAM_STARTS_EACH_RIGHT_AFTER_NOTHING_LISTENED = 9
+    while (scan < SCANS_GIVING_FOUR_PROGRAM_STARTS_EACH_RIGHT_AFTER_NOTHING_LISTENED)
+      await sleep(PROCS_SCAN_MS)
+    starting = false
+    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
+    expect(status(tracker, 'tabL10')).toBe('working')
+    expect(parked(tracker, 'tabL10')).toEqual([
+      {
+        id: 'btoolu_job',
+        kind: 'command',
+        label: 'npx playwright test > e2e.txt 2>&1',
+        state: 'working'
+      }
+    ])
+    await waitFor(tracker, (s) => s.tabId === 'tabL10' && s.status === 'waiting', JOB_PAUSE_MS * 2)
+    expect(parked(tracker, 'tabL10')).toEqual([
+      {
+        id: 'btoolu_job',
+        kind: 'server',
+        label: 'npx playwright test > e2e.txt 2>&1',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 20_000)
+
+  it('a shell already parked as a server brings the tab back to working once it starts programs again and again, and only for that: CPU or output alone neither brings it back nor keeps it working once the starts stop (a test run beside a server that sat quiet before its tests began)', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL15', cwd, initialLines(cwd))
+    tracker.setStatus('tabL15', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_late', cwd, 'npm run serve-then-test'),
+      shellAckRec('toolu_late', cwd)
+    ])
+    const edges: SessionStatus[] = []
+    runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
+    const cpuMsByPid = new Map([[1, 100]])
+    let phase: 'quiet' | 'served' | 'testing' = 'quiet'
+    let outputBytes = 0
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      if (phase === 'served') {
+        cpuMsByPid.set(1, cpuMsByPid.get(1)! + 60_000)
+        outputBytes += 100
+      }
+      if (phase === 'testing') cpuMsByPid.set(100 + scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_late',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL15', [{ id: 'btoolu_late', type: 'shell' }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'idle', IDLE_MS * 3)
+    phase = 'served'
+    await sleep(SERVER_QUIET_MS * 5 + SCAN_MS * 2)
+    expect(status(tracker, 'tabL15')).toBe('idle')
+    expect(edges).toEqual(['waiting', 'idle'])
+    phase = 'testing'
+    await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'working', SCAN_MS * 8)
+    expect(parked(tracker, 'tabL15')).toEqual([
+      { id: 'btoolu_late', kind: 'command', label: 'npm run serve-then-test', state: 'working' }
+    ])
+    phase = 'served'
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL15' && s.status === 'waiting',
+      JOB_PAUSE_MS + SCAN_MS * 8
+    )
+    expect(edges).toEqual(['waiting', 'idle', 'working', 'waiting'])
+    expect(parked(tracker, 'tabL15')).toEqual([
+      {
+        id: 'btoolu_late',
+        kind: 'server',
+        label: 'npm run serve-then-test',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 30_000)
+
+  it('program starts seen before the process table became unreadable never bring a resting tab back to working', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL14', cwd, initialLines(cwd))
+    tracker.setStatus('tabL14', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_blind', cwd, 'npm run serve-then-test'),
+      shellAckRec('toolu_blind', cwd)
+    ])
+    const edges: SessionStatus[] = []
+    runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
+    const cpuMsByPid = new Map([[1, 100]])
+    let phase: 'quiet' | 'testing' | 'unreadable' = 'quiet'
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      if (phase === 'unreadable') return null
+      if (phase === 'testing') cpuMsByPid.set(100 + scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_blind',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes: 0 }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL14', [{ id: 'btoolu_blind', type: 'shell' }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'waiting', SCAN_MS * 8)
+    phase = 'testing'
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'working', SCAN_MS * 8)
+    phase = 'unreadable'
+    await waitFor(tracker, (s) => s.tabId === 'tabL14' && s.status === 'waiting', SILENCE_MS * 3)
+    await sleep(IDLE_MS + SILENCE_MS)
+    expect(edges).toEqual(['waiting', 'working', 'waiting', 'idle'])
+  }, 20_000)
+
+  it('a server that restarts its program after each of two edits (a dev server reloading) is parked as soon as it goes quiet again', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL12', cwd, initialLines(cwd))
+    tracker.setStatus('tabL12', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_reload', cwd, 'node --watch server.js'),
+      shellAckRec('toolu_reload', cwd)
+    ])
+    const cpuMsByPid = new Map([
+      [1, 100],
+      [2, 100]
+    ])
+    let child = 2
+    let outputBytes = 20
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      if (scan === 3 || scan === 5) {
+        cpuMsByPid.delete(child)
+        cpuMsByPid.set(++child, 2_000)
+        outputBytes += 40
+      }
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_reload',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL12', [{ id: 'btoolu_reload', type: 'shell' }])
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL12' && s.status === 'waiting',
+      JOB_PAUSE_MS - SCAN_MS * 2
+    )
+    expect(parked(tracker, 'tabL12')).toEqual([
+      {
+        id: 'btoolu_reload',
+        kind: 'server',
+        label: 'node --watch server.js',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 10_000)
+
+  it('programs a server started before it listened (its build) do not hold it: it is parked as soon as it goes quiet', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL11', cwd, initialLines(cwd))
+    tracker.setStatus('tabL11', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_bserve', cwd, 'npm run build && npm run preview'),
+      shellAckRec('toolu_bserve', cwd)
+    ])
+    const cpuMsByPid = new Map([[1, 100]])
+    let listening = false
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      if (!listening) cpuMsByPid.set(100 + ++scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_bserve',
+            { pid: 1, ageMs: 0, listening, cpuMsByPid: new Map(cpuMsByPid), outputBytes: 0 }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL11', [{ id: 'btoolu_bserve', type: 'shell' }])
+    await sleep(SERVER_QUIET_MS * 2)
+    cpuMsByPid.set(999, 10)
+    listening = true
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL11' && s.status === 'waiting',
+      JOB_PAUSE_MS - SCAN_MS * 2
+    )
+    expect(parked(tracker, 'tabL11')).toEqual([
+      {
+        id: 'btoolu_bserve',
+        kind: 'server',
+        label: 'npm run build && npm run preview',
+        state: 'waiting',
+        ageMs: 0
+      }
+    ])
+  }, 10_000)
+
   it('a long job that listens on nothing is work however old it is', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
@@ -1586,7 +1873,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(parked(tracker, 'tabL18a')).toBeUndefined()
   }, 12_000)
 
-  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, and the dot rests once the machine no longer reports it", async () => {
+  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once the machine no longer reports it", async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     tracker.track('tabL18r', cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
@@ -1594,19 +1881,110 @@ describe('run-state from the typed task list: each task judged by what it is, an
     tracker.bindSession('tabL18r', file, SID, cwd)
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.title === 'do some work')
     writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
-    tracker.toolShellsOnMachineSaid('devbox', [
-      `/tmp/claude-1000/-home-u-proj/${SID}/tasks/bfg.output`,
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
+    tracker.toolShellsOnMachineSaid(
+      'devbox',
+      machineSaid([machineShell('bfg'), machineShell('bzz', {}, 'another-session')], false),
+      Date.now()
+    )
     tracker.setStatus('tabL18r', 'working')
     await tracker.reportTurnEnd('tabL18r', [{ id: 'a1', type: 'subagent' }])
     await sleep(SILENCE_MS + SCAN_MS + 200)
     expect(status(tracker, 'tabL18r')).toBe('working')
-    tracker.toolShellsOnMachineSaid('devbox', [
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
+    tracker.toolShellsOnMachineSaid(
+      'devbox',
+      machineSaid([machineShell('bzz', {}, 'another-session')], false),
+      Date.now()
+    )
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
     expect(parked(tracker, 'tabL18r')).toBeUndefined()
+  }, 12_000)
+
+  async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
+    const file = writeJsonl(cwd, SID, initialLines(cwd))
+    tracker.bindSession(tabId, file, SID, cwd)
+    await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
+    appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
+    return tracker
+  }
+
+  function heartbeats(tracker: SessionTracker, says: () => ToolShellsOnMachine | null): () => void {
+    const beat = setInterval(
+      () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
+      PROCS_SCAN_MS / 2
+    )
+    return () => clearInterval(beat)
+  }
+
+  it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once a heartbeat no longer finds it", async () => {
+    const tracker = await remoteTabWithAShell('tabR1', 'npm test')
+    tracker.toolShellsOnMachineSaid('devbox', machineSaid([]), Date.now())
+    await sleep(5)
+    tracker.setStatus('tabR1', 'working')
+    await tracker.reportTurnEnd('tabR1', [{ id: 'btoolu_r', type: 'shell' }])
+    expect(status(tracker, 'tabR1')).toBe('working')
+    let running = true
+    const stop = heartbeats(tracker, () => machineSaid(running ? [machineShell('btoolu_r')] : []))
+    try {
+      await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
+      expect(status(tracker, 'tabR1')).toBe('working')
+      expect(parked(tracker, 'tabR1')).toEqual([
+        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working' }
+      ])
+      running = false
+      await waitFor(tracker, (s) => s.tabId === 'tabR1' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabR1')).toBeUndefined()
+    } finally {
+      stop()
+    }
+  }, 12_000)
+
+  it('on a remote tab, a reported shell that listens on a port and has gone quiet is a server: parked, and the turn-end lands, as on a local tab', async () => {
+    const tracker = await remoteTabWithAShell('tabR2', 'python3 -m http.server 4179')
+    const stop = heartbeats(tracker, () =>
+      machineSaid([machineShell('btoolu_r', { listening: true, cpuMsByPid: new Map([[1, 100]]) })])
+    )
+    try {
+      await sleep(PROCS_SCAN_MS)
+      tracker.setStatus('tabR2', 'working')
+      await tracker.reportTurnEnd('tabR2', [{ id: 'btoolu_r', type: 'shell' }])
+      expect(status(tracker, 'tabR2')).toBe('working')
+      await waitFor(tracker, (s) => s.tabId === 'tabR2' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabR2')).toEqual([
+        {
+          id: 'btoolu_r',
+          kind: 'server',
+          label: 'python3 -m http.server 4179',
+          state: 'waiting',
+          ageMs: 0
+        }
+      ])
+    } finally {
+      stop()
+    }
+  }, 12_000)
+
+  it("on a remote tab, heartbeats that could not reach the machine keep the machine's last answer, even past the silence cap, and only once that answer is too old to trust is a reported shell held no longer than the silence cap, as before the machine could be asked", async () => {
+    const tracker = await remoteTabWithAShell('tabR3', 'npm test')
+    tracker.toolShellsOnMachineSaid('devbox', machineSaid([machineShell('btoolu_r')]), Date.now())
+    const answeredAt = Date.now()
+    const stop = heartbeats(tracker, () => null)
+    try {
+      tracker.setStatus('tabR3', 'working')
+      await tracker.reportTurnEnd('tabR3', [{ id: 'btoolu_r', type: 'shell' }])
+      await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
+      expect(status(tracker, 'tabR3')).toBe('working')
+      await waitFor(
+        tracker,
+        (s) => s.tabId === 'tabR3' && s.status === 'waiting',
+        MACHINE_ANSWER_TRUSTED_MS + SCAN_MS * 4
+      )
+      expect(Date.now() - answeredAt).toBeGreaterThanOrEqual(MACHINE_ANSWER_TRUSTED_MS)
+    } finally {
+      stop()
+    }
   }, 12_000)
 
   it('a fresh teammate spawn counts as activity before its transcript exists', async () => {

@@ -13,6 +13,7 @@ import {
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import {
   AUTO_PROBE_MS,
+  FAILED_READ_RETRY_MS,
   FIVE_HOUR_MINUTES,
   WEEK_MINUTES,
   launchLine,
@@ -145,6 +146,7 @@ export interface KoloftSettings {
   allowKoloft: boolean
   playwrightServers: string[]
   workbenchBrowser: boolean
+  foldersToReadWithoutAsking: string[]
 }
 
 const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
@@ -157,6 +159,8 @@ const strings = (list: unknown): string[] =>
 
 // ADR-0048 AGY§26
 const allowEveryToolOf = (server: string): string => `mcp(${server}/*)`
+// AGY§26
+const readAnythingIn = (folder: string): string => `read_file(${folder})`
 const namesServer = (rule: string, server: string): boolean =>
   rule === `mcp(${server})` || rule.startsWith(`mcp(${server}/`)
 
@@ -213,7 +217,8 @@ export function mergedAgySettings(
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
     ...(k.workbenchBrowser ? k.playwrightServers : [])
       .filter((s) => !usersRules.some((r) => namesServer(r, s)))
-      .map(allowEveryToolOf)
+      .map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
   for (const rule of ours) if (!allow.includes(rule)) allow.push(rule)
   if (allow.length) permissions.allow = allow
@@ -475,9 +480,10 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           agySessions?.launchedSessions()
         )
     const stale = (a: AccountView): boolean =>
-      Date.now() - (agyProbedAt.get(a.name) ?? 0) > AUTO_PROBE_MS
-    if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
-      void probeAgyAccounts()
+      Date.now() - (agyProbedAt.get(a.name) ?? 0) >
+      (a.probeError ? FAILED_READ_RETRY_MS : AUTO_PROBE_MS)
+    const due = views.filter((a) => a.kind === 'agy-home' && a.enabled && stale(a))
+    if (!onlyAsking && due.length > 0) void probeAgyAccounts(new Set(due.map((a) => a.name)))
     return (
       picked && {
         account: picked.name,
@@ -501,11 +507,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     if (apiKey) usageViews.set(key, { apiKey: true })
     else if (signedIn) {
       const quota = await agyUsage(home)
+      if (!quota) agyProbedAt.set(name, Date.now())
       usageViews.set(
         key,
         quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
       )
-    }
+    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
     pushHomeAccount(name, 'agy-home')
   }
 
@@ -523,10 +530,10 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
 
   let agyProbeRound: Promise<void> | null = null
 
-  function probeAgyAccounts(): Promise<void> {
+  function probeAgyAccounts(only?: Set<string>): Promise<void> {
     agyProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'agy-home' && a.enabled)
+        .filter((a) => a.kind === 'agy-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeAgyAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Antigravity account ${a.name}:`, err)
