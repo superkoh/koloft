@@ -747,12 +747,18 @@ document.getElementById('go').addEventListener('click', async function () {
   })
 
   const ASKS_WHEN_TOLD = `<!doctype html><html><head><meta charset="utf-8"><title>Asks when told</title></head>
-<body><div id="mic"></div>
+<body><div id="mic"></div><div id="geo"></div>
 <script>
 window.__askMic = function () {
   navigator.mediaDevices.getUserMedia({ audio: true }).then(
     function (s) { s.getTracks().forEach(function (t) { t.stop() }); document.getElementById('mic').textContent = 'granted' },
     function (e) { document.getElementById('mic').textContent = e.name }
+  )
+}
+window.__askGeo = function () {
+  navigator.geolocation.getCurrentPosition(
+    function () { document.getElementById('geo').textContent = 'granted' },
+    function (e) { document.getElementById('geo').textContent = 'error:' + e.code }
   )
 }
 window.__goFull = function () {
@@ -801,6 +807,41 @@ window.__goFull = function () {
       await expect(deny).toBeVisible({ timeout: 30_000 })
       await deny.click()
       await expect(guest.locator('#mic')).toHaveText('NotAllowedError', { timeout: 30_000 })
+
+      await switchToRow(page, wsRows(page, 'ws-b').first())
+      await expect(rowA).not.toHaveClass(/\bst-approval\b/)
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('BB-C75: one site asking the same thing from pages in two sessions is answered once: refusing it in the session on screen answers the other session’s page too and clears its red dot', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const url = server.page('/asks-twice', ASKS_WHEN_TOLD)
+      const { guest: guestA, rowA } = await pageInSessionAThenSessionBOnScreen(app, page, env, url)
+      await guestA.evaluate(() => (window as unknown as { __askGeo(): void }).__askGeo())
+      await expect(rowA).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+
+      await browserSession(page)
+      await typeInAddressBar(page, `${url}?in-b`)
+      const guestB = await guestByUrl(app, `${url}?in-b`)
+      await guestB.evaluate(() => (window as unknown as { __askGeo(): void }).__askGeo())
+      const deny = page.locator(BROWSER.permissionDeny).first()
+      await expect(deny).toBeVisible({ timeout: 30_000 })
+      await deny.click()
+
+      await expect(guestB.locator('#geo')).toHaveText(`error:${GEOLOCATION_PERMISSION_DENIED}`, {
+        timeout: 30_000
+      })
+      await expect(guestA.locator('#geo')).toHaveText(`error:${GEOLOCATION_PERMISSION_DENIED}`, {
+        timeout: 30_000
+      })
       await expect(rowA).not.toHaveClass(/\bst-approval\b/)
     } finally {
       await server.close()

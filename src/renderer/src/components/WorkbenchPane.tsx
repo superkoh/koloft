@@ -762,12 +762,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pageAskOwner = (ask: BrowserPermissionAsk): string | null =>
     ownerOfGuest(ask.guestId) ?? ownerTab
   const pagePerms = routePageAsks(perms.asks, pageAskOwner, ownerTab, visible)
-  const pageAsksWaitingIn = pagePerms.waitingIn.join('\n')
+  const { waitingIn } = pagePerms
   useEffect(() => {
     const { setPageAsks } = useStore.getState()
-    setPageAsks(pageAsksWaitingIn ? pageAsksWaitingIn.split('\n').map((tabId) => ({ tabId })) : [])
+    setPageAsks(waitingIn.map((tabId) => ({ tabId })))
     return () => setPageAsks([])
-  }, [pageAsksWaitingIn])
+  }, [waitingIn.join('\n')])
   const pageAsk = usePageAsk(ownerTab)
   const secretBarAsk =
     pageAsk &&

@@ -68,6 +68,13 @@ export class SitePermissions {
       this.answers.set(key, granted === true)
     }
     pending.answer(granted === true)
+    for (const [otherId, other] of [...this.pending]) {
+      const answered = this.remembered(other.origin, other.permission)
+      if (answered === undefined) continue
+      this.pending.delete(otherId)
+      other.answer(answered)
+      this.d.push(CHANNELS.permissionDrop, otherId)
+    }
   }
 
   cancel(id: unknown): void {
