@@ -999,7 +999,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-43: with no claude on this Mac, a remote workspace’s menu still offers "New Claude session" and starts claude on the machine, while a local workspace’s menu offers only Codex', async ({
+  test('E-RW-43: with no claude on this Mac, a remote workspace’s menu still offers "New Claude session" and starts claude on the machine, while a local workspace’s menu starts Codex first and shows "New Claude session" shut', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1009,10 +1009,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     try {
       await addRemoteWorkspace(page, env)
 
-      await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      const localMenu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       const localItems = await menuItemTexts(page)
-      expect(localItems.some((t) => t.startsWith('New session'))).toBe(true)
-      expect(localItems.some((t) => t.includes('Claude'))).toBe(false)
+      expect(localItems.filter((t) => t.startsWith('New ') && t.includes(' session'))).toEqual([
+        'New Codex session⌘N',
+        'New Claude session'
+      ])
+      await expect(localMenu.locator('.mi', { hasText: 'New Claude session' })).toHaveClass(
+        /\bdisabled\b/
+      )
       await page.keyboard.press('Escape')
 
       const menu = await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
