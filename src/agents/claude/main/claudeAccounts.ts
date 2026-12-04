@@ -418,10 +418,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
-    const installing = installTabOf('claude')
-    if (installing) return installing
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
+    const installing = installFirst ? installTabOf('claude') : null
+    if (installing) return installing
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
     startGuidedLogin(name, installFirst, reauth === true)
     return 'ok'
