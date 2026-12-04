@@ -440,13 +440,13 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
       listed: ['claude', 'codex', 'agy'],
       named: ['codex', 'claude', 'agy'],
       sole: 'codex',
-      notInstalled: ['claude', 'agy']
+      unavailable: ['claude', 'agy']
     })
     expect(menus.ssh).toEqual({
       listed: ['claude', 'codex', 'agy'],
       named: ['claude', 'codex', 'agy'],
       sole: 'claude',
-      notInstalled: []
+      unavailable: []
     })
   })
 
@@ -463,7 +463,7 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
       listed: ['claude', 'codex', 'agy'],
       named: ['agy', 'claude', 'codex'],
       sole: 'agy',
-      notInstalled: ['codex']
+      unavailable: ['codex']
     })
   })
 
@@ -473,13 +473,13 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
       listed: ['agy'],
       named: null,
       sole: 'agy',
-      notInstalled: []
+      unavailable: []
     })
     expect(launchMenus(methods('claude'), only(), only()).ssh).toEqual({
       listed: ['claude'],
       named: null,
       sole: 'claude',
-      notInstalled: []
+      unavailable: []
     })
   })
 })

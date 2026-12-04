@@ -678,9 +678,12 @@ export async function startSessionIn(
   const before = await rows.count()
   const titledBefore = await rows.filter({ hasText: FAKE_SESSION_TITLE }).count()
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
-  await page
-    .locator('.menu .mi', { hasText: opts.method ? `New ${opts.method} session` : 'New session' })
-    .click()
+  const items = page.locator('.menu .mi')
+  await (
+    opts.method
+      ? items.filter({ hasText: `New ${opts.method} session` })
+      : items.filter({ has: page.locator('.k', { hasText: '⌘N' }) })
+  ).click()
   await expect(rows).toHaveCount(before + 1, { timeout: 30_000 })
   await expect(page.locator('.modal')).toHaveCount(0)
   await expect(page.locator('.ws .ws-tab.st-pending')).toHaveCount(0, { timeout: 60_000 })

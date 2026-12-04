@@ -714,11 +714,11 @@ function SidebarFloating({
       const {
         named: namedMethods,
         sole: soleMethod,
-        notInstalled
+        unavailable
       } = launchable[hostOf(target.wsPath)]
       const newSessionItem = (label: string, backend?: BackendId, key?: string): JSX.Element => {
         const shut =
-          notInstalled.includes(backend ?? soleMethod) ||
+          unavailable.includes(backend ?? soleMethod) ||
           (accounts && noAccountLine(accounts, backend ?? soleMethod))
         return (
           <div

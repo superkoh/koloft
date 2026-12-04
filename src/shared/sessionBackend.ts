@@ -172,7 +172,6 @@ export function runsItsProgramOnThisMac(backend: BackendId, host: HostId): boole
 export function listedBackends(
   methods: SessionMethods,
   installed: ((backend: BackendId) => boolean) | null,
-  host: HostId,
   hasAnAccount: (backend: BackendId) => boolean
 ): BackendId[] {
   const listed = installed
@@ -185,7 +184,7 @@ export interface LaunchMenu {
   listed: BackendId[]
   named: BackendId[] | null
   sole: BackendId
-  notInstalled: BackendId[]
+  unavailable: BackendId[]
 }
 
 export function launchMenus(
@@ -193,12 +192,12 @@ export function launchMenus(
   installed: ((backend: BackendId) => boolean) | null,
   hasAnAccount: (backend: BackendId) => boolean
 ): Record<HostId, LaunchMenu> {
+  const listed = listedBackends(methods, installed, hasAnAccount)
   const on = (host: HostId): LaunchMenu => {
-    const listed = listedBackends(methods, installed, host, hasAnAccount)
-    const notInstalled = installed
+    const unavailable = installed
       ? listed.filter((b) => !installed(b) && runsItsProgramOnThisMac(b, host) && hasAnAccount(b))
       : []
-    const sole = effectiveBackend(methods, new Set(listed.filter((b) => !notInstalled.includes(b))))
+    const sole = effectiveBackend(methods, new Set(listed.filter((b) => !unavailable.includes(b))))
     const { defaultBackend } = methods
     return {
       listed,
@@ -207,7 +206,7 @@ export function launchMenus(
           ? null
           : [sole, ...backendsFrom(defaultBackend).filter((b) => b !== sole && listed.includes(b))],
       sole,
-      notInstalled
+      unavailable
     }
   }
   return { local: on('local'), ssh: on('ssh') }

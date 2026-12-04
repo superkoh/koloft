@@ -41,7 +41,7 @@ const claudeAlone: LaunchMenu = {
   listed: ['claude'],
   named: null,
   sole: 'claude',
-  notInstalled: []
+  unavailable: []
 }
 const onlyClaude = { local: claudeAlone, ssh: claudeAlone }
 
