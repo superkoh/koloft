@@ -961,7 +961,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     let bound: CodexRun | undefined
     const observe = (event: CodexEvent): void => {
       if (event.type === 'turn-failed') {
-        this.deps.error(event.message)
+        if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
         return
       }
       if (event.type !== 'bound') {

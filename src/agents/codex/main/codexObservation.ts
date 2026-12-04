@@ -568,7 +568,7 @@ export class CodexObservation {
           model: this.model
         }
       })
-    } else if (method === 'error' && p.willRetry === false) {
+    } else if (method === 'error' && p.willRetry !== true) {
       // CODEX§39
       this.emit({
         type: 'turn-failed',
