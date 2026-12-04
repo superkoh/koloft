@@ -992,6 +992,8 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
 }
 
 export interface BrowserJsDialog {

@@ -347,8 +347,8 @@ export default function App(): JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const closePalette = useCallback((): void => setPaletteOpen(false), [])
   const [panelCmd, setPanelCmd] = useState<WorkbenchCommandSignal | null>(null)
-  const [browserDialog, setBrowserDialog] = useState<BrowserAuthChallenge | BrowserJsDialog | null>(
-    null
+  const [browserDialogs, setBrowserDialogs] = useState<(BrowserAuthChallenge | BrowserJsDialog)[]>(
+    []
   )
   const [extAsks, setExtAsks] = useState<ExtensionPermissionRequest[]>([])
   const dispatchPanel = useCallback((id: WorkbenchCommandSignal['id']): void => {
@@ -791,18 +791,20 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    return window.api.browser.onAuthChallenge(setBrowserDialog)
+    const show = (d: BrowserAuthChallenge | BrowserJsDialog): void => {
+      if (d.overlay) useStore.getState().setOverlayDialog(d)
+      else setBrowserDialogs((all) => [...all, d])
+    }
+    const offAuth = window.api.browser.onAuthChallenge(show)
+    const offJs = window.api.browser.onJsDialog(show)
+    return () => {
+      offAuth()
+      offJs()
+    }
   }, [])
 
   useEffect(() => {
     return window.api.extensions.onPermissionRequest((r) => setExtAsks((q) => [...q, r]))
-  }, [])
-
-  useEffect(() => {
-    return window.api.browser.onJsDialog((d) => {
-      if (d.overlay) useStore.getState().setOverlayDialog(d)
-      else setBrowserDialog(d)
-    })
   }, [])
 
   useEffect(() => {
@@ -1405,12 +1407,12 @@ export default function App(): JSX.Element {
   )
   const answerBrowserDialog = useCallback(
     (id: string, answer: BrowserDialogAnswer) => {
-      const auth = browserDialog?.kind === 'auth'
-      setBrowserDialog(null)
+      const auth = browserDialogs.find((d) => d.id === id)?.kind === 'auth'
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
       if (auth) window.api.browser.answerAuthChallenge(id, answer)
       else window.api.browser.answerJsDialog(id, answer)
     },
-    [browserDialog]
+    [browserDialogs]
   )
   const onPanelEscapeFellThrough = useCallback(() => {
     if (workbenchFull) setWorkbenchFull(false)
@@ -1921,7 +1923,7 @@ export default function App(): JSX.Element {
                 visible={panelOnScreen}
                 full={panelFull}
                 command={panelCmd}
-                dialog={browserDialog}
+                dialogs={browserDialogs}
                 treeRoot={fileTreeRoot}
                 activeTabId={landedTab?.id ?? null}
                 onUpdate={updateWorkbenchTabs}

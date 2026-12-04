@@ -24,7 +24,7 @@ type BuiltHere =
   | 'isOverlay'
   | 'takeGesture'
   | 'held'
-  | 'modalPage'
+  | 'modalPages'
   | 'signInWindowOpeners'
 
 export type WorkbenchPagesDeps = Omit<
@@ -58,7 +58,7 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     ...d,
     pages: webPages,
     held: () => [...pageDownloads.pagesDownloading(), ...sitePermissions.pagesHeld()],
-    modalPage: () => pageDialogs.modalPage(),
+    modalPages: () => pageDialogs.modalPages(),
     signInWindowOpeners: () => pageRouting.signInWindowOpeners()
   }
   return {

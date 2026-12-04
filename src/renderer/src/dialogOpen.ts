@@ -1,5 +1,7 @@
 export function aDialogIsOpen(): boolean {
-  return !!document.querySelector('.modal-backdrop:not(.in-session), .bmodal-backdrop')
+  return !!document.querySelector(
+    '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page)'
+  )
 }
 
 const underAnAskBox = (at: Element): boolean =>

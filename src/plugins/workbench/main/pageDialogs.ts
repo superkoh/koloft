@@ -17,31 +17,56 @@ export interface PageDialogsDeps {
 export class PageDialogs {
   // ADR-0009
   private trustedCertHosts = new Set<string>()
-  private pendingAuth = new Map<string, (username?: string, password?: string) => void>()
-  private pendingJsDialogs = new Map<string, (answer: BrowserDialogAnswer) => void>()
-  private pageOfTheModalUp = 0
+  private pendingAuth = new Map<
+    string,
+    { page: number; respond: (username?: string, password?: string) => void }
+  >()
+  private pendingJsDialogs = new Map<
+    string,
+    { page: number; respond: (answer: BrowserDialogAnswer) => void }
+  >()
 
   constructor(private d: PageDialogsDeps) {}
 
-  private modalSlotTaken(): boolean {
-    return this.pendingAuth.size > 0 || this.pendingJsDialogs.size > 0
+  modalPages(): number[] {
+    return [...this.pendingAuth.values(), ...this.pendingJsDialogs.values()].map((p) => p.page)
   }
 
-  modalPage(): number | null {
-    return this.modalSlotTaken() ? this.pageOfTheModalUp : null
+  private dialogUpOn(page: WebContents): boolean {
+    return this.modalPages().includes(page.id)
+  }
+
+  private dropWhenGone(page: WebContents, pending: Map<string, unknown>, id: string): () => void {
+    const gone = (): void => {
+      pending.delete(id)
+    }
+    page.once('destroyed', gone)
+    return () => page.removeListener('destroyed', gone)
   }
 
   // PLATFORM§12
   watchSignIns(): void {
     app.on('login', (event, contents, details, authInfo, callback) => {
       if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
-      const prompt = authPromptFor(details, authInfo, this.modalSlotTaken())
+      const prompt = authPromptFor(details, authInfo, this.dialogUpOn(contents))
       if (!prompt) return
       event.preventDefault()
       const id = crypto.randomUUID()
-      this.pageOfTheModalUp = contents.id
-      this.pendingAuth.set(id, callback)
-      const payload: BrowserAuthChallenge = { id, kind: 'auth', ...prompt }
+      const stopWatching = this.dropWhenGone(contents, this.pendingAuth, id)
+      this.pendingAuth.set(id, {
+        page: contents.id,
+        respond: (username, password) => {
+          stopWatching()
+          callback(username, password)
+        }
+      })
+      const payload: BrowserAuthChallenge = {
+        id,
+        kind: 'auth',
+        ...prompt,
+        guestId: contents.id,
+        overlay: this.d.isOverlay(contents)
+      }
       this.d.push(CHANNELS.authChallenge, payload)
     })
   }
@@ -71,7 +96,7 @@ export class PageDialogs {
   }
 
   authAnswer(id: string, answer: BrowserDialogAnswer): void {
-    const respond = this.pendingAuth.get(id)
+    const respond = this.pendingAuth.get(id)?.respond
     if (!respond) return
     this.pendingAuth.delete(id)
     if (answer?.ok && typeof answer.username === 'string') {
@@ -88,21 +113,20 @@ export class PageDialogs {
       e.returnValue = cancel
       return
     }
-    const dialog = jsDialogFor(request ?? {}, e.senderFrame?.url ?? '', this.modalSlotTaken())
+    const dialog = jsDialogFor(request ?? {}, e.senderFrame?.url ?? '', this.dialogUpOn(e.sender))
     if (!dialog) {
       e.returnValue = cancel
       return
     }
     const id = crypto.randomUUID()
-    const gone = (): void => {
-      this.pendingJsDialogs.delete(id)
-    }
-    this.pageOfTheModalUp = e.sender.id
-    this.pendingJsDialogs.set(id, (answer) => {
-      e.sender.removeListener('destroyed', gone)
-      e.returnValue = answer
+    const stopWatching = this.dropWhenGone(e.sender, this.pendingJsDialogs, id)
+    this.pendingJsDialogs.set(id, {
+      page: e.sender.id,
+      respond: (answer) => {
+        stopWatching()
+        e.returnValue = answer
+      }
     })
-    e.sender.once('destroyed', gone)
     const payload: BrowserJsDialog = {
       id,
       ...dialog,
@@ -113,7 +137,7 @@ export class PageDialogs {
   }
 
   jsDialogAnswer(id: string, answer: BrowserDialogAnswer): void {
-    const respond = this.pendingJsDialogs.get(id)
+    const respond = this.pendingJsDialogs.get(id)?.respond
     if (!respond) return
     this.pendingJsDialogs.delete(id)
     respond(

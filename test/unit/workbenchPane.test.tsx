@@ -10,6 +10,11 @@ const drawn: Record<string, number> = {}
 const guests: Record<string, { onLoading(loading: boolean): void }> = {}
 const ranInPage: string[] = []
 let pageFullscreen: (on: boolean) => void = () => {}
+const guestIds = new Map<string, number>()
+const guestIdOfUrl = (url: string): number => {
+  if (!guestIds.has(url)) guestIds.set(url, guestIds.size + 1)
+  return guestIds.get(url)!
+}
 
 function counting(name: string) {
   return () => {
@@ -41,7 +46,7 @@ vi.mock('../../src/renderer/src/components/BrowserGuest', async (orig) => ({
     guests[props.url] = props
     useEffect(() => {
       props.onElement({
-        getWebContentsId: () => props.url.length,
+        getWebContentsId: () => guestIdOfUrl(props.url),
         getURL: () => props.url,
         canGoBack: () => false,
         canGoForward: () => false,
@@ -151,12 +156,12 @@ let openFind: () => void = () => {}
 function Panel({
   p,
   visible = true,
-  dialog = null,
+  dialogs = [],
   onDialogAnswer
 }: {
   p: string
   visible?: boolean
-  dialog?: WorkbenchPaneProps['dialog']
+  dialogs?: WorkbenchPaneProps['dialogs']
   onDialogAnswer?: WorkbenchPaneProps['onDialogAnswer']
 }) {
   const states = useRef(statesFor(p))
@@ -181,7 +186,7 @@ function Panel({
       visible={visible}
       full={false}
       command={command}
-      dialog={dialog}
+      dialogs={dialogs}
       onUpdate={onUpdate}
       onEvicted={none}
       onExternalOpen={none}
@@ -254,30 +259,69 @@ describe('WorkbenchPane: a busy tab bar or find bar redraws no tab body', () => 
 })
 
 describe('WorkbenchPane: a page’s dialog', () => {
-  it('while the Workbench is off screen, a page’s confirm takes neither focus nor Esc from the terminal; it takes both once the Workbench shows', () => {
+  const confirmOn = (p: string, page: 'one' | 'two', id: string) =>
+    ({
+      id,
+      kind: 'confirm',
+      origin: `http://${p}.test`,
+      message: 'Sure?',
+      guestId: guestIdOfUrl(`http://${p}.test/${page}`)
+    }) as const
+
+  const showTab = async (container: HTMLElement, id: string): Promise<void> => {
+    await act(async () => {
+      fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
+    })
+  }
+
+  it('a page’s confirm shows only over that page while it is on screen, and never takes focus or Esc from the terminal', async () => {
     const p = 'wbdialog'
     seedSession(p)
     const answers: unknown[] = []
-    const dialog = {
-      id: 'c-1',
-      kind: 'confirm',
-      origin: 'https://site.test',
-      message: 'Sure?'
-    } as const
     const terminal = document.body.appendChild(document.createElement('textarea'))
     try {
       terminal.focus()
-      const props = { p, dialog, onDialogAnswer: (id: string) => answers.push(id) } as const
-      const { rerender, getByRole } = render(<Panel {...props} visible={false} />)
-      fireEvent.keyDown(terminal, { key: 'Escape' })
-      expect(document.activeElement).toBe(terminal)
-      expect(answers).toEqual([])
-
+      const props = {
+        p,
+        dialogs: [confirmOn(p, 'one', 'c-1')],
+        onDialogAnswer: (id: string) => answers.push(id)
+      }
+      const { rerender, container } = render(<Panel p={p} visible={false} />)
+      await showTab(container, `${p}-w1`)
+      await showTab(container, 'files')
+      rerender(<Panel {...props} visible={false} />)
       rerender(<Panel {...props} visible />)
-      expect(document.activeElement).toBe(getByRole('button', { name: 'Cancel' }))
+      expect(container.querySelector('.bmodal')).toBeNull()
+
+      await showTab(container, `${p}-w2`)
+      expect(container.querySelector('.bmodal')).toBeNull()
+
+      await showTab(container, `${p}-w1`)
+      expect(container.querySelector('.wb-body > .bmodal-backdrop .bmodal')).not.toBeNull()
+      expect(document.body.querySelector(':scope > .bmodal-backdrop')).toBeNull()
+      expect(document.activeElement).toBe(terminal)
+      fireEvent.keyDown(terminal, { key: 'Escape' })
+      expect(answers).toEqual([])
     } finally {
       terminal.remove()
     }
+  })
+
+  it('a page’s confirm takes focus and Esc when the keys are already in the Workbench', async () => {
+    const p = 'wbdialogin'
+    seedSession(p)
+    const answers: unknown[] = []
+    const onDialogAnswer = (id: string): void => void answers.push(id)
+    const { rerender, container, getByRole } = render(
+      <Panel p={p} onDialogAnswer={onDialogAnswer} />
+    )
+    await showTab(container, `${p}-w1`)
+    container.querySelector<HTMLElement>('.wb-panel')!.focus()
+
+    rerender(<Panel p={p} dialogs={[confirmOn(p, 'one', 'c-2')]} onDialogAnswer={onDialogAnswer} />)
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(answers).toEqual(['c-2'])
   })
 })
 

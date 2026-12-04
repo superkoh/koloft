@@ -124,7 +124,7 @@ export interface WorkbenchPaneProps {
   visible: boolean
   full: boolean
   command: WorkbenchCommandSignal | null
-  dialog: BrowserDialog | null
+  dialogs: BrowserDialog[]
   onUpdate: (
     tabId: string,
     update: (prev: WorkbenchTabSet) => WorkbenchTabSet,
@@ -154,7 +154,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   visible,
   full,
   command,
-  dialog,
+  dialogs,
   onUpdate,
   onEvicted,
   onExternalOpen,
@@ -745,6 +745,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     id ? els.current.get(id) : undefined
 
   const activeWebId = activeKind === 'web' ? (activeTab?.id ?? null) : null
+  const shownGuest = visible && !sessionCold && activeWebId ? guestIdOf(activeWebId) : null
+  const shownPageDialog = dialogs.find((d) => d.guestId === shownGuest)
   const pageAsk = usePageAsk(ownerTab)
   const secretBarAsk =
     pageAsk &&
@@ -1066,9 +1068,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (!sessionCold) return
     cancelPrompts()
     setPageFullscreen(false)
-    if (dialog && !dialogHasLiveOwner(dialog, ownerOfGuest, liveTabs)) {
-      onDialogAnswer(dialog.id, { ok: false })
-    }
+    for (const dialog of dialogs)
+      if (!dialogHasLiveOwner(dialog, ownerOfGuest, liveTabs))
+        onDialogAnswer(dialog.id, { ok: false })
   }, [sessionCold, cancelPrompts])
 
   useEffect(() => {
@@ -1690,6 +1692,15 @@ export const WorkbenchPane = memo(function WorkbenchPane({
             onRetry={(t, url) => applyLive(t.id, url)}
           />
         )}
+
+        {shownPageDialog && (
+          <BrowserModal
+            key={shownPageDialog.id}
+            dialog={shownPageDialog}
+            onAnswer={onDialogAnswer}
+            onPageIn={rootRef}
+          />
+        )}
       </div>
 
       {findOpen && (
@@ -1703,8 +1714,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           onClose={closeFind}
         />
       )}
-
-      {dialog && visible && <BrowserModal dialog={dialog} onAnswer={onDialogAnswer} />}
     </div>
   )
 })

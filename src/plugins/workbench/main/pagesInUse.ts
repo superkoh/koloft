@@ -10,7 +10,7 @@ export interface PageHeldElsewhere {
 export interface PagesInUseDeps {
   pages: WebPages
   held(): number[]
-  modalPage(): number | null
+  modalPages(): number[]
   signInWindowOpeners(): WebContents[]
   heldElsewhere(): PageHeldElsewhere[]
   ownerDriven(owner: string): boolean
@@ -18,9 +18,7 @@ export interface PagesInUseDeps {
 }
 
 export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
-  const guestIds = new Set<number>(d.held())
-  const modalPage = d.modalPage()
-  if (modalPage !== null) guestIds.add(modalPage)
+  const guestIds = new Set<number>([...d.held(), ...d.modalPages()])
   const owners = new Set<string>()
   const keepOwnerOf = (page: WebContents): void => {
     guestIds.add(page.id)

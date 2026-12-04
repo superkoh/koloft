@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useLayoutEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 const CAPTURE_BEFORE_XTERM = true
@@ -23,11 +23,13 @@ export interface BrowserDialogAnswer {
 export function BrowserModal({
   dialog,
   onAnswer,
-  inOverlay = false
+  inOverlay = false,
+  onPageIn
 }: {
   dialog: BrowserDialog
   onAnswer: (id: string, answer: BrowserDialogAnswer) => void
   inOverlay?: boolean
+  onPageIn?: RefObject<HTMLElement | null>
 }): JSX.Element {
   const [value, setValue] = useState(dialog.kind === 'prompt' ? (dialog.defaultValue ?? '') : '')
   const [user, setUser] = useState('')
@@ -40,7 +42,8 @@ export function BrowserModal({
   useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null
     const shown = box.current
-    ;(firstField.current ?? safeButton.current)?.focus()
+    const keysAreElsewhere = onPageIn && !onPageIn.current?.contains(before)
+    if (!keysAreElsewhere) (firstField.current ?? safeButton.current)?.focus()
     return () => {
       if (shown?.contains(document.activeElement)) before?.focus()
     }
@@ -58,7 +61,7 @@ export function BrowserModal({
   // PLATFORM§25
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || (onPageIn && !box.current?.contains(document.activeElement))) return
       e.preventDefault()
       e.stopPropagation()
       latestCancel.current()
@@ -67,10 +70,15 @@ export function BrowserModal({
     return () => window.removeEventListener('keydown', onKey, CAPTURE_BEFORE_XTERM)
   }, [])
 
-  // ADR-0013
-  return createPortal(
+  const backdrop = (
     <div
-      className={inOverlay ? 'bmodal-backdrop wovl-modal' : 'bmodal-backdrop'}
+      className={
+        onPageIn
+          ? 'bmodal-backdrop on-page'
+          : inOverlay
+            ? 'bmodal-backdrop wovl-modal'
+            : 'bmodal-backdrop'
+      }
       onMouseDown={cancel}
     >
       <div
@@ -137,7 +145,9 @@ export function BrowserModal({
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   )
+  if (onPageIn) return backdrop
+  // ADR-0013
+  return createPortal(backdrop, document.body)
 }

@@ -1609,6 +1609,9 @@ input.switch:focus-visible {
   justify-content: center;
   background: rgba(8, 8, 10, 0.55);
 }
+.bmodal-backdrop.on-page {
+  position: absolute;
+}
 .bmodal {
   width: 420px;
   max-width: 80vw;
