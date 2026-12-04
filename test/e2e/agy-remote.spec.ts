@@ -742,15 +742,19 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await runIn(page, centerTerm(page), 'keep remote')
       const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
-      await boundRemoteSession(page, 'agy')
+      const { id } = await boundRemoteSession(page, 'agy')
+      const [tabId] = await termIds(page)
       const title = (await row.locator('.ws-tab-title').textContent())?.trim() ?? ''
 
       breakConnection(env)
       await sendShortcut(app, 'shortcut:close-tab')
 
-      await expect(page.locator('.toast .toast-msg')).toContainText(`“${title}” on devbox`, {
-        timeout: 30_000
-      })
+      await expect(page.locator('.toast .toast-msg')).toHaveText(
+        `Could not stop “${title}” on devbox: ssh exited with 255. It is still running there.`,
+        { timeout: 30_000 }
+      )
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+      expect(liveTmuxSessions(env)).toContain(`k-${id}`)
     } finally {
       await quitAndClose(app)
     }

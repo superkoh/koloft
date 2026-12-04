@@ -967,7 +967,9 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       breakConnection(env)
       await sendShortcut(app, 'shortcut:close-tab')
 
-      await expect(page.locator('.toast .toast-msg')).toContainText(`“${title}” on devbox`)
+      await expect(page.locator('.toast .toast-msg')).toHaveText(
+        `Could not stop “${title}” on devbox: ssh exited with 255. It is still running there.`
+      )
       await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
       expect(serverAlive(env, server.tabId!)).toBe(true)
     } finally {
