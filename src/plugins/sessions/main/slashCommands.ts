@@ -38,7 +38,7 @@ export interface SlashDeps {
   panelOpen(tabId: string, screen?: string[]): Promise<boolean | undefined>
   screen(tabId: string): Promise<string[] | undefined>
   nextMirrorPull(tabId: string): Promise<void> | undefined
-  ownerTouchedSince(tabId: string, at: number): boolean
+  ownerPressedAKeySince(tabId: string, at: number): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -288,8 +288,11 @@ export class SlashCommands {
     panel: boolean | undefined,
     noOutputRead: boolean
   ): Promise<void> {
-    if (panel !== false && noOutputRead) p.pressedEsc = !this.ownerTouched(tab, p)
-    const pressed = panel !== false && (await this.press(tab, p, this.backToAnEmptyBox(tab)))
+    const pressed =
+      panel !== false &&
+      (await this.press(tab, p, this.backToAnEmptyBox(tab), () => {
+        if (noOutputRead) p.pressedEsc = true
+      }))
     for (let more = 1; pressed && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
       panel = await this.d.panelOpen(tab)
@@ -298,12 +301,19 @@ export class SlashCommands {
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
 
-  private ownerTouched(tab: string, p: Pending): boolean {
-    return this.d.ownerTouchedSince(tab, p.typedAt)
-  }
-
-  private press(tab: string, p: Pending, keys: string[]): Promise<boolean> {
-    return this.d.exclusive(tab, () => this.d.typeNow(tab, keys, () => !this.ownerTouched(tab, p)))
+  private press(
+    tab: string,
+    p: Pending,
+    keys: string[],
+    firstKeyGoesOut: () => void = () => undefined
+  ): Promise<boolean> {
+    const stillWanted = (): boolean => {
+      if (this.d.ownerPressedAKeySince(tab, p.typedAt)) return false
+      firstKeyGoesOut()
+      firstKeyGoesOut = () => undefined
+      return true
+    }
+    return this.d.exclusive(tab, () => this.d.typeNow(tab, keys, stillWanted))
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {

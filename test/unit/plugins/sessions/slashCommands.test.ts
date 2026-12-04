@@ -21,12 +21,12 @@ const RULE = '─'.repeat(40)
 const SCREEN_BEFORE_TYPING = ['  REPLY(hi)', '', '›']
 
 const recordInto =
-  (typed: string[], afterEach: (key: string) => void = () => undefined): SlashDeps['typeNow'] =>
+  (typed: string[], onKey: (key: string) => void = () => undefined): SlashDeps['typeNow'] =>
   async (_t, keys, stillWanted) => {
     for (const key of keys) {
       if (!stillWanted()) return false
       typed.push(key)
-      afterEach(key)
+      onKey(key)
     }
     return true
   }
@@ -45,7 +45,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     panelOpen: async () => undefined,
     screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
-    ownerTouchedSince: () => false,
+    ownerPressedAKeySince: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
@@ -510,7 +510,7 @@ describe('a slash command typed into a session', () => {
     async (backend, command, screen) => {
       let ownerTyped = false
       const { slash, typed, posts } = setup(
-        { backendOf: () => backend, ownerTouchedSince: () => ownerTyped },
+        { backendOf: () => backend, ownerPressedAKeySince: () => ownerTyped },
         [...screen]
       )
       await slash.typeWhenIdle(child, command, CALLER)
@@ -528,7 +528,7 @@ describe('a slash command typed into a session', () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      ownerTouchedSince: () => ownerTyped,
+      ownerPressedAKeySince: () => ownerTyped,
       typeNow: recordInto(typed, (key) => {
         if (key === '\x1b' && typed.filter((k) => k === '\r').length === 2) ownerTyped = true
       }),
