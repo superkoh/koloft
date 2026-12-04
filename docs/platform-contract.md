@@ -3986,7 +3986,7 @@ Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workben
 menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by
 `ptyManager.ts` and `remote/launch.ts` (Workbench shells) and
 `src/agents/codex/main/codexMachine.ts`; `TOOL_SHELLS_IN_FLIGHT` in
-`src/main/remote/install.ts` (a remote tab's background commands).
+`src/agents/claude/main/machineToolShells.ts` (a remote tab's background commands).
 
 ## §68 The text of a selection: `Selection.toString()` against `Range.toString()`
 

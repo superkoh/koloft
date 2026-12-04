@@ -69,27 +69,16 @@ export interface AgentMachinePackage {
   ensureOnTheMachine: EnsureOnTheMachine | null
 }
 
+export const STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS = 'st'
+
 export interface AgentHeartbeat {
   shell: string
+  shellAfterTheShellTabs: string
   linesStartWith: readonly string[]
 }
 
 export interface HeartbeatPiece extends AgentHeartbeat {
   id: AgentId
-}
-
-export interface ToolShellOnMachine {
-  output: string
-  pid: number
-  ageMs: number
-  outputBytes: number
-  listening: boolean
-  cpuMsByPid: Map<number, number>
-}
-
-export interface ToolShellsOnMachine {
-  outputs: string[]
-  shells: ToolShellOnMachine[] | null
 }
 
 export const NO_SUCH_ACTION = 'noSuchAction'
@@ -133,7 +122,7 @@ export interface AgentMain {
   terminalEnded(tabId: string): void
   hookSettingsInAnyTab(tabId: string): string | undefined
   machineChanged(host: string): void
-  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void
+  heartbeatAnswered(host: string, said: readonly string[] | null, at: number): void
 }
 
 export class AgentsMain {
@@ -167,8 +156,13 @@ export class AgentsMain {
     for (const agent of this.inListOrder()) agent.machineChanged(host)
   }
 
-  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void {
-    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, said, at)
+  heartbeatAnswered(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void {
+    for (const agent of this.inListOrder())
+      agent.heartbeatAnswered(host, saidByAgent && (saidByAgent.get(agent.id) ?? []), at)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {

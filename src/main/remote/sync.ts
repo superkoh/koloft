@@ -13,7 +13,7 @@ import {
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
-import type { HeartbeatPiece, ToolShellsOnMachine } from '@core/agent/agentsMain'
+import type { HeartbeatPiece } from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34
@@ -63,7 +63,11 @@ export interface RemoteSyncDeps {
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, said: ToolShellsOnMachine | null, at: number): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
@@ -407,7 +411,7 @@ export class RemoteSync {
         this.noticeStamps(host, watched, parsed.stamps)
         st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells, askedAt)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -419,7 +423,7 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, null, askedAt)
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
