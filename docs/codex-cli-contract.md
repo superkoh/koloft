@@ -989,12 +989,15 @@ spelling and the trust question, there), 13 (`token_usage_record` gains `model`,
 `OPENAI_PRICING`; the 0.173.0 count of ten came from another login, and as both builds
 answer the same here, the account or server is the cause, inferred), 14 (there), 15
 (`login status`, `auth.json` byte-identical after every turn, the `account/read` and
-`account/rateLimits/read` keys; the one-shot's approval changed, there), 16 (there), 17
+`account/rateLimits/read` keys; `exec` with no `approval_policy` now runs `on-request`,
+prints a WARNING and used 3,145 tokens where 0.173.0 ran `never` with 2,409
+(openai/codex#63515), and with `-c approval_policy="never"` ran `never` with 2,410), 16
+(there), 17
 and 33 (a `thread/queue/add` during a turn starts the next turn 7 ms after it ends on
 0.174.0, 0 ms on 0.173.0, `clientId` kept, a trusted UserPromptSubmit hook's
 `additionalContext` reached the stand-in on both; `skills/extraRoots/set` still lists
-`koloft` and its description reaches the request), 18 (no new subcommand; `--env` takes a
-value, there), 20 (a digit answers; a question that comes while keys arrive waits,
+`koloft` and its description reaches the request), 18 (no new subcommand; the new
+top-level `--env <ENV_ID>` takes a value, `--cloud` none), 20 (a digit answers; a question that comes while keys arrive waits,
 there), 21 (Koloft's keys run exactly the typed text after other commands were used;
 `/status` is a modal, there), 23 and 36 (a bracketed paste, a paste then two LF and a
 note, unbracketed LF in one write and a lone LF all wait for CR; text and CR in one write
@@ -1024,8 +1027,9 @@ managed daemon), the headless-Linux keyring (#63544; remote tabs use
 a failed reconnect, `/archive` in side chats, `/cd` then resume, the collapsed
 full-screen transcript, numeric MCP form fields, `/status` with a login, and 0.161.0 on
 the app-server side. Sections 2–4, 6, 9, 10, 12, 19, 22, 26, 29–32 and 38 stand on
-earlier measurements. The one-shot's new approval is set back by Assist's argv (§15).
-But `/status` sent through Koloft now answers with its first tab only (issue #2926), so,
+earlier measurements. Assist's one-shot needs `-c approval_policy="never"` on 0.174.0,
+and the Koloft terminal's shim needs `--env` in its list of flags that take a value.
+And `/status` sent through Koloft now answers with its first tab only (issue #2926), so,
 as for 0.171.0, `TESTED_CODEX_LINE` stays at 0.173 until Koloft handles it.
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
