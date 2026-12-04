@@ -3963,11 +3963,30 @@ and which `mermaidRender` waits on before its first diagram.
   `KOLOFT_TAB_ID=pty-old-1`, one server still in the pane and one through
   `setsid nohup`; a scan for `pty-new-1` with the tmux name listed both, without it
   none, and a third server with another tab's id was never listed.
+- **`ps -A -o pid= -o ppid= -o etime= -o time=` runs on both, in two time formats.**
+  `etime` is `[[DD-]hh:]mm:ss` on both. `time` (CPU used) is `[DD-]hh:mm:ss` on Linux
+  procps, whole seconds only, and `mm:ss.cc` on macOS, its minutes going past 59
+  (`645:11.86`). Measured 2026-12-03 in `koloft-e2e-sshd` (Debian bookworm, procps) and
+  on macOS 27.2.
+- **What one look at a machine's tool shells, their programs and their listeners costs.**
+  Measured 2026-12-03 as the remote heartbeat runs it (20 runs each): in
+  `koloft-e2e-sshd` with 1,000 processes, 5 ms before and 7 ms after when no tool shell
+  ran, 16 ms before and 28 ms after with three (one with 40 children, one a listening
+  `python3 -m http.server`); with 300 processes 3 → 4 ms and 19 → 29 ms. On macOS 27.2
+  (about 950 processes, with live Claude Code sessions holding tool shells) 108 → 211 ms;
+  of the added time `ps -A` took 18 ms and `lsof -a -p <168 pids> -iTCP -sTCP:LISTEN`
+  57 ms, and each extra process about 3–5 ms (one `wc -c` per shell had cost 100 ms
+  more); with no tool shell found (about 900 processes, 30 runs) 31 → 39 ms, as only the
+  marker lines are added and neither `ps -A` nor `lsof` runs. GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
+  which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed. With
+  `ps` moved off `PATH` in the same image, the `/proc` look still listed both tool shells
+  and their output sizes, and printed no program of theirs.
 
 Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workbench `+`
 menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by
 `ptyManager.ts` and `remote/launch.ts` (Workbench shells) and
-`src/agents/codex/main/codexMachine.ts`.
+`src/agents/codex/main/codexMachine.ts`; `TOOL_SHELLS_IN_FLIGHT` in
+`src/main/remote/install.ts` (a remote tab's background commands).
 
 ## §68 The text of a selection: `Selection.toString()` against `Range.toString()`
 
