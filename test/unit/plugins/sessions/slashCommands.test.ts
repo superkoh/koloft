@@ -581,6 +581,40 @@ describe('a slash command typed into a session', () => {
     expect(typed.slice(3)).toEqual(['\x1b', '\x1b'])
   })
 
+  it.each([
+    ['still waits for its output', false],
+    ['has already been posted', true]
+  ])(
+    'the Esc that closes one command’s panel is not pressed on what shows after a command typed after it, which %s',
+    async (_case, laterIsPosted) => {
+      let panel = false
+      let slowRead = false
+      const { slash, typed } = setup({
+        panelOpen: async () => {
+          if (slowRead) await new Promise((r) => setTimeout(r, NOTHING_CAME_BACK_MS / 2))
+          return panel
+        }
+      })
+      await slash.typeWhenIdle(child, '/config', CALLER)
+      panel = true
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+      expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+      if (laterIsPosted) {
+        slowRead = true
+        await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS / 2)
+        slowRead = false
+      }
+      panel = false
+      await slash.typeWhenIdle(child, '/model', CALLER)
+      panel = true
+      if (laterIsPosted) slash.output(TAB, { kind: 'printed', text: 'Model: opus' })
+      await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+      expect(slash.running(TAB)).toBe(!laterIsPosted)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 2)
+      expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
+    }
+  )
+
   it('no Esc at all when Claude says nothing is open, since a second Esc at an empty prompt opens the rewind menu', async () => {
     const { slash, typed, posts } = setup({ panelOpen: async () => false })
     await slash.typeWhenIdle(child, '/unknown-thing', CALLER)
