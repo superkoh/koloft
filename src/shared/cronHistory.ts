@@ -143,6 +143,12 @@ function earlierRunsStillOpen(job: CronJob, runs: LiveRun[], now: Date): RunWord
   }
 }
 
+const TICKS_THAT_NEVER_RAN: ReadonlySet<HistoryLine['state']> = new Set([
+  'skipped',
+  'missed',
+  'failed'
+])
+
 export function lastRunOf(
   job: CronJob,
   live: LiveRun[],
@@ -153,7 +159,7 @@ export function lastRunOf(
   const hAt = h ? histEnd(h) : 0
   const lead = (dueAt: number): string => `last run ${describeWhen(new Date(dueAt), now)} · `
   const [run] = runs
-  const lastThatRan = job.history.find((l) => l.state !== 'skipped' && l.state !== 'missed')
+  const lastThatRan = job.history.find((l) => !TICKS_THAT_NEVER_RAN.has(l.state))
   if (run && (!lastThatRan || run.dueAt >= histEnd(lastThatRan))) {
     return {
       lead: lead(run.dueAt),

@@ -1063,7 +1063,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('a run still working stays the last run when a later tick was skipped or missed, as those ticks never ran', () => {
+  it('a run still working stays the last run when a later tick was skipped, missed or could not start, as those ticks never ran', () => {
     const working: LiveRun = {
       jobId: 'j1',
       tabId: 'tab-1',
@@ -1071,7 +1071,7 @@ describe('CronRunner — a live run growing up', () => {
       startedAt: at(9, 0),
       dueAt: at(9, 0)
     }
-    for (const state of ['skipped', 'missed'] as const) {
+    for (const state of ['skipped', 'missed', 'failed'] as const) {
       const job = makeJob({
         schedule: { kind: 'every', n: 1, unit: 'hours' },
         history: [
