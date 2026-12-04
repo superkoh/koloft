@@ -130,12 +130,14 @@ interface RunWords {
 }
 
 function earlierRunsStillOpen(job: CronJob, runs: LiveRun[], now: Date): RunWords | null {
-  if (runs.length === 0) return null
-  if (runs.length > 1)
-    return { lead: '', words: `${runs.length} earlier runs still open`, done: false }
   const [run] = runs
+  if (!run) return null
+  const when = describeWhen(new Date(run.dueAt), now)
   return {
-    lead: `earlier run ${describeWhen(new Date(run.dueAt), now)} · `,
+    lead:
+      runs.length === 1
+        ? `earlier run ${when} · `
+        : `${runs.length} earlier runs still open, newest ${when} · `,
     words: liveWords(job, run),
     done: run.state === 'done'
   }

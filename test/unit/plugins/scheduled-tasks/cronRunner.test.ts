@@ -1010,7 +1010,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('with "Close it" on, a finished run held only by sessions it started stays open, says once why, lets the next run start, and closes for good once the last of them is closed', async () => {
+  it('with "Close it" on, a finished run held only by sessions it started stays open, says once why, lets the next run start, stays named on the last-run line as an earlier run, and closes for good once the last of them is closed', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.startedOpen = 2
     await h.runner.runNow('j1')
@@ -1057,7 +1057,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('the last-run line counts the earlier runs still held open by sessions they started once there are two or more', async () => {
+  it('the last-run line counts the earlier runs still held open by sessions they started once there are two or more, and names the newest of them', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.startedOpen = 1
     for (const n of [1, 2]) {
@@ -1074,8 +1074,8 @@ describe('CronRunner — a live run growing up', () => {
     const last = lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))
     expect([last?.words, last?.earlier?.lead, last?.earlier?.words]).toEqual([
       'working',
-      '',
-      '2 earlier runs still open'
+      '2 earlier runs still open, newest today 10:02 · ',
+      'done — 1 session it started is still open'
     ])
   })
 
