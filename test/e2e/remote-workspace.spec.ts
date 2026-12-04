@@ -83,7 +83,7 @@ import {
   waitForCalls,
   wsRows
 } from './helpers/p1'
-import { CACHE_SEGMENT } from './helpers/statusline'
+import { CACHE_SEGMENT, promptCacheAfterAReply } from './helpers/statusline'
 import {
   FAILED_LOG,
   ONE_FAILING_OF_FIVE,
@@ -263,10 +263,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
       await expect(rows.first()).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
       await expect(rows.first()).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
-      fs.writeFileSync(
-        path.join(machineHome(env), 'fake-claude-prompt-cache'),
-        JSON.stringify({ warm: true, caching_observed: true, ttl: '1h', expires_at: 1 })
-      )
+      promptCacheAfterAReply(machineHome(env), 1)
       await runIn(page, centerTerm(page), 'a reply that leaves a prompt cache')
       await expect
         .poll(() => remoteStatuslineOut(env) ?? '', { timeout: 60_000 })

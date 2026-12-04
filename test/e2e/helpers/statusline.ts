@@ -16,6 +16,21 @@ const AGYS_OWN_EFFORT = /\blow\b/
 
 const CLAUDES_OWN_EFFORT_LEVEL = 'max'
 
+export function statusLineDrawnInto(out: string): string {
+  try {
+    return fs.readFileSync(out, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+export function promptCacheAfterAReply(home: string, expiresAt: number): void {
+  fs.writeFileSync(
+    path.join(home, 'fake-claude-prompt-cache'),
+    JSON.stringify({ warm: true, caching_observed: true, expires_at: expiresAt, miss_causes: {} })
+  )
+}
+
 export function claudeSettingsNameAnotherEffort(home: string): void {
   const file = path.join(home, '.claude', 'settings.json')
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -29,16 +44,7 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
 ): Promise<void> {
   const drawn = (): Promise<void> =>
     expect
-      .poll(
-        () => {
-          try {
-            return fs.readFileSync(out, 'utf8')
-          } catch {
-            return ''
-          }
-        },
-        { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
-      )
+      .poll(() => statusLineDrawnInto(out), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
       .toContain(FAKE_CLAUDES_EFFORT)
   await drawn()
   fs.rmSync(out)

@@ -20,6 +20,8 @@ import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
   CACHE_SEGMENT,
   FAKE_CLAUDES_EFFORT,
+  promptCacheAfterAReply,
+  statusLineDrawnInto,
   claudeSettingsNameAnotherEffort,
   claudeStatusLineDrawnAgainAfterItsFolderIsRemoved
 } from './helpers/statusline'
@@ -95,43 +97,21 @@ test.describe('built-in statusline', () => {
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     const out = path.join(env.home, 'fake-claude-statusline.out')
-    const drawn = (): string => {
-      try {
-        return fs.readFileSync(out, 'utf8')
-      } catch {
-        return ''
-      }
-    }
+    const drawn = (): string => statusLineDrawnInto(out)
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
       .toContain(FAKE_CLAUDES_EFFORT)
     expect(drawn()).not.toMatch(CACHE_SEGMENT)
 
-    const promptCacheAfterAReply = (expiresAt: number): void =>
-      fs.writeFileSync(
-        path.join(env.home, 'fake-claude-prompt-cache'),
-        JSON.stringify({
-          warm: true,
-          caching_observed: true,
-          ttl: '1h',
-          expires_at: expiresAt,
-          requests: 1,
-          misses: 0,
-          last_miss_cause: null,
-          miss_causes: {}
-        })
-      )
     const now = (): number => Math.floor(Date.now() / 1000)
 
-    promptCacheAfterAReply(now() + WARM_SECONDS_LEFT)
-    fs.rmSync(out)
+    promptCacheAfterAReply(env.home, now() + WARM_SECONDS_LEFT)
     await runIn(page, centerTerm(page), 'a reply that warms the cache')
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
       .toMatch(/\bcache\s5[23]m\b/)
 
-    promptCacheAfterAReply(now() - 60)
-    fs.rmSync(out)
+    promptCacheAfterAReply(env.home, now() - 60)
     await runIn(page, centerTerm(page), 'a reply after the cache expired')
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
