@@ -164,6 +164,7 @@ import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
 import { BrowserOverlay } from './components/BrowserOverlay'
+import { BrowserModal } from './components/BrowserModal'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
 import { updateSettings } from './components/settings/useSettingsUpdate'
@@ -347,8 +348,8 @@ export default function App(): JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const closePalette = useCallback((): void => setPaletteOpen(false), [])
   const [panelCmd, setPanelCmd] = useState<WorkbenchCommandSignal | null>(null)
-  const [browserDialog, setBrowserDialog] = useState<BrowserAuthChallenge | BrowserJsDialog | null>(
-    null
+  const [browserDialogs, setBrowserDialogs] = useState<(BrowserAuthChallenge | BrowserJsDialog)[]>(
+    []
   )
   const [extAsks, setExtAsks] = useState<ExtensionPermissionRequest[]>([])
   const dispatchPanel = useCallback((id: WorkbenchCommandSignal['id']): void => {
@@ -791,18 +792,29 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    return window.api.browser.onAuthChallenge(setBrowserDialog)
+    const show = (d: BrowserAuthChallenge | BrowserJsDialog): void => {
+      if (d.overlay) useStore.getState().setOverlayDialog(d)
+      else setBrowserDialogs((all) => [...all, d])
+    }
+    const gone = (id: string): void => {
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
+      const st = useStore.getState()
+      if (st.overlayDialog?.id === id) st.setOverlayDialog(null)
+    }
+    const offAuth = window.api.browser.onAuthChallenge(show)
+    const offJs = window.api.browser.onJsDialog(show)
+    const offGone = window.api.browser.onDialogGone(gone)
+    return () => {
+      offAuth()
+      offJs()
+      offGone()
+    }
   }, [])
+  const pageDialogs = useMemo(() => browserDialogs.filter((d) => d.onPage), [browserDialogs])
+  const windowDialog = browserDialogs.find((d) => !d.onPage)
 
   useEffect(() => {
     return window.api.extensions.onPermissionRequest((r) => setExtAsks((q) => [...q, r]))
-  }, [])
-
-  useEffect(() => {
-    return window.api.browser.onJsDialog((d) => {
-      if (d.overlay) useStore.getState().setOverlayDialog(d)
-      else setBrowserDialog(d)
-    })
   }, [])
 
   useEffect(() => {
@@ -1405,12 +1417,12 @@ export default function App(): JSX.Element {
   )
   const answerBrowserDialog = useCallback(
     (id: string, answer: BrowserDialogAnswer) => {
-      const auth = browserDialog?.kind === 'auth'
-      setBrowserDialog(null)
+      const auth = browserDialogs.find((d) => d.id === id)?.kind === 'auth'
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
       if (auth) window.api.browser.answerAuthChallenge(id, answer)
       else window.api.browser.answerJsDialog(id, answer)
     },
-    [browserDialog]
+    [browserDialogs]
   )
   const onPanelEscapeFellThrough = useCallback(() => {
     if (workbenchFull) setWorkbenchFull(false)
@@ -1921,7 +1933,7 @@ export default function App(): JSX.Element {
                 visible={panelOnScreen}
                 full={panelFull}
                 command={panelCmd}
-                dialog={browserDialog}
+                dialogs={pageDialogs}
                 treeRoot={fileTreeRoot}
                 activeTabId={landedTab?.id ?? null}
                 onUpdate={updateWorkbenchTabs}
@@ -2080,6 +2092,13 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          )}
+          {windowDialog && (
+            <BrowserModal
+              key={windowDialog.id}
+              dialog={windowDialog}
+              onAnswer={answerBrowserDialog}
+            />
           )}
           {extAsks[0] && (
             <ExtensionConfirm
