@@ -303,7 +303,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
     })
   })
 
-  test('⌘W while typing in a page dialog closes the web tab that asked, not the other web tab or the session tab', async ({
+  test('⌘W while typing in a page dialog closes that page’s web tab, not another web tab or the session tab', async ({
     app,
     page,
     env
@@ -320,7 +320,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
         await openBrowser(page)
         await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
-        await tabByTitle(page, 'Asks').click()
+        await tabByTitle(page, /Asks/).click()
 
         void asks.evaluate(() => prompt('your name?')).catch(() => {})
         const field = page.locator(`${BROWSER.modal} .bmodal-field`)
@@ -329,9 +329,14 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await page.keyboard.type('half typed')
         await sendShortcut(app, 'shortcut:close-tab')
 
-        await expect(openTabs(page)).toHaveCount(1, { timeout: 20_000 })
-        await expect(tabByTitle(page, 'Stays')).toHaveCount(1)
+        await expect.poll(() => asks.isClosed(), { timeout: 20_000 }).toBe(true)
+        expect(stays.isClosed()).toBe(false)
+        await expect(openTabs(page)).toHaveCount(1)
+        await expect(tabByTitle(page, /Stays/)).toHaveCount(1)
         await expect(page.locator(BROWSER.modal)).toHaveCount(0)
+
+        await runIn(page, centerTerm(page), '/answer still here')
+        await expect(centerTerm(page)).toContainText('Answer to: still here', { timeout: 30_000 })
         await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
         await expect(page.locator('.ws .ws-tab.cold')).toHaveCount(0)
         await expect(page.locator('.modal-backdrop')).toHaveCount(0)
