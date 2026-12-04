@@ -310,13 +310,17 @@ const tokenOf = (p) => {
     const env = fs.readFileSync('/proc/' + p.pid + '/environ', 'utf8').split('\\0')
     return env.find((e) => e.startsWith('${CSRF_ENV}='))?.slice(${CSRF_ENV.length + 1})
   } catch {
-    return / ${CSRF_ENV}=(\\S+)/.exec(out('ps', ['eww', '-o', 'args=', '-p', p.pid]))?.[1]
+    const argsThenEnv = out('ps', ['eww', '-o', 'args=', '-p', p.pid])
+    return [...argsThenEnv.matchAll(/ ${CSRF_ENV}=(\\S+)/g)].pop()?.[1]
   }
 }
-const holders = procs.filter((p) => tree.has(p.pid) && !isTheRelay(p.args) && tokenOf(p))
+const holders = procs
+  .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
+  .map((p) => ({ ...p, token: tokenOf(p) }))
+  .filter((p) => p.token)
 const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
 if (!agy) process.exit(1)
-const token = tokenOf(agy)
+const token = agy.token
 function ports() {
   const listed = out('lsof', ['-nP', '-a', '-p', agy.pid, '-iTCP', '-sTCP:LISTEN', '-Fn'])
     .split('\\n')

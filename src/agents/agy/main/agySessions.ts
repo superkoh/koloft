@@ -998,8 +998,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           ...env,
           PWD: cwd,
           PATH: pathWithDirFirst(env.PATH, dir),
-          ...agyAccountEnv(apiKey),
-          ...(takesTokenFromEnv ? { [CSRF_ENV]: token } : {})
+          ...agyAccountEnv(apiKey)
         },
         envSetForThisTab: {
           [AGY_LOG_ENV]: log,
@@ -1008,6 +1007,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           ...(this.deps.hookRegDir && { [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId) }),
           ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {}),
           ANT_ACCOUNT: pick.account,
+          ...(takesTokenFromEnv ? { [CSRF_ENV]: token } : {}),
           // AGY§30
           ...browserControlEnv(tabId, endpoint)
         },

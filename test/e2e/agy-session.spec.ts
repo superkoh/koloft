@@ -248,8 +248,8 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const [call] = sessionCalls(env)
       expect(fs.realpathSync(call.cwd)).toBe(env.workspaces.a)
       expect(call.argv[0]).toBe(`--gemini_dir=${accountHome(env)}`)
-      expect(call.argv[1]).toMatch(/^--csrf_token=[0-9a-f]{48}$/)
-      expect(call.argv.slice(2)).toEqual(['--dangerously-skip-permissions', '-i', PROMPT])
+      expect(call.env.ANTIGRAVITY_SERVER_CSRF_TOKEN).toBe(true)
+      expect(call.argv.slice(1)).toEqual(['--dangerously-skip-permissions', '-i', PROMPT])
       expect(call.env.WSL_INTEROP).toBe('koloft')
       expect(call.env.GEMINI_API_KEY).toBe(true)
       expect(call.env.KOLOFT_BROWSER_CDP).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
@@ -1202,7 +1202,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.4.0 · found'
+        '1.5.24 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()

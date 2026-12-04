@@ -146,7 +146,7 @@ it("the read of a machine's agy settings brings that machine's home folder, for 
   expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).home).toBe(home)
 })
 
-it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps and renames the conversation with it (AGY§16)", async () => {
+it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps, not the same words in its prompt, and renames the conversation with it (AGY§16)", async () => {
   const pane = '4194301'
   const agy = '4194302'
   const token = 'from-the-environment'
@@ -172,7 +172,7 @@ it("a rename on a machine where /proc cannot give agy's environment, as on macOS
     'ps',
     `case "$*" in
 "-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run" " ${agy} ${pane} agy --gemini_dir=/x" ;;
-"eww -o args= -p ${agy}") echo "agy --gemini_dir=/x HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
+"eww -o args= -p ${agy}") echo "agy --gemini_dir=/x -i say ANTIGRAVITY_SERVER_CSRF_TOKEN=typed HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
 "eww -o args= -p ${pane}") echo "sh tab.sh run HOME=/h" ;;
 esac`
   )

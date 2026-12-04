@@ -444,7 +444,7 @@ describe('AgySessions launch', () => {
       })
       await launch()
       const flag = created[0].argv.find((a) => a.startsWith('--csrf_token='))
-      const env = created[0].env.ANTIGRAVITY_SERVER_CSRF_TOKEN
+      const env = created[0].setForTab.ANTIGRAVITY_SERVER_CSRF_TOKEN
       expect(flag === undefined).toBe(inEnv)
       expect(env === undefined).toBe(!inEnv)
       expect(env ?? flag?.slice('--csrf_token='.length)).toMatch(/^[0-9a-f]{48}$/)

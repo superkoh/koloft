@@ -1194,7 +1194,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     { version: '1.5.9', inEnv: false },
     { version: undefined, inEnv: false }
   ])(
-    "an Antigravity tab hands agy its API token in its environment, out of the machine's process list, when the machine's agy measured $version is new enough to take it, on a machine with or without /proc, and on the command line otherwise",
+    "an Antigravity tab hands agy its API token in its environment, out of the machine's process list, when the machine's agy measured $version is new enough to take it, and on the command line otherwise",
     ({ version, inEnv }) => {
       const s = spec({
         program: agyTab({

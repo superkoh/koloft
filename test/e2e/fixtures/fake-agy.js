@@ -16,7 +16,7 @@ process.emitWarning = function (warning, ...rest) {
 }
 const { DatabaseSync } = require('node:sqlite')
 
-const VERSION = '1.4.0'
+const VERSION = '1.5.24'
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const ESC = '\x1b'
 const BEL = '\x07'
@@ -222,7 +222,10 @@ const printMode = flag('-p', '--print') !== undefined
 const skipPermissions = flags['--dangerously-skip-permissions'] === true
 const planMode = flag('--mode') === 'plan'
 let acceptEdits = flag('--mode') === 'accept-edits'
-const csrfToken = typeof flags['--csrf_token'] === 'string' ? flags['--csrf_token'] : undefined
+const csrfToken =
+  typeof flags['--csrf_token'] === 'string'
+    ? flags['--csrf_token']
+    : process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
@@ -324,6 +327,7 @@ appendJsonl(sentinel('fake-agy-calls.jsonl'), {
       )
     ),
     GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+    ANTIGRAVITY_SERVER_CSRF_TOKEN: Boolean(process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN),
     pathHead: (process.env.PATH || '').split(':')[0]
   },
   geminiDir
