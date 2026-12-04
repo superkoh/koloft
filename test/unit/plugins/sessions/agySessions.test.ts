@@ -426,6 +426,28 @@ describe('AgySessions launch', () => {
     ])
   })
 
+  // AGY§16
+  it.each([
+    { version: '1.5.10', inEnv: true },
+    { version: '1.5.9', inEnv: false }
+  ])(
+    "hands agy $version its API token in its environment, out of the Mac's process list, only once it is new enough to take it there, and on the command line before",
+    async ({ version, inEnv }) => {
+      mocks.runtime.mockResolvedValue({
+        binary: '/fixture/agy',
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        version,
+        verified: true
+      })
+      await launch()
+      const flag = created[0].argv.find((a) => a.startsWith('--csrf_token='))
+      const env = created[0].env.ANTIGRAVITY_SERVER_CSRF_TOKEN
+      expect(flag === undefined).toBe(inEnv)
+      expect(env === undefined).toBe(!inEnv)
+      expect(env ?? flag?.slice('--csrf_token='.length)).toMatch(/^[0-9a-f]{48}$/)
+    }
+  )
+
   it('a first prompt that starts with / is typed into the tab once agy shows its prompt, not given with -i, so agy sends the skill it names; until then nobody else is told the tab takes typing', async () => {
     const { id } = await launch({ firstPrompt: '/review do X' })
     expect(created[0].argv).not.toContain('-i')

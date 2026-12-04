@@ -145,7 +145,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
     // AGY§16
-    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; [ -d /proc ] && awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
+    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
     [
       'set -- agy',
       `--gemini_dir=${remoteAgyHome(s.account)}`,
@@ -310,7 +310,7 @@ const tokenOf = (p) => {
     const env = fs.readFileSync('/proc/' + p.pid + '/environ', 'utf8').split('\\0')
     return env.find((e) => e.startsWith('${CSRF_ENV}='))?.slice(${CSRF_ENV.length + 1})
   } catch {
-    return undefined
+    return / ${CSRF_ENV}=(\\S+)/.exec(out('ps', ['eww', '-o', 'args=', '-p', p.pid]))?.[1]
   }
 }
 const holders = procs.filter((p) => tree.has(p.pid) && !isTheRelay(p.args) && tokenOf(p))
