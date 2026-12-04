@@ -12,6 +12,7 @@ import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
 import { AGY_VERSION_FILE } from './agyMinimum'
+import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
 import {
@@ -106,9 +107,6 @@ export interface AgyTabSpec {
 }
 
 const START_OF_THIS_RUN = '"$T.start.$$.json"'
-
-const VERSION_AT_LEAST_AWK =
-  'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
 
 // AGY§31
 export const AGY_SKILLS = `${AGY_APP_DIR}/skills`

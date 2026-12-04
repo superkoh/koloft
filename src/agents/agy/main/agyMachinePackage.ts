@@ -35,7 +35,7 @@ export const agyMachinePackage: AgentMachinePackage = {
     install: `  # AGY§3
   have ${agent.command} || official_install ${agent.command} ${AGY_INSTALLER_URL}
   ensure_agy_minimum ${agent.command} || exit 4
-  printf '%s\\n' "$kmin_v" > "$(dirname "$0")/${AGY_VERSION_FILE}"`,
+  kmin_f="$(dirname "$0")/${AGY_VERSION_FILE}"; printf '%s\\n' "$kmin_v" > "$kmin_f.$$" && mv -f "$kmin_f.$$" "$kmin_f"`,
     whichNodeWillDo: `  # AGY§8
   [ "$program" = ${agent.command} ] && { node_runs; return; }`
   }

@@ -80,7 +80,13 @@ import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
-import { AgyApi, agentStateUpdate, type AgyBackgroundTask, type PendingInteraction } from './agyApi'
+import {
+  AgyApi,
+  agentStateUpdate,
+  CSRF_FLAG,
+  type AgyBackgroundTask,
+  type PendingInteraction
+} from './agyApi'
 import {
   AGY_HOOK_FILE,
   AGY_KEY_FROM_KOLOFT,
@@ -944,7 +950,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
         `--gemini_dir=${pick.home}`,
-        `--csrf_token=${token}`,
+        `${CSRF_FLAG}=${token}`,
         ...agyArgs(opts, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())

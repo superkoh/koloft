@@ -1313,7 +1313,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   fetched: the manifest gives only the newest, `agy update` takes no version, the bucket
   refuses an anonymous listing); the macOS build (its 1.5.23 `darwin_arm64` binary has
   the same `ANTIGRAVITY_SERVER_CSRF_TOKEN` string and `ResolveCsrfTokensFromEnv` symbol;
-  not run); whether hooks and model commands inherit the variable. Started under a python
+  not run). A model command inherits it: a `run_command` of `env | grep -c
+  ANTIGRAVITY_SERVER_CSRF_TOKEN=` printed 1, beside agy's own `ANTIGRAVITY_CSRF_TOKEN`
+  and `ANTIGRAVITY_LS_ADDRESS`, which every model command gets anyway (§25; 1.5.23,
+  `--dangerously-skip-permissions`, a fake Gemini server answering with that command).
+  Hooks get agy's whole environment (§12), so the variable too (inferred, not checked).
+  With the network on, no `--bg-updater` came up within 18 s of start either. Started under a python
   `pty.spawn` parent (as the status relay starts it) with the variable exported, the
   variable was in the environment of that parent and of agy alone, agy the parent's
   child and the one with listening sockets, at 2, 8 and 20 s after start (1.5.23, no
