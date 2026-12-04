@@ -1712,10 +1712,11 @@ way is **inferred, not checked** (`~/.codex/models_cache.json` lists them, plus
 `ultra`, as `supported_reasoning_levels` for `gpt-6-astra`). Codex has no flag that
 names the session, so a scheduled Codex run gets its title from Codex itself.
 
-**The first prompt stays in the process's command line.** 2026-12-03, codex-cli 0.169.0
-linux-arm64, Docker with no network, a scratch `HOME` and `CODEX_HOME`, `codex
-"<text>"` in a pty: `/proc/<pid>/cmdline` and `ps -eww` read `codex <text>` for as long
-as the process ran. macOS: not probed.
+**The first prompt is in the process's command line.** 2026-12-03, codex-cli 0.169.0
+linux-arm64, Docker with no network, a scratch `HOME` and `CODEX_HOME`, signed out,
+`codex "<text>"` in a pty: `/proc/<pid>/cmdline` and `ps -eww` read `codex <text>` for
+as long as the process ran (signed out, so no turn ran). Whether
+it stays once a turn has run, and macOS: not probed.
 
 **Which models a task can name.** 2026-10-26, standalone Codex CLI 0.162.0, `codex
 app-server` on stdio in a throwaway `CODEX_HOME` and `HOME` with no login, `initialize`
