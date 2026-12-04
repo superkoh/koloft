@@ -13,7 +13,7 @@ import {
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
-import type { HeartbeatPiece } from '@core/agent/agentsMain'
+import type { HeartbeatPiece, ToolShellsOnMachine } from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34
@@ -63,7 +63,7 @@ export interface RemoteSyncDeps {
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onToolShells?(host: string, said: ToolShellsOnMachine | null, at: number): void
 }
 
 interface HostState {
@@ -384,6 +384,7 @@ export class RemoteSync {
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
       const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
@@ -406,7 +407,7 @@ export class RemoteSync {
         this.noticeStamps(host, watched, parsed.stamps)
         st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onToolShells?.(host, parsed.toolShells, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -418,7 +419,7 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onToolShells?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
