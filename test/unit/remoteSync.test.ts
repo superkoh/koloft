@@ -256,7 +256,13 @@ it("hands on the claude tool calls in flight the machine's heartbeat lists, stam
   answers.push(() => {
     askedAt = Date.now()
     return new Promise((resolve) =>
-      setTimeout(() => resolve(ok(`k-aaa\ntoolscan\ntoolshell 4242 ${output}\n`)), 500)
+      setTimeout(
+        () =>
+          resolve(
+            ok(`k-aaa\ntoolscan\ntoolshell 4242 ${output}\ntoolproc 4242 4242 00:05 00:00:00\n`)
+          ),
+        500
+      )
     )
   })
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })

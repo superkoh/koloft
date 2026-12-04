@@ -1462,7 +1462,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   }) => {
     test.setTimeout(300_000)
     const SILENCE_CAP_MS = 4000
-    const COMMAND_OUTLASTING_THE_CAP_MS = 25_000
+    const COMMAND_OUTLASTING_THE_WAIT_FOR_ITS_MARK_AND_THE_CAP_MS = 75_000
     env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
     const { app, page } = await launchWithRemote(env)
     try {
@@ -1472,7 +1472,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
       fs.writeFileSync(
         path.join(machineHome(env), 'fake-claude-bg-ms'),
-        String(COMMAND_OUTLASTING_THE_CAP_MS)
+        String(COMMAND_OUTLASTING_THE_WAIT_FOR_ITS_MARK_AND_THE_CAP_MS)
       )
       await runIn(page, centerTerm(page), '/bg-shell')
       const running = oneStillRunning(row)

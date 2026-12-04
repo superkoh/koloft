@@ -68,6 +68,7 @@ const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
 // CC§8
 const TEAMMATE_QUIET_MS = envMs('KOLOFT_TEAMMATE_QUIET_MS', 60_000)
 const PROCS_SCAN_MS = envMs('KOLOFT_PROCS_SCAN_MS', 5000)
+const MACHINE_ANSWER_TRUSTED_FOR_MS = envMs('KOLOFT_MACHINE_ANSWER_TRUSTED_MS', 60_000)
 // CC§2
 const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
@@ -824,7 +825,7 @@ export class SessionTracker extends EventEmitter<{
         } else {
           const sh = procs.shells.get(task.id)
           if (!sh) {
-            if (Math.max(task.since ?? 0, t.reportedAt) > t.procsAt) {
+            if (Math.max(task.since ?? 0, t.remote ? t.reportedAt : 0) > t.procsAt) {
               observed = true
               run(task, 'command', label)
             }
@@ -883,7 +884,10 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async refreshProcs(t: Tracked, force = false): Promise<void> {
-    if (t.remote) return
+    if (t.remote) {
+      if (Date.now() - t.procsAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) t.procs = null
+      return
+    }
     const observable = (x: ReportedTask): boolean =>
       x.type === 'teammate' || AGENT_TYPES.has(x.type) || x.type === 'shell'
     if (!t.reported.some(observable)) return
@@ -1041,7 +1045,6 @@ export class SessionTracker extends EventEmitter<{
           : []
       )
       t.toolShellsOnMachine = mine.map(([id]) => id)
-      if (!shells) t.procs = null
       if (!shells || at - t.procsAt < PROCS_SCAN_MS) continue
       t.procs = { at, shells: new Map(mine) }
       t.procsAt = at

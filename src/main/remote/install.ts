@@ -3,6 +3,7 @@ import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
+import { parsePsDuration } from '../processTable'
 import type { EnsureOnTheMachine, HeartbeatPiece, ToolShellOnMachine } from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
@@ -290,8 +291,9 @@ const TOOL_SHELLS_IN_FLIGHT =
   `while read -r td tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
   `else grep -qs shell-snapshots "$d/cmdline" && echo "\${d#/proc/} $tl"; fi; done)"; ` +
   `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
-  `ts="${LOOKED}$(printf '\\n'; [ -n "$ts" ] && lsof -n -P -a -p "$ts" -d 1 -Fpn 2>/dev/null | ` +
-  `awk '/^p/ { p = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, substr($0, 2) }')"; fi; ` +
+  `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -d 1 -Fpn 2>/dev/null)"; ts=; ` +
+  `[ -n "$o" ] && ts="${LOOKED}$(printf '\\n'; printf '%s\\n' "$o" | ` +
+  `awk '/^p/ { p = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, substr($0, 2) }')"; fi; fi; ` +
   `printf '%s\\n' "$ts" | awk '$1 == "${LOOKED}" { print "${TOOL_SHELLS_LOOKED_FOR}"; next } NF { print "${TOOL_SHELL_LINE}" $0 }'; ` +
   `r="$(printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { printf "%s ", $1 }')"; ` +
   `if [ -n "$r" ]; then printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { sub(/^[^ ]+ /, ""); print }' | ` +
@@ -397,14 +399,6 @@ export interface ShellReport {
   cwd: string
 }
 
-// PLATFORM§67
-function psDurationMs(text: string): number {
-  const [days, clock] = text.includes('-') ? text.split('-') : ['0', text]
-  const seconds = clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0)
-  const ms = Math.round((Number(days) * 86_400 + seconds) * 1000)
-  return Number.isFinite(ms) ? ms : 0
-}
-
 function toolShellsFrom(
   shellLines: string[],
   sizeLines: string[],
@@ -421,7 +415,7 @@ function toolShellsFrom(
   for (const line of procLines) {
     const [root, pid, elapsed, cpu] = line.split(' ')
     const tree = trees.get(Number(root)) ?? []
-    tree.push({ pid: Number(pid), ageMs: psDurationMs(elapsed), cpuMs: psDurationMs(cpu) })
+    tree.push({ pid: Number(pid), ageMs: parsePsDuration(elapsed), cpuMs: parsePsDuration(cpu) })
     trees.set(Number(root), tree)
   }
   return shellLines.flatMap((line) => {
@@ -529,9 +523,10 @@ export function parseHeartbeat(
     stamps,
     mirrors,
     shells,
-    toolShells: lookedForToolShells
-      ? toolShellsFrom(toolShellLines, toolSizeLines, toolProcLines, listening)
-      : null
+    toolShells:
+      lookedForToolShells && (toolProcLines.length > 0 || toolShellLines.length === 0)
+        ? toolShellsFrom(toolShellLines, toolSizeLines, toolProcLines, listening)
+        : null
   }
 }
 

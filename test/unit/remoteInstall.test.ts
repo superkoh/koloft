@@ -737,8 +737,11 @@ describe('the heartbeat question', () => {
     expect(parsed.alive).toEqual(['k-aaa'])
   })
 
-  it('a heartbeat whose scan for tool calls did not run says nothing about them, where one that ran and found none says there are none', () => {
+  it('a heartbeat whose scan for tool calls did not run, or found shells but could not list their programs (no ps), says nothing about them, where one that ran and found none says there are none', () => {
     expect(parseHeartbeat('k-aaa\n', PIECES).toolShells).toBeNull()
+    expect(
+      parseHeartbeat('k-aaa\ntoolscan\ntoolshell 4242 /t/tasks/b1.output\n', PIECES).toolShells
+    ).toBeNull()
     expect(parseHeartbeat('k-aaa\ntoolscan\n', PIECES).toolShells).toEqual([])
   })
 

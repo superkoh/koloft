@@ -23,6 +23,7 @@ const SERVER_QUIET_MS = 300
 const TEAMMATE_QUIET_MS = 500
 const PROCS_SCAN_MS = 100
 const JOB_PAUSE_MS = 5000
+const MACHINE_ANSWER_TRUSTED_MS = 3000
 const IDLE_MS = 2000
 const IDLE_CLOSE_MS = 400
 const ACK_AGE_PAST_THE_TRUNCATION_TICK_YET_INSIDE_ITS_SILENCE_CAP_MS = SILENCE_MS - 400
@@ -45,6 +46,7 @@ beforeAll(async () => {
   process.env.KOLOFT_TEAMMATE_QUIET_MS = String(TEAMMATE_QUIET_MS)
   process.env.KOLOFT_PROCS_SCAN_MS = String(PROCS_SCAN_MS)
   process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
+  process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(MACHINE_ANSWER_TRUSTED_MS)
   process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
   process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
   projectsRoot = path.join(home, '.claude', 'projects')
@@ -61,6 +63,7 @@ afterAll(() => {
   delete process.env.KOLOFT_TEAMMATE_QUIET_MS
   delete process.env.KOLOFT_PROCS_SCAN_MS
   delete process.env.KOLOFT_JOB_PAUSE_MS
+  delete process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS
   delete process.env.KOLOFT_IDLE_MS
   delete process.env.KOLOFT_IDLE_CLOSE_MS
   fs.rmSync(home, { recursive: true, force: true })
@@ -1858,16 +1861,22 @@ describe('run-state from the typed task list: each task judged by what it is, an
     }
   }, 12_000)
 
-  it('on a remote tab, heartbeats that could not reach the machine do not end a reported shell: it is held until the silence cap, as before the machine could be asked', async () => {
+  it("on a remote tab, heartbeats that could not reach the machine keep the machine's last answer, even past the silence cap, and only once that answer is too old to trust is a reported shell held no longer than the silence cap, as before the machine could be asked", async () => {
     const tracker = await remoteTabWithAShell('tabR3', 'npm test')
     tracker.toolShellsOnMachineSaid('devbox', [machineShell('btoolu_r')], Date.now())
+    const answeredAt = Date.now()
     const stop = heartbeats(tracker, () => null)
     try {
       tracker.setStatus('tabR3', 'working')
       await tracker.reportTurnEnd('tabR3', [{ id: 'btoolu_r', type: 'shell' }])
-      await sleep(SCAN_MS * 3)
+      await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
       expect(status(tracker, 'tabR3')).toBe('working')
-      await waitFor(tracker, (s) => s.tabId === 'tabR3' && s.status === 'waiting', SILENCE_MS * 3)
+      await waitFor(
+        tracker,
+        (s) => s.tabId === 'tabR3' && s.status === 'waiting',
+        MACHINE_ANSWER_TRUSTED_MS + SCAN_MS * 4
+      )
+      expect(Date.now() - answeredAt).toBeGreaterThanOrEqual(MACHINE_ANSWER_TRUSTED_MS)
     } finally {
       stop()
     }
