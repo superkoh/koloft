@@ -455,7 +455,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   })
 
   // PLATFORM§10
-  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field, to a button or by sending the form, comes out as the picked word', async ({
+  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field, to a button, to nowhere, by sending the form or by the field going away, comes out as the picked word', async ({
     shown: { app, page },
     env
   }, testInfo) => {
@@ -465,12 +465,19 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     const typing = await sessionIn(page, 'ws-b')
     const typedSince = async (before: string): Promise<string> =>
       (await terminalText(page, typing)).trimEnd().slice(before.length).replace(/\s/g, '')
+    const typeAWord = async (): Promise<void> => {
+      const before = (await terminalText(page, typing)).trimEnd()
+      typeNihao()
+      realKey(KEY_SPACE)
+      await expect.poll(() => typedSince(before)).toBe('你好')
+    }
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(
         server.page(
           '/form',
-          '<body><form action="/form"><input id="name"><button type="button" id="go">go</button></form></body>'
+          '<body><form action="/form"><input id="name"><button type="button" id="go">go</button></form><div id="boxed"></div>' +
+            '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
         )
       )
       await goToBackground(app)
@@ -481,17 +488,25 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
 
       await driven.focus('#name')
       await driven.focus('#go')
-      let before = (await terminalText(page, typing)).trimEnd()
-      typeNihao()
-      realKey(KEY_SPACE)
-      await expect.poll(() => typedSince(before)).toBe('你好')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await typeAWord()
+
+      await driven.evaluate(() =>
+        document.getElementById('boxed')?.shadowRoot?.querySelector('input')?.focus()
+      )
+      await driven.focus('#go')
+      await typeAWord()
 
       await driven.focus('#name')
       await Promise.all([driven.waitForEvent('load'), driven.press('#name', 'Enter')])
-      before = (await terminalText(page, typing)).trimEnd()
-      typeNihao()
-      realKey(KEY_SPACE)
-      await expect.poll(() => typedSince(before)).toBe('你好')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => document.getElementById('name')?.remove())
+      await typeAWord()
       screenshot(testInfo.outputPath('pinyin-whole.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)

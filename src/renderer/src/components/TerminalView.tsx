@@ -20,10 +20,6 @@ import {
 import { registerScreen, screenSizedToPane } from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
-import { keysAreBeingHandedBack } from '../inputMethodBack'
-
-// PLATFORM§10 CC§12
-const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
 let sessionScreen = window.api.sessionScreenAtLoad
 
@@ -391,7 +387,35 @@ function LiveTerminal({
       clearTimer = setTimeout(() => {
         if (!composing && ta) ta.value = ''
       }, 0)
+      if (!owedTheInputMethod) return
+      owedTheInputMethod = false
+      setTimeout(handItBackNextFrame, 0)
     }
+
+    let owedTheInputMethod = false
+    let handingTheKeysBack = false
+    let handBackFrame = 0
+    // PLATFORM§10
+    const handTheInputMethodBack = (): void => {
+      handBackFrame = 0
+      if (!ta || document.activeElement !== ta) return
+      if (composing) {
+        owedTheInputMethod = true
+        return
+      }
+      const stand = document.createElement('textarea')
+      stand.style.cssText = 'position:fixed;left:-9999px'
+      document.body.appendChild(stand)
+      handingTheKeysBack = true
+      stand.focus({ preventScroll: true })
+      ta.focus({ preventScroll: true })
+      handingTheKeysBack = false
+      stand.remove()
+    }
+    const handItBackNextFrame = (): void => {
+      handBackFrame ||= requestAnimationFrame(handTheInputMethodBack)
+    }
+    const offFieldLeft = window.api.browser.onTakeInputMethodBack(handItBackNextFrame)
     ta?.addEventListener('compositionstart', onCompStart)
     ta?.addEventListener('compositionend', onCompEnd)
 
@@ -450,10 +474,9 @@ function LiveTerminal({
       onOutputRef.current?.()
     })
     window.api.terminal.attach(id)
-    // PLATFORM§22
+    // PLATFORM§22 PLATFORM§10 CC§12
     const inputSub = term.onData((data) => {
-      if (composing || commitGrace) return
-      if (keysAreBeingHandedBack() && FOCUS_REPORTS.has(data)) return
+      if (composing || commitGrace || handingTheKeysBack) return
       window.api.terminal.write(id, data)
     })
 
@@ -504,6 +527,8 @@ function LiveTerminal({
       inputSub.dispose()
       stopWaitingForSyncFrame()
       cancelAnimationFrame(clampRaf)
+      cancelAnimationFrame(handBackFrame)
+      offFieldLeft()
       clearTimeout(clearTimer)
       clearTimeout(fitTimer)
       offDragEnd()

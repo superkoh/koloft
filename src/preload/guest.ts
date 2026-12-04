@@ -57,15 +57,17 @@ interface PageField {
   type?: string
   readOnly?: boolean
   disabled?: boolean
+  shadowRoot?: { activeElement: PageField | null } | null
 }
 
 const page = globalThis as unknown as {
   document: { activeElement: PageField | null }
   addEventListener(
-    type: 'focusin' | 'focusout' | 'pagehide',
-    fn: () => void,
+    type: 'focusout',
+    fn: (e: { composedPath(): PageField[] }) => void,
     capture: boolean
   ): void
+  addEventListener(type: 'pagehide', fn: () => void, capture: boolean): void
   setTimeout(fn: () => void, ms: number): unknown
 }
 
@@ -92,23 +94,27 @@ const takesTyping = (el: PageField | null): boolean => {
   return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has((el.type || 'text').toLowerCase())
 }
 
-let aFieldHasTheCaret = false
-const fieldLeft = (): void => {
-  aFieldHasTheCaret = false
-  ipcRenderer.send('browser:page-field-left')
+const caretHolder = (): PageField | null => {
+  let el = page.document.activeElement
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+  return el
 }
-const recheckTheCaret = (): void => {
-  const now = takesTyping(page.document.activeElement)
-  if (aFieldHasTheCaret && !now) fieldLeft()
-  else aFieldHasTheCaret = now
-}
+const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
 // PLATFORM§10
-page.addEventListener('focusin', recheckTheCaret, true)
-page.addEventListener('focusout', () => void page.setTimeout(recheckTheCaret, 0), true)
+page.addEventListener(
+  'focusout',
+  (e) => {
+    if (!takesTyping(e.composedPath()[0] ?? null)) return
+    page.setTimeout(() => {
+      if (!takesTyping(caretHolder())) fieldLeft()
+    }, 0)
+  },
+  true
+)
 page.addEventListener(
   'pagehide',
   () => {
-    if (aFieldHasTheCaret) fieldLeft()
+    if (takesTyping(caretHolder())) fieldLeft()
   },
   true
 )

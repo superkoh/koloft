@@ -674,7 +674,9 @@ promise nobody handled to the same log, with no toast.
   form sent with Enter that reloads the page — the next "nihao" typed in the host
   terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
   in the same session's tab and in another's. Moving the caret field to field, a
-  screenshot, a new tab, and typing into the already-focused field left it whole.
+  screenshot, a new tab, and typing into the already-focused field left it whole. With
+  the hand-back below in place, the page removing the focused field left the next word
+  whole too; that case was not measured without it.
   What gave the word back, 3 of 3 each: in the host, focusing another hidden
   `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
   `blur()` then `focus()` of the terminal's textarea a frame or a `setTimeout(0)`
