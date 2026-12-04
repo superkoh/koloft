@@ -153,7 +153,8 @@ export function lastRunOf(
   const hAt = h ? histEnd(h) : 0
   const lead = (dueAt: number): string => `last run ${describeWhen(new Date(dueAt), now)} · `
   const [run] = runs
-  if (run && (!h || run.dueAt >= hAt)) {
+  const lastThatRan = job.history.find((l) => l.state !== 'skipped' && l.state !== 'missed')
+  if (run && (!lastThatRan || run.dueAt >= histEnd(lastThatRan))) {
     return {
       lead: lead(run.dueAt),
       words: liveWords(job, run),
