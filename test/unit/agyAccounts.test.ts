@@ -536,24 +536,30 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     expect(reads()).toEqual(['failed', 'fine', 'failed'])
   })
 
-  it('when a file in the owner’s ~/.gemini is in the way of the account’s folder, starting a session is refused in words that name the account and the path, not with the raw file-system error', async () => {
-    const blocker = path.join(owners, SHARED_FOLDERS[0])
-    fs.mkdirSync(path.dirname(blocker), { recursive: true })
-    fs.writeFileSync(blocker, '')
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { pickAgyHome } = launcher(agyAccount('work'))
-    let refusal = ''
-    try {
-      pickAgyHome()
-    } catch (e) {
-      refusal = (e as Error).message
+  it.each([
+    ['the shared folder itself', SHARED_FOLDERS[0]],
+    ['a folder above it, so the path asked for does not exist', path.dirname(SHARED_FOLDERS[0])]
+  ])(
+    'when a file in the owner’s ~/.gemini is in the way of the account’s folder (%s), starting a session is refused in words that name the account and that file, not with the raw file-system error',
+    async (_, blocked) => {
+      const blocker = path.join(owners, blocked)
+      fs.mkdirSync(path.dirname(blocker), { recursive: true })
+      fs.writeFileSync(blocker, '')
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { pickAgyHome } = launcher(agyAccount('work'))
+      let refusal = ''
+      try {
+        pickAgyHome()
+      } catch (e) {
+        refusal = (e as Error).message
+      }
+      expect(refusal).toContain('"work"')
+      expect(refusal).toContain(`at ${blocker}.`)
+      expect(refusal).not.toMatch(/EEXIST|ENOTDIR|file already exists/)
+      await roundEnds()
+      logged.mockRestore()
     }
-    expect(refusal).toContain('"work"')
-    expect(refusal).toContain(blocker)
-    expect(refusal).not.toContain('file already exists')
-    await roundEnds()
-    logged.mockRestore()
-  })
+  )
 
   it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
