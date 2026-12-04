@@ -1432,8 +1432,18 @@ ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
     reply>, requests, misses, expected_rebuilds, hit_ratio, cache_write_tokens,
     miss_recache_tokens, last_miss_at, last_miss_cause: null, miss_causes: {},
     recache_tokens_if_cold}`, in that key order on both versions, so `expires_at` comes
-    before any nested object. The TTL on that account was **1h**, not 5m. 2.1.336's
-    `rate_limits` held only `seven_day`.
+    before any nested object (the status line's cache segment finds `expires_at` only
+    there). The TTL on that account was **1h**, not 5m. 2.1.336's `rate_limits` held
+    only `seven_day`.
+  - **An idle session runs the statusLine command again once, right as the cache
+    expires, and not before.** 2026-12-04, CC 2.1.336, the same probe with one turn,
+    then 65 minutes idle, the command stamping `date +%s`: runs at the reply (+0 s,
+    `expires_at` = reply + 3599 s), then none until `expires_at` + 1 s, when
+    `prompt_cache` came with `warm: false` and the same `expires_at`. The binary takes
+    the earliest of `rate_limits.*.resets_at` and, while `warm`, `prompt_cache.expires_at`
+    for that run (read with `strings`). A timed re-run is the `statusLine.refreshInterval`
+    setting ("Re-run the status line command every N seconds in addition to event-driven
+    updates"); Koloft does not set it.
 - **The status JSON is built the same way in 2.1.323 as in 2.1.322**, apart from
   minified names (`cost`, `context_window`, `exceeds_200k_tokens`, `effort`,
   `rate_limits`, `worktree` and the rest), and the `subagentStatusLine` key is still in
