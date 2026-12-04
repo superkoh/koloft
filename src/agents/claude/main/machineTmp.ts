@@ -1,4 +1,5 @@
 import type { AgentHeartbeat } from '@core/agent/agentsMain'
+import { TOOL_SHELLS_IN_FLIGHT, TOOL_SHELL_LINES_START_WITH } from './machineToolShells'
 
 export interface MachineTmp {
   tmpRoot: string
@@ -14,7 +15,8 @@ const TMP_BASE =
 // CC§2
 export const claudeHeartbeat: AgentHeartbeat = {
   shell: `echo "${UID_LINE}$(id -u)"; ${TMP_BASE}; echo "${TMP_LINE}$(cd "$b" && pwd -P)"`,
-  linesStartWith: [UID_LINE, TMP_LINE]
+  shellAfterTheShellTabs: TOOL_SHELLS_IN_FLIGHT,
+  linesStartWith: [UID_LINE, TMP_LINE, ...TOOL_SHELL_LINES_START_WITH]
 }
 
 export function machineTmpFrom(said: readonly string[]): MachineTmp | undefined {

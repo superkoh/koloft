@@ -238,6 +238,34 @@ describe('the agents registered with their main-process side', () => {
     ])
   })
 
+  it("hands every agent only its own lines of a machine's heartbeat, none to one whose piece printed nothing, and to all that the heartbeat failed, with when it was asked", () => {
+    const heard: [string, AgentId, readonly string[] | null, number][] = []
+    const agents = new AgentsMain()
+    for (const id of AGENT_IDS)
+      agents.register({
+        id,
+        oneShotTarget: async () => null,
+        catalog: catalogOf(id),
+        tools: toolsOf(id),
+        accounts: accountsThatAreNeverAsked,
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        heartbeatAnswered: (host, said, at) => heard.push([host, id, said, at])
+      })
+
+    agents.heartbeatAnswered('devbox', new Map([[AGENT_IDS[1], [`${AGENT_IDS[1]}'s line`]]]), 5)
+    agents.heartbeatAnswered('devbox', null, 7)
+
+    expect(heard).toEqual([
+      ...AGENT_IDS.map((id) => [
+        'devbox',
+        id,
+        id === AGENT_IDS[1] ? [`${AGENT_IDS[1]}'s line`] : [],
+        5
+      ]),
+      ...AGENT_IDS.map((id) => ['devbox', id, null, 7])
+    ])
+  })
+
   it('probes, for the sign-in-folder probe, only the agents with an account kind that is a sign-in folder', async () => {
     const asked: string[] = []
 

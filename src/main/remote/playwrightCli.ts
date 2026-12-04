@@ -1,6 +1,6 @@
 import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
 import { dependencies } from '../../../package.json'
-import { REMOTE_HOME, remoteBrowserAddressFile } from './paths'
+import { REMOTE_HOME, REMOTE_TABS_DIR, remoteBrowserAddressFile } from './paths'
 
 export const PLAYWRIGHT_CLI_VERSION = dependencies['@playwright/cli']
 
@@ -10,6 +10,7 @@ export const PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER =
 
 const CLI_DIR = `${REMOTE_HOME}/${PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME}`
 const CLI_JS = `${CLI_DIR}/${PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER}`
+const OUTPUT_DIR = `${REMOTE_HOME}/playwright-output`
 const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
@@ -49,6 +50,14 @@ open|attach)
   for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
 esac
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
+o="${OUTPUT_DIR}"
+(umask 077; mkdir -p "$o") 2>/dev/null
+for d in "$o"/*; do
+  [ -d "$d" ] && [ ! -f "${REMOTE_TABS_DIR}/\${d##*/}.sh" ] || continue
+  find "$d" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+  find "$d" -depth -type d -empty -delete 2>/dev/null
+done
+PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"
 tcp="\${KOLOFT_TEST_PROC_NET_TCP:-/proc/net/tcp}"

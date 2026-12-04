@@ -17,6 +17,7 @@ import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
 import { claudeTools } from './claudeShim'
 import { claudeMachinePackage } from './claudeMachinePackage'
 import { claudeHeartbeat, machineTmpFrom } from './machineTmp'
+import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
@@ -128,7 +129,8 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: (tabId) => dialogs.forget(tabId),
       hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
-      toolShellsOnMachineSaid: (host, said, at) => tracker.toolShellsOnMachineSaid(host, said, at)
+      heartbeatAnswered: (host, said, at) =>
+        tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
     },
     appReady: (ready) => {
       hookScript = writeClaudeHookScript(ready.hookDir)
