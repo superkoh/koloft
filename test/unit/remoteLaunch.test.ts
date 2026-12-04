@@ -702,6 +702,7 @@ case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
 case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
+case " $* " in *" has-session "*) if [ -f "$there" ]; then grep -qxF -- "$named" "$there"; exit $?; fi; [ -f ${JSON.stringify(path.join(logs, 'running'))} ]; exit $?;; esac
 case " $* " in *" new-session "*) ;; *) exit 0;; esac
 [ -f ${JSON.stringify(path.join(logs, 'running'))} ] && { ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0; }
 if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$last"; else "$SHELL" -c "$last"; fi
@@ -1603,7 +1604,7 @@ cat "$p" >> "$L/prompt"
     }
   })
 
-  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running leaves its account file there while attached, and takes it away when it ends', () => {
+   it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running never writes its account file back to disk while attached or after', () => {
     const reconnect = box(withAccount())
     expect(reconnect.run('attach').status).toBe(0)
     expect(
@@ -1612,9 +1613,29 @@ cat "$p" >> "$L/prompt"
     const landed = box(withAccount())
     fs.writeFileSync(path.join(landed.logs, 'running'), '')
     expect(landed.run().status).toBe(0)
-    expect(fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')).toContain(
-      'T.env'
+    expect(
+      fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')
+    ).not.toContain('T.env')
+    expect(accountFileLeft(landed)).toBe(false)
+  })
+
+  it('a start that lands on a tmux session already running leaves no account file on disk even if the attached tmux client dies before exited runs', () => {
+    const landed = box(withAccount())
+    fs.writeFileSync(path.join(landed.logs, 'running'), '')
+    const tmuxBin = path.join(path.dirname(landed.logs), 'bin', 'tmux')
+    const prev = fs.readFileSync(tmuxBin, 'utf8')
+    fs.writeFileSync(
+      tmuxBin,
+      prev.replace(
+        "tab-files-while-attached')}; exit 0;",
+        "tab-files-while-attached')}; kill -HUP $PPID;"
+      ),
+      { mode: 0o755 }
     )
+    expect(landed.run().status).not.toBe(0)
+    expect(
+      fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')
+    ).not.toContain('T.env')
     expect(accountFileLeft(landed)).toBe(false)
   })
 
