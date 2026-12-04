@@ -8,11 +8,11 @@ import {
 } from '@shared/types'
 import { authPromptFor, certHostOf, certTrusted, jsDialogFor } from './pageRules'
 import { CHANNELS } from '../shared/ipc'
-import { isWorkbenchPage } from './webPages'
 
 export interface PageDialogsDeps {
   push(channel: string, ...args: unknown[]): boolean
   isOverlay(page: WebContents): boolean
+  ownerOf(page: WebContents): string | undefined
 }
 
 export class PageDialogs {
@@ -63,7 +63,7 @@ export class PageDialogs {
 
   private shownWhere(page: WebContents): { guestId: number; overlay: boolean; onPage: boolean } {
     const overlay = this.d.isOverlay(page)
-    return { guestId: page.id, overlay, onPage: !overlay && isWorkbenchPage(page) }
+    return { guestId: page.id, overlay, onPage: !overlay && !!this.d.ownerOf(page) }
   }
 
   // PLATFORM§12

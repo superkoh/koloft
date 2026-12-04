@@ -274,7 +274,7 @@ describe('WorkbenchPane: a page’s dialog', () => {
     })
   }
 
-  it('a page’s confirm shows only over that page while it is on screen, and never takes focus or Esc from the terminal', async () => {
+  it('a page’s confirm shows only over that page while it is on screen, and never takes focus or Esc from the terminal; a click on the dimmed page gives it the keys and answers nothing', async () => {
     const p = 'wbdialog'
     seedSession(p)
     const answers: unknown[] = []
@@ -302,6 +302,10 @@ describe('WorkbenchPane: a page’s dialog', () => {
       expect(document.activeElement).toBe(terminal)
       fireEvent.keyDown(terminal, { key: 'Escape' })
       expect(answers).toEqual([])
+
+      fireEvent.mouseDown(container.querySelector('.wb-body > .bmodal-backdrop')!)
+      expect(answers).toEqual([])
+      expect(document.activeElement).toBe(container.querySelector('.bmodal-foot button'))
     } finally {
       terminal.remove()
     }

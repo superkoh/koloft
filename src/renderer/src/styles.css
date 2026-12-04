@@ -1612,6 +1612,9 @@ input.switch:focus-visible {
 .bmodal-backdrop.on-page {
   position: absolute;
 }
+.bmodal-backdrop.on-page .bmodal {
+  max-width: calc(100% - 24px);
+}
 .bmodal {
   width: 420px;
   max-width: 80vw;

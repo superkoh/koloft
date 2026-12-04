@@ -40,12 +40,14 @@ export function BrowserModal({
   const safeButton = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)
 
+  const takeTheKeys = (): void => (firstField.current ?? safeButton.current)?.focus()
+
   // PLATFORM§25
   useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null
     const shown = box.current
     const keysAreElsewhere = onPageIn && !onPageIn.current?.contains(before)
-    if (!keysAreElsewhere) (firstField.current ?? safeButton.current)?.focus()
+    if (!keysAreElsewhere) takeTheKeys()
     return () => {
       if (shown?.contains(document.activeElement)) before?.focus()
     }
@@ -86,7 +88,14 @@ export function BrowserModal({
             ? 'bmodal-backdrop wovl-modal'
             : 'bmodal-backdrop'
       }
-      onMouseDown={cancel}
+      onMouseDown={
+        onPageIn
+          ? (e) => {
+              e.preventDefault()
+              takeTheKeys()
+            }
+          : cancel
+      }
     >
       <div
         ref={box}

@@ -1075,14 +1075,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (!sessionCold) return
     cancelPrompts()
     setPageFullscreen(false)
-  }, [sessionCold, cancelPrompts])
-
-  useEffect(() => {
-    if (!sessionCold) return
     for (const dialog of dialogs)
       if (!dialogHasLiveOwner(dialog, ownerOfGuest, liveTabs))
         onDialogAnswer(dialog.id, { ok: false })
-  }, [sessionCold, dialogs])
+  }, [sessionCold, cancelPrompts])
 
   useEffect(() => {
     return window.api.browser.onFullscreen((on) => setPageFullscreen(on))
