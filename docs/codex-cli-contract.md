@@ -3281,6 +3281,12 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   message to edit." (the "esc again …" hint below needs a sent message, not raised
   here). An empty composer draws its placeholder as text (`› Ask Codex to do anything`),
   so the screen does not tell an empty composer from one holding a leftover command.
+  On 0.174.0 (2026-12-03, Linux arm64 from npm, Docker `--network none`, tmux 120×40, a
+  stand-in Responses API with a made-up key; one run) the composer sits between two
+  full-width `─` rules, and its row read `› Ask Codex to do anything` both before the
+  first turn and idle after a finished one; the binary of 0.169.0 also holds "Ask a
+  follow-up question" next to it, which these runs never showed. A draft longer than the
+  screen is wide wraps onto a second row, indented two spaces, between the same rules.
   So "a panel is open" is read as one of those key hints below the last row that starts
   with `›` (the whole screen when none does), never from a missing `›` row, and no hint
   is not read as "no panel".

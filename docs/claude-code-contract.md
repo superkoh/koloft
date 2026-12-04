@@ -3071,6 +3071,17 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   pty setup with a stand-in API, 3 tries each): ESC and CR in one write and CR 20 ms
   after ESC lost the Enter 3 of 3, with `/context` left in the box; 60 ms and 300 ms
   after ran it 3 of 3.
+- **A command typed after words already in the box joins them, and Enter sends the whole
+  line to the model as one prompt.** 2026-12-03, CC 2.1.336 Linux arm64 from npm, Docker
+  `--network none`, tmux 120×40, a scratch `HOME` with a fake `apiKeyHelper`; keys by
+  `tmux send-keys` as Koloft sends them (`/status`, Esc, Enter, 0.3 s apart); one run
+  each. With `hello` in the box the row read `❯ hello/status`, the Esc left it so, and
+  the Enter wrote a user record `"content":"hello/status"` (`promptSource: "typed"`) and
+  started a turn; `hello there ` gave `hello there /status` the same way. With an empty
+  box the same keys opened the `/status` panel and wrote no user record. Idle after a
+  finished turn (a stand-in Messages API) the box row is a bare `❯` with no suggested
+  prompt. A draft longer than the screen is wide wraps onto a second row between the
+  same two rules, indented two spaces.
 - **Commands that open a panel or picker write nothing until it closes**: `/cost`,
   `/usage`, `/status`, `/help` and `/config` open a panel and leave no record at all;
   `/model` with no argument and `/resume` open a picker; `/model sonnet` from Haiku asks

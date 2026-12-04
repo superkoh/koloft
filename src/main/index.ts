@@ -298,7 +298,7 @@ import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
 import { within } from '@core/within'
-import { clicksTheMouse, pressesAKey, typeKeys } from '@core/typeKeys'
+import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import type { McpServer } from '@shared/types'
@@ -523,6 +523,8 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
   ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
+  ownerTypedWordsSince: (tabId, at) => (wordsTypedAt.get(tabId) ?? 0) >= at,
+  ownerHasUnsentWords: (tabId) => (wordsTypedAt.get(tabId) ?? 0) > (enterPressedAt.get(tabId) ?? 0),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>
@@ -2510,6 +2512,7 @@ app.whenReady().then(() => {
     ownerTouchedAt.delete(e.id)
     keyPressedAt.delete(e.id)
     enterPressedAt.delete(e.id)
+    wordsTypedAt.delete(e.id)
     questionSeen.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
@@ -4194,6 +4197,7 @@ function askUnreadablySoon(tabId: string): void {
 const touchedAt = new Map<string, number>()
 const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
+const wordsTypedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { askId: string; at: number }>()
 
@@ -4505,14 +4509,16 @@ function registerIpc(): void {
 
   ipcMain.on(CH.terminal.write, (_e, id: string, data: string) => {
     const live = sleepers.liveTabOf(id)
+    const now = Date.now()
     if (ownerTyped(data)) void guard?.free(live)
     if (ownerTyped(data) && data.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, Date.now())
+      enterPressedAt.set(live, now)
     }
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
-    if (pressesAKey(data)) keyPressedAt.set(live, Date.now())
+    if (pressesAKey(data)) keyPressedAt.set(live, now)
+    if (typesWords(data)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -4522,14 +4528,16 @@ function registerIpc(): void {
   ipcMain.handle(CH.machine.now, () => guard?.state() ?? null)
   ipcMain.handle(CH.terminal.paste, (_e, id: string, text: string, typedAfter?: string) => {
     const live = sleepers.liveTabOf(id)
+    const now = Date.now()
     void guard?.free(live)
     if (typedAfter?.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, Date.now())
+      enterPressedAt.set(live, now)
     }
     ownerTouched(live)
     ownerTouchedTheScreen(live)
-    keyPressedAt.set(live, Date.now())
+    keyPressedAt.set(live, now)
+    wordsTypedAt.set(live, now)
     if (sleepers.heldPaste(id, text, typedAfter)) return
     return ptyMgr.paste(live, text, typedAfter)
   })
