@@ -22,6 +22,7 @@ export interface AskedQuestion {
 export interface CodexQuestion {
   id: string | number
   questions: AskedQuestion[]
+  shownBy?: number
 }
 
 export const stored = (q: CodexQuestion): StoredQuestion => ({
@@ -31,7 +32,8 @@ export const stored = (q: CodexQuestion): StoredQuestion => ({
     options: x.options,
     takesOwnWords: !!x.ownWords,
     picksSeveral: !!x.multiSelect
-  }))
+  })),
+  shownBy: q.shownBy ?? 0
 })
 
 type SentInPlace = { error?: string; watch?: boolean }

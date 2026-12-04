@@ -1188,6 +1188,40 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(b.env().AGY_ADC_AUTH).toBeUndefined()
   })
 
+  // AGY§16
+  it.each([
+    { version: '1.5.10', inEnv: true },
+    { version: '1.5.9', inEnv: false },
+    { version: undefined, inEnv: false }
+  ])(
+    "an Antigravity tab hands agy its API token in its environment, out of the machine's process list, when the machine's agy measured $version is new enough to take it, and on the command line otherwise",
+    ({ version, inEnv }) => {
+      const s = spec({
+        program: agyTab({
+          tabId: 'T',
+          account: 'a',
+          args: [],
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+      const b = box(s)
+      if (version)
+        fs.writeFileSync(path.join(b.home, '.koloft', s.machineName, 'agy.version'), version)
+      fs.writeFileSync(
+        path.join(b.home, '.local', 'bin', 'agy'),
+        `#!/bin/sh\nenv > ${JSON.stringify(path.join(b.logs, 'env'))}\nprintf '%s\\n' "$@" > ${JSON.stringify(path.join(b.logs, 'argv'))}\n`,
+        { mode: 0o755 }
+      )
+      expect(b.run().status).toBe(0)
+      expect(b.env().ANTIGRAVITY_SERVER_CSRF_TOKEN).toBe(inEnv ? 'x' : undefined)
+      expect(b.argv().includes('--csrf_token=x')).toBe(!inEnv)
+    }
+  )
+
   // AGY§25
   it("agy on the machine finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
     const b = box(

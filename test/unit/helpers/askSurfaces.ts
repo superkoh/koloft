@@ -164,7 +164,6 @@ export class AskSurfaces {
       awaitsInput: (tabId) => this.runtime.awaitsInput(tabId),
       turnOver: (tabId) => this.runtime.turnOver(tabId),
       type: (tabId, keys) => this.terminals.type(tabId, keys),
-      touchedSinceAsked: () => this.ownerTouchedTheTerminal,
       ownerTouchedSince: () => this.ownerTouchedTheTerminal,
       agents: this.backends
     })

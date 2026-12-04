@@ -168,7 +168,6 @@ function setup(
       if (typed && session.takesKeys) asks.dialogGone(t, false)
       return typed
     },
-    touchedSinceAsked: () => false,
     ownerTouchedSince: () => false,
     send: everyAgentsMessages({
       sendLine: async (tab, line) =>

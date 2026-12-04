@@ -82,9 +82,13 @@ import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
+import { isNewer } from '../../../main/releaseNotes'
+import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
   agentStateUpdate,
+  CSRF_ENV,
+  CSRF_ENV_TAKEN_SINCE,
   CSRF_FLAG,
   type AgyBackgroundTask,
   type PendingInteraction
@@ -194,12 +198,14 @@ export interface AgyRemoteDeps {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  newInTheMirrorSince(host: string): number
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
 }
 
 interface AgyLaunch {
   binary: string
+  takesTokenFromEnv: boolean
   pick: AgyHomePick
   env: NodeJS.ProcessEnv
 }
@@ -276,7 +282,12 @@ interface AgyRun extends StoredRun {
   unattributedBackground?: boolean
   mainTurnActive?: boolean
   exitedAskToIdle?: boolean
-  lastTool?: { name: string; args: Record<string, unknown> }
+  lastTool?: {
+    name: string
+    args: Record<string, unknown>
+    key: string
+    onScreenNoSoonerThan: number
+  }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -451,6 +462,10 @@ function agyQuestion(question: string, raw: unknown, multiSelect: boolean): Ques
 }
 
 // AGY§8
+function callKey(hook: AgyHook): string {
+  return `${hook.conversationId}:${String(hook.input.stepIdx)}`
+}
+
 function argOf(args: Record<string, unknown>, name: string): string | undefined {
   const value = args[name]
   if (typeof value !== 'string') return undefined
@@ -640,11 +655,10 @@ function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined 
     (run.shown === undefined || run.shown === 'blocked' || interruptedMidTurn || exitedReview)
   )
     return { state: 'idle' }
-  if (agentState === 'tool_use' && confirmationPending)
-    return {
-      state: 'blocked',
-      kind: run.lastTool?.name === 'ask_question' ? 'question' : 'permission'
-    }
+  const asksAQuestion = run.lastTool?.name === 'ask_question'
+  // AGY§11
+  if (agentState === 'tool_use' && (confirmationPending || asksAQuestion))
+    return { state: 'blocked', kind: asksAQuestion ? 'question' : 'permission' }
   if (agentState === 'working' && run.shown === 'blocked') return { state: 'working' }
   return undefined
 }
@@ -834,7 +848,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const pick = this.deps.pickHome(opts.resumeSessionId)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
-    return { binary: this.binary!, pick, env: agyEnvironment(this.processEnv ?? process.env) }
+    return {
+      binary: this.binary!,
+      // AGY§16
+      takesTokenFromEnv: !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
+      pick,
+      env: agyEnvironment(this.processEnv ?? process.env)
+    }
   }
 
   protected launchAccount({ pick }: AgyLaunch): string {
@@ -880,7 +900,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   private async startLocalRun(
     ctx: StartContext,
-    { binary, pick, env }: AgyLaunch
+    { binary, takesTokenFromEnv, pick, env }: AgyLaunch
   ): Promise<AgyRun> {
     const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
@@ -926,7 +946,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       allowKoloft: !!agent,
       playwrightServers: ownersPlaywrightMcp(gemini),
       workbenchBrowser: !!endpoint,
-      foldersToReadWithoutAsking: []
+      // AGY§26
+      foldersToReadWithoutAsking: [everyTabsPlaywrightOutputRealPath()]
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
@@ -956,7 +977,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
         `--gemini_dir=${pick.home}`,
-        `${CSRF_FLAG}=${token}`,
+        ...(takesTokenFromEnv ? [] : [`${CSRF_FLAG}=${token}`]),
         ...agyArgs(opts, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())
@@ -986,6 +1007,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           ...(this.deps.hookRegDir && { [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId) }),
           ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {}),
           ANT_ACCOUNT: pick.account,
+          ...(takesTokenFromEnv ? { [CSRF_ENV]: token } : {}),
           // AGY§30
           ...browserControlEnv(tabId, endpoint)
         },
@@ -2388,7 +2410,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const call = record(input.toolCall)
         const name = String(call.name ?? '')
         const args = record(call.args)
-        const key = `${hook.conversationId}:${String(input.stepIdx)}`
+        const key = callKey(hook)
         if (name === 'swarm_wait') {
           child.isSwarm = true
           this.rememberChild(run, child)
@@ -2425,14 +2447,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       case 'PreInvocation':
         run.mainTurnActive = true
         run.exitedAskToIdle = false
+        run.lastTool = undefined
         break
       case 'PreToolUse': {
         run.mainTurnActive = true
         const call = record(input.toolCall)
         const name = String(call.name ?? '')
         const args = record(call.args)
-        const key = `${hook.conversationId}:${String(input.stepIdx)}`
-        run.lastTool = { name, args }
+        const key = callKey(hook)
+        // AGY§12 AGY§29
+        run.lastTool = {
+          name,
+          args,
+          key,
+          onScreenNoSoonerThan: run.remote
+            ? this.deps.remote.newInTheMirrorSince(run.remote.host)
+            : Date.now()
+        }
         if (name === 'send_message') {
           if (this.wakeChildrenByRecipient(run, key, argOf(args, 'Recipient'))) changed = true
         } else if (name === 'post_message') {
@@ -2441,9 +2472,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
       }
       case 'PostToolUse':
+        // AGY§13
+        if (run.lastTool?.key === callKey(hook)) run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
       case 'Stop':
+        run.lastTool = undefined
         run.mainTurnActive = false
         run.exitedAskToIdle = false
         this.onStop(run, input, replaying, hook.conversationId)
@@ -3035,6 +3069,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (status.msg === 'Approve plan') return this.readPlan(run)
     const fromHook = this.askFromHook(run, status)
     run.waiting = fromHook
+    const shownBy = fromHook.fromTool?.onScreenNoSoonerThan ?? Date.now()
     const pending = await run.api?.pending(id).catch(() => undefined)
     if (!pending || run.waiting !== fromHook) return
     const askId = (fromHook.approval ?? fromHook.question)!.id
@@ -3062,7 +3097,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
                     q.options.map((o) => o.text),
                     !!q.multiSelect
                   )
-                )
+                ),
+                shownBy
               }
             }
           : {})
@@ -3088,7 +3124,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
               q.options,
               q.is_multi_select === true
             )
-          )
+          ),
+          shownBy: tool.onScreenNoSoonerThan
         }
       }
     }

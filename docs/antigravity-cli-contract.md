@@ -677,6 +677,18 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     turn ends; completed entries stay in the list for the rest of the session, and when
     an internal orchestrator passes no short `Role`, `role` holds the full multi-kilobyte
     `Prompt` (reaching ~184 KB per title input at 45 descendants).
+  - **`tool_confirmation_pending` is `true` only for a permission ask; a model question
+    (`ask_question`) sends `tool_use` without it.** The order for a question: hook
+    `PreToolUse` (`toolCall.name` `ask_question`), then title `tool_use` with no
+    `tool_confirmation_pending`, while the screen shows "Question 1/1: …"; after the
+    answer, `working` and `PostToolUse`. For a `run_command` ask: `PreToolUse`, then
+    `tool_use` with `tool_confirmation_pending:true` (twice). Measured 2026-12-04 on agy
+    1.5.10 (Docker `koloft-probe-muse-agy`, `--network none`, tmux, a fake Gemini server
+    answering `ask_question` then `run_command`, a title script and PreToolUse/PostToolUse
+    hooks appending their stdin to one file, 1 run) and, for the question, on 1.5.24 (a
+    Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
+    mirrored log, 4 runs). So this is not a change between versions: a question never
+    carried the flag.
   - `conversation_title` is `null` until `/rename` or a resume pick, even after the
     summaries row has its made-up title.
   - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
@@ -1322,9 +1334,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   them on was not probed. No flag or variable naming a token file was found in its
   strings; not probed further. Not probed: agy 1.4.0 to 1.5.9 (no older build could be
   fetched: the manifest gives only the newest, `agy update` takes no version, the bucket
-  refuses an anonymous listing); the macOS build (its 1.5.23 `darwin_arm64` binary has
-  the same `ANTIGRAVITY_SERVER_CSRF_TOKEN` string and `ResolveCsrfTokensFromEnv` symbol;
-  not run). A model command inherits it: a `run_command` of `env | grep -c
+  refuses an anonymous listing). A model command inherits it: a `run_command` of `env | grep -c
   ANTIGRAVITY_SERVER_CSRF_TOKEN=` printed 1, beside agy's own `ANTIGRAVITY_CSRF_TOKEN`
   and `ANTIGRAVITY_LS_ADDRESS`, which every model command gets anyway (§25; 1.5.23,
   `--dangerously-skip-permissions`, a fake Gemini server answering with that command).
@@ -1336,10 +1346,46 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `--bg-updater` seen with the network off). 2026-12-03, agy
   1.5.23 and 1.5.10, Linux arm64, Docker, tmux 3.3a, the API-key route with a made-up
   key and the model address pointed at a closed port, onboarding and trust seeded, an
-  idle TUI. Koloft dependent: a remote tab on a machine with `/proc` whose agy the start's
-  `ensure.sh` measured at 1.5.10 or newer exports the variable in place of the flag, and
-  the send and rename script there reads it back from the topmost process holding it in
-  `/proc/<pid>/environ` under the tab's tmux pane, the status relay left out.
+  idle TUI. Koloft dependent: a remote tab whose agy the start's `ensure.sh` measured at
+  1.5.10 or newer, and a tab on this Mac whose agy Koloft found at 1.5.10 or newer, hand
+  agy the variable in place of the flag; the send and rename script on a machine reads it
+  back from the topmost process holding it under the tab's tmux pane, the status relay
+  left out, from `/proc/<pid>/environ`, or from `ps eww -o args= -p <pid>` where that
+  cannot be read.
+- **macOS takes the variable too, and only its own user (and root) can read it back.**
+  agy 1.5.24 (build `1.5.24-5270640559783936`, darwin arm64 from the manifest, sha512
+  checked), a throwaway macOS 27.2 tart VM with no screen, an idle TUI under `expect`
+  answering the terminal queries, the API-key route with the model address on a closed
+  port, onboarding and trust seeded, no `--csrf_token`, `ANTIGRAVITY_SERVER_CSRF_TOKEN`
+  exported, a fresh token each run, 2026-12-04, 3 runs, all alike. The pid from `pgrep -f`
+  on its `--gemini_dir`, its two ports from `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN`:
+  `GetStatus` with the token → `200 {}` on the plain one, with none → `missing CSRF
+  token`, with another → `invalid CSRF token`; the other port answers "Client sent an
+  HTTP request to an HTTPS server". Where the token showed (lines holding it):
+
+  | Read by | `ps -A -ww -o args=` | `ps eww -p <pid>` | `ps e -A -ww -o args=` |
+  |---|---|---|---|
+  | agy's own user | 0 | 1 (`ps -E -ww -p <pid>` too) | 1 |
+  | `nobody` | 0 | 0 (prints the command line alone, no error) | 0 |
+  | a second login user made with `sysadminctl -addUser` | 0 | 0 | 0 |
+  | root (`sudo`) | — | 1 (`launchctl procinfo <pid>` too) | — |
+
+  No file under the account folder held it. With `--csrf_token=<value>` in its place, the
+  value was in `ps -A -ww -o args=` for agy's own user, `nobody` and the second user alike
+  (2 lines: agy and the `expect` that started it). Not probed on macOS: whether a model
+  command or a hook gets the variable.
+- **A Koloft remote tab on macOS, in tmux, with the token in the environment** (agy 1.5.24
+  as above, tmux 3.8 built from source, the same VM, the tab package Koloft's own code
+  wrote run as `tmux -L koloft new-session -d -s <name> 'sh <tab>.sh run'`, a fake Gemini
+  server answering text, `agy.version` written as the start's `ensure.sh` writes it,
+  python3 without `pty` so no status relay, 2026-12-04, 3 runs, all alike). The pane runs
+  `sh <tab>.sh run`, agy its child with no `--csrf_token`; `ps -A -ww -o args=` held the
+  token for no user, and `ps e -A -ww -o args=` once for agy's own user and never for
+  `nobody` or the second user. Koloft's send and rename script, run over that user's
+  shell, found agy under the pane, read the token from `ps eww` and exited 0 each time: the
+  sent text reached the model, the new title was in the conversation's annotations. With
+  no `agy.version` the same start put `--csrf_token=<value>` on agy's command line, which
+  `nobody` and the second user both saw.
 - The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
   one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
@@ -2089,8 +2135,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `read_file(/home/<user>/.koloft/playwright-output/**)` and
   `read_file(~/.koloft/playwright-output)` still asked. `--add-dir=<that folder>` also
   read with no ask. `/tmp/koloft-playwright/<tab>/page-1.yml` read with no ask and no rule
-  (`/tmp` counts as inside, above). The macOS build reading `$TMPDIR` (`/var/folders/…/T`)
-  was not probed.
+  (`/tmp` counts as inside, above).
+- **On macOS a read under `$TMPDIR` asks, and only a rule naming the real path stops it**
+  (1.5.24, build `1.5.24-5270640559783936`, darwin arm64 from the manifest, sha512
+  checked, a throwaway macOS 27.2 tart VM with no screen, the TUI under `expect` answering
+  the terminal queries, `-p --output-format json` beside it, `--gemini_dir` with
+  `modelProvider`, `onboarding.json` and the folder trusted, `WSL_INTEROP`, a fake Gemini
+  server calling `read_file {Path: "$TMPDIR/koloft-playwright/x/page-1.yml"}` with
+  `$TMPDIR` = `/var/folders/…/T/`, 2026-12-04). With no rule, the default mode and
+  `--mode=accept-edits` asked 3 times of 3 each, naming the file by its real path ("Read:
+  /private/var/folders/…/T/koloft-playwright/x/page-1.yml / Reason: outside workspace /
+  Allow access to this file?"); `-p` gave `denied_actions: [{action: "read_file"}]` in
+  both. `read_file(/var/folders/…/T/koloft-playwright)`, the path as `$TMPDIR` and
+  Node's `os.tmpdir()` give it, changed nothing: 3 of 3 asked in each mode, `-p` denied.
+  `read_file(/private/var/folders/…/T/koloft-playwright)` — Node's
+  `fs.realpathSync(os.tmpdir())` plus the folder — read with no ask, 3 of 3 in each mode
+  and in `-p` in each mode, the model getting the file's line, though it named the file
+  by its `/var/…` path. The same held with the whole `settings.json` Koloft's
+  `mergedAgySettings` writes for a local tab (`command(koloft)` beside it).
 - **`playwright-cli open …` asks like any command** (same setup, the fake server's
   `run_command`, only `command(koloft)` allowed, default mode): "Requesting permission
   for: playwright-cli open https://example.com / Run this command? 1. Yes, run command /
