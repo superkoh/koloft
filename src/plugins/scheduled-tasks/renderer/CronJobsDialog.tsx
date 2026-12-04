@@ -301,6 +301,17 @@ export function CronJobsDialog({
       <>
         {last.lead}
         {last.done ? <span className="g">{last.words}</span> : last.words}
+        {last.earlier && (
+          <>
+            {' · '}
+            {last.earlier.lead}
+            {last.earlier.done ? (
+              <span className="g">{last.earlier.words}</span>
+            ) : (
+              last.earlier.words
+            )}
+          </>
+        )}
         {foldersPart}
       </>
     )

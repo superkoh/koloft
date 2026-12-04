@@ -315,6 +315,7 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
     .poll(() => histStates(page), { timeout: 120_000 })
     .toEqual(['Done — 1 session it started is still open', 'Done — closed itself'])
   await expect(cronRows(page, wsName)).toHaveCount(1)
+  await expect(last).toContainText(HELD_BY_THE_KID)
 
   await closeCron(page)
   await openMenu(page, kidRow)
