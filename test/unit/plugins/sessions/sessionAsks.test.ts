@@ -271,20 +271,24 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(answered.at(-1)).toEqual({ tab: MANAGED, reply: '' })
   })
 
-  // CODEX§20 AGY§14
-  it('a Codex or Antigravity question the owner already pressed keys in is left to the owner: Koloft presses nothing and says so', async () => {
+  // CODEX§20 AGY§14 AGY§16
+  it('a Codex or Antigravity question the owner already pressed keys in is left to the owner: Koloft neither presses keys nor answers or declines it through the session’s own API, and says so', async () => {
     const question: CodexQuestion = {
       id: 0,
       questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
     }
     for (const backend of ['codex', 'agy'] as const) {
+      const inPlace: string[] = []
       const { asks, writes } = setup({
         backendOf: () => backend,
         pendingQuestion: () => question,
-        touchedSinceAsked: () => true
+        touchedSinceAsked: () => true,
+        answerInPlace: async (_tab, reply) => (inPlace.push(reply), {})
       })
       expect(await asks.answerSession(MANAGED, '2')).toBe(STARTED_IN_THE_TERMINAL)
+      expect(await asks.answerSession(MANAGED, 'no')).toBe(STARTED_IN_THE_TERMINAL)
       expect(writes).toEqual([])
+      expect(inPlace).toEqual([])
     }
   })
 
