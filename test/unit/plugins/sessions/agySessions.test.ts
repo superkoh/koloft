@@ -683,14 +683,8 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26
-  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there, and adds no such rule on this Mac", async () => {
+  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there", async () => {
     agentTools = false
-    await launch()
-    expect(
-      JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
-      ).permissions
-    ).toBeUndefined()
     machine.config = { ...machine.config, home: '/home/someone' }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])

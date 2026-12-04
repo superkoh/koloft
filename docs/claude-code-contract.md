@@ -5209,6 +5209,12 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   `Read(//var/folders/…/T/koloft-playwright/**)` worked and
   `Read(//private/var/folders/…/T/koloft-playwright/**)` did not: the rule must spell the
   folder as the path does (`$TMPDIR` names `/var/folders/…`), not its real path.
+  The path the agent reads keeps that spelling: `@playwright/cli` 0.1.23 on the Mac, with
+  `PLAYWRIGHT_MCP_OUTPUT_DIR=$TMPDIR/koloft-playwright/<tab>` and its working folder under
+  `/private/tmp/…`, printed the snapshot link after `open` as
+  `../../…/../var/folders/…/T/koloft-playwright/<tab>/page-….yml`, relative to the working
+  folder and resolving to `/var/folders/…`, not `/private/var/…` (2026-12-03, one run, a
+  throwaway `HOME`, headless).
 - **`--add-dir <folder>` reads it with no ask under `-p`, but the TUI first shows
   "Adding a new directory: <folder> … Is this a directory you created or one you trust?
   … ❯ No, exit / Yes, add it"** for a folder not trusted yet, and grants read, edit and
