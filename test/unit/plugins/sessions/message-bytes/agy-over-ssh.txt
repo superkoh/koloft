@@ -156,7 +156,7 @@ const tokenOf = (p) => {
     const env = fs.readFileSync('\''/proc/'\'' + p.pid + '\''/environ'\'', '\''utf8'\'').split('\''\0'\'')
     return env.find((e) => e.startsWith('\''ANTIGRAVITY_SERVER_CSRF_TOKEN='\''))?.slice(30)
   } catch {
-    return undefined
+    return / ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)/.exec(out('\''ps'\'', ['\''eww'\'', '\''-o'\'', '\''args='\'', '\''-p'\'', p.pid]))?.[1]
   }
 }
 const holders = procs.filter((p) => tree.has(p.pid) && !isTheRelay(p.args) && tokenOf(p))

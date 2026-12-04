@@ -851,8 +851,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return {
       binary: this.binary!,
       // AGY§16
-      takesTokenFromEnv:
-        !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
+      takesTokenFromEnv: !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
       pick,
       env: agyEnvironment(this.processEnv ?? process.env)
     }

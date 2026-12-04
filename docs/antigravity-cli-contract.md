@@ -1346,10 +1346,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `--bg-updater` seen with the network off). 2026-12-03, agy
   1.5.23 and 1.5.10, Linux arm64, Docker, tmux 3.3a, the API-key route with a made-up
   key and the model address pointed at a closed port, onboarding and trust seeded, an
-  idle TUI. Koloft dependent: a remote tab on a machine with `/proc` whose agy the start's
-  `ensure.sh` measured at 1.5.10 or newer exports the variable in place of the flag, and
-  the send and rename script there reads it back from the topmost process holding it in
-  `/proc/<pid>/environ` under the tab's tmux pane, the status relay left out.
+  idle TUI. Koloft dependent: a remote tab whose agy the start's `ensure.sh` measured at
+  1.5.10 or newer, and a tab on this Mac whose agy Koloft found at 1.5.10 or newer, hand
+  agy the variable in place of the flag; the send and rename script on a machine reads it
+  back from the topmost process holding it under the tab's tmux pane, the status relay
+  left out, from `/proc/<pid>/environ`, or from `ps eww -o args= -p <pid>` where that
+  cannot be read.
 - **macOS takes the variable too, and only its own user (and root) can read it back.**
   agy 1.5.24 (build `1.5.24-5270640559783936`, darwin arm64 from the manifest, sha512
   checked), a throwaway macOS 27.2 tart VM with no screen, an idle TUI under `expect`
@@ -1370,9 +1372,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
   No file under the account folder held it. With `--csrf_token=<value>` in its place, the
   value was in `ps -A -ww -o args=` for agy's own user, `nobody` and the second user alike
-  (2 lines: agy and the `expect` that started it). Not probed on macOS: tmux (the VM has
-  none), so finding the agy under a tab's tmux pane there before `ps eww` is inferred, not
-  checked; and whether a model command or a hook gets the variable.
+  (2 lines: agy and the `expect` that started it). Not probed on macOS: whether a model
+  command or a hook gets the variable.
+- **A Koloft remote tab on macOS, in tmux, with the token in the environment** (agy 1.5.24
+  as above, tmux 3.8 built from source, the same VM, the tab package Koloft's own code
+  wrote run as `tmux -L koloft new-session -d -s <name> 'sh <tab>.sh run'`, a fake Gemini
+  server answering text, `agy.version` written as the start's `ensure.sh` writes it,
+  python3 without `pty` so no status relay, 2026-12-04, 3 runs, all alike). The pane runs
+  `sh <tab>.sh run`, agy its child with no `--csrf_token`; `ps -A -ww -o args=` held the
+  token for no user, and `ps e -A -ww -o args=` once for agy's own user and never for
+  `nobody` or the second user. Koloft's send and rename script, run over that user's
+  shell, found agy under the pane, read the token from `ps eww` and exited 0 each time: the
+  sent text reached the model, the new title was in the conversation's annotations. With
+  no `agy.version` the same start put `--csrf_token=<value>` on agy's command line, which
+  `nobody` and the second user both saw.
 - The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
   one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
