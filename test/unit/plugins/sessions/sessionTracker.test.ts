@@ -2124,7 +2124,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
-      const tracker = await remoteTurnTab('33333333-3333-4333-8333-333333333333')
+      const tracker = await remoteTurnTab('12121212-1212-4121-8121-121212121212')
       await stopBeforeAnyLine(tracker)
       append(human('hello', 30), said(text('Hi.'), 31))
       await expect

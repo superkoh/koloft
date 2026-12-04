@@ -791,7 +791,11 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): boolean {
-    return this.aStopAwaitsItsLines(t) && turn.at >= t.bindMs && !!t.stopsBeforeTheirLines.shift()
+    return (
+      this.aStopAwaitsItsLines(t) &&
+      turn.at >= t.bindMs &&
+      t.stopsBeforeTheirLines.shift() !== undefined
+    )
   }
 
   private finishTurn(t: Tracked, turn: TalkTurn): void {
@@ -1459,6 +1463,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
+    const linesOfATurnItsStopEnded = this.aStopAwaitsItsLines(t) || !!t.endingTurn
     let sawLines = false
     let sawUserPrompt = false
     let sawAssistant = false
@@ -1485,7 +1490,7 @@ export class SessionTracker extends EventEmitter<{
     if (t.rootPinAwaitingCatchup) this.setTreeRoot(t, t.info.cwd)
     this.followWorktreeState(t)
     if (sawInterrupt) await this.interruptTurn(t)
-    else if (t.caughtUp && !this.aStopAwaitsItsLines(t))
+    else if (t.caughtUp && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
     if (!t.caughtUp) {
       const history = t.turns.open()
