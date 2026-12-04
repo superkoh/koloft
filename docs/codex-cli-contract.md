@@ -4033,11 +4033,12 @@ run on its own. Arms alternated, three threads each:
   run, so that question could not come up there).
 
 Koloft dependents: Koloft's machine `playwright-cli` (`src/main/remote/playwrightCli.ts`)
-stops an `open` or `attach` (both start the daemon, `program.js`) before the CLI runs when
-a file cannot be made in that folder, on Linux in `~/.cache/ms-playwright` too (so an
-`XDG_CACHE_HOME=<a /tmp folder>` retry inside the sandbox, whose daemon would die with the
-command, is stopped as well), and a first use when `~/.koloft` cannot be written, with
-one line saying so and to run `open` as a command of its own. Rechecked the same day in
+stops a command whose first word is `open` or `attach` (both start the daemon,
+`program.js`) before the CLI runs when a file cannot be made in that folder or in
+`~/.koloft` (so an `XDG_CACHE_HOME=<a /tmp folder>` retry inside the sandbox, whose daemon
+would die with the command as the process-namespace run above shows, is stopped as well),
+and a first use when `~/.koloft` cannot be written, with one line saying so and to run
+`open` as a command of its own. Rechecked the same day in
 the lab with that wrapper: a first mixed `open`, a mixed `open` and `-s <name> open … &&
 echo` and `XDG_CACHE_HOME=/tmp/x playwright-cli open` and `attach … && echo` with a
 browser open were each stopped with that line, the open browser still answered the next

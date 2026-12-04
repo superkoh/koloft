@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -256,6 +256,11 @@ describe("the browser tunnel to a machine: one ssh -R per master, each Claude Co
 
 describe("the playwright-cli on the machine reads its tab's address each time it runs", () => {
   const ME = process.getuid?.() ?? 0
+  const madeReadOnly: string[] = []
+  afterEach(() => {
+    for (const folder of madeReadOnly.splice(0)) fs.chmodSync(folder, 0o755)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
   const cliJs = (home: string): string =>
     path.join(home, '.koloft', PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME, PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER)
   const NPM = (exitCode: number): string => `#!/bin/sh
@@ -281,6 +286,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
       address?: string
       listeners?: { port: number; uid: number }[]
       readOnly?: string[]
+      xdgCacheHome?: string
     } = {}
   ): {
     home: string
@@ -303,9 +309,11 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     if (opts.listeners) fs.writeFileSync(tcp, procNetTcp(opts.listeners))
     const script = path.join(dir, 'playwright-cli')
     fs.writeFileSync(script, MACHINE_PLAYWRIGHT_CLI, { mode: 0o755 })
+    fs.writeFileSync(path.join(bin, 'uname'), `#!/bin/sh\necho Linux\n`, { mode: 0o755 })
     for (const sub of opts.readOnly ?? []) {
       fs.mkdirSync(path.join(home, sub), { recursive: true })
       fs.chmodSync(path.join(home, sub), 0o555)
+      madeReadOnly.push(path.join(home, sub))
     }
     return {
       home,
@@ -313,6 +321,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
         const r = spawnSync('/bin/sh', [script, ...(args.length ? args : ['snapshot'])], {
           encoding: 'utf8',
           env: {
+            ...(opts.xdgCacheHome && { XDG_CACHE_HOME: opts.xdgCacheHome }),
             HOME: home,
             PATH: `${bin}:/usr/bin:/bin`,
             KOLOFT_TAB_ID: 'tab1',
@@ -376,7 +385,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(fs.readdirSync(path.join(mc.home, '.koloft'))).toEqual(['tabs'])
   })
 
-  const CACHES = process.platform === 'darwin' ? path.join('Library', 'Caches') : '.cache'
+  const CACHES = '.cache'
   const CANNOT_START = 'playwright-cli did not run: this command cannot write'
   const ON_ITS_OWN =
     'Run playwright-cli open as a command of its own, with nothing else in the same command.'
@@ -398,23 +407,35 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(open.stderr).toContain(CANNOT_START)
   })
 
-  it.skipIf(process.platform === 'darwin')(
-    'on Linux, an open with XDG_CACHE_HOME pointed at a folder it can write is still stopped while the home cache folder cannot be written, as its browser would die with the command',
-    () => {
-      const mc = machine({ installed: true, readOnly: [CACHES] })
-      const r = spawnSync('/bin/sh', [path.join(dir, 'playwright-cli'), 'open'], {
-        encoding: 'utf8',
-        env: {
-          HOME: mc.home,
-          PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin`,
-          KOLOFT_TAB_ID: 'tab1',
-          XDG_CACHE_HOME: path.join(dir, 'writable-cache')
-        }
-      })
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain(`${CANNOT_START} ${path.join(mc.home, CACHES, 'ms-playwright')}`)
+  it('an open or attach that is only a value of another command, or asked for its help, runs, since only the first word names what the cli does', () => {
+    for (const args of [
+      ['fill', 'e3', 'open'],
+      ['type', 'attach'],
+      ['open', '--help']
+    ]) {
+      const r = machine({ installed: true, readOnly: [CACHES] }).run(...args)
+      expect(r.stderr).toContain(`playwright-cli.js ${args.join(' ')}`)
     }
-  )
+  })
+
+  it('an open with XDG_CACHE_HOME pointed at a folder this command can write is still stopped where the Koloft folder cannot be written, as in a sandbox, where its browser would die with the command', () => {
+    const r = machine({
+      installed: true,
+      readOnly: ['.koloft'],
+      xdgCacheHome: path.join(dir, 'writable-cache')
+    }).run('open', 'https://example.com')
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`${CANNOT_START} ${path.join(dir, 'home', '.koloft')}`)
+  })
+
+  it('an open with XDG_CACHE_HOME pointed elsewhere runs where the home cache folder cannot be written, as the cli uses only the XDG one', () => {
+    const r = machine({
+      installed: true,
+      readOnly: [CACHES],
+      xdgCacheHome: path.join(dir, 'writable-cache')
+    }).run('open', 'https://example.com')
+    expect(r.stderr).toContain('playwright-cli.js open https://example.com')
+  })
 
   it('the first open on a machine, with no cli cache folder yet, runs', () => {
     const r = machine({ installed: true }).run('-s=koloft-tab1', 'open', 'https://example.com')

@@ -14,12 +14,11 @@ const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
 
-const CLI_CACHE_DIR_ON_MACOS = `"$HOME/Library/Caches/ms-playwright"`
-const CLI_CACHE_DIRS_ON_LINUX_THE_HOME_ONE_TOO = `"$HOME/.cache/ms-playwright" "\${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"`
+const CLI_DAEMON_CACHE = `"$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "\${XDG_CACHE_HOME:-$HOME/.cache}")/ms-playwright"`
 
 // PLATFORM§17 PLATFORM§33 CODEX§26
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
-writable() { mkdir -p "$1" 2>/dev/null && w="$(mktemp "$1/.koloft-writable.XXXXXX" 2>/dev/null)" && rm -f "$w"; }
+writable() { mkdir -p "$1" 2>/dev/null && touch "$1/.koloft-writable.$$" 2>/dev/null && rm -f "$1/.koloft-writable.$$"; }
 refuse_unwritable() {
   echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to start a browser. Run playwright-cli open as a command of its own, with nothing else in the same command." >&2
   exit 1
@@ -35,18 +34,20 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   fi
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
-starts_a_browser=""
+subcommand=""; value_next=""
 for arg in "$@"; do
-  case "$arg" in open|attach) starts_a_browser=1; break ;; esac
+  if [ -n "$value_next" ]; then value_next=""; continue; fi
+  case "$arg" in
+  -h|--help|-v|--version) subcommand=""; break ;;
+  -s|--session) value_next=1 ;;
+  -*) ;;
+  *) [ -z "$subcommand" ] && subcommand="$arg" ;;
+  esac
 done
-refuse_unless_writable() { for d in "$@"; do writable "$d" || refuse_unwritable "$d"; done; }
-if [ -n "$starts_a_browser" ]; then
-  if [ "$(uname)" = Darwin ]; then
-    refuse_unless_writable ${CLI_CACHE_DIR_ON_MACOS}
-  else
-    refuse_unless_writable ${CLI_CACHE_DIRS_ON_LINUX_THE_HOME_ONE_TOO}
-  fi
-fi
+case "$subcommand" in
+open|attach)
+  for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
+esac
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"
