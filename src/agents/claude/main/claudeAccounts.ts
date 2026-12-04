@@ -422,6 +422,15 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     const installFirst = !(await claudeBackend.availability()).available
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
+    const stillInstalling = installFirst
+      ? [...loginWatchers].find(([id, w]) => w.installing && ptyMgr.get(id)?.alive)?.[1]
+      : undefined
+    if (stillInstalling) {
+      stillInstalling.name = name
+      stillInstalling.again = reauth === true
+      sendLoginProgress({ phase: 'starting', name }, stillInstalling.again)
+      return 'ok'
+    }
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
     startGuidedLogin(name, installFirst, reauth === true)
     return 'ok'
