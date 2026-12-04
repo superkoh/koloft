@@ -228,8 +228,8 @@ if (verb === 'new-session') {
   if (value === undefined) process.exit(1)
   process.stdout.write(`${key}=${value}\n`)
   process.exit(0)
-} else if (verb === 'has-session') {
-  process.exit(alive(pidOf(flagVal('-t'))) ? 0 : 1)
+  process.exit(alive(pidOf(flagVal('-t').replace(/^=/, ''))) ? 0 : 1)} else if (verb === 'has-session') {
+  
 } else if (verb === 'kill-session') {
   const name = flagVal('-t')
   const pid = pidOf(name)
