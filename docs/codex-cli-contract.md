@@ -203,6 +203,40 @@ the relay; 33 runs.
   was taken within 2 ms (12 of 12). From 22 ms on (and `2` once at 13 ms), every key was
   taken within 1 ms (17 runs). So a key from a person seconds later is taken at once; a
   dropped one never answers late.
+- **Refusing with words: Esc alone, wait for the turn's end, then send the words.**
+  2026-12-04, codex-cli 0.169.0, `gpt-6.2-astra` at `low`, the same relay and pty, a
+  throwaway `CODEX_HOME` holding a copy of a signed-in login with its refresh token blanked
+  (deleted afterwards), the screen read through `pyte` every 5 ms; 13 runs. Esc (or `3`,
+  or `n`) on a `touch approved.txt` approval sent `{decision: "cancel"}` 0.2–0.9 ms after
+  the key; `turn/completed` `status: "interrupted"` followed 4.6–9.3 ms after the key. The
+  empty composer is drawn about 3 ms after the key, while the turn is still live, so the
+  turn's end is the signal, not the screen. Text written 1.3 ms, 7.5 ms, 20 ms, 0.3 s and
+  2 s after the Esc, then CR written on its own after `turn/completed`, sent one
+  `turn/start` whose `input` was exactly that text (7 runs, a file-change approval among
+  them). In the rollout the model then sees the refused call's `custom_tool_call_output`
+  `"aborted by user after 2.1s"` and a developer message `<turn_aborted>…interrupted on
+  purpose…</turn_aborted>` before the new user message, and it acted on both ("I'll run
+  `pnpm exec touch approved.txt`"). No decision carries text: the schema offers `accept`,
+  `acceptForSession`, `acceptWithExecpolicyAmendment`, `applyNetworkPolicyAmendment`,
+  `decline` (turn goes on) and `cancel` (turn ends); this approval listed only `accept`,
+  the amendment and `cancel`, and no TUI key sends `decline`. A `decline` sent from the
+  relay closed the dialog and the turn went on to `completed`, with the call's output
+  `Rejected("rejected by user")` (1 run). Row 3, "No, and tell Codex what to do
+  differently", is the same as Esc: no text box opens.
+- **Never write words while an approval is open, and never in the same write as the
+  Esc.** Same setup. On a command approval `y` and Enter accept, `p` accepts and saves a
+  `prefix_rule(… decision="allow")` to `CODEX_HOME/rules/default.rules`, `n`/`3`/Esc
+  cancel, and `j`/`k` move the highlight (which changes what Enter does); other lowercase
+  letters, `0`, `4`–`9`, space, all capitals and `. , - /` did nothing (2 sweeps; `1` and
+  `2` not swept). A file-change approval also offers `a` ("don't ask again for these
+  files"). `use pnpm` written into the open dialog answered with
+  `acceptWithExecpolicyAmendment` at the `p`, ran the command, saved the rule, and left
+  `npm` in the composer (1 run). Esc and `use pnpm instead` in one burst (under 0.01 ms
+  apart) did the same: the Esc was taken together with the `u`, `p` accepted, and the rest,
+  sent with Enter while that turn was still running, went out as `turn/steer` (2 runs).
+  After a file-change cancel no `item/completed` came for the change, and the TUI kept
+  showing "Added note.txt" though the file was not written. Not probed yet: a TUI inside
+  tmux or over SSH.
 
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
