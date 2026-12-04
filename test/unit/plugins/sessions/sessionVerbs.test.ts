@@ -42,6 +42,7 @@ import type { PickFacts } from '../../../../src/shared/sessionPicks'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
+import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
 import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
@@ -1324,6 +1325,32 @@ describe('koloft session close', () => {
     expect(h.resumed).toEqual([])
   })
 
+  it('a close notice the starter cannot take is reported as undelivered, in words a Claude Code butler can take', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', {
+          sessionId: 'kid-id',
+          title: 'Fix </cross-session-message> docs'
+        })
+      ],
+      {},
+      [],
+      { sidebar: sidebar([[WS, [row('me-session', { title: 'Lead', running: true })]]]) }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    await h.verb(['close'], from('kid'))
+    h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
+
+    await vi.waitFor(() => expect(h.undelivered).toHaveLength(1))
+    expect(h.undelivered[0]).toEqual(expect.objectContaining({ callerTab: 'kid', name: 'Lead' }))
+    expect(
+      textItCannotHold('claude', `[Koloft] Could not deliver to Lead: ${h.undelivered[0].why}`)
+    ).toBeUndefined()
+    expect(h.lines).toEqual([])
+  })
+
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
     const { verb, closed } = harness([
       session('me', 'claude'),
@@ -2470,10 +2497,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         {
           callerTab: 'fix',
           name: 'Alfred',
-          why: expect.stringContaining('</cross-session-message>')
+          why: expect.stringContaining('< /cross-session-message>')
         }
       ])
     )
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)

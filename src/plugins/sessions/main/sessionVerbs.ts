@@ -34,7 +34,7 @@ import {
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { textItCannotHold, withoutBlankEdges } from './messageText'
+import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
@@ -1093,10 +1093,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   ): Promise<AgentReply> => {
     const cannotHold = textItCannotHold(t.backend, text)
     if (cannotHold)
-      return refused(
-        `koloft session ${verb}: the message cannot hold the text ${cannotHold}.`,
-        EXIT_USAGE
-      )
+      return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
     const busy = t.tabId !== undefined && (await mightNotTakeItNow(t.backend, t.tabId))
     const assist = fromAssist ? caller.session.sessionId : undefined
@@ -1166,7 +1163,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const said = `${FROM_KOLOFT}${text}`
     const cannotHold = textItCannotHold(to.backend, said)
     if (cannotHold) {
-      d.undelivered(tabId, to, `the message cannot hold the text ${cannotHold}.`)
+      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
       return false
     }
     try {
@@ -1393,7 +1390,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
         if (starter?.tabId && !starter.overseer)
-          void deliver('send', starter, `${FROM_KOLOFT}${text}`, caller, false).catch(() => {})
+          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`)
       })
       return answered(
         [
