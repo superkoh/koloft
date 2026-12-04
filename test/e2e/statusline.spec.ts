@@ -18,6 +18,8 @@ import { fakeCodexLog, startCodex } from './helpers/codex'
 import { agyReady } from './helpers/remote'
 import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
+  CACHE_SEGMENT,
+  FAKE_CLAUDES_EFFORT,
   claudeSettingsNameAnotherEffort,
   claudeStatusLineDrawnAgainAfterItsFolderIsRemoved
 } from './helpers/statusline'
@@ -25,7 +27,6 @@ import { CODEX_ASKS_AND_WAITS } from '../../src/agents/codex/main/codexLaunchCon
 
 const COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS = 30_000
 const LAUNCH_WORKTREE_AND_TWO_COLD_RENDERS_MS = 180_000
-const FAKE_CLAUDES_EFFORT = 'xhigh'
 const WARM_SECONDS_LEFT = 52 * 60 + 30
 
 async function worktreeSessionIn(
@@ -101,11 +102,10 @@ test.describe('built-in statusline', () => {
         return ''
       }
     }
-    const cacheSegment = /\bcache (\d+m|cold)\b/
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
       .toContain(FAKE_CLAUDES_EFFORT)
-    expect(drawn()).not.toMatch(cacheSegment)
+    expect(drawn()).not.toMatch(CACHE_SEGMENT)
 
     const promptCacheAfterAReply = (expiresAt: number): void =>
       fs.writeFileSync(

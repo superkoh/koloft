@@ -8,7 +8,9 @@ const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
 
 const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 
-const FAKE_CLAUDES_EFFORT = 'xhigh'
+export const FAKE_CLAUDES_EFFORT = 'xhigh'
+
+export const CACHE_SEGMENT = /\bcache (\d+m|cold)\b/
 
 const AGYS_OWN_EFFORT = /\blow\b/
 

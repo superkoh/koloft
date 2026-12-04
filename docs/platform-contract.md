@@ -2663,7 +2663,9 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   so it is compact and keeps the input's key order; the command starts from a second
   `process.execPath -e` process each render (no cache, `customCommandCacheTtlSeconds`
   defaults to 0); a non-zero exit draws `[Exit: <code>]`, a signal `[Signal: …]`, and
-  passing its 1000 ms default `[Timeout]`.
+  passing its 1000 ms default `[Timeout]`. One such segment added about 60 ms to a render
+  (median of 10, Electron 43 as node with `NODE_COMPILE_CACHE` on macOS arm64, a
+  version + model + thinking-effort line: 113 ms without, 172 ms with, 2026-12-04).
 - **Its own `cache-timer` widget cannot show only Claude Code's `prompt_cache`**
   (2.2.34, read and run 2026-12-04, six status JSONs): with `prompt_cache` warm it draws
   `Cache: 🟢 52m 12s`, past `expires_at` or `warm: false` `Cache: ❄️ COLD`; with the field
