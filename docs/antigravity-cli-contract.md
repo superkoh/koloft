@@ -1383,7 +1383,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
   The TUI shows "Answered from another device."
 - `UpdateConversationAnnotations {"cascadeId","annotations":{"title":"…"},"mergeAnnotations":true}`
-  renames: the summaries `title`, the pbtxt and `/resume` change at once, also when
+  renames: the summaries `title`, the pbtxt and `/resume` change at once (on 1.5.24 the
+  summaries `title` about 5 s later, see "Renaming over ssh" below), also when
   sent to an idle agy for a conversation another process or nobody holds. A running
   agy in another process keeps the old `conversation_title` for its own scripts.
   `-p "/rename x"` is refused (exit 2, "print mode has no conversation manager").
@@ -1464,6 +1465,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `conversation_summaries.db` within 30 s (until then only its `-wal` had it); the title
   the model gave was in neither by then. Koloft's listing of that machine then read the new
   title, and kept it after Koloft's tab closed and after Koloft started again.
+  On agy 1.5.24 (2026-12-04, the same lab and route, 4 runs, both stores read with
+  `node:sqlite` `readOnly` before and after the tab closed) the summaries `title` lags:
+  the pbtxt held the new title at once, but a read of the db (its `-wal` included) half a
+  second before the tab closed still gave the model's title with `step_count` 0; the new
+  title landed about 5 s after the rename, with agy still running, or when the tab's close
+  ended agy, whichever came first. Koloft dependent: once the rename lands, Koloft reads the
+  machine's title again each second, for up to 30 s, until it is the new one, then lists
+  the machine again;
+  a listing done only at the rename or at the close kept the model's title on the closed row.
 
 ## §17 Compaction
 
