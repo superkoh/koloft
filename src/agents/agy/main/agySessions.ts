@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
 import { promisify } from 'util'
+import { setTimeout as wait } from 'timers/promises'
 import {
   PLACEHOLDER_TITLES,
   type BackendSessionInfo,
@@ -2830,10 +2831,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     void this.renameInAgy(run, id, given).then(
       () => {
         if (run.givenTitle === given) run.givenTitle = undefined
-        if (run.remote) void this.deps.remote.nextPull(run.remote.host)
+        if (run.remote) void this.relistOnceTheMachineListsIt(run.remote.host, id, given)
       },
       (e) => this.deps.error(`could not give the Antigravity conversation ${id} its name: ${e}`)
     )
+  }
+
+  // AGY§16
+  private async relistOnceTheMachineListsIt(
+    host: string,
+    id: string,
+    title: string
+  ): Promise<void> {
+    for (let reads = 0; reads < LISTED_TITLE_REREADS_AFTER_A_TURN; reads++) {
+      await wait(LISTED_TITLE_AFTER_PROMPT_MS, undefined, { ref: false })
+      const listed = await this.readRemoteTitle(host, id).catch(() => undefined)
+      if (listed === title) return this.refreshHistory()
+    }
   }
 
   // AGY§16 AGY§29
