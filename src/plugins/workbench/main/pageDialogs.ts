@@ -8,6 +8,7 @@ import {
 } from '@shared/types'
 import { authPromptFor, certHostOf, certTrusted, jsDialogFor } from './pageRules'
 import { CHANNELS } from '../shared/ipc'
+import { isWorkbenchPage } from './webPages'
 
 export interface PageDialogsDeps {
   push(channel: string, ...args: unknown[]): boolean
@@ -36,12 +37,33 @@ export class PageDialogs {
     return this.modalPages().includes(page.id)
   }
 
-  private dropWhenGone(page: WebContents, pending: Map<string, unknown>, id: string): () => void {
-    const gone = (): void => {
-      pending.delete(id)
+  private dropWhenGone(
+    page: WebContents,
+    pending: Map<string, unknown>,
+    id: string,
+    unblockThePage: () => void
+  ): () => void {
+    const stopWatching = (): void => {
+      page.off('destroyed', drop)
+      page.off('did-start-navigation', onNavigate)
     }
-    page.once('destroyed', gone)
-    return () => page.removeListener('destroyed', gone)
+    const drop = (): void => {
+      stopWatching()
+      if (!pending.delete(id)) return
+      if (!page.isDestroyed()) unblockThePage()
+      this.d.push(CHANNELS.dialogGone, id)
+    }
+    const onNavigate = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+      if (details.isMainFrame && !details.isSameDocument) drop()
+    }
+    page.once('destroyed', drop)
+    page.on('did-start-navigation', onNavigate)
+    return stopWatching
+  }
+
+  private shownWhere(page: WebContents): { guestId: number; overlay: boolean; onPage: boolean } {
+    const overlay = this.d.isOverlay(page)
+    return { guestId: page.id, overlay, onPage: !overlay && isWorkbenchPage(page) }
   }
 
   // PLATFORM§12
@@ -52,7 +74,7 @@ export class PageDialogs {
       if (!prompt) return
       event.preventDefault()
       const id = crypto.randomUUID()
-      const stopWatching = this.dropWhenGone(contents, this.pendingAuth, id)
+      const stopWatching = this.dropWhenGone(contents, this.pendingAuth, id, () => {})
       this.pendingAuth.set(id, {
         page: contents.id,
         respond: (username, password) => {
@@ -64,8 +86,7 @@ export class PageDialogs {
         id,
         kind: 'auth',
         ...prompt,
-        guestId: contents.id,
-        overlay: this.d.isOverlay(contents)
+        ...this.shownWhere(contents)
       }
       this.d.push(CHANNELS.authChallenge, payload)
     })
@@ -119,7 +140,9 @@ export class PageDialogs {
       return
     }
     const id = crypto.randomUUID()
-    const stopWatching = this.dropWhenGone(e.sender, this.pendingJsDialogs, id)
+    const stopWatching = this.dropWhenGone(e.sender, this.pendingJsDialogs, id, () => {
+      e.returnValue = cancel
+    })
     this.pendingJsDialogs.set(id, {
       page: e.sender.id,
       respond: (answer) => {
@@ -127,12 +150,7 @@ export class PageDialogs {
         e.returnValue = answer
       }
     })
-    const payload: BrowserJsDialog = {
-      id,
-      ...dialog,
-      guestId: e.sender.id,
-      overlay: this.d.isOverlay(e.sender)
-    }
+    const payload: BrowserJsDialog = { id, ...dialog, ...this.shownWhere(e.sender) }
     this.d.push(CHANNELS.jsDialog, payload)
   }
 

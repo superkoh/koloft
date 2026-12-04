@@ -1,6 +1,6 @@
 export function aDialogIsOpen(): boolean {
   return !!document.querySelector(
-    '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page)'
+    '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page), .bmodal-backdrop.on-page:focus-within'
   )
 }
 

@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 
 const CAPTURE_BEFORE_XTERM = true
 
+export const BOX_FIRST_FOCUSABLE = '.bmodal input, .bmodal-foot button'
+
 export interface BrowserDialog {
   id: string
   kind: 'alert' | 'confirm' | 'prompt' | 'auth'
@@ -60,8 +62,13 @@ export function BrowserModal({
 
   // PLATFORM§25
   useLayoutEffect(() => {
+    const escIsForThisBox = (): boolean => {
+      const at = document.activeElement
+      if (box.current?.contains(at)) return true
+      return !onPageIn && !at?.closest('.bmodal')
+    }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || (onPageIn && !box.current?.contains(document.activeElement))) return
+      if (e.key !== 'Escape' || !escIsForThisBox()) return
       e.preventDefault()
       e.stopPropagation()
       latestCancel.current()

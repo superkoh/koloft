@@ -23,7 +23,12 @@ import { BrowserAddressBar } from './BrowserAddressBar'
 import { PICK_MSG_PAGE_NOT_SHOWN, useElementPick } from './useElementPick'
 import type { GuestElement } from './BrowserGuest'
 import { stopEndsMount } from './browserMount'
-import { BrowserModal, type BrowserDialog, type BrowserDialogAnswer } from './BrowserModal'
+import {
+  BOX_FIRST_FOCUSABLE,
+  BrowserModal,
+  type BrowserDialog,
+  type BrowserDialogAnswer
+} from './BrowserModal'
 import { BrowserDownloads, useBrowserDownloads } from './BrowserDownloads'
 import { BrowserPermissionBar } from './BrowserPermissionBar'
 import { useHeldGuests, usePageAsk } from '../ownerAsks'
@@ -846,8 +851,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       const placedInPanelMeanwhile =
         caret !== caretBefore && caret !== root && root?.contains(caret)
       if (placedInPanelMeanwhile) return
+      const boxOnThePage = root?.querySelector<HTMLElement>(BOX_FIRST_FOCUSABLE)
       const guest = activeKind === 'web' ? guestOf(set.activeId) : undefined
-      if (guest) guest.focus()
+      if (boxOnThePage) boxOnThePage.focus()
+      else if (guest) guest.focus()
       else root?.focus()
     })
     return () => cancelAnimationFrame(raf)
@@ -1068,10 +1075,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (!sessionCold) return
     cancelPrompts()
     setPageFullscreen(false)
+  }, [sessionCold, cancelPrompts])
+
+  useEffect(() => {
+    if (!sessionCold) return
     for (const dialog of dialogs)
       if (!dialogHasLiveOwner(dialog, ownerOfGuest, liveTabs))
         onDialogAnswer(dialog.id, { ok: false })
-  }, [sessionCold, cancelPrompts])
+  }, [sessionCold, dialogs])
 
   useEffect(() => {
     return window.api.browser.onFullscreen((on) => setPageFullscreen(on))

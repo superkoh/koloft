@@ -787,7 +787,7 @@ document.getElementById('go').addEventListener('click', async function () {
     }
   })
 
-  test('BB-C62: HTTP basic auth challenges only the main frame and shows origin+realm without memory, on its own page with the keys in it (sub-resource half first, so no cached credential can mask it)', async ({
+  test('BB-C62: HTTP basic auth challenges only the main frame and shows origin+realm without memory, on its own page with the keys in it, and gone once the page moves on so the next challenge shows (sub-resource half first, so no cached credential can mask it)', async ({
     app,
     page,
     env
@@ -820,6 +820,17 @@ document.getElementById('go').addEventListener('click', async function () {
         els.map((el) => (el as HTMLInputElement).value)
       )
       expect(values.every((v) => v === '')).toBe(true)
+
+      await typeInAddressBar(
+        page,
+        server.page('/after-auth', '<title>after</title><p id="after">after</p>')
+      )
+      await expect(
+        (await guestByUrl(app, server.url('/after-auth'))).locator('#after')
+      ).toBeVisible({ timeout: 30_000 })
+      await expect(modal).toHaveCount(0)
+      await typeInAddressBar(page, server.url('/auth'))
+      await expect(modal).toBeVisible({ timeout: 40_000 })
     } finally {
       await server.close()
     }

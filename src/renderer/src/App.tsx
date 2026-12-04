@@ -164,6 +164,7 @@ import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
 import { BrowserOverlay } from './components/BrowserOverlay'
+import { BrowserModal } from './components/BrowserModal'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
 import { updateSettings } from './components/settings/useSettingsUpdate'
@@ -795,13 +796,22 @@ export default function App(): JSX.Element {
       if (d.overlay) useStore.getState().setOverlayDialog(d)
       else setBrowserDialogs((all) => [...all, d])
     }
+    const gone = (id: string): void => {
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
+      const st = useStore.getState()
+      if (st.overlayDialog?.id === id) st.setOverlayDialog(null)
+    }
     const offAuth = window.api.browser.onAuthChallenge(show)
     const offJs = window.api.browser.onJsDialog(show)
+    const offGone = window.api.browser.onDialogGone(gone)
     return () => {
       offAuth()
       offJs()
+      offGone()
     }
   }, [])
+  const pageDialogs = useMemo(() => browserDialogs.filter((d) => d.onPage), [browserDialogs])
+  const windowDialog = browserDialogs.find((d) => !d.onPage)
 
   useEffect(() => {
     return window.api.extensions.onPermissionRequest((r) => setExtAsks((q) => [...q, r]))
@@ -1923,7 +1933,7 @@ export default function App(): JSX.Element {
                 visible={panelOnScreen}
                 full={panelFull}
                 command={panelCmd}
-                dialogs={browserDialogs}
+                dialogs={pageDialogs}
                 treeRoot={fileTreeRoot}
                 activeTabId={landedTab?.id ?? null}
                 onUpdate={updateWorkbenchTabs}
@@ -2082,6 +2092,13 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          )}
+          {windowDialog && (
+            <BrowserModal
+              key={windowDialog.id}
+              dialog={windowDialog}
+              onAnswer={answerBrowserDialog}
+            />
           )}
           {extAsks[0] && (
             <ExtensionConfirm
