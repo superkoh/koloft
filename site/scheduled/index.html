@@ -218,10 +218,11 @@
                 <td>
                   Pick a wait, in minutes or hours. The wait starts when the last run is over (it
                   closed itself, you closed it, it could not start, or its agent quit with an
-                  error); then the next run starts. While a run is open, nothing new starts, Run now
-                  included. Saving the job or turning it on starts the wait again. It is never
-                  missed: if the wait ran out while Koloft was closed or asleep, the run starts as
-                  soon as Koloft is back.
+                  error), or when its turn is done and only a session it started keeps it open; then
+                  the next run starts. While a run is open for any other reason, nothing new starts,
+                  Run now included. Saving the job or turning it on starts the wait again. It is
+                  never missed: if the wait ran out while Koloft was closed or asleep, the run
+                  starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
@@ -229,10 +230,10 @@
         </div>
         <p>
           Picking After each run… sets When done to Close it, so each run makes room for the next by
-          itself. The list says <code>waits for the open run to end</code> while a run is open. In a
-          <a href="../remote/">remote folder</a>, while the link is down a run's tab keeps trying to
-          reconnect, and the run stays open. If the agent quits with an error after the run has
-          started, the run is over at once: the wait starts, and History says
+          itself. The list says <code>waits for the open run to end</code> while a run holds up the
+          job. In a <a href="../remote/">remote folder</a>, while the link is down a run's tab keeps
+          trying to reconnect, and the run stays open. If the agent quits with an error after the
+          run has started, the run is over at once: the wait starts, and History says
           <code>Agent quit</code>. Its tab stays open with its last screen, and its copy of the
           folder stays until you close the tab; ⇧⌘R there picks the same session up again in the
           same copy, as an ordinary session, not a new run. If the agent quits before the run
@@ -320,9 +321,10 @@
         <p>A run stays open, and says why, when:</p>
         <ul class="dash">
           <li>it stops to ask you something, such as asking for your OK</li>
+          <li>it still has work running in the background</li>
           <li>
-            it still has work running, or a session it started (or one that session started) is
-            still at work; one that only waits on you does not keep the run open
+            a session it started (or one that session started) is still in the sidebar, even one
+            that only waits on you. This one does not hold up the job: its next run still starts
           </li>
           <li>closing it would lose a change that is not committed, or a commit</li>
           <li>a file in its Workbench is not saved</li>
@@ -355,9 +357,19 @@
               <tr>
                 <td>Done — still finishing</td>
                 <td>
-                  The run's turn is over, but work it started still runs: in the background, or in a
-                  session it started. Close it cleans up once that work is over; Koloft looks again
-                  every minute.
+                  The run's turn is over, but work it started still runs in the background. Close it
+                  cleans up once that work is over; Koloft looks again every minute.
+                </td>
+              </tr>
+              <tr>
+                <td>Done — 1 session it started is still open</td>
+                <td>
+                  The run's turn is over, but a session it started is still in the sidebar, so the
+                  run stays open for it. A message pops up once: "⏰ <i>name</i> finished but was
+                  not closed: 1 session it started is still open". The next run still starts on
+                  time. Close that session for good, and the run cleans up within about a minute.
+                  With more than one, the line says how many, such as
+                  <code>Done — 2 sessions it started are still open</code>.
                 </td>
               </tr>
               <tr>
@@ -412,7 +424,10 @@
               </tr>
               <tr>
                 <td>Skipped — the last run was still open</td>
-                <td>The time came, but the last run was still in the sidebar.</td>
+                <td>
+                  The time came, but the last run was still open. A run kept open only by a session
+                  it started does not count.
+                </td>
               </tr>
               <tr>
                 <td>Could not start — <i>why</i></td>
@@ -428,8 +443,9 @@
         <p>
           If you quit Koloft while a run that had started working is open and awake (not asleep),
           its tab comes back when Koloft opens. It still counts as the job's open run, so the next
-          time is skipped until it closes. A Close it run that had finished closes itself about a
-          minute later.
+          time is skipped until it closes. A run that only a session it started kept open is the one
+          exception: it comes back saying so right away, and the next run still starts. Any other
+          Close it run that had finished closes itself about a minute later.
         </p>
         <p>
           A run cut off in the middle of its work is told so once its tab is back:
@@ -473,7 +489,8 @@
             <s class="struck">pile up runs</s>
             <span class="why"
               >(if the last run is still open, the next one is skipped, and an After each run… job
-              waits; a run that closed itself is not in the way)</span
+              waits; a run that closed itself, or one kept open only by a session it started, is not
+              in the way)</span
             >
           </li>
         </ul>

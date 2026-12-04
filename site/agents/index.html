@@ -269,15 +269,17 @@
             <code>koloft session screen</code>, <code>koloft session keys</code> and
             <code>koloft session answer</code> — see what an open session's terminal shows, press
             keys in it as you would at the Mac, or answer the question it is showing: pick an option
-            number, say yes or no, or type your own words if the question lets you.
-            <code>koloft session answer</code> says the question is answered only once the session
-            took the answer; if not, it says
+            number, say yes or no, or type your own words if the question lets you. An answer of
+            only <code>no</code> (or <code>deny</code>) turns the question down, unless the question
+            has an option by that name. <code>koloft session answer</code> says the question is
+            answered only once the session took the answer; if not, it says
             <code>Koloft sent your answer, but the session still waits for it.</code>
           </li>
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)
             in a session, or in itself, once that session is idle; what it printed comes back as a
-            message from Koloft
+            message from Koloft. If the session's box holds words you typed there and have not sent,
+            the command is not typed, so the two never mix
           </li>
           <li><code>koloft workspace list</code> — list the folders in the sidebar</li>
           <li>
