@@ -260,7 +260,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
     })
   })
 
-  test('BB-53: a dialog from a driven page blocks the client until the user answers; Koloft never answers it for the agent', async ({
+  test('BB-53: a dialog from a driven page blocks the client until the user opens that page and answers; Koloft never answers it for the agent', async ({
     page,
     env
   }) => {
@@ -286,6 +286,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           })
 
         const modal = page.locator(BROWSER.modal)
+        await openTabs(page).filter({ hasText: /Ask/ }).click()
         await expect(modal).toBeVisible({ timeout: 30_000 })
         await expect(modal).toContainText('proceed?')
         await page.waitForTimeout(1000)
