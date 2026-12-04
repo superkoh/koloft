@@ -173,7 +173,8 @@ export function readAgyConfigCmd(account: string): string {
       f(`${REMOTE_GEMINI}/${AGY_APP_DIR}/settings.json`),
       f(`${REMOTE_GEMINI}/config/hooks.json`),
       f(`$A/${AGY_APP_DIR}/settings.json`),
-      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`
+      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
+      `printf '${CONFIG_SPLIT}%s' "$HOME"`
     ].join('\n')
   )
 }
@@ -183,6 +184,7 @@ export interface RemoteAgyConfig {
   ownersHooks: Record<string, unknown>
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
+  home: string
 }
 
 export function parseAgyConfig(stdout: string): RemoteAgyConfig {
@@ -193,12 +195,14 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = ''] = stdout.split(CONFIG_SPLIT)
+  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = ''] =
+    stdout.split(CONFIG_SPLIT)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
-    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed)
+    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
+    home
   }
 }
 

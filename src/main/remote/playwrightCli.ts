@@ -1,6 +1,11 @@
 import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
 import { dependencies } from '../../../package.json'
-import { REMOTE_HOME, REMOTE_TABS_DIR, remoteBrowserAddressFile } from './paths'
+import {
+  KOLOFT_FOLDER_IN_HOME,
+  REMOTE_HOME,
+  REMOTE_TABS_DIR,
+  remoteBrowserAddressFile
+} from './paths'
 
 export const PLAYWRIGHT_CLI_VERSION = dependencies['@playwright/cli']
 
@@ -10,7 +15,8 @@ export const PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER =
 
 const CLI_DIR = `${REMOTE_HOME}/${PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME}`
 const CLI_JS = `${CLI_DIR}/${PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER}`
-const OUTPUT_DIR = `${REMOTE_HOME}/playwright-output`
+export const PLAYWRIGHT_OUTPUT_IN_HOME = `${KOLOFT_FOLDER_IN_HOME}/playwright-output`
+const OUTPUT_DIR = `$HOME/${PLAYWRIGHT_OUTPUT_IN_HOME}`
 const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'

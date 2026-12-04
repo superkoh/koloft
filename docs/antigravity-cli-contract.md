@@ -2018,6 +2018,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   did the same: with no rule `browser_navigate` asked on both of its calls in one
   conversation and `browser_snapshot` and `probe/ping` asked too; with
   `mcp(playwright/*)` only `probe/ping` asked; with the flag nothing asked.
+- **A page snapshot outside the workspace: the read asks, a `read_file(<folder>)` rule
+  stops it, and `~` and `/**` in the rule do not** (1.5.24, build
+  `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, a plain user, `onboarding.json` and the folder trusted, a fake Gemini
+  server calling `read_file {Path: "/home/<user>/.koloft/playwright-output/tab1/page-1.yml"}`,
+  the TUI in tmux read with `capture-pane` and `-p --output-format json`, 2026-12-03, one
+  run per case). In the default mode and with `--mode=accept-edits` it asked ("File access
+  / Read: <path> / Reason: outside workspace / Allow access to this file? 1. Yes, allow
+  access / 2. Yes, and always allow non-workspace access / 3. No, deny access"; `-p`:
+  `denied_actions: [{action: "read_file"}]` and "Add an allow-rule under
+  permissions.allow in settings.json (e.g. read_file(<target>))"). With `settings.json`
+  `permissions.allow` `["read_file(/home/<user>/.koloft/playwright-output)"]` — the folder
+  above the file's own — the read ran with no ask, TUI and `-p`.
+  `read_file(/home/<user>/.koloft/playwright-output/**)` and
+  `read_file(~/.koloft/playwright-output)` still asked. `--add-dir=<that folder>` also
+  read with no ask. `/tmp/koloft-playwright/<tab>/page-1.yml` read with no ask and no rule
+  (`/tmp` counts as inside, above). The macOS build reading `$TMPDIR` (`/var/folders/…/T`)
+  was not probed.
+- **`playwright-cli open …` asks like any command** (same setup, the fake server's
+  `run_command`, only `command(koloft)` allowed, default mode): "Requesting permission
+  for: playwright-cli open https://example.com / Run this command? 1. Yes, run command /
+  2. Yes, and always allow in this conversation for commands that start with
+  'playwright-cli' / 3. … (Persist to settings.json) / 4. No, cancel".
 
 ## §27 Terminal modes
 

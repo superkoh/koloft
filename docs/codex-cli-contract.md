@@ -3757,6 +3757,19 @@ rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command f
 its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
 written by the daemon outside the sandbox.
 
+**`view_image` reads a picture outside the project with no ask.** 2026-12-03, Codex CLI
+0.174.0 (linux-arm64 from `npm pack @openai/codex@0.174.0-linux-arm64`), Docker
+`--network none`, a plain user, a throwaway `CODEX_HOME` with a made-up API key and
+`sandbox_mode = "workspace-write"`, `approval_policy = "on-request"`, the project trusted,
+a stand-in Responses server answering the first request with `view_image {path:
+"/home/<user>/.koloft/playwright-output/tab1/page-1.png"}`; one run of `codex exec`, which
+says it "immediately rejects approval requests it receives". The next request carried the
+picture (`function_call_output` holding an `input_image` data URL of the file), so no
+approval was asked. The model's tools were `exec_command, write_stdin,
+request_user_input, apply_patch, view_image, get_goal, create_goal, update_goal,
+tool_search, web_search`: none reads a text file, so a page snapshot is read with a
+command (above). The TUI was not run.
+
 **What Koloft builds on, checked 2026-10-10** with Codex CLI 0.162.0, `@playwright/mcp`
 0.0.83 (installed into a scratch folder), Node 24.13.0, a fresh temporary `CODEX_HOME` and
 `HOME`, a dummy API key, no model turn. The `config.toml` held `[mcp_servers.playwright]`

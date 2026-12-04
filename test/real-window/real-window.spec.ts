@@ -454,6 +454,75 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     }
   })
 
+  // PLATFORM§10
+  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field — to a button, to nowhere, out of a shadow root or a frame, by sending the form, or disabling the field as it leaves — comes out as the picked word', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    const typing = await sessionIn(page, 'ws-b')
+    const typedSince = async (before: string): Promise<string> =>
+      (await terminalText(page, typing)).trimEnd().slice(before.length).replace(/\s/g, '')
+    const typeAWord = async (): Promise<void> => {
+      const before = (await terminalText(page, typing)).trimEnd()
+      typeNihao()
+      realKey(KEY_SPACE)
+      await expect.poll(() => typedSince(before)).toBe('你好')
+    }
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(
+        server.page(
+          '/form',
+          '<body><form action="/form"><input id="name"><button type="button" id="go">go</button></form><div id="boxed"></div>' +
+            '<iframe id="framed" srcdoc="&lt;input&gt;"></iframe>' +
+            '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
+        )
+      )
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      await clickIntoTerminal(app, page)
+
+      await driven.focus('#name')
+      await driven.focus('#go')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await typeAWord()
+
+      await driven.evaluate(() =>
+        document.getElementById('boxed')?.shadowRoot?.querySelector('input')?.focus()
+      )
+      await driven.focus('#go')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await Promise.all([driven.waitForEvent('load'), driven.press('#name', 'Enter')])
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => {
+        ;(document.getElementById('name') as HTMLInputElement).disabled = true
+        document.getElementById('go')?.focus()
+      })
+      await typeAWord()
+
+      await driven.frameLocator('#framed').locator('input').focus()
+      await driven.focus('#go')
+      await typeAWord()
+      screenshot(testInfo.outputPath('pinyin-whole.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
   test('an element picked with the real mouse lands in the session, and the words typed next on the real keyboard go to the session, not the page', async ({
     shown: { app, page },
     env
