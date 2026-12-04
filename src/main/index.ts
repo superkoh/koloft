@@ -514,12 +514,11 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     const host = remoteHostOfTab(tabId)
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
-  ownerTypedSince: (tabId, at) => (touchedAt.get(tabId) ?? 0) >= at,
+  ownerTouchedSince: (tabId, at) => ownerTouchedSince(tabId, at),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
-  typeNow: async (tabId, keys) => {
-    await typeKeys((data) => ptyMgr.write(tabId, data), keys)
-  }
+  typeNow: (tabId, keys, stillWanted) =>
+    typeKeys((data) => ptyMgr.write(tabId, data), keys, stillWanted)
 }
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
