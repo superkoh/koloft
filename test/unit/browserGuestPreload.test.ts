@@ -36,11 +36,12 @@ describe('the guest preload', () => {
     expect(src).not.toMatch(/webFrame|shell|clipboard/)
   })
 
-  it('speaks four channels and no others: the dialog, the undecided permission, the refused link, the background open', () => {
+  it('speaks five channels and no others: the dialog, the undecided permission, the refused link, the background open, the field that lost the caret', () => {
     const src = code(GUEST)
     expect(src.match(/ipcRenderer\.\w+/g)).toEqual([
       'ipcRenderer.sendSync',
       'ipcRenderer.sendSync',
+      'ipcRenderer.send',
       'ipcRenderer.send',
       'ipcRenderer.send'
     ])
@@ -48,7 +49,8 @@ describe('the guest preload', () => {
       "'browser:js-dialog'",
       "'browser:permission-undecided'",
       "'browser:link-blocked'",
-      "'browser:open-background'"
+      "'browser:open-background'",
+      "'browser:page-field-left'"
     ])
   })
 
