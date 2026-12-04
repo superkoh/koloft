@@ -717,32 +717,44 @@ describe('the heartbeat question', () => {
         'toolproc 4242 4242 1-02:03:04 00:00:05',
         'toolproc 4242 4250 01:05 1:02.25',
         'toollisten 4250',
+        'toolps',
         ''
       ].join('\n'),
       PIECES
     )
-    expect(parsed.toolShells).toEqual([
-      {
-        output,
-        pid: 4242,
-        ageMs: ((26 * 60 + 3) * 60 + 4) * 1000,
-        outputBytes: 120,
-        listening: true,
-        cpuMsByPid: new Map([
-          [4242, 5000],
-          [4250, 62_250]
-        ])
-      }
-    ])
+    expect(parsed.toolShells).toEqual({
+      outputs: [output],
+      shells: [
+        {
+          output,
+          pid: 4242,
+          ageMs: ((26 * 60 + 3) * 60 + 4) * 1000,
+          outputBytes: 120,
+          listening: true,
+          cpuMsByPid: new Map([
+            [4242, 5000],
+            [4250, 62_250]
+          ])
+        }
+      ]
+    })
     expect(parsed.alive).toEqual(['k-aaa'])
   })
 
-  it('a heartbeat whose scan for tool calls did not run, or found shells but could not list their programs (no ps), says nothing about them, where one that ran and found none says there are none', () => {
+  it('a heartbeat whose scan for tool calls did not run says nothing about them; one that found shells but could not list programs (no ps) names the shells and says nothing of their programs; a shell gone before ps ran is left out; one that found none says there are none', () => {
+    const output = '/t/tasks/b1.output'
     expect(parseHeartbeat('k-aaa\n', PIECES).toolShells).toBeNull()
+    expect(parseHeartbeat(`toolscan\ntoolshell 4242 ${output}\n`, PIECES).toolShells).toEqual({
+      outputs: [output],
+      shells: null
+    })
     expect(
-      parseHeartbeat('k-aaa\ntoolscan\ntoolshell 4242 /t/tasks/b1.output\n', PIECES).toolShells
-    ).toBeNull()
-    expect(parseHeartbeat('k-aaa\ntoolscan\n', PIECES).toolShells).toEqual([])
+      parseHeartbeat(`toolscan\ntoolshell 4242 ${output}\ntoolps\n`, PIECES).toolShells
+    ).toEqual({ outputs: [output], shells: [] })
+    expect(parseHeartbeat('k-aaa\ntoolscan\n', PIECES).toolShells).toEqual({
+      outputs: [],
+      shells: []
+    })
   })
 
   // CC§8
@@ -763,7 +775,7 @@ describe('the heartbeat question', () => {
     const runsItsPerl = (pid: number): boolean =>
       spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
     const mine = (): ToolShellOnMachine[] =>
-      (ask([]).toolShells ?? [])
+      (ask([]).toolShells?.shells ?? [])
         .filter((s) => s.output.startsWith(tasks))
         .sort((a, b) => a.output.localeCompare(b.output))
     try {

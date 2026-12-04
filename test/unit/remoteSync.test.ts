@@ -248,7 +248,7 @@ it("hands on the claude tool calls in flight the machine's heartbeat lists, stam
     targets: () => [target],
     heartbeatPieces: () => [],
     onChange: () => {},
-    onToolShells: (_host, shells, at) => said.push([shells?.map((s) => s.output) ?? null, at]),
+    onToolShells: (_host, shells, at) => said.push([shells?.outputs ?? null, at]),
     listen: () => () => {}
   })
   const output = '/tmp/claude-1000/-home-koh-api/sid/tasks/bfg.output'
@@ -256,13 +256,7 @@ it("hands on the claude tool calls in flight the machine's heartbeat lists, stam
   answers.push(() => {
     askedAt = Date.now()
     return new Promise((resolve) =>
-      setTimeout(
-        () =>
-          resolve(
-            ok(`k-aaa\ntoolscan\ntoolshell 4242 ${output}\ntoolproc 4242 4242 00:05 00:00:00\n`)
-          ),
-        500
-      )
+      setTimeout(() => resolve(ok(`k-aaa\ntoolscan\ntoolshell 4242 ${output}\n`)), 500)
     )
   })
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })

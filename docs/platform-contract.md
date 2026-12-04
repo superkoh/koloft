@@ -3956,7 +3956,9 @@ and which `mermaidRender` waits on before its first diagram.
   of the added time `ps -A` took 18 ms and `lsof -a -p <168 pids> -iTCP -sTCP:LISTEN`
   57 ms, and each extra process about 3–5 ms (one `wc -c` per shell had cost 100 ms
   more). GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
-  which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed.
+  which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed. With
+  `ps` moved off `PATH` in the same image, the `/proc` look still listed both tool shells
+  and their output sizes, and printed no program of theirs.
 
 Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workbench `+`
 menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by

@@ -87,6 +87,11 @@ export interface ToolShellOnMachine {
   cpuMsByPid: Map<number, number>
 }
 
+export interface ToolShellsOnMachine {
+  outputs: string[]
+  shells: ToolShellOnMachine[] | null
+}
+
 export const NO_SUCH_ACTION = 'noSuchAction'
 
 export interface StartAsk {
@@ -128,7 +133,7 @@ export interface AgentMain {
   terminalEnded(tabId: string): void
   hookSettingsInAnyTab(tabId: string): string | undefined
   machineChanged(host: string): void
-  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void
+  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void
 }
 
 export class AgentsMain {
@@ -162,8 +167,8 @@ export class AgentsMain {
     for (const agent of this.inListOrder()) agent.machineChanged(host)
   }
 
-  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void {
-    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, shells, at)
+  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void {
+    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, said, at)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {

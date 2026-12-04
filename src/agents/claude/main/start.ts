@@ -128,8 +128,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: (tabId) => dialogs.forget(tabId),
       hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
-      toolShellsOnMachineSaid: (host, shells, at) =>
-        tracker.toolShellsOnMachineSaid(host, shells, at)
+      toolShellsOnMachineSaid: (host, said, at) => tracker.toolShellsOnMachineSaid(host, said, at)
     },
     appReady: (ready) => {
       hookScript = writeClaudeHookScript(ready.hookDir)

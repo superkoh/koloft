@@ -4,7 +4,12 @@ import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } f
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import { parsePsDuration } from '../processTable'
-import type { EnsureOnTheMachine, HeartbeatPiece, ToolShellOnMachine } from '@core/agent/agentsMain'
+import type {
+  EnsureOnTheMachine,
+  HeartbeatPiece,
+  ToolShellOnMachine,
+  ToolShellsOnMachine
+} from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
@@ -283,6 +288,7 @@ const TOOL_PROC_LINE = 'toolproc '
 const TOOL_LISTEN_LINE = 'toollisten '
 const TOOL_SIZE_LINE = 'toolsize '
 const TOOL_SHELLS_LOOKED_FOR = 'toolscan'
+const TOOL_PROCS_LISTED = 'toolps'
 const LOOKED = 'looked'
 // CC§8 PLATFORM§67
 const TOOL_SHELLS_IN_FLIGHT =
@@ -298,10 +304,10 @@ const TOOL_SHELLS_IN_FLIGHT =
   `r="$(printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { printf "%s ", $1 }')"; ` +
   `if [ -n "$r" ]; then printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { sub(/^[^ ]+ /, ""); print }' | ` +
   `tr '\\n' '\\000' | xargs -0 $st 2>/dev/null | sed 's/^/${TOOL_SIZE_LINE}/'; tp="$(ps -A -o pid= -o ppid= -o etime= -o time= 2>/dev/null | awk -v r="$r" ` +
-  `'{ e[$1] = $3; c[$1] = $4; k[$2] = k[$2] " " $1 } END { n = split(r, s, " "); for (i = 1; i <= n; i++) { ` +
+  `'{ e[$1] = $3; c[$1] = $4; k[$2] = k[$2] " " $1 } END { if (NR) print "${TOOL_PROCS_LISTED}"; n = split(r, s, " "); for (i = 1; i <= n; i++) { ` +
   `h = 1; t = 1; q[1] = s[i]; while (h <= t) { p = q[h++]; if (p in e) print "${TOOL_PROC_LINE}" s[i] " " p " " e[p] " " c[p]; ` +
   `m = split(k[p], x, " "); for (j = 1; j <= m; j++) q[++t] = x[j] } } }')"; printf '%s\\n' "$tp"; ` +
-  `q="$(printf '%s\\n' "$tp" | awk '{ print $3 }')"; ` +
+  `q="$(printf '%s\\n' "$tp" | awk 'NF == 5 { print $3 }')"; ` +
   `if [ -z "$q" ]; then :; elif [ -d /proc ]; then { awk '$4 == "0A" { print "i", $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; ` +
   `find $(printf '%s\\n' "$q" | sed 's|.*|/proc/&/fd|') -lname 'socket:*' -printf '%h %l\\n' 2>/dev/null; } | ` +
   `awk '$1 == "i" { l["socket:[" $2 "]"] = 1; next } $2 in l { split($1, a, "/"); print "${TOOL_LISTEN_LINE}" a[3] }'; ` +
@@ -403,8 +409,13 @@ function toolShellsFrom(
   shellLines: string[],
   sizeLines: string[],
   procLines: string[],
-  listening: Set<number>
-): ToolShellOnMachine[] {
+  listening: Set<number>,
+  procsListed: boolean
+): ToolShellsOnMachine {
+  const found = shellLines.flatMap((line) => {
+    const m = /^(\d+) (.+)$/.exec(line)
+    return m ? [{ pid: Number(m[1]), output: m[2] }] : []
+  })
   const sizes = new Map(
     sizeLines.flatMap((line): [string, number][] => {
       const m = /^(.*):[^:]*:(\d+)$/.exec(line)
@@ -418,22 +429,25 @@ function toolShellsFrom(
     tree.push({ pid: Number(pid), ageMs: parsePsDuration(elapsed), cpuMs: parsePsDuration(cpu) })
     trees.set(Number(root), tree)
   }
-  return shellLines.flatMap((line) => {
-    const m = /^(\d+) (.+)$/.exec(line)
-    if (!m) return []
-    const pid = Number(m[1])
+  const shells = found.flatMap(({ pid, output }): ToolShellOnMachine[] => {
     const tree = trees.get(pid) ?? []
+    const itself = tree.find((p) => p.pid === pid)
+    if (!itself) return []
     return [
       {
-        output: m[2],
+        output,
         pid,
-        ageMs: tree.find((p) => p.pid === pid)?.ageMs ?? 0,
-        outputBytes: sizes.get(m[2]) ?? 0,
+        ageMs: itself.ageMs,
+        outputBytes: sizes.get(output) ?? 0,
         listening: tree.some((p) => listening.has(p.pid)),
         cpuMsByPid: new Map(tree.map((p) => [p.pid, p.cpuMs]))
       }
     ]
   })
+  return {
+    outputs: found.map(({ output }) => output),
+    shells: procsListed || !found.length ? shells : null
+  }
 }
 
 export function parseHeartbeat(
@@ -446,7 +460,7 @@ export function parseHeartbeat(
   stamps: string[]
   mirrors: MirrorStamps
   shells: ShellReport[]
-  toolShells: ToolShellOnMachine[] | null
+  toolShells: ToolShellsOnMachine | null
 } {
   const alive: string[] = []
   const stamps: string[] = []
@@ -456,6 +470,7 @@ export function parseHeartbeat(
   const toolSizeLines: string[] = []
   const listening = new Set<number>()
   let lookedForToolShells = false
+  let procsListed = false
   const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
   const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
@@ -505,6 +520,8 @@ export function parseHeartbeat(
       listening.add(Number(line.slice(TOOL_LISTEN_LINE.length)))
     } else if (!current && line === TOOL_SHELLS_LOOKED_FOR) {
       lookedForToolShells = true
+    } else if (!current && line === TOOL_PROCS_LISTED) {
+      procsListed = true
     } else if (!current) {
       if (line.trim()) alive.push(line.trim())
     } else if (line === 'git') {
@@ -523,10 +540,9 @@ export function parseHeartbeat(
     stamps,
     mirrors,
     shells,
-    toolShells:
-      lookedForToolShells && (toolProcLines.length > 0 || toolShellLines.length === 0)
-        ? toolShellsFrom(toolShellLines, toolSizeLines, toolProcLines, listening)
-        : null
+    toolShells: lookedForToolShells
+      ? toolShellsFrom(toolShellLines, toolSizeLines, toolProcLines, listening, procsListed)
+      : null
   }
 }
 

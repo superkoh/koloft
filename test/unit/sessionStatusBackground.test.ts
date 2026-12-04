@@ -5,7 +5,7 @@ import os from 'os'
 import type { SessionStatus } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
-import type { ToolShellOnMachine } from '@core/agent/agentsMain'
+import type { ToolShellOnMachine, ToolShellsOnMachine } from '@core/agent/agentsMain'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -1167,6 +1167,10 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
   }, 10_000)
 })
 
+function machineSaid(shells: ToolShellOnMachine[], programsListed = true): ToolShellsOnMachine {
+  return { outputs: shells.map((s) => s.output), shells: programsListed ? shells : null }
+}
+
 function machineShell(
   id: string,
   sh: Partial<ToolShellOnMachine> = {},
@@ -1765,7 +1769,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(parked(tracker, 'tabL18a')).toBeUndefined()
   }, 12_000)
 
-  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, and the dot rests once the machine no longer reports it", async () => {
+  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once the machine no longer reports it", async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     tracker.track('tabL18r', cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
@@ -1775,7 +1779,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
     tracker.toolShellsOnMachineSaid(
       'devbox',
-      [machineShell('bfg'), machineShell('bzz', {}, 'another-session')],
+      machineSaid([machineShell('bfg'), machineShell('bzz', {}, 'another-session')], false),
       Date.now()
     )
     tracker.setStatus('tabL18r', 'working')
@@ -1784,7 +1788,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(status(tracker, 'tabL18r')).toBe('working')
     tracker.toolShellsOnMachineSaid(
       'devbox',
-      [machineShell('bzz', {}, 'another-session')],
+      machineSaid([machineShell('bzz', {}, 'another-session')], false),
       Date.now()
     )
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
@@ -1802,10 +1806,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     return tracker
   }
 
-  function heartbeats(
-    tracker: SessionTracker,
-    says: () => ToolShellOnMachine[] | null
-  ): () => void {
+  function heartbeats(tracker: SessionTracker, says: () => ToolShellsOnMachine | null): () => void {
     const beat = setInterval(
       () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
       PROCS_SCAN_MS / 2
@@ -1815,13 +1816,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
 
   it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once a heartbeat no longer finds it", async () => {
     const tracker = await remoteTabWithAShell('tabR1', 'npm test')
-    tracker.toolShellsOnMachineSaid('devbox', [], Date.now())
+    tracker.toolShellsOnMachineSaid('devbox', machineSaid([]), Date.now())
     await sleep(5)
     tracker.setStatus('tabR1', 'working')
     await tracker.reportTurnEnd('tabR1', [{ id: 'btoolu_r', type: 'shell' }])
     expect(status(tracker, 'tabR1')).toBe('working')
     let running = true
-    const stop = heartbeats(tracker, () => (running ? [machineShell('btoolu_r')] : []))
+    const stop = heartbeats(tracker, () => machineSaid(running ? [machineShell('btoolu_r')] : []))
     try {
       await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
       expect(status(tracker, 'tabR1')).toBe('working')
@@ -1838,9 +1839,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
 
   it('on a remote tab, a reported shell that listens on a port and has gone quiet is a server: parked, and the turn-end lands, as on a local tab', async () => {
     const tracker = await remoteTabWithAShell('tabR2', 'python3 -m http.server 4179')
-    const stop = heartbeats(tracker, () => [
-      machineShell('btoolu_r', { listening: true, cpuMsByPid: new Map([[1, 100]]) })
-    ])
+    const stop = heartbeats(tracker, () =>
+      machineSaid([machineShell('btoolu_r', { listening: true, cpuMsByPid: new Map([[1, 100]]) })])
+    )
     try {
       await sleep(PROCS_SCAN_MS)
       tracker.setStatus('tabR2', 'working')
@@ -1863,7 +1864,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
 
   it("on a remote tab, heartbeats that could not reach the machine keep the machine's last answer, even past the silence cap, and only once that answer is too old to trust is a reported shell held no longer than the silence cap, as before the machine could be asked", async () => {
     const tracker = await remoteTabWithAShell('tabR3', 'npm test')
-    tracker.toolShellsOnMachineSaid('devbox', [machineShell('btoolu_r')], Date.now())
+    tracker.toolShellsOnMachineSaid('devbox', machineSaid([machineShell('btoolu_r')]), Date.now())
     const answeredAt = Date.now()
     const stop = heartbeats(tracker, () => null)
     try {

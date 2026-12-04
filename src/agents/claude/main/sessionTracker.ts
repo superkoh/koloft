@@ -11,7 +11,7 @@ import { encodeCwd } from '@shared/cwdKey'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
 import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
-import type { ToolShellOnMachine } from '@core/agent/agentsMain'
+import type { ToolShellsOnMachine } from '@core/agent/agentsMain'
 import { sharedProcessTable } from '../../../main/processTable'
 import { envMs, turnOf, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
 import type { ToolCall } from '@core/moment'
@@ -485,6 +485,7 @@ interface Tracked {
   procsAt: number
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
+  machineAnsweredAt: number
   lastInterruptTs: number
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
@@ -604,6 +605,7 @@ export class SessionTracker extends EventEmitter<{
       procs: null,
       shellActivity: new Map(),
       procsAt: 0,
+      machineAnsweredAt: 0,
       lastInterruptTs: 0,
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -885,7 +887,12 @@ export class SessionTracker extends EventEmitter<{
 
   private async refreshProcs(t: Tracked, force = false): Promise<void> {
     if (t.remote) {
-      if (Date.now() - t.procsAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) t.procs = null
+      const now = Date.now()
+      if (now - t.procsAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) {
+        t.procs = null
+        t.shellActivity.clear()
+      }
+      if (now - t.machineAnsweredAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) t.toolShellsOnMachine = []
       return
     }
     const observable = (x: ReportedTask): boolean =>
@@ -1035,17 +1042,19 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  toolShellsOnMachineSaid(host: string, shells: ToolShellOnMachine[] | null, at: number): void {
+  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void {
+    if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
       const folder = `/${t.info.sessionId}/tasks/`
-      const mine = (shells ?? []).flatMap(({ output, ...sh }): [string, ShellProc][] =>
-        t.info.sessionId && output.includes(folder)
-          ? [[path.posix.basename(output, '.output'), sh]]
-          : []
+      const idIfMine = (output: string): string[] =>
+        t.info.sessionId && output.includes(folder) ? [path.posix.basename(output, '.output')] : []
+      t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
+      t.machineAnsweredAt = at
+      if (!said.shells || at - t.procsAt < PROCS_SCAN_MS) continue
+      const mine = said.shells.flatMap(({ output, ...sh }): [string, ShellProc][] =>
+        idIfMine(output).map((id) => [id, sh])
       )
-      t.toolShellsOnMachine = mine.map(([id]) => id)
-      if (!shells || at - t.procsAt < PROCS_SCAN_MS) continue
       t.procs = { at, shells: new Map(mine) }
       t.procsAt = at
       this.sampleShellActivity(t, t.procs, at)

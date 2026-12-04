@@ -13,7 +13,7 @@ import {
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
-import type { HeartbeatPiece, ToolShellOnMachine } from '@core/agent/agentsMain'
+import type { HeartbeatPiece, ToolShellsOnMachine } from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34
@@ -63,7 +63,7 @@ export interface RemoteSyncDeps {
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, shells: ToolShellOnMachine[] | null, at: number): void
+  onToolShells?(host: string, said: ToolShellsOnMachine | null, at: number): void
 }
 
 interface HostState {
