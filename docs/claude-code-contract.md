@@ -175,11 +175,12 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   once instead of waiting for SessionStart hooks; 2.1.271 — the spinner names the
   running hook with elapsed time, and Esc cancels a prompt waiting on one. So a hook
   that does slow work before its report may never report.
-- **A hard exit fires no SessionEnd.** A clean exit (`/exit`, Ctrl+D, `logout`, SIGHUP
-  above, and SIGTERM and SIGINT below) fires it; a crash or `kill -9` fires none, so
-  only a liveness check notices. Ctrl+C typed in the pty only stops the running turn,
-  as Esc does (§2); a SIGINT sent to the process mid-turn fired SessionEnd `other` and
-  exited (2026-12-03, 2.1.335, 1 run). **SIGTERM counts as a clean exit**: it fires
+- **A hard exit fires no SessionEnd.** A clean exit (`/exit`, Ctrl+D, Ctrl+C twice at an
+  idle prompt, `logout`, SIGHUP above, SIGTERM below, and a SIGINT sent mid-turn) fires
+  it; a crash or `kill -9` fires none, so only a liveness check notices. Ctrl+C typed in
+  the pty mid-turn only stops the running turn, as Esc does (§2); a SIGINT sent to the
+  process mid-turn fired SessionEnd `other` and exited (2026-12-03, 2.1.335, 1 run). A
+  SIGINT sent to an idle claude was not probed yet. **SIGTERM counts as a clean exit**: it fires
   SessionEnd reason=`other`, then claude exits with code 143 (2026-09-29, CC 2.1.284:
   an idle interactive `claude` in a pty with SessionStart/SessionEnd hooks that log
   their payloads, sent `kill -TERM`). **claude waits for its
@@ -257,8 +258,8 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   `--settings` stops at a blocking dialog.** `strings` of the darwin-arm64 and
   linux-arm64 builds beside 2.1.334's (2026-12-03): the 34 names of 2.1.334 (the 33
   counted above, then `PreSkillShellCommand`, last, which `strings` first showed in
-  2.1.332) in the same order with `Interrupt` after `StopFailure`; the same SessionEnd reasons `clear`,
-  `resume`, `logout`, `prompt_input_exit`, `other`; no `ANTHROPIC_*` name new or gone;
+  2.1.332) in the same order with `Interrupt` after `StopFailure`; the same SessionEnd
+  reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`; no `ANTHROPIC_*` name new or gone;
   `CLAUDE_CODE_` names new `EVAL_MOCKED_TOOLS`, `LAUNCH_FOLDER_PLUGINS_TRUSTED` and
   `REMOTE_TOOLS_MCP_ONLY`, gone `PROJECT_DOC_LOOK_TIMEOUT_MS`, none spelled in `src/`.
   Of 90 `--help` pages (the root and every subcommand two levels down, darwin-arm64), 89
@@ -1207,7 +1208,9 @@ file with the field kept carries on both builds.
   Which limit sets the ~16 s was not read (5,000 ms and 15,000 ms constants sit beside
   the exit check; inferred, not checked). Linux not run; the exit texts appear as often
   in the linux-arm64 `strings` as in darwin-arm64's. The new result line still starts
-  with `Worktree removed`, the text the removal watch matches.
+  with `Worktree removed`, the text the removal watch matches. The page comes before the
+  title is cleared and before `Removing worktree…`, where the watch starts, so Koloft
+  meets it as it meets a dirty worktree's page: it waits in the tab for the owner's key.
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
@@ -1514,7 +1517,7 @@ ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
   `context-percentage` widget of ccstatusline 2.2.34, which Koloft's built-in status line
   runs, prints `used_percentage` as given, so it rendered the two as `10.0%` and
   `25.0%`: on 2.1.336 the status line says how near the next auto-compaction is, as
-  `/context` does. Other models and Linux not run.
+  `/context` does (issue #2932). Other models and Linux not run.
 
 Evidence: binary reading, the CLI reference and two local experiments, 2026-08-07, CC
 2.1.224; render latency measured in live testing (date and CC version not recorded).
@@ -3012,7 +3015,12 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   and claude opened a median 36 synchronized frames per one-tab wheel run; with the
   switch taken out 37 tore (wheel 10, trackpad 18, 14 tabs 9) and none came
   synchronized. `CLAUDE_CODE_FORCE_SYNC_OUTPUT` appears as often in the `strings` of
-  2.1.335 (darwin-arm64 and linux-arm64) as in 2.1.334's.
+  2.1.335 (darwin-arm64 and linux-arm64) as in 2.1.334's. Still so on 2.1.336
+  (2026-12-04, the same measurement): 0 paints tore with Koloft's launch and claude
+  opened a median 37 synchronized frames per one-tab wheel run; with the switch taken
+  out 36 tore (wheel 10, trackpad 21, 14 tabs 5) and none came synchronized. The switch
+  appears as often in 2.1.336's `strings` (darwin-arm64 and linux-arm64) as in
+  2.1.335's.
 - **Up to 2.1.325 the cheap scroll (a scroll region, `ESC[<top>;<bottom>r`, and
   `ESC[<n>S`/`T`, then only the rows that came into view) needs synchronized output on,
   no tmux, zellij or JetBrains terminal, and `CLAUDE_CODE_DECSTBM` set or the remote flag
@@ -3313,9 +3321,6 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `/help` showed `⌕ type to search` above the list on 2.1.336 (2.1.335: no search line,
   each command on two lines), with no `─` rule above or below it, and `inputBoxDraft`
   read no draft from either screen. Typed text was not seen in the field.
-  `CLAUDE_CODE_FORCE_SYNC_OUTPUT` appears as often in 2.1.336's `strings` (darwin-arm64
-  and linux-arm64) as in 2.1.335's, and a fullscreen scroll in a hidden Koloft window
-  drew 0 torn paints on 2.1.336 (median 37 synchronized frames), 36 with the fix taken out.
 - **An idle claude process holds a lot of memory**: measured 185–350 MB each for idle
   processes about two days old (date and CC version not recorded). On 2026-09-24, CC
   2.1.281, four live sessions (not idle, 20 min to 4 h old) held 196–403 MB each
@@ -5242,7 +5247,9 @@ Messages API whose model ran one Bash call with no `timeout`:
   (a `task-notification`, §27) and `claude -p` exited 0 after 150 s.
 
 Not probed: the interactive TUI (only `-p` ran); a `timeout` the model sets above 120 s
-(the tool's description says the most is 600000 ms).
+(the tool's description says the most is 600000 ms); whether the env name
+`BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, new in 2.1.336's `strings` (§1), changes when a
+background Bash call is stopped.
 
 Koloft dependents: the 9 minutes Koloft waits for the owner's answer to `koloft
 instructions add` / `set` (`OWNER_TYPES_A_SECRET_WITHIN_MS`) still reach a Claude Code
