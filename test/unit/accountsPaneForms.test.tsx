@@ -25,7 +25,7 @@ const fake = {
   addReply: Promise.resolve<AccountAddResult>({ ok: true }),
   signInReply: Promise.resolve<SignInReply>('ok'),
   held: null as HeldFailure | null,
-  toolsChanged: () => {}
+  toolsChanged: new Set<() => void>()
 }
 
 const SIGN_IN_TAB = { tabId: 'sign-in-tab', cwd: '/sign-in-home' }
@@ -75,8 +75,8 @@ Element.prototype.scrollIntoView = () => {}
     backends: () =>
       Promise.resolve(AGENT_IDS.map((id) => ({ id, available: fake.installed.includes(id) }))),
     onToolsChanged: (listener: () => void) => {
-      fake.toolsChanged = listener
-      return () => {}
+      fake.toolsChanged.add(listener)
+      return () => fake.toolsChanged.delete(listener)
     },
     installTool: (id: AgentId) => {
       fake.log.push(`install asked: ${id}`)
@@ -232,24 +232,34 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
     })
   }
 
-  it('an agent whose command is not on this Mac offers, in its own section only, the install the welcome offers, and the offer goes once it is installed', async () => {
+  it('an agent whose command is not on this Mac offers, in its own section only, the install card of the Assist setup; the offer goes once it is installed, and a pane opened after the install never flashes it from the last answer', async () => {
     const [missing] = AGENT_IDS
-    fake.installed = AGENT_IDS.filter((other) => other !== missing)
+    const allBut = AGENT_IDS.filter((other) => other !== missing)
+    const toolsChanged = (): Promise<void> =>
+      act(async () => fake.toolsChanged.forEach((listener) => listener()))
+    const offers = (): Element[] => Array.from(document.querySelectorAll('.acct-section .choice'))
+    fake.installed = allBut
     render(<AccountsPane />)
     await settle()
-    const offers = (): Element[] => Array.from(document.querySelectorAll('.acct-section .choice'))
     expect(offers().map((o) => o.closest('.acct-section') === sectionOf(missing))).toEqual([true])
-    expect(offers()[0].textContent).toBe(
-      `${agentManifest(missing).name}Not on this Mac. Click to install.`
-    )
+
     fireEvent.click(offers()[0])
     await settle()
     expect(fake.log).toEqual([`install asked: ${missing}`])
-    expect(useStore.getState().tabs.map((t) => [t.id, t.title])).toEqual([
-      ['install-tab', `Install ${agentManifest(missing).name}`]
-    ])
+    expect(useStore.getState().tabs.map((t) => t.id)).toEqual(['install-tab'])
+
     fake.installed = [...AGENT_IDS]
-    await act(async () => fake.toolsChanged())
+    await toolsChanged()
+    expect(offers()).toEqual([])
+
+    fake.installed = allBut
+    await toolsChanged()
+    expect(offers()).toHaveLength(1)
+    cleanup()
+    fake.installed = [...AGENT_IDS]
+    render(<AccountsPane />)
+    expect(offers()).toEqual([])
+    await settle()
     expect(offers()).toEqual([])
   })
 

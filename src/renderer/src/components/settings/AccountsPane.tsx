@@ -65,7 +65,7 @@ export function AccountsPane(): JSX.Element {
   const [form, setForm] = useState<PaneForm | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [removeFailed, setRemoveFailed] = useState<string | null>(null)
-  const { installed } = useInstalledBackends()
+  const { installed, answeredSinceMount } = useInstalledBackends()
   const [refresh, setRefresh] = useState<'idle' | 'busy' | 'done'>('idle')
   const refreshBeat = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(refreshBeat.current), [])
@@ -159,7 +159,7 @@ export function AccountsPane(): JSX.Element {
     const signInKind = signInKindOf(agent).id as AccountKind
     return (
       <div className="acct-section">
-        {installed && !backendAvailable(installed, agent) && (
+        {answeredSinceMount && installed && !backendAvailable(installed, agent) && (
           <div className="ob-choices">
             <InstallChoice backend={agent} />
           </div>
