@@ -3,7 +3,7 @@ import path from 'path'
 import { descendants, type ProcessTable } from '../../../main/processTable'
 import { makeExec, type Exec } from '../../../main/taskProcs'
 import { looksLikeClaude } from './claudeLiveness'
-import type { ToolShellOnMachine } from '@core/agent/agentsMain'
+import type { ToolShellOnMachine } from './machineToolShells'
 
 export type ShellProc = Omit<ToolShellOnMachine, 'output'>
 
