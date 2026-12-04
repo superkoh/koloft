@@ -692,7 +692,12 @@ promise nobody handled to the same log, with no toast.
   and each field kept its caret after the text already there (a React `onBlur` or
   `onFocus` on the field does not run). xterm then sends no focus report: in the hidden
   e2e window a terminal with `?1004h` on wrote `ESC[O` `ESC[I` for a plain blur and
-  click, and nothing for the swap.
+  click, and nothing for the swap. What else the swap does to the field (Chrome
+  158.0.8127.108 headless, the same day): a selected range stays selected in an
+  `<input>` and in a `<textarea>`; a `<textarea>` scrolled 3000 px away from its caret
+  stays there; a mouse drag that is selecting text goes on selecting; and a field whose
+  text changed since it got the caret fires `change` at the swap, after which the real
+  blur fires none.
 
 ## §11 `<webview>` guests: permissions
 

@@ -1,7 +1,8 @@
-const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
-const A_FIELD_WORDS_ARE_TYPED_IN = 'textarea, input'
+import { A_FIELD_WORDS_ARE_TYPED_IN } from './dialogOpen'
 
-let composing = false
+const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
+
+let fieldWithAWordOpen: EventTarget | null = null
 let owedOnceTheWordIsPicked = false
 let handBackFrame = 0
 
@@ -12,7 +13,7 @@ function handTheInputMethodBack(): void {
   handBackFrame = 0
   const field = document.activeElement
   if (!(field instanceof HTMLElement) || !field.matches(A_FIELD_WORDS_ARE_TYPED_IN)) return
-  if (composing) {
+  if (field === fieldWithAWordOpen) {
     owedOnceTheWordIsPicked = true
     return
   }
@@ -32,23 +33,21 @@ function handItBackNextFrame(): void {
   handBackFrame ||= requestAnimationFrame(handTheInputMethodBack)
 }
 
-export function handTheInputMethodBackWhenAPageFieldLosesTheCaret(): void {
-  window.addEventListener(
-    'compositionstart',
-    () => {
-      composing = true
-    },
-    true
-  )
-  window.addEventListener(
-    'compositionend',
-    () => {
-      composing = false
-      if (!owedOnceTheWordIsPicked) return
-      owedOnceTheWordIsPicked = false
-      setTimeout(handItBackNextFrame, 0)
-    },
-    true
-  )
+// PLATFORM§10
+export function watchTheHostInputMethod(): void {
+  const aWordIsOpen = (e: Event): void => {
+    fieldWithAWordOpen = e.target
+    window.api.browser.reportComposing(true)
+  }
+  const theWordIsPicked = (): void => {
+    fieldWithAWordOpen = null
+    window.api.browser.reportComposing(false)
+    if (!owedOnceTheWordIsPicked) return
+    owedOnceTheWordIsPicked = false
+    setTimeout(handItBackNextFrame, 0)
+  }
+  document.addEventListener('compositionstart', aWordIsOpen, true)
+  document.addEventListener('compositionupdate', aWordIsOpen, true)
+  document.addEventListener('compositionend', theWordIsPicked, true)
   window.api.browser.onTakeInputMethodBack(handItBackNextFrame)
 }

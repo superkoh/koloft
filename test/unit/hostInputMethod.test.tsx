@@ -4,6 +4,7 @@ import { cleanup, render } from '@testing-library/react'
 
 let aPageFieldLosesTheCaret = (): void => {}
 const caretMoves: string[] = []
+const mainHeardAWordIsOpen: boolean[] = []
 const A_WHOLE_HAND_BACK = [
   'focusout INPUT',
   'focusin TEXTAREA',
@@ -25,17 +26,18 @@ beforeAll(async () => {
     browser: {
       onTakeInputMethodBack: (cb: () => void) => {
         aPageFieldLosesTheCaret = cb
-      }
+      },
+      reportComposing: (on: boolean) => mainHeardAWordIsOpen.push(on)
     }
   }
-  const { handTheInputMethodBackWhenAPageFieldLosesTheCaret } =
-    await import('../../src/renderer/src/inputMethodHandBack')
-  handTheInputMethodBackWhenAPageFieldLosesTheCaret()
+  const { watchTheHostInputMethod } = await import('../../src/renderer/src/hostInputMethod')
+  watchTheHostInputMethod()
 })
 
 afterEach(() => {
   cleanup()
   caretMoves.length = 0
+  mainHeardAWordIsOpen.length = 0
 })
 
 function fieldTheOwnerTypesIn(): { field: HTMLInputElement; heard: ReturnType<typeof vi.fn> } {
@@ -60,13 +62,14 @@ describe('handing the input method back when a Workbench page’s field loses th
     expect(document.querySelectorAll('textarea')).toHaveLength(0)
   })
 
-  it('waits while a word is still open in the field, and hands back once the word is picked', async () => {
+  it('tells main while a word is open in the field, waits for it, and hands back once the word is picked', async () => {
     const { field, heard } = fieldTheOwnerTypesIn()
     field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     aPageFieldLosesTheCaret()
     await nextFrame()
     expect(caretMoves).toEqual([])
     field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+    expect(mainHeardAWordIsOpen).toEqual([true, false])
     await nextTimer()
     await nextFrame()
     expect(caretMoves).toEqual(A_WHOLE_HAND_BACK)
@@ -74,14 +77,25 @@ describe('handing the input method back when a Workbench page’s field loses th
     expect(document.activeElement).toBe(field)
   })
 
-  it('leaves the caret alone when it is in a menu and not in a field words are typed in', async () => {
-    const { getByRole } = render(<div role="listbox" tabIndex={-1} />)
-    const menu = getByRole('listbox')
-    menu.focus()
+  it('a word left open in a field that has since gone does not hold up the field the owner types in next', async () => {
+    const gone = fieldTheOwnerTypesIn().field
+    gone.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    cleanup()
+    const { field } = fieldTheOwnerTypesIn()
+    aPageFieldLosesTheCaret()
+    await nextFrame()
+    expect(caretMoves).toEqual(A_WHOLE_HAND_BACK)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('leaves the caret alone when it is on a checkbox, where no words are typed', async () => {
+    const { getByRole } = render(<input type="checkbox" />)
+    const box = getByRole('checkbox')
+    box.focus()
     caretMoves.length = 0
     aPageFieldLosesTheCaret()
     await nextFrame()
     expect(caretMoves).toEqual([])
-    expect(document.activeElement).toBe(menu)
+    expect(document.activeElement).toBe(box)
   })
 })

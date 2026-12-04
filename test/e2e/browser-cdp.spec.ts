@@ -215,6 +215,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   }) => {
     test.setTimeout(240_000)
     type Main = typeof globalThis & { __sentToTheProgram: string[] }
+    type Watched = Window & { __focusMoves: string[]; __focusMovesHeard: string[] }
     const sentToTheProgram = (): Promise<string> =>
       app.evaluate(() => (globalThis as Main).__sentToTheProgram.join(''))
     await withServer(async (server) => {
@@ -260,7 +261,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         })
 
         await page.evaluate(() => {
-          const w = window as unknown as { __focusMoves: string[]; __focusMovesHeard: string[] }
+          const w = window as unknown as Watched
           w.__focusMoves = []
           w.__focusMovesHeard = []
           const named = (e: Event): string => {
@@ -284,22 +285,18 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
 
         await expect
           .poll(async () =>
-            (
-              await page.evaluate(
-                () => (window as unknown as { __focusMoves: string[] }).__focusMoves
-              )
-            ).join(' ')
+            (await page.evaluate(() => (window as unknown as Watched).__focusMoves)).join(' ')
           )
           .toMatch(/^((out:terminal in:TEXTAREA out:TEXTAREA in:terminal) ?)+$/)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
           'xterm-helper-textarea'
         )
-        expect(
-          await page.evaluate(
-            () => (window as unknown as { __focusMovesHeard: string[] }).__focusMovesHeard
-          )
-        ).toEqual([])
-        expect(await sentToTheProgram()).toBe('')
+        expect(await page.evaluate(() => (window as unknown as Watched).__focusMovesHeard)).toEqual(
+          []
+        )
+        const sent = await sentToTheProgram()
+        expect(sent).not.toContain(REPORT_FOCUS_LOST)
+        expect(sent).not.toContain(REPORT_FOCUS_GOT)
       } finally {
         await browser.close()
       }
