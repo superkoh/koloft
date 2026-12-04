@@ -307,6 +307,18 @@ export class AgyApi {
     })
   }
 
+  // AGY§16
+  async refuse(conversationId: string, pending: PendingInteraction): Promise<void> {
+    await this.call('HandleCascadeUserInteraction', {
+      cascadeId: conversationId,
+      interaction: {
+        trajectoryId: pending.trajectoryId,
+        stepIndex: pending.stepIndex,
+        askQuestion: { cancelled: true }
+      }
+    })
+  }
+
   // AGY§16 AGY§17
   streamState(
     conversationId: string,

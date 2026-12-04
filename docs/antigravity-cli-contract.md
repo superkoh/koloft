@@ -1199,6 +1199,14 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     above `N+1` opens nothing and the Esc then skips. Koloft does the same as for Codex
     instead: once the person pressed a key in a question since it was asked, it
     leaves it to them and presses nothing.
+- **Esc skips one question at a time; skipping the last sends them all as skipped, and
+  the turn goes on.** agy 1.5.23 (build `1.5.23-4790387785728000`, Linux arm64 from the
+  manifest, sha512 checked), Docker `--network none` (`koloft-probe-muse-agy`, tmux,
+  160×50, a plain user), a fresh `--gemini_dir` with onboarding and trust seeded, a
+  fake Gemini server answering with `ask_question`, keys by `tmux send-keys`,
+  2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
+  `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
+  "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
@@ -1354,7 +1362,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | `"askQuestion":{"responses":[{"question":"…","selectedOptionIds":["2"]}]}` | the model gets `A1: Banana` |
   | `"askQuestion":{"responses":[{"question":"…","writeInResponse":"A ripe mango, please"}]}` | the model gets `A1: A ripe mango, please` (1.4.7, 2026-10-29; the field is `write_in_response` on `AskQuestionEntry` in the binary's strings) |
   | two `responses`, one `selectedOptionIds`, one `writeInResponse`, for a call of two questions | the model gets `A1: A ripe mango\nA2: Large` (same day) |
-  | `"askQuestion":{"cancelled":true}` | the question closes |
+  | `"askQuestion":{"cancelled":true}` | the question closes, of one question or two: the step goes `CORTEX_STEP_STATUS_ERROR`, the screen reads "❌ AskQuestion cancelled by user" and "Answered from another device.", and the model at once gets the function response `{"error": "Encountered error in tool execution: user cancelled ask_question"}` and the turn goes on (1.5.23, 2026-12-03, the setup of AGY§14's Esc bullet) |
   | a step not waiting | `500 "input not registered for step <n>"` |
 
   The TUI shows "Answered from another device."
