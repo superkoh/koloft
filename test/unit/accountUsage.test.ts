@@ -481,6 +481,11 @@ describe('autoProbeDue', () => {
     expect(autoProbeDue([codex({ at: NOW_MS - 60 * M })], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 1_000 })], null, NOW_MS)).toBe(false)
   })
+  it('a row whose last read failed is a reason to probe however fresh the usage it still shows', () => {
+    const failed = view({ name: 'a', usage: snap({ at: NOW_MS - 1_000 }), probeError: 'network' })
+    expect(autoProbeDue([failed], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([failed], NOW_MS - M, NOW_MS)).toBe(false)
+  })
   it('rows that can never carry a number are not a reason to probe', () => {
     const rows = [
       aged('alpha', 1_000),

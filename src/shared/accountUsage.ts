@@ -246,7 +246,7 @@ export function autoProbeDue(
   let oldest = Infinity
   for (const a of rows) {
     const at = measuredAt(a)
-    if (at === undefined) return true
+    if (at === undefined || a.probeError) return true
     if (at < oldest) oldest = at
   }
   return nowMs - oldest > AUTO_PROBE_MS
