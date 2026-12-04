@@ -36,6 +36,21 @@ import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 let server: FixtureServer
 let transcript: string
 
+// PLATFORM§9
+const WIDE_GAMUT_CAPTURE_READ_BACK_AS_SRGB_IS_OFF_BY = 1
+
+async function expectPictureCentreIs(
+  app: ElectronApplication,
+  picture: string,
+  colour: [number, number, number]
+): Promise<void> {
+  const centre = await pictureCentre(app, picture)
+  const near = centre.every(
+    (channel, i) => Math.abs(channel - colour[i]) <= WIDE_GAMUT_CAPTURE_READ_BACK_AS_SRGB_IS_OFF_BY
+  )
+  expect(near, `the picture's centre is ${centre}, not ${colour}`).toBe(true)
+}
+
 test.beforeEach(async ({ page, env }) => {
   test.setTimeout(180_000)
   server = await startEchoServer()
@@ -91,7 +106,7 @@ test.describe('Pick an element in a Workbench web tab and paste it into the sess
     const picture = picturePath(prompt)
     expect(picture.startsWith(path.join(env.userData, 'element-picks') + path.sep)).toBe(true)
     expect(isPng(picture)).toBe(true)
-    expect(await pictureCentre(app, picture)).toEqual([10, 120, 250])
+    await expectPictureCentreIs(app, picture, [10, 120, 250])
     expect(await guest.evaluate('window.clicks')).toBe(0)
 
     const button = page.locator(BROWSER.pickButton)
@@ -257,7 +272,7 @@ test.describe('Pick an element in a Workbench web tab and paste it into the sess
     const prompt = await onePromptWith('BP-08')
     expect(prompt).toContain(`Inside the frame: ${inner}`)
     expect(prompt).toContain('Element: button#in')
-    expect(await pictureCentre(app, picturePath(prompt))).toEqual([200, 10, 10])
+    await expectPictureCentreIs(app, picturePath(prompt), [200, 10, 10])
 
     await page.waitForTimeout(INSPECT_MODE_SETTLES_MS)
     expect(agentFrame()?.isDetached()).toBe(false)
