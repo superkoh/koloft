@@ -461,6 +461,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const workspace = member?.workspacePath ?? (entry ? this.workspaceFor(entry.cwd) : undefined)
     return workspace ? this.rows(workspace).find((row) => row.id === key) : undefined
   }
+  protected stillRunningOn(host: string, problem: string, title: string | undefined): void {
+    const which = title ? `“${title}”` : 'a session'
+    this.deps.error(`Could not stop ${which} on ${host}: ${problem}. It is still running there.`)
+  }
   hasHistoryOn(host: string): boolean {
     for (const key of this.history.keys()) if (hostOfKey(key) === host) return true
     return false
