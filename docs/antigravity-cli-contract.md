@@ -2403,6 +2403,13 @@ repository, like the butler's.
   user-role message after the prompt (§12), the file a rule in `systemInstruction`.
 - Not probed for the memory lines above: the macOS build, `--mode accept-edits`, the
   Google sign-in route, and the owner's own `~/.gemini/GEMINI.md` beside it.
+- **No `rules` folder reaches the model.** 2026-12-03, agy 1.5.10 linux-arm64, Docker
+  (`--network none`), a fake Gemini server writing down each request,
+  `agy --gemini_dir=<gd> -p hi --output-format json` in a trusted folder; a codeword in
+  each file. The request held the cwd's `AGENTS.md` as its `<RULE[…]>`. It held none of
+  `<workspace>/{.agents,.agent,_agents}/rules/r.md`, `<gd>/config/rules/r.md`,
+  `<gd>/rules/r.md` and `<gd>/antigravity-cli/rules/r.md`, nor any path to them, nor the
+  control `<workspace>/.agents/notes/x.md`. Not probed: the macOS build and the TUI.
 
 Koloft dependents: the butler's folder gets that `AGENTS.md` when an Antigravity butler
 starts, as a Codex one does (`src/main/assistMemory.ts`); the Session defaults dialog says

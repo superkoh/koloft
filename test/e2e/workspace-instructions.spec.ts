@@ -195,7 +195,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
         `${left('', '')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.`
       )
       await expect(hints.nth(1)).toHaveText(
-        "Where the project's own CLAUDE.md, AGENTS.md or GEMINI.md says otherwise, an agent may follow that file instead."
+        "Where the project's own CLAUDE.md, AGENTS.md, CLAUDE.local.md or GEMINI.md says otherwise, an agent may follow that file instead."
       )
       const rules = 'Docs: sonnet, low.'
       await dlg.getByRole('textbox', { name: 'How agents pick' }).fill(rules)

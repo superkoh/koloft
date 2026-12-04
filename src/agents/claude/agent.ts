@@ -50,7 +50,9 @@ export const agent = {
   memoryFoldersItsFileToolsWrite: ['.claude/projects/*/memory'],
   questionToolName: 'AskUserQuestion',
   // CC§30
-  instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],
+  instructionFileNames: ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md'],
+  // CC§30
+  instructionFolders: ['.claude/rules'],
   // CC§9
   trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
   // CC§13
