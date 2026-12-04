@@ -4,9 +4,8 @@ import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shar
 import { basename } from '@shared/preview'
 import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
 import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
-import { effortsFor } from '@shared/cronModels'
 import { isValidModelName } from '@shared/cronNames'
-import { ownPickOf, tiersOf } from '@shared/sessionPicks'
+import { effortsOfAPick, ownPickOf, tiersOf } from '@shared/sessionPicks'
 import { ownPickModels } from '@shared/sessionDefaults'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { bytesLeft, cleanInstructions, textInUse } from '@core/ownerInstructions'
@@ -121,7 +120,7 @@ export function SessionDefaultsDialog({
   })
 
   const effortsOf = (b: BackendId, m: string | undefined): readonly CronEffort[] =>
-    (m && familyEfforts?.[b]?.[m]) || effortsFor(b, m)
+    effortsOfAPick(familyEfforts, b, m)
   const pickOf = (b: BackendId): OwnPick | undefined => {
     const m = modelOf(picks[b])
     const e = picks[b].effort
