@@ -1164,6 +1164,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await startSessionIn(page, 'ws-b', { method: 'Claude' })
         await row.click()
         await wsRows(page, 'ws-b').first().click()
+        await expect(row).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
         await page.waitForTimeout(SEVERAL_IDLE_TABS_WOULD_HAVE_SLEPT_MS)
         expect(processAlive(agent)).toBe(true)
 
