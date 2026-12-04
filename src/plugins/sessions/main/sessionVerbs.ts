@@ -1389,8 +1389,11 @@ export function sessionVerb(d: SessionVerbDeps): {
       d.closeSoon([target, ...started.close], (closed, text) => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        if (starter?.tabId && !starter.overseer)
-          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`)
+        if (!starter?.tabId || starter.overseer) return
+        const notice = `${FROM_KOLOFT}${text}`
+        const cannotHold = textItCannotHold(starter.backend, notice)
+        if (cannotHold) d.undelivered(starter.tabId, starter, cannotHoldRefusal(cannotHold))
+        else void deliver('send', starter, notice, caller, false).catch(() => {})
       })
       return answered(
         [

@@ -1325,7 +1325,7 @@ describe('koloft session close', () => {
     expect(h.resumed).toEqual([])
   })
 
-  it('a close notice the starter cannot take is reported as undelivered, in words a Claude Code butler can take', async () => {
+  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
     const h = harness(
       [
         session('me', 'claude', { title: 'Lead' }),
@@ -1343,11 +1343,10 @@ describe('koloft session close', () => {
     await h.verb(['close'], from('kid'))
     h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
 
-    await vi.waitFor(() => expect(h.undelivered).toHaveLength(1))
-    expect(h.undelivered[0]).toEqual(expect.objectContaining({ callerTab: 'kid', name: 'Lead' }))
-    expect(
-      textItCannotHold('claude', `[Koloft] Could not deliver to Lead: ${h.undelivered[0].why}`)
-    ).toBeUndefined()
+    expect(h.undelivered).toEqual([
+      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
+    ])
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
     expect(h.lines).toEqual([])
   })
 
