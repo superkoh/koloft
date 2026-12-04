@@ -1836,6 +1836,82 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
   })
 
+  it('a turn whose reply came while a command still ran in the background, which agy then carries on by itself once that command ends with no status frame of its own, shows working again until its done', async () => {
+    apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
+    say(id, state('working'))
+    pushStream(running)
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE' } })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).not.toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', backgroundTasksUpdate: {} }
+    })
+    pushStream(running)
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    say(id, state('done'))
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+
+    const daemon = {
+      totalLength: 1,
+      backgroundTasks: [
+        {
+          taskSnapshot: {
+            taskId: `${A}/task-9`,
+            toolName: 'run_command',
+            description: 'vite dev',
+            isDaemon: true,
+            startTime: Date.now()
+          }
+        }
+      ]
+    }
+    say(id, state('working'))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: daemon
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
+    )
+    say(id, state('done'))
+    say(id, state('working'))
+    const seen: string[] = []
+    runtime.on('status', (e) => e.tabId === id && seen.push(e.next))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: daemon
+      }
+    })
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    expect(seen).toEqual([])
+    expect(runtime.statusOf(id)).toBe('working')
+  })
+
   it('a next turn the stream shows running before the terminal has even ended the last one is still ended by its own stream IDLE', async () => {
     apiAnswers = true
     let pushStream!: (msg: unknown) => void

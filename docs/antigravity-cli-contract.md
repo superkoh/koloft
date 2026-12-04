@@ -641,9 +641,22 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   that turn sends no `idle`. (agy 1.5.10, Linux arm64, Docker with no network, a python
   pty answering the terminal's queries, `AGY_CLI_OSC7501=on`, fake Gemini server,
   2026-11-20, 1 run.)
-- A turn agy starts by itself (a background command finished, a subagent reported
-  back) sends `working` then `done`. `!cmd` sends no `working`. No OSC 9, OSC 777 or
-  bare BEL was seen; no OSC 0/2 unless a title script is set (§11).
+- **A reply given while a command still runs in the background ends no turn on 7501, and
+  agy carrying on once that command ends starts none.** The model ran `sleep 8` with
+  `WaitMsBeforeAsync: 500` (it went to the background), then answered with text: the
+  screen showed the reply and the stream sent `IDLE` with `fullyIdle` omitted (§16), but
+  7501 sent nothing. When the command ended, agy took its result as a new model call and
+  ran three more `run_command` steps on its own: the stream sent `IDLE` with an empty
+  `backgroundTasksUpdate`, then `RUNNING`; 7501 still sent nothing, no `working`. Only
+  when that run ended did 7501 send one `done`, holding the last reply. Hooks: `Stop`
+  (`fullyIdle: false`) after the first reply, `PreInvocation` before each of agy's own
+  calls, `Stop` (`fullyIdle: true`) at the end. 2026-12-04, agy 1.5.24 (3 runs) and
+  1.5.10 (1 run), Linux arm64, Docker `--network none`, tmux, `AGY_CLI_OSC7501=on`, a fake
+  Gemini server, `--dangerously-skip-permissions`, the frames read through `tmux
+  pipe-pane`. macOS: not probed. Koloft dependent: a local tab shows working again on the
+  stream's `RUNNING` after the bare `IDLE` that ended its turn, while 7501 has sent nothing
+  since. `!cmd` sends no `working`. No OSC 9, OSC 777 or bare BEL was seen; no OSC 0/2
+  unless a title script is set (§11).
 
 ## §11 Status line and window title scripts
 
@@ -1448,6 +1461,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   agy sends `"backgroundTasksUpdate": {}` with `totalLength` and `backgroundTasks`
   omitted), `turnsUpdate`, `activeHook`;
   protojson omits `fullyIdle` when `false` and sends `"fullyIdle": true` when `true`.
+  A reply given while a background command runs sends `IDLE` with `fullyIdle` omitted;
+  when the command ends and agy carries on by itself, `IDLE` with `"backgroundTasksUpdate":
+  {}`, then `RUNNING`, with no 7501 frame at either (§10).
   Between a turn and the next one (agy 1.5.10, Linux arm64, Docker with no network, a
   python pty answering the terminal's queries, `AGY_CLI_OSC7501=on`, fake Gemini
   server, 2026-11-20, 1 run of each):
@@ -1534,6 +1550,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `promptTokenCount` from the model did nothing. The screen shows only "Working...";
   7501, hooks and `Stop` (`NO_TOOL_CALL`) look like a normal turn; the transcript gets
   `USER_INPUT`, `CHECKPOINT`, `PLANNER_RESPONSE`.
+  On 1.5.24 (2026-12-04, Linux arm64, Docker, a fake Gemini server answering
+  `run_command` after `run_command` in one turn) no compaction came: requests grew to
+  1.77 MB over 160 calls (each output 14,000 `a`), to 1.70 MB over 150 calls (10 KB of
+  random base64 each), and to 1.42 MB with the server reporting `promptTokenCount` as a
+  third of the request's bytes; 1 run each. What starts it there: not probed.
 - The only live sign of either: in `StreamAgentStateUpdates`, `activeHook
   {HOOK_TYPE_PRE_INVOCATION, hookName:"context_summary"}` stays on for the whole
   compaction (seconds); on a normal turn it lasts under 1 ms. `GetCascadeTrajectory`
