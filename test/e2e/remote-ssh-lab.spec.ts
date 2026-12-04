@@ -686,6 +686,41 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  test('E-SSH-59: a Claude Code session resumed on the machine after Koloft ended it there, whose tmux name a session running there holds again, attaches to that session with the account’s key in no file there', async ({
+    env
+  }) => {
+    const heldThere = 'a session of that name was already running'
+    seedSettings(env, { hintsOff: true })
+    await withLab(env, async ({ app, page, lab }) => {
+      await addMachine(page, 'kt-key', 'kuser')
+      await startSessionIn(page, 'kt-key', { remote: true })
+      const row = wsRows(page, 'kt-key').first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const { sessionId } = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.alive
+      )!
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      runOnTarget(
+        lab,
+        'kuser',
+        `tmux -L koloft new-session -d -s k-${sessionId} 'echo ${heldThere}; exec sleep 600'`
+      )
+
+      await row.click()
+      await expect
+        .poll(
+          async () => {
+            const tabId = await row.getAttribute('data-tab-id')
+            return tabId ? terminalText(page, tabId) : ''
+          },
+          { timeout: 60_000 }
+        )
+        .toContain(heldThere)
+      expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
+    })
+  })
+
   test('E-SSH-02: a password login says so on the dot, and once the password is typed in the session tab, files and sessions work', async ({
     env
   }) => {
