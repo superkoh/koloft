@@ -40,7 +40,8 @@ export interface SlashDeps {
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
-  ownerHasUnsentKeys(tabId: string): boolean
+  ownerTypedWordsSince(tabId: string, at: number): boolean
+  ownerHasUnsentWords(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -178,7 +179,9 @@ export class SlashCommands {
         if (!idle()) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
-        const lines = await this.d.screen(tab).catch(() => undefined)
+        const screenNeeded =
+          this.d.ownerHasUnsentWords(tab) || !this.itsTranscriptHoldsWhatItPrints(tab)
+        const lines = screenNeeded ? await this.d.screen(tab).catch(() => undefined) : undefined
         ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
         if (ownersWords) return false
         const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
@@ -201,14 +204,15 @@ export class SlashCommands {
     }
   }
 
+  // CC§12 CODEX§21 AGY§23
   private holdsTheOwnersUnsentWords(tab: string, lines: string[]): boolean {
-    if (!this.d.ownerHasUnsentKeys(tab)) return false
+    if (!this.d.ownerHasUnsentWords(tab)) return false
     const draft = this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines)
     if (!draft) return false
     const last = this.lastTyped.get(tab)
     const koloftsOwnLeftover =
       !!last &&
-      !this.d.ownerPressedAKeySince(tab, last.typedAt) &&
+      !this.d.ownerTypedWordsSince(tab, last.typedAt) &&
       withoutSpaces(draft).includes(withoutSpaces(last.text))
     return !koloftsOwnLeftover
   }
