@@ -281,6 +281,7 @@ interface AgyRun extends StoredRun {
   liveWrites: number
   unattributedBackground?: boolean
   mainTurnActive?: boolean
+  stoppedWithWorkLeft?: boolean
   exitedAskToIdle?: boolean
   lastTool?: {
     name: string
@@ -2737,6 +2738,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       run.turnEndedOnTerminal = false
     }
     run.terminalState = status.state
+    run.stoppedWithWorkLeft = false
     if (status.state === 'idle' || status.state === 'error') run.mainTurnActive = false
     if (status.state === 'working') run.exitedAskToIdle = false
     const turn = this.deps.runtime.turn(run.tabId)
@@ -2935,6 +2937,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.streamRunStarts = 0
     run.terminalTurnStarts = 0
     run.turnEndedOnTerminal = false
+    run.stoppedWithWorkLeft = false
     const stream = run.api.streamState(id, (message) => {
       if (
         this.runs.get(run.tabId) !== run ||
@@ -2968,8 +2971,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.streamShowsRunning !== undefined &&
         (run.terminalState === 'working' || run.terminalState === 'blocked') &&
         (run.terminalTurnStarts ?? 0) > (run.streamRunStarts ?? 0)
-      if (st && !idleNow && run.streamShowsRunning === false)
+      // AGY§10 AGY§16
+      const carriesOnUnannounced = st === 'CASCADE_RUN_STATUS_RUNNING' && !!run.stoppedWithWorkLeft
+      if (st && !idleNow && run.streamShowsRunning === false && !carriesOnUnannounced)
         run.streamRunStarts = (run.streamRunStarts ?? 0) + 1
+      if (carriesOnUnannounced) {
+        run.stoppedWithWorkLeft = false
+        if (this.deps.runtime.turn(run.tabId) === 'ended')
+          this.deps.events(run.tabId, { type: 'prompt' })
+      }
       if (st) run.streamShowsRunning = !idleNow
       if (idleNow && !run.remote) {
         run.log.read()
@@ -3007,6 +3017,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (update.fullyIdle === true && idleNow) {
         this.endCompaction(run)
         run.mainTurnActive = false
+        run.stoppedWithWorkLeft = false
         run.exitedAskToIdle = false
         run.unattributedBackground = false
         run.pendingSpawns = undefined
@@ -3047,8 +3058,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           run.unattributedBackground = true
           this.publishBackground(run)
         }
-        if (!run.waiting?.plan && (turn === 'working' || turn === 'approval' || turn === 'input'))
+        if (!run.waiting?.plan && (turn === 'working' || turn === 'approval' || turn === 'input')) {
+          run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
           this.deps.events(run.tabId, { type: 'stop' })
+        }
       }
     })
     run.stream = { conversationId: id, close: stream.close }
