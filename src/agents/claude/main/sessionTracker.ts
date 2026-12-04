@@ -436,6 +436,21 @@ export function findTranscript(projectsRoot: string, sessionId: string): string 
     .reduce((a, b) => (b.size > a.size ? b : a)).file
 }
 
+interface ShellActivity {
+  seen: Map<number, number>
+  spentMs: number
+  outputBytes: number
+  printed: boolean
+  at: number
+  quiet: boolean
+  listened: boolean
+  programStartsSeenAt: number[]
+  broughtBackByProgramStarts: boolean
+}
+
+const startsProgramsLikeAJob = (activity: ShellActivity): boolean =>
+  activity.programStartsSeenAt.length >= PROGRAM_STARTS_SEEN_BY_A_JOB
+
 interface Tracked {
   info: SessionInfo
   compactingFrom?: Turn
@@ -467,20 +482,7 @@ interface Tracked {
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   procs: TaskProcs | null
-  shellActivity: Map<
-    string,
-    {
-      seen: Map<number, number>
-      spentMs: number
-      outputBytes: number
-      printed: boolean
-      at: number
-      quiet: boolean
-      listened: boolean
-      programStartsSeenAt: number[]
-      parkedAsServer: boolean
-    }
-  >
+  shellActivity: Map<string, ShellActivity>
   procsAt: number
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
@@ -834,10 +836,9 @@ export class SessionTracker extends EventEmitter<{
           if (
             sh.listening &&
             activity &&
-            (activity.quiet || activity.parkedAsServer) &&
-            activity.programStartsSeenAt.length < PROGRAM_STARTS_SEEN_BY_A_JOB
+            (activity.quiet || activity.broughtBackByProgramStarts) &&
+            !startsProgramsLikeAJob(activity)
           ) {
-            activity.parkedAsServer = true
             parked.push({
               id: task.id,
               kind: 'server',
@@ -876,15 +877,17 @@ export class SessionTracker extends EventEmitter<{
     return busy
   }
 
-  private aReportedShellRunsAJob(t: Tracked): boolean {
-    return t.reported.some(
-      (task) =>
-        task.type === 'shell' &&
+  private reportedShellsRunningAJob(t: Tracked): ShellActivity[] {
+    return t.reported.flatMap((task) => {
+      const activity = t.shellActivity.get(task.id)
+      return task.type === 'shell' &&
         !t.ledger.isMonitor(task.id) &&
-        !!t.procs?.shells.has(task.id) &&
-        (t.shellActivity.get(task.id)?.programStartsSeenAt.length ?? 0) >=
-          PROGRAM_STARTS_SEEN_BY_A_JOB
-    )
+        t.procs?.shells.has(task.id) &&
+        activity &&
+        startsProgramsLikeAJob(activity)
+        ? [activity]
+        : []
+    })
   }
 
   private setBackgroundItems(t: Tracked, items: BackgroundItem[]): void {
@@ -933,7 +936,7 @@ export class SessionTracker extends EventEmitter<{
           quiet: false,
           listened: sh.listening,
           programStartsSeenAt: [],
-          parkedAsServer: false
+          broughtBackByProgramStarts: false
         })
         continue
       }
@@ -1418,9 +1421,12 @@ export class SessionTracker extends EventEmitter<{
     }
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
       if (s === 'working' || s === 'approval') return
-      const startingProgramsAgain = t.caughtUp && this.aReportedShellRunsAJob(t)
-      if (this.judgeReported(t, startingProgramsAgain) && startingProgramsAgain)
+      const startingProgramsAgain = t.caughtUp ? this.reportedShellsRunningAJob(t) : []
+      const comesBack = startingProgramsAgain.length > 0
+      if (this.judgeReported(t, comesBack) && comesBack) {
+        for (const activity of startingProgramsAgain) activity.broughtBackByProgramStarts = true
         this.applyStatus(t, 'ended', true)
+      }
       return
     }
     // CC§8
