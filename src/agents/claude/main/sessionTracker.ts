@@ -10,7 +10,8 @@ import { TurnLog, type SaidLine, type Turn as TalkTurn } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
-import { inspectTaskProcs, type TaskProcs } from './taskProcs'
+import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
+import type { ToolShellsOnMachine } from '@core/agent/agentsMain'
 import { sharedProcessTable } from '../../../main/processTable'
 import { envMs, turnOf, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
 import type { ToolCall } from '@core/moment'
@@ -67,6 +68,7 @@ const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
 // CC§8
 const TEAMMATE_QUIET_MS = envMs('KOLOFT_TEAMMATE_QUIET_MS', 60_000)
 const PROCS_SCAN_MS = envMs('KOLOFT_PROCS_SCAN_MS', 5000)
+const MACHINE_ANSWER_TRUSTED_FOR_MS = envMs('KOLOFT_MACHINE_ANSWER_TRUSTED_MS', 60_000)
 // CC§2
 const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
@@ -486,6 +488,7 @@ interface Tracked {
   procsAt: number
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
+  machineAnsweredAt: number
   lastInterruptTs: number
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
@@ -605,6 +608,7 @@ export class SessionTracker extends EventEmitter<{
       procs: null,
       shellActivity: new Map(),
       procsAt: 0,
+      machineAnsweredAt: 0,
       lastInterruptTs: 0,
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -826,7 +830,7 @@ export class SessionTracker extends EventEmitter<{
         } else {
           const sh = procs.shells.get(task.id)
           if (!sh) {
-            if ((task.since ?? 0) > t.procsAt) {
+            if (Math.max(task.since ?? 0, t.remote ? t.reportedAt : 0) > t.procsAt) {
               observed = true
               run(task, 'command', label)
             }
@@ -899,7 +903,15 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async refreshProcs(t: Tracked, force = false): Promise<void> {
-    if (t.remote) return
+    if (t.remote) {
+      const now = Date.now()
+      if (now - t.procsAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) {
+        t.procs = null
+        t.shellActivity.clear()
+      }
+      if (now - t.machineAnsweredAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) t.toolShellsOnMachine = []
+      return
+    }
     const observable = (x: ReportedTask): boolean =>
       x.type === 'teammate' || AGENT_TYPES.has(x.type) || x.type === 'shell'
     if (!t.reported.some(observable)) return
@@ -1048,13 +1060,22 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void {
+  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void {
+    if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
       const folder = `/${t.info.sessionId}/tasks/`
-      t.toolShellsOnMachine = outputs
-        .filter((o) => t.info.sessionId && o.includes(folder))
-        .map((o) => path.posix.basename(o, '.output'))
+      const idIfMine = (output: string): string[] =>
+        t.info.sessionId && output.includes(folder) ? [path.posix.basename(output, '.output')] : []
+      t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
+      t.machineAnsweredAt = at
+      if (!said.shells || at - t.procsAt < PROCS_SCAN_MS) continue
+      const mine = said.shells.flatMap(({ output, ...sh }): [string, ShellProc][] =>
+        idIfMine(output).map((id) => [id, sh])
+      )
+      t.procs = { at, shells: new Map(mine) }
+      t.procsAt = at
+      this.sampleShellActivity(t, t.procs, at)
     }
   }
 

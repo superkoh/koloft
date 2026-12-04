@@ -94,7 +94,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     typed line), `-hang` (never binds, and has no signal handler, so the SIGHUP that
     closes its tab kills it), `-trust-question` (holds a session id: resuming that id, it
     asks CC's folder-trust question before it binds; ↓ then Enter answers yes, deletes
-    the file and starts, Enter alone exits 1), `-bg-ms` (how long `/bg-reported`'s background work runs,
+    the file and starts, Enter alone exits 1), `-bg-ms` (how long `/bg-reported`'s and `/bg-shell`'s background work runs,
     5 s when absent), `-remove-ms` (how long removing a worktree at `/exit` takes; a
     SIGHUP meanwhile leaves it unremoved), `-remove-fails` (that removal prints CC's
     failure line and leaves the worktree), `-drop-key` (a dialog drops the next key it
