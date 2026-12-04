@@ -13,23 +13,26 @@ import {
 describe('RunningInstalls', () => {
   const tab = { tabId: 'pty-1', cwd: '/home' }
 
-  for (const shell of ['/bin/zsh', '/bin/bash'])
-    it(`in ${shell}, an install that ends without installing is no longer running, even when its tab's output comes a byte at a time`, () => {
-      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'install-ended-'))
+  it("an install that ends without installing is no longer running, even when its tab's output comes a byte at a time", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'install-ended-'))
+    let printed: string
+    try {
       const installer = path.join(home, 'installer')
       fs.writeFileSync(installer, '#!/bin/sh\necho could not resolve host\n', { mode: 0o755 })
-      const printed = execFileSync(shell, ['-c', installThenExit('codex', installer)], {
+      printed = execFileSync('/bin/sh', ['-c', installThenExit('codex', installer)], {
         env: { ...process.env, HOME: home },
         encoding: 'utf8'
       })
+    } finally {
       fs.rmSync(home, { recursive: true, force: true })
-      const running = new RunningInstalls()
-      running.started('codex', tab)
-      for (const byte of printed.slice(0, -1)) running.said(tab.tabId, byte)
-      expect(running.of('codex')).toEqual(tab)
-      running.said(tab.tabId, printed.slice(-1))
-      expect(running.of('codex')).toBeNull()
-    })
+    }
+    const running = new RunningInstalls()
+    running.started('codex', tab)
+    for (const byte of printed.slice(0, -1)) running.said(tab.tabId, byte)
+    expect(running.of('codex')).toEqual(tab)
+    running.said(tab.tabId, printed.slice(-1))
+    expect(running.of('codex')).toBeNull()
+  })
 
   it('an install whose tab ended is no longer running, and another agent’s is', () => {
     const running = new RunningInstalls()

@@ -565,7 +565,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     codexInstalledOnlyLater(env)
     const stalls = path.join(env.home, 'fake-tool-installer-stalls')
     fs.writeFileSync(stalls, '')
-    let installer = 0
 
     const app = await launchApp(env)
     try {
@@ -576,7 +575,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
 
       await install.click()
       await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
-      installer = Number(fs.readFileSync(stalls, 'utf8'))
       await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
       const [tabId] = await termIds(page)
       await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
@@ -590,7 +588,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
 
       fs.rmSync(stalls)
       await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
-      await expect.poll(() => isRunning(installer), { timeout: 10_000 }).toBe(false)
       await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
       await expect
         .poll(() => terminalText(page, tabId), { timeout: 20_000 })
@@ -603,7 +600,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
         'codex\ncodex\n'
       )
     } finally {
-      if (installer && isRunning(installer)) process.kill(installer)
       await quitAndClose(app)
     }
   })

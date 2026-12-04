@@ -44,8 +44,8 @@ const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
 // PLATFORM§78
 export function installThenExit(backend: BackendId, testInstaller?: string): string {
   const { run, binary } = installer(backend, testInstaller)
-  const endsEvenOnCtrlC = `sh -c ${shq(`trap 'exit 130' INT; ${run}`)}`
-  return `${endsEvenOnCtrlC}; [ -x ${binary} ] && exit; printf '\\033${INSTALL_ENDED}\\007'`
+  const endsEvenWhenStoppedByAKey = `sh -c ${shq(`trap 'exit 130' INT QUIT; ${run}`)}`
+  return `${endsEvenWhenStoppedByAKey}; [ -x ${binary} ] && exit; printf '\\033${INSTALL_ENDED}\\007'`
 }
 
 interface InstallTab {
