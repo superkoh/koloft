@@ -355,21 +355,24 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(fs.statSync(outputs).mode & 0o777).toBe(0o700)
   })
 
-  it('removes the files a day old or more from every tab’s output folder, and keeps newer files and every folder', () => {
+  it('removes the files a day old or more from the output folder of a tab whose script is gone from the machine, then that folder once empty, and leaves a tab that still has its script alone', () => {
     const mc = machine({ installed: true })
     const outputs = path.join(mc.home, '.koloft', 'playwright-output')
-    const old = path.join(outputs, 'closed-tab', 'page-old.yml')
-    const fresh = path.join(outputs, 'open-tab', 'page-new.yml')
-    for (const f of [old, fresh]) {
+    const closedOld = path.join(outputs, 'closed-tab', 'page-old.yml')
+    const closedAgainOld = path.join(outputs, 'closed-again', 'page-old.yml')
+    const closedAgainFresh = path.join(outputs, 'closed-again', 'page-new.yml')
+    const openOld = path.join(outputs, 'open-tab', 'console-old.log')
+    fs.writeFileSync(path.join(mc.home, '.koloft', 'tabs', 'open-tab.sh'), '')
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600 * 1000)
+    for (const f of [closedOld, closedAgainOld, closedAgainFresh, openOld]) {
       fs.mkdirSync(path.dirname(f), { recursive: true })
       fs.writeFileSync(f, '')
+      if (f !== closedAgainFresh) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
     }
-    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600 * 1000)
-    fs.utimesSync(old, twoDaysAgo, twoDaysAgo)
     mc.run()
-    expect(fs.existsSync(old)).toBe(false)
-    expect(fs.existsSync(path.dirname(old))).toBe(true)
-    expect(fs.existsSync(fresh)).toBe(true)
+    expect(fs.existsSync(path.dirname(closedOld))).toBe(false)
+    expect(fs.readdirSync(path.dirname(closedAgainOld))).toEqual(['page-new.yml'])
+    expect(fs.existsSync(openOld)).toBe(true)
   })
 
   it('with no address says why, and still runs', () => {

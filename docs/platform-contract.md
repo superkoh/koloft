@@ -1182,8 +1182,7 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   "Permission denied", and that account could read the first one's snapshot. `~/.koloft`
   there was 0755 too; only a parent folder made 0700 keeps the snapshots from other
   accounts. The snapshot path `open` prints is relative to the working folder
-  (`../.koloft/…` from the project), and a command run inside Codex's `workspace-write`
-  sandbox there could `cat` it.
+  (`../.koloft/…` from the project).
 - **Two installs of playwright-cli share a daemon only through a `.playwright`
   folder.** Without one, each install's own root names its bucket, so the same session
   name in the same folder gave two daemons, each reading its own page. With a

@@ -2548,7 +2548,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             }
             return whatEachTurnsCommandsSaid()[before] ?? []
           }
-          const [, evaluated, snapshotReadInTheSandbox] = await sendATurnUntilItsCommandsRan(0)
+          const [opened, evaluated, snapshotReadInTheSandbox] =
+            await sendATurnUntilItsCommandsRan(0)
+          expect(opened).toContain(`.koloft/playwright-output/${tabId}/`)
           expect(evaluated).toContain(title)
           expect(snapshotReadInTheSandbox).toContain('from the lab')
           expect(runOnTarget(lab, 'kuser', 'ls -A proj')).not.toContain('.playwright-cli')

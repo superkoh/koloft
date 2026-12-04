@@ -3665,6 +3665,14 @@ sandbox) but saw **neither variable**: Codex hands an MCP server a cleaned envir
 `env_vars = ["PLAYWRIGHT_MCP_CDP_ENDPOINT"]` on the entry, in `config.toml` or as
 `-c mcp_servers.probe.env_vars=[…]` on the app-server, passed that one variable through.
 
+**A command in the `workspace-write` sandbox reads a file under `~/.koloft`, outside the
+project.** 2026-12-03, Codex CLI 0.169.0 (Linux arm64, installed on the Docker lab machine
+by Koloft), a stand-in model, a made-up API key, the thread in `workspace-write` with
+`approval_policy = "on-request"`: after `playwright-cli open` (run outside the sandbox by
+Koloft's prefix rule) put its page snapshot under `~/.koloft/playwright-output/<tab>/`, the
+next command, `cat ../.koloft/playwright-output/*/page-*.yml` from the project, ran inside
+the sandbox and printed the page text (E-SSH-58 of `test/e2e/remote-ssh-lab.spec.ts`).
+
 **What Koloft builds on, checked 2026-10-10** with Codex CLI 0.162.0, `@playwright/mcp`
 0.0.83 (installed into a scratch folder), Node 24.13.0, a fresh temporary `CODEX_HOME` and
 `HOME`, a dummy API key, no model turn. The `config.toml` held `[mcp_servers.playwright]`
