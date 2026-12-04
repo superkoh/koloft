@@ -50,7 +50,7 @@ describe('Workbench preview card: the docs it lists', () => {
     expect(docs[0]).toEqual({ src: '/tmp/scratch/mock.html', kind: 'page', at: 700 })
   })
 
-  it('leaves out what any agent writes for itself — memory, instruction files, SKILL.md, skill, command and subagent folders — unless the agent opens it', () => {
+  it('leaves out what any agent writes for itself — memory, instruction files and folders, SKILL.md, skill, command and subagent folders — even when a saved Assist verdict said show, unless the agent opens it', () => {
     const docs = previewDocs({
       files: [
         wrote('/Users/koh/.claude/projects/-Users-koh-repo/memory/MEMORY.md', 100),
@@ -77,10 +77,19 @@ describe('Workbench preview card: the docs it lists', () => {
         wrote('/repo/.agents/agents/helper/agent.md', 194),
         wrote('/repo/docs/skills/guide.md', 195),
         wrote('/repo/docs/agents/roles.md', 196),
+        wrote('/repo/CLAUDE.local.md', 197),
+        wrote('/repo/.claude/rules/style.md', 198),
+        wrote('ssh://devbox/home/koh/repo/.claude/rules/api/routes.md', 199),
+        wrote('/Users/koh/.claude/rules/mine.md', 201),
+        wrote('/repo/docs/rules/guide.md', 202),
         wrote('/repo/.claude/worktrees/wt/docs/design.html', 190),
         wrote('/Users/koh/.claude/plans/plan.md', 200),
         wrote('/tmp/review.md', 210)
       ],
+      verdicts: {
+        '/repo/.claude/rules/style.md': { show: true, at: 250 },
+        '/repo/CLAUDE.local.md': { show: true, at: 250 }
+      },
       webTabs: [],
       openFile: { src: '/repo/CLAUDE.md', openedAt: 300 }
     })
@@ -89,6 +98,7 @@ describe('Workbench preview card: the docs it lists', () => {
       '/repo/.claude/worktrees/wt/docs/design.html',
       '/repo/CLAUDE.md',
       '/repo/docs/agents/roles.md',
+      '/repo/docs/rules/guide.md',
       '/repo/docs/skills/guide.md',
       '/tmp/review.md'
     ])
@@ -103,7 +113,8 @@ describe('Workbench preview card: the docs it lists', () => {
           ...place.commands
         ]),
         ...agent.subagentFolders,
-        ...agent.memoryFoldersItsFileToolsWrite
+        ...agent.memoryFoldersItsFileToolsWrite,
+        ...agent.instructionFolders
       ]
       const paths = [
         ...agent.instructionFileNames.map((name) => `/repo/sub/${name}`),

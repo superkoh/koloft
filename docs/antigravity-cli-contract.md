@@ -1770,6 +1770,14 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the menu, runs it and leaves a bare `>` with the output under the box. So the last two
   rules hold the draft, and a command whose Enter did not land is still there. macOS:
   not probed.
+- **An unknown command is shown in the box row, and its text stays in the box** (agy
+  1.5.10 Linux arm64, Docker `--network none`, tmux 120×40, the API-key route against a
+  stand-in Gemini server, 2026-12-03; two runs). `/stauts` then Enter drew
+  `> Unknown command: /stauts` between the two rules within 0.3 s, the same at 2 s; a
+  second Enter changed nothing, and the model got no call. A typed `x` then showed
+  `> /stautsx` with the completion menu's "No matches", so the command was still in
+  the box. `/stauts foo` (one run) was not refused: the box emptied and it went to the
+  model as a prompt (a `streamGenerateContent` call).
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop
@@ -2403,6 +2411,13 @@ repository, like the butler's.
   user-role message after the prompt (§12), the file a rule in `systemInstruction`.
 - Not probed for the memory lines above: the macOS build, `--mode accept-edits`, the
   Google sign-in route, and the owner's own `~/.gemini/GEMINI.md` beside it.
+- **No `rules` folder reaches the model.** 2026-12-03, agy 1.5.10 linux-arm64, Docker
+  (`--network none`), a fake Gemini server writing down each request,
+  `agy --gemini_dir=<gd> -p hi --output-format json` in a trusted folder; a codeword in
+  each file. The request held the cwd's `AGENTS.md` as its `<RULE[…]>`. It held none of
+  `<workspace>/{.agents,.agent,_agents}/rules/r.md`, `<gd>/config/rules/r.md`,
+  `<gd>/rules/r.md` and `<gd>/antigravity-cli/rules/r.md`, nor any path to them, nor the
+  control `<workspace>/.agents/notes/x.md`. Not probed: the macOS build and the TUI.
 
 Koloft dependents: the butler's folder gets that `AGENTS.md` when an Antigravity butler
 starts, as a Codex one does (`src/main/assistMemory.ts`); the Session defaults dialog says

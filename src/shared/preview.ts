@@ -58,7 +58,8 @@ const FOLDERS_AN_AGENT_READS_ITS_OWN_TEXT_FROM = [
     AGENT_MANIFESTS.flatMap((agent) => [
       ...Object.values(agent.skillFolders).flatMap((place) => [...place.skills, ...place.commands]),
       ...agent.subagentFolders,
-      ...agent.memoryFoldersItsFileToolsWrite
+      ...agent.memoryFoldersItsFileToolsWrite,
+      ...agent.instructionFolders
     ])
   )
 ].map(folderAnywhereInPath)

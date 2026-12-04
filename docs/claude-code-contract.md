@@ -3039,6 +3039,12 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `/compact <args>` and `/model haiku` with Esc before Enter ran as typed. With no menu
   open (a command with arguments), that Esc only shows "Esc again to clear"; one Esc at
   an empty box does nothing, a second one opens the rewind menu.
+  **An unknown command empties the box** (2026-12-03, CC 2.1.336 Linux arm64 from npm,
+  tmux 120×40 in a Docker container with no network, a scratch `HOME` with a fake
+  `apiKeyHelper`; `/stauts`, Esc, Enter 0.3 s apart; one run): within 0.3 s the screen
+  showed `● Unknown command: /stauts. Did you mean /status?` above a bare `❯`, the same
+  at 2 s; a typed `x` then read `❯ x`. The transcript got the `system`/`informational`
+  record of §1 with the same text.
 - **That Esc and the Enter after it must reach claude in two reads, or the Enter is
   lost.** Measured 2026-10-19, CC 2.1.303, real claude in a python pty (120×40) in a
   scratch `HOME`, logged in with `CLAUDE_CODE_OAUTH_TOKEN`, `--dangerously-skip-permissions`,
@@ -5087,7 +5093,7 @@ remote machine turn the advisor off for each Fable launch and back on for each o
 tab or nested, and read a resumed session's model from its transcript
 (`src/agents/claude/main/advisorOnFable.ts`).
 
-## §30 Which of a folder's `CLAUDE.md` and `AGENTS.md` CC reads
+## §30 Which of a folder's instruction files CC reads
 
 2026-11-20, CC 2.1.330, measured: `claude -p hello` in a throwaway `HOME`, against a fake
 Messages API that wrote down each request body and answered 400, one folder (not a git
@@ -5105,8 +5111,17 @@ request.
   session): refused — "it is a symbolic link. Write to the link's target path instead" —
   so it never replaces the link with a plain file.
 
+- **`CLAUDE.local.md` and `.claude/rules/`** (2026-12-03, CC 2.1.336 from
+  `~/.local/share/claude/versions`, the same method run with `env -i`): read are the
+  folder's `CLAUDE.local.md`, `.claude/rules/top.md`, `.claude/rules/deep/inner.md` (a
+  subfolder of `rules` counts) and the home's `~/.claude/rules/h.md`; not read is the
+  control `.claude/notes/x.md`.
+- **A folder under CC's own temp folder reads nothing**: with the project or `HOME` under
+  `/private/tmp/claude-<uid>/`, not even the folder's `CLAUDE.md` reached the request; the
+  same files under `/private/tmp/<other>` did. A probe keeps both outside it.
+
 Not probed: a subfolder's file loaded later in a session that started at the repo root;
-a git repo's parent folders.
+a git repo's parent folders; rules files with `paths:` frontmatter.
 
 Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks to the
 `AGENTS.md` beside them (`test/unit/devRules.test.ts`, ADR-0053).
