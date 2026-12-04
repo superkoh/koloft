@@ -294,9 +294,6 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(async () => (tabId = (await termIds(page)).find((t) => !before.includes(t)) ?? ''))
           .not.toBe('')
-        const butler = (await page
-          .locator('.isl-butler > .ws-tab')
-          .getAttribute('data-tab-id')) as string
         const list = () => page.evaluate(() => window.api.sessions.list())
         await expect
           .poll(() => terminalText(page, tabId), {
@@ -340,7 +337,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await page.evaluate(([t, key]) => window.api.terminal.write(t, key), [tabId, ARROW_DOWN])
         fake.say(OWNER, `/koloft session answer ${id} Small`)
         await expect
-          .poll(() => terminalText(page, butler), {
+          .poll(() => said(fake).join('').replace(/\n/g, ''), {
             timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
           })
           .toContain(STARTED_IN_THE_TERMINAL)

@@ -3654,6 +3654,30 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   })
 
+  // AGY§11 AGY§13
+  it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const call = (stepIdx: number, name: string, args: Record<string, unknown>) => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: { name, args }
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'PreToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      {
+        event: 'PreToolUse',
+        input: call(2, 'ask_question', { questions: [{ question: 'Which colour?' }] })
+      },
+      { event: 'PostToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+    )
+  })
+
   // AGY§11 AGY§12
   it('a tool_use title line there after its question was answered, with no new tool call before it, is no question', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })

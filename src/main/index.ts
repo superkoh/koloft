@@ -4228,8 +4228,9 @@ function ownerTouchedTheScreen(tabId: string, at: number): void {
 function enterPressed(tabId: string, at: number): void {
   enterPressedAt.set(tabId, at)
   const status = runtime.statusOf(tabId)
-  if (status !== 'working' && status !== 'approval' && !runtime.awaitsInput(tabId))
-    promptSentAt.set(tabId, at)
+  const answersAnAsk =
+    status === 'approval' || runtime.awaitsInput(tabId) || !!sessionAsks?.askNow(tabId)
+  if (status !== 'working' && !answersAnAsk) promptSentAt.set(tabId, at)
 }
 
 function ownerTouchedSince(tabId: string, at: number): boolean {

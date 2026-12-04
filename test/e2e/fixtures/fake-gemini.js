@@ -29,11 +29,10 @@ function commandAskedFor(request) {
 }
 
 function questionAskedFor(request) {
-  const contents = request.contents ?? []
-  const last = contents[contents.length - 1]
-  if ((last?.parts ?? []).some((p) => p.functionResponse)) return undefined
-  const asked = QUESTION_ASKED.exec(lastUserText(request))?.[1]
-  if (asked === undefined) return undefined
+  const parts = partsOf(request)
+  const at = parts.map((p) => QUESTION_ASKED.test(p.text ?? '')).lastIndexOf(true)
+  if (at < 0 || parts.slice(at).some((p) => p.functionResponse)) return undefined
+  const asked = QUESTION_ASKED.exec(parts[at].text)[1]
   const [question, ...options] = asked.split('|')
   return { question, options, is_multi_select: false }
 }

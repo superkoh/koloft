@@ -277,7 +277,12 @@ interface AgyRun extends StoredRun {
   unattributedBackground?: boolean
   mainTurnActive?: boolean
   exitedAskToIdle?: boolean
-  lastTool?: { name: string; args: Record<string, unknown>; onScreenNoSoonerThan: number }
+  lastTool?: {
+    name: string
+    args: Record<string, unknown>
+    key: string
+    onScreenNoSoonerThan: number
+  }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -2425,6 +2430,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       case 'PreInvocation':
         run.mainTurnActive = true
         run.exitedAskToIdle = false
+        run.lastTool = undefined
         break
       case 'PreToolUse': {
         run.mainTurnActive = true
@@ -2436,6 +2442,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.lastTool = {
           name,
           args,
+          key,
           onScreenNoSoonerThan: run.remote
             ? this.deps.remote.newInTheMirrorSince(run.remote.host)
             : Date.now()
@@ -2448,10 +2455,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
       }
       case 'PostToolUse':
-        run.lastTool = undefined
+        // AGY§13
+        if (run.lastTool?.key === `${hook.conversationId}:${String(input.stepIdx)}`)
+          run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
       case 'Stop':
+        run.lastTool = undefined
         run.mainTurnActive = false
         run.exitedAskToIdle = false
         this.onStop(run, input, replaying, hook.conversationId)
