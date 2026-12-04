@@ -16,7 +16,7 @@ import {
 } from '../../src/main/remote/install'
 import { answerOf } from '../../src/main/remote/ssh'
 import { REMOTE_CLAUDE_PROJECTS } from '../../src/agents/claude/main/claudeMirror'
-import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
+import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
@@ -406,6 +406,25 @@ exit 0`
     expect(res.status).toBe(4)
     expect(m.calls(t.tool)).toEqual(['update'])
     expect(res.stderr).toContain(`Run "${t.tool} update"`)
+  })
+})
+
+describe('ensure.sh for a remote Antigravity tab', () => {
+  it('keeps the version of agy it measured on this start beside itself, the one an update reached, for the tab to read', () => {
+    const m = machine()
+    complete(m)
+    const file = path.join(m.home, 'agy-version')
+    fs.writeFileSync(file, '1.3.6')
+    m.give(
+      'agy',
+      `case "$1" in
+--version) cat ${JSON.stringify(file)}; echo ;;
+update) printf 1.5.23 > ${JSON.stringify(file)} ;;
+esac
+exit 0`
+    )
+    expect(m.run('agy').status).toBe(0)
+    expect(fs.readFileSync(path.join(m.home, AGY_VERSION_FILE), 'utf8')).toBe('1.5.23\n')
   })
 })
 
