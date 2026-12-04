@@ -450,6 +450,15 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
     })
   })
 
+  it('with the default agent turned off, the menu names each agent it lists, the one that can start first', () => {
+    expect(launchMenus(methods('codex', false), only('agy'), every).local).toEqual({
+      listed: ['claude', 'agy'],
+      named: ['agy', 'claude'],
+      sole: 'agy',
+      unavailable: ['claude']
+    })
+  })
+
   it('an agent whose program is not on this Mac and that has no account is not listed, locally or for a remote Codex', () => {
     expect(launchMenus(methods('claude'), only('claude'), only()).local.listed).toEqual(['claude'])
     expect(launchMenus(methods('claude'), only('codex', 'agy'), only()).ssh.listed).toEqual([

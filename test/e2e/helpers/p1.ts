@@ -682,7 +682,7 @@ export async function startSessionIn(
   await (
     opts.method
       ? items.filter({ hasText: `New ${opts.method} session` })
-      : items.filter({ has: page.locator('.k', { hasText: '⌘N' }) })
+      : items.filter({ has: page.locator('.k', { hasText: /^⌘N$/ }) })
   ).click()
   await expect(rows).toHaveCount(before + 1, { timeout: 30_000 })
   await expect(page.locator('.modal')).toHaveCount(0)

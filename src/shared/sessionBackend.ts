@@ -198,13 +198,17 @@ export function launchMenus(
       ? listed.filter((b) => !installed(b) && runsItsProgramOnThisMac(b, host) && hasAnAccount(b))
       : []
     const sole = effectiveBackend(methods, new Set(listed.filter((b) => !unavailable.includes(b))))
-    const { defaultBackend } = methods
     return {
       listed,
       named:
-        listed.length < 2 || !listed.includes(defaultBackend)
+        listed.length < 2 || !listed.includes(sole)
           ? null
-          : [sole, ...backendsFrom(defaultBackend).filter((b) => b !== sole && listed.includes(b))],
+          : [
+              sole,
+              ...backendsFrom(methods.defaultBackend).filter(
+                (b) => b !== sole && listed.includes(b)
+              )
+            ],
       sole,
       unavailable
     }
