@@ -99,8 +99,12 @@ export class KeyAnswers {
   ): Promise<AnswerOutcome> {
     const anotherAsk = (ask: StoredAsk | undefined): boolean =>
       askId !== undefined && ask !== undefined && String(ask.id) !== askId
-    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
+    const asked = openAsk()
+    if (anotherAsk(asked)) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    // AGY§14 AGY§16
+    if (asked && 'questions' in asked && s.ownerTouchedSinceAsked())
+      return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
       s.goingIn()

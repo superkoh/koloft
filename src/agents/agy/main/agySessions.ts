@@ -82,7 +82,13 @@ import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
-import { AgyApi, agentStateUpdate, type AgyBackgroundTask, type PendingInteraction } from './agyApi'
+import {
+  AgyApi,
+  agentStateUpdate,
+  CSRF_FLAG,
+  type AgyBackgroundTask,
+  type PendingInteraction
+} from './agyApi'
 import {
   AGY_HOOK_FILE,
   AGY_KEY_FROM_KOLOFT,
@@ -950,7 +956,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const ownerTitle = ownersTitleCommand(gemini)
       const argv = [
         `--gemini_dir=${pick.home}`,
-        `--csrf_token=${token}`,
+        `${CSRF_FLAG}=${token}`,
         ...agyArgs(opts, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())
@@ -1093,10 +1099,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: [
-          `--csrf_token=${randomBytes(24).toString('hex')}`,
-          ...agyArgs(opts, resumeId, permission, firstLine)
-        ],
+        args: agyArgs(opts, resumeId, permission, firstLine),
+        apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
         onboarding: readText(agyOnboardingFile(pick.home)),
