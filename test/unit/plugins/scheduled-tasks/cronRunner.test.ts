@@ -1429,9 +1429,11 @@ describe('CronRunner — quitting', () => {
     expect(h.runner.state().live).toEqual([])
   })
 
-  it('with "Close it" on, a run held only by sessions it started is still held after a relaunch: it does not hold the next run while its tab is reopened or after, and is not announced again', async () => {
+  async function relaunchedAfterQuittingOnARunHeldBySessionsItStarted(
+    open: number
+  ): Promise<ReturnType<typeof makeHarness>> {
     const before = makeHarness([makeJob({ autoClose: true })])
-    before.flags.startedOpen = 1
+    before.flags.startedOpen = open
     await before.runner.runNow('j1')
     before.runner.onBound('tab-1', 's1')
     before.runner.onStatus('tab-1', 'working', 'waiting')
@@ -1439,7 +1441,12 @@ describe('CronRunner — quitting', () => {
     before.runner.quitSweep()
     const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
     const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
-    h.flags.startedOpen = 1
+    h.flags.startedOpen = open
+    return h
+  }
+
+  it('with "Close it" on, a run held only by sessions it started is still held after a relaunch: it does not hold the next run while its tab is reopened or after, and is not announced again', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(1)
     h.runner.expectReopened(['s1'])
     h.setClock(T0 + 1 * MIN)
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
@@ -1452,6 +1459,20 @@ describe('CronRunner — quitting', () => {
       closing: 'after-sessions-it-started',
       letTheNextRunGo: true
     })
+  })
+
+  it('with "Close it" on, a run held only by sessions it started reads how many still hold it the moment the relaunch reopens its tab, and closes at a later check once none is left', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(2)
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2
+    })
+
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledWith('tab-back', '/ws/a', 'nightly-report-260902-1000')
   })
 
   it('a run that let the next run go, ended by a quit, writes its line below the lines of newer runs, and keeps it in a full History', async () => {

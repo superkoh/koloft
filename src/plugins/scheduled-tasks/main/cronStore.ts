@@ -71,6 +71,10 @@ function cleanHistory(raw: unknown): HistoryLine[] {
     if (item.liveState === 'running' || item.liveState === 'done') {
       line.liveState = item.liveState
       if (item.letTheNextRunGo === true) line.letTheNextRunGo = true
+      const open = item.sessionsItStartedOpen
+      if (typeof open === 'number' && Number.isInteger(open) && open >= 1) {
+        line.sessionsItStartedOpen = open
+      }
     }
     lines.push(line)
   }

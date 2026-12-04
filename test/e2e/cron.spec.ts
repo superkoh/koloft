@@ -222,6 +222,7 @@ const A_LATER_END_OF_THE_FINISHED_RUN_WOULD_HAVE_SHOWN_BY_MS = 5_000
 const ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS = 5_000
 const CLOSE_RECHECK_MS = 2_000
 const SEVERAL_CLOSE_CHECKS_MS = CLOSE_RECHECK_MS * 4
+const A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS = 600_000
 const TUI_GIVES_UP_ON_A_QUESTION_MS = 1_500
 const ONE_MINUTE_LESS_THE_POLL_LAG_MS = 55_000
 const A_RUN_CLOSES_ITSELF_WITHIN_MS = 90_000
@@ -949,6 +950,58 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await theRunWaitsForTheSessionItStartedThenClosesItself(page, env, 'ws-a', 'Nightly report')
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  test('BB-M37 after a relaunch: a "Close it" run held by a session it started says so on its card and in History from the moment the relaunch reopens it, never "closing" first', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const app1 = await launchApp(env)
+    try {
+      const page = await app1.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, {
+        name: 'Nightly report',
+        task: `/run ${START_A_KID}; ${untilThere(env, 'go-run')}`
+      })
+      await clickRunNow(page, 'Nightly report')
+      const kidRow = plainRows(page, 'ws-a').filter({ hasText: 'kid' })
+      await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+      fs.writeFileSync(path.join(env.home, 'go-run'), '')
+      await expect(card(page, 'Nightly report').locator('.job-last')).toContainText(
+        HELD_BY_THE_KID,
+        { timeout: 90_000 }
+      )
+    } finally {
+      await quitAndClose(app1)
+    }
+
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS)
+    const app2 = await launchApp(env)
+    try {
+      const page = await app2.firstWindow()
+      await waitBooted(page)
+      await openCron(page, 'ws-a')
+      const last = card(page, 'Nightly report').locator('.job-last')
+      const seen = new Set<string>()
+      await expect
+        .poll(
+          async () => {
+            const words = [await last.innerText(), ...(await histStates(page))].join(' | ')
+            seen.add(words)
+            return words
+          },
+          { timeout: 60_000, intervals: [50] }
+        )
+        .toContain('Done — 1 session it started is still open')
+      await expect(last).toContainText(HELD_BY_THE_KID)
+      expect([...seen].filter((words) => /closing/i.test(words))).toEqual([])
+    } finally {
+      await quitAndClose(app2)
     }
   })
 

@@ -661,6 +661,10 @@ export class CronRunner {
       this.live.set(tabId, run)
       if (run.state === 'done') this.closeAtTheNextCheck(run, job)
       else if (run.state === 'running') this.tellToCarryOn(run)
+      if (run.closing && line.sessionsItStartedOpen) {
+        run.closing = 'after-sessions-it-started'
+        run.sessionsItStartedOpen = line.sessionsItStartedOpen
+      }
       this.d.store.save(this.jobs)
       this.push()
       return
@@ -700,6 +704,7 @@ export class CronRunner {
         if (h.liveState && !(h.sessionId && this.reopening.has(h.sessionId))) {
           delete h.liveState
           delete h.letTheNextRunGo
+          delete h.sessionsItStartedOpen
           dropped = true
         }
     return dropped
@@ -1064,7 +1069,13 @@ export class CronRunner {
           ...lineOf(run),
           state: 'ended',
           ...(run.sessionId && (run.state === 'running' || run.state === 'done')
-            ? { liveState: run.state, ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}) }
+            ? {
+                liveState: run.state,
+                ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+                ...(run.state === 'done' && run.closing === 'after-sessions-it-started'
+                  ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
+                  : {})
+              }
             : {})
         },
         !holdsTheNextRun(run)
