@@ -347,6 +347,34 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(taken.stderr).toContain('not held by Koloft')
   })
 
+  it('writes its page snapshots and logs into a folder of its tab under ~/.koloft, not the project, behind a folder no other account on the machine can enter', () => {
+    const mc = machine({ installed: true, address: relay(40001, PATH_A) })
+    const r = mc.run()
+    const outputs = path.join(mc.home, '.koloft', 'playwright-output')
+    expect(r.env).toContain(`PLAYWRIGHT_MCP_OUTPUT_DIR=${path.join(outputs, 'tab1')}\n`)
+    expect(fs.statSync(outputs).mode & 0o777).toBe(0o700)
+  })
+
+  it('removes the files a day old or more from the output folder of a tab whose script is gone from the machine, then that folder once empty, and leaves a tab that still has its script alone', () => {
+    const mc = machine({ installed: true })
+    const outputs = path.join(mc.home, '.koloft', 'playwright-output')
+    const closedOld = path.join(outputs, 'closed-tab', 'traces', 'trace-old.zip')
+    const closedAgainOld = path.join(outputs, 'closed-again', 'page-old.yml')
+    const closedAgainFresh = path.join(outputs, 'closed-again', 'page-new.yml')
+    const openOld = path.join(outputs, 'open-tab', 'console-old.log')
+    fs.writeFileSync(path.join(mc.home, '.koloft', 'tabs', 'open-tab.sh'), '')
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600 * 1000)
+    for (const f of [closedOld, closedAgainOld, closedAgainFresh, openOld]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      fs.writeFileSync(f, '')
+      if (f !== closedAgainFresh) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
+    }
+    mc.run()
+    expect(fs.existsSync(path.join(outputs, 'closed-tab'))).toBe(false)
+    expect(fs.readdirSync(path.dirname(closedAgainOld))).toEqual(['page-new.yml'])
+    expect(fs.existsSync(openOld)).toBe(true)
+  })
+
   it('with no address says why, and still runs', () => {
     const r = machine({ installed: true }).run()
     expect(r.env).not.toContain('PLAYWRIGHT_MCP_CDP_ENDPOINT')
