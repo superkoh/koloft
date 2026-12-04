@@ -54,7 +54,7 @@ export function sessionMessaging<HandOver>(d: SessionMessagingDeps<HandOver>): {
 
   const send: Messages['send'] = (backend, tabId, m) => {
     ptyMgr.koloftReached(tabId)
-    return d.sessionBackends.send(backend, tabId, m)
+    return d.sessionBackends.send(backend, tabId, m).finally(() => ptyMgr.koloftReached(tabId))
   }
 
   return {

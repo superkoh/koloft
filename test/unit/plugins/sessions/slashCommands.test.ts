@@ -492,11 +492,12 @@ describe('a slash command typed into a session', () => {
   const CODEX_REFUSED_STAUTS =
     '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
 
-  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied', async () => {
+  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied, though Koloft sent the tab a message meanwhile', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
       typeNow: recordInto(typed),
+      timesKoloftReached: () => (typed.length ? 1 : 0),
       screen: async () =>
         !typed.length
           ? SCREEN_BEFORE_TYPING

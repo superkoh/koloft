@@ -301,17 +301,25 @@ export class SlashCommands {
     panel: boolean | undefined,
     noOutputRead: boolean
   ): Promise<void> {
+    const koloftReachedTheTab = (): boolean =>
+      this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
     const pressed =
       panel !== false &&
-      (await this.press(tab, p, this.backToAnEmptyBox(tab), () => {
-        if (noOutputRead) p.pressedEsc = true
-      }))
+      (await this.press(
+        tab,
+        p,
+        this.backToAnEmptyBox(tab),
+        () => {
+          if (noOutputRead) p.pressedEsc = true
+        },
+        koloftReachedTheTab
+      ))
     let stillPressing = pressed
     for (let more = 1; stillPressing && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
       if (this.aLaterCommandWasTyped(tab, p)) break
       panel = await this.d.panelOpen(tab)
-      if (panel) stillPressing = await this.press(tab, p, [ESC])
+      if (panel) stillPressing = await this.press(tab, p, [ESC], undefined, koloftReachedTheTab)
     }
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
@@ -320,12 +328,13 @@ export class SlashCommands {
     tab: string,
     p: Pending,
     keys: string[],
-    firstKeyGoesOut: () => void = () => undefined
+    firstKeyGoesOut: () => void = () => undefined,
+    alsoStopWhen: () => boolean = () => false
   ): Promise<boolean> {
     const stillWanted = (): boolean => {
       if (
         this.d.ownerPressedAKeySince(tab, p.typedAt) ||
-        this.d.timesKoloftReached(tab) !== p.koloftReachedBefore ||
+        alsoStopWhen() ||
         this.aLaterCommandWasTyped(tab, p)
       )
         return false
