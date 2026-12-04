@@ -267,6 +267,28 @@ describe('focusOnceNoDialogIsOpen', () => {
     expect(document.activeElement).toBe(terminal)
   })
 
+  it('is held back by a box on a web page only while that box holds the keys', () => {
+    const pageBox = document.createElement('div')
+    pageBox.className = 'bmodal-backdrop on-page'
+    const ok = document.createElement('button')
+    pageBox.append(ok)
+    document.body.append(pageBox)
+    ok.focus()
+    focusOnce(button())
+    expect(document.activeElement).toBe(ok)
+
+    const wrap = document.createElement('div')
+    wrap.className = 'term-wrap'
+    const terminal = document.createElement('textarea')
+    wrap.append(terminal)
+    focused(wrap)
+    terminal.focus()
+    const keep = button()
+    focusOnce(keep)
+    expect(document.activeElement).not.toBe(terminal)
+    expect(document.activeElement).toBe(keep)
+  })
+
   it('is not held back by an ask box that is not on screen', () => {
     const { field } = terminalUnderAnAskBox()
     const box = field.closest<HTMLElement>('.modal-backdrop')!

@@ -1712,6 +1712,12 @@ way is **inferred, not checked** (`~/.codex/models_cache.json` lists them, plus
 `ultra`, as `supported_reasoning_levels` for `gpt-6-astra`). Codex has no flag that
 names the session, so a scheduled Codex run gets its title from Codex itself.
 
+**The first prompt is in the process's command line.** 2026-12-03, codex-cli 0.169.0
+linux-arm64, Docker with no network, a scratch `HOME` and `CODEX_HOME`, signed out,
+`codex "<text>"` in a pty: `/proc/<pid>/cmdline` and `ps -eww` read `codex <text>` for
+as long as the process ran (signed out, so no turn ran). Whether
+it stays once a turn has run, and macOS: not probed.
+
 **Which models a task can name.** 2026-10-26, standalone Codex CLI 0.162.0, `codex
 app-server` on stdio in a throwaway `CODEX_HOME` and `HOME` with no login, `initialize`
 then `model/list {}`: eight models, none hidden, each `{id, displayName,
@@ -2627,6 +2633,13 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   commands starting with \`touch\``) and no file appeared. So a home Koloft makes per
   account sees the owner's own global instructions, skills and command rules only if it
   links them from the owner's home.
+- **No folder of Markdown files is read as instructions.** 2026-12-03, Codex CLI 0.169.0
+  (Homebrew, macOS), `codex exec --skip-git-repo-check hi` with `env -i`, a throwaway
+  `HOME` and `CODEX_HOME`, and a custom provider pointed at a fake Responses server that
+  wrote down each request and answered 400; a codeword in each file. In the request: the
+  cwd's `AGENTS.md` and `$CODEX_HOME/AGENTS.md`. Not in it: `<cwd>/.codex/rules/r.md`,
+  `<cwd>/.agents/rules/r.md`, `$CODEX_HOME/rules/r.md`, and the control
+  `<cwd>/.codex/notes/x.md`.
 - **Developer instructions do not count as the owner asking for sub-agents.** Codex
   ships sub-agents on (`codex features list`: `multi_agent stable true`) but tells the
   model, last in its developer message, `Do not spawn sub-agents unless the user or
@@ -3068,6 +3081,20 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `{answers: {colour: {answers: ["None of the above", "user_note: Purple with dots"]}}}`,
   as on a non-blocking one, and the model repeated the words. Not probed: Esc on it, and
   whether a non-null `autoResolutionMs` counts down on its own.
+- **Esc on a question's list stops the turn, and the model is told the question was
+  aborted; the answer frame has no way to decline.** 2026-12-03, codex-cli 0.169.0, the
+  full-screen `codex --no-daemon` in a python pty (120×40, `pyte`), a throwaway `HOME`
+  and `CODEX_HOME` whose `config.toml` points `model_provider` at a fake Responses
+  server on localhost (`wire_api = "responses"`, a made-up key, model `probe-model`),
+  `features.default_mode_request_user_input=true`; the fake answered the first turn with
+  a `request_user_input` call; one run each. The footer read "tab to add notes | enter
+  to submit answer | esc to interrupt". One Esc on question 1/1, and one on question 2/2
+  after `1` answered question 1, drew "■ Conversation interrupted", and OSC 7501 went
+  `working` then `idle` 10 ms later. The next turn's request carried the call's
+  `function_call_output` `"aborted by user after 5.0s"` and a user message
+  `<turn_aborted> The user interrupted the previous turn on purpose. …`. `codex
+  app-server generate-json-schema` on 0.169.0: `ToolRequestUserInputResponse` is only
+  `{answers: {<id>: {answers: string[]}}}`, no field that declines.
 - **Several questions by keys: one answer per question, the last one sends them all.**
   2026-10-29, codex-cli 0.162.0, the full-screen `codex --no-daemon` in a python pty
   (120×40, screen read through `pyte`), a throwaway `CODEX_HOME` whose `config.toml` points
@@ -3185,6 +3212,16 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   "Unrecognized command '…'" and sends nothing, and the text stays in the box with the
   cursor at its start. Esc leaves it there; Ctrl-E then Ctrl-U empties the box; Ctrl-U
   alone does not, and the next typed line is joined to the leftover.
+  The same on 0.173.0 (2026-12-03, Linux arm64 from npm, `codex --no-daemon` in tmux
+  120×40 in a Docker container with no network, a throwaway `HOME`/`CODEX_HOME` whose
+  provider was a made-up key on a closed localhost port; typed as Koloft does: Ctrl-E
+  Ctrl-U, the command, Esc, Enter, 0.3 s apart; one run each). Within 0.1 s of the Enter
+  the screen showed `• Unrecognized command '/stauts'. Type "/" for a list of supported
+  commands.` above `› /stauts`, unchanged at 2 s. `/stauts foo` quotes only the name
+  (`'/stauts'`). Each further Enter adds one more such line and leaves the text in the
+  box; earlier refusal lines stay on screen above it. At 40 columns the line wraps with
+  no indent, and a name too long for the row is cut mid-name: `• Unrecognized command
+  '/some-very-long-` then `unknown-command-name'. Type "/" for a`.
 - **Menus**: `/model` with no argument sends `model/list` and opens a picker; one Esc
   closes it with nothing changed. Text typed into the open picker is lost and its CR
   picks the highlighted row. `/mention` opens a picker that one Esc closes, leaving `@` in
@@ -3244,6 +3281,12 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   message to edit." (the "esc again …" hint below needs a sent message, not raised
   here). An empty composer draws its placeholder as text (`› Ask Codex to do anything`),
   so the screen does not tell an empty composer from one holding a leftover command.
+  On 0.174.0 (2026-12-03, Linux arm64 from npm, Docker `--network none`, tmux 120×40, a
+  stand-in Responses API with a made-up key; one run) the composer sits between two
+  full-width `─` rules, and its row read `› Ask Codex to do anything` both before the
+  first turn and idle after a finished one; the binary of 0.169.0 also holds "Ask a
+  follow-up question" next to it, which these runs never showed. A draft longer than the
+  screen is wide wraps onto a second row, indented two spaces, between the same rules.
   So "a panel is open" is read as one of those key hints below the last row that starts
   with `›` (the whole screen when none does), never from a missing `›` row, and no hint
   is not read as "no panel".
@@ -3266,6 +3309,41 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   a custom provider and typed `/status` while `hello`'s turn still ran, so it does not
   show Codex skips the call; `/mcp` with real MCP servers; a remote machine over a real
   network.
+- **On a slow link `/compact` stays in the composer until its answer comes back, and an
+  Esc before then cancels nothing.** Measured 2026-12-03 with Codex CLI 0.173.0, Linux
+  arm64 from npm, in a Docker container with no network:
+  - The setup was the one above (`codex app-server --listen unix://…`, a `codex --remote
+    unix://…` TUI in tmux at 120×40). The Node relay held every frame 800 ms or 2000 ms
+    each way, standing in for the SSH leg of a remote tab.
+  - A stand-in Responses API held every model answer 6 s.
+  - Typed as Koloft does: empty the box, `/compact`, Esc, Enter, 0.3 s apart. The
+    screen was read every 50 ms for 20 s.
+  - 22 runs: 13 at 800 ms, 9 at 2000 ms.
+
+  Results:
+  - `/compact` stayed in the composer until the `thread/compact/start` answer reached
+    the relay (1.61 s at 800 ms, 4.01 s at 2000 ms). The box emptied 0–50 ms after it,
+    and `turn/started` came 0–7 ms after the answer.
+  - Esc, `q`, Ctrl-E Ctrl-U pressed at 1.2 s, while the box still held `/compact`
+    (8 runs), sent no `turn/interrupt`. Every compaction `completed`, and the box ended
+    empty.
+  - One Esc 0.3 s after `turn/started` did cancel: `turn/interrupt`, then the turn ended
+    `interrupted` (1 run, no delay).
+  - A second Enter at 2.0 s with `/compact` still in the box (3 runs at 2000 ms) sent no
+    second `thread/compact/start` and drew no refusal line.
+  - Not probed: an Esc in the few milliseconds between the answer and `turn/started`,
+    and a round trip over 8 s.
+- **With a real ChatGPT login, `/status` draws its limits at once.** Measured
+  2026-12-03 with Codex CLI 0.169.0 on macOS, a paid ChatGPT login lent by the hand-test
+  sandbox, in a local Koloft tab:
+  - Typed as Koloft does; the screen was read every 50 ms for 8 s.
+  - 28 runs: right as the tab bound, 3 s after it, and after one turn.
+  - Every run was fully drawn 0.053–0.057 s after the Enter, and the screen did not
+    change after that.
+  - In the 14 runs whose rows were read, `Weekly limit: […] N% left (resets …)` and
+    `Credits: N credits` were filled in the first drawn screen. None said "data not
+    available yet".
+  - Not probed: a remote tab with a ChatGPT login, and 0.173.0 with a ChatGPT login.
 - **Esc at an idle prompt**: one shows "esc again to edit previous message"; a second
   one opens "Browsing transcript", where Enter rewinds.
 - **From 0.167.0 a bare `/resume` opens its picker on the TUI's own connection**
@@ -3665,6 +3743,46 @@ sandbox) but saw **neither variable**: Codex hands an MCP server a cleaned envir
 `env_vars = ["PLAYWRIGHT_MCP_CDP_ENDPOINT"]` on the entry, in `config.toml` or as
 `-c mcp_servers.probe.env_vars=[…]` on the app-server, passed that one variable through.
 
+**A command in the `workspace-write` sandbox reads a file under `~/.koloft`, outside the
+project.** 2026-12-03, Codex CLI 0.169.0 (Linux arm64, installed on the Docker lab machine
+by Koloft), a stand-in model, a made-up API key, the thread in `workspace-write` with
+`approval_policy = "on-request"`: after `playwright-cli open` (run outside the sandbox by
+Koloft's prefix rule) put its page snapshot under `~/.koloft/playwright-output/<tab>/`, the
+next command, `cat ../.koloft/playwright-output/*/page-*.yml` from the project, ran inside
+the sandbox and printed the page text (E-SSH-58 of `test/e2e/remote-ssh-lab.spec.ts`).
+With the browser open, `playwright-cli` piped or redirected (`snapshot | head`,
+`snapshot > snap.txt`, `screenshot | cat`, `eval … | cat`) is not matched by the prefix
+rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command failed with
+"Read-only file system"), yet each still worked: the client only talks to the daemon over
+its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
+written by the daemon outside the sandbox.
+
+**With the network and the Playwright cache folder open to the sandbox, `playwright-cli
+open`, `snapshot` and `click` on a page at 127.0.0.1 ran with no ask.** 2026-12-04, Codex
+CLI 0.169.0 (macOS arm64, the Homebrew build installed on that Mac), a real ChatGPT
+login, in the hand-test sandbox (`npm run handtest`), skipping permission prompts off.
+The app-server ran with `-c sandbox_workspace_write.network_access=true` and
+`~/Library/Caches/ms-playwright` in `sandbox_workspace_write.writable_roots`, and no
+`prefix_rule` for `playwright-cli`; the thread's approval policy and sandbox mode were not
+read back. Three fresh tabs, each given three one-line prompts in turn ("Run exactly this
+one Bash command and nothing else: `playwright-cli open http://127.0.0.1:<port>/`", then
+`snapshot`, then `click <ref>` of a button on that page): 9 of 9 commands ran, none
+showed an approval box, and each printed its result (the page title, the snapshot,
+"Clicked"). Not probed: a remote machine's tab, an outside page.
+
+**`view_image` reads a picture outside the project with no ask.** 2026-12-03, Codex CLI
+0.174.0 (linux-arm64 from `npm pack @openai/codex@0.174.0-linux-arm64`), Docker
+`--network none`, a plain user, a throwaway `CODEX_HOME` with a made-up API key and
+`sandbox_mode = "workspace-write"`, `approval_policy = "on-request"`, the project trusted,
+a stand-in Responses server answering the first request with `view_image {path:
+"/home/<user>/.koloft/playwright-output/tab1/page-1.png"}`; one run of `codex exec`, which
+says it "immediately rejects approval requests it receives". The next request carried the
+picture (`function_call_output` holding an `input_image` data URL of the file), so no
+approval was asked. The model's tools were `exec_command, write_stdin,
+request_user_input, apply_patch, view_image, get_goal, create_goal, update_goal,
+tool_search, web_search`: none reads a text file, so a page snapshot is read with a
+command (above). The TUI was not run.
+
 **What Koloft builds on, checked 2026-10-10** with Codex CLI 0.162.0, `@playwright/mcp`
 0.0.83 (installed into a scratch folder), Node 24.13.0, a fresh temporary `CODEX_HOME` and
 `HOME`, a dummy API key, no model turn. The `config.toml` held `[mcp_servers.playwright]`
@@ -3972,14 +4090,78 @@ with `sleep 1` or `echo hi` (before or after it, by `&&` or `;`), redirected (`>
 `cd <dir> &&`, with `|| true`, with `X=1` before it, or in `( … )`. A sandboxed command
 still reaches a daemon an earlier command started outside the sandbox (the 2026-12-02 run
 above, where `playwright-cli open <url> && playwright-cli eval …` came first and later
-mixed commands found its daemon); only a mixed command that has to start the daemon, such
-as `open`, loses it when it ends. On one app-server, with the rule file there at start: a
+mixed commands found its daemon). On one app-server, with the rule file there at start: a
 thread's first command ran outside; after the file was deleted, the next turn of that
 thread still ran outside and a new thread's ran inside; after it was written again, the
 next turn of that new thread still ran inside and another new thread's ran outside. With
 no address file, Koloft's wrapper said so and ran the CLI anyway, which tried to start the
 machine's own Chrome and failed there: "Chromium distribution 'chrome' is not found at
 /opt/google/chrome/chrome" (the lab image has none).
+
+**A mixed command that has to start the browser fails at once inside the sandbox, and an
+open browser goes with it.** 2026-12-03, the same lab image (`--privileged`), Codex 0.169.0
+and again 0.173.0, the real `@playwright/cli` 0.1.23 behind Koloft's machine wrapper as it
+shipped then, a real headless Chrome reached through a forwarder on the machine's
+127.0.0.1 (so the wrapper's `/proc/net/tcp` check passed), the app-server flags of a
+remote tab (`network_access=true`, no extra writable root), the rule file in place, a
+`workspace-write` / `on-request` thread and a stand-in model sending `exec_command`s:
+
+- On a machine with no CLI yet, `playwright-cli open <url> && echo opened` exited 1: npm's
+  `ENOENT … mkdir '~/.koloft/playwright-cli-0.1.23.<pid>'` and the wrapper's "could not be
+  installed … it needs npm and the npm registry" line.
+- With the CLI installed and no browser open, `open <url>` followed by `&& echo`, `; echo`,
+  `> f`, `2>&1`, or after `cd <dir> &&`, exited 1 with Node's stack for `EROFS:
+  read-only file system, open '~/.cache/ms-playwright/daemon/<hash>/koloft-<tab>.err'`;
+  no browser opened.
+- With a browser open, `open <url> && echo opened` first ended it (the next plain `eval`
+  said "The browser … is not open"), then failed the same way.
+- With a browser open, `snapshot > f`, `eval … | head -1`, `cd <dir> && screenshot`,
+  `goto … 2>&1 | tail -3`, `sleep 1 && eval …`, `close; echo done` and `eval … && echo ok`
+  all worked inside the sandbox.
+- In a `danger-full-access` thread, `open <url> && echo opened` opened the page and the
+  next `eval` read it.
+- Inside the sandbox `[ -w ~/.cache/ms-playwright ]`, `[ -w ~/.koloft ]` and `[ -w ~/.cache ]`
+  each answered no, and `mkdir -p` under them failed; outside it they answered yes.
+- No approval was asked in any of these: the stand-in never asks to leave the sandbox.
+
+The CLI keeps its daemon files under `$XDG_CACHE_HOME` (or `~/.cache`) `/ms-playwright/daemon`
+on Linux and `~/Library/Caches/ms-playwright/daemon` on macOS (read from
+`computeBaseDaemonDir` in playwright-core's `lib/tools/cli-client/registry.js`, 0.1.23).
+
+**What a real model does next, with the failure as measured and with a line in its place.**
+2026-12-03, codex-cli 0.169.0, `GPT-6.2-Sol` at its default effort, local Codex tabs of a
+dev build (the hand-test sandbox, on a lent Koloft Codex account), each a new thread asked
+"Use playwright-cli to read the page title of https://example.com and reply with the title
+only. Run this exact command first: playwright-cli open https://example.com && echo
+opened". `playwright-cli` there was a stand-in that failed an `open` whose shell command
+held anything else (or ran with `XDG_CACHE_HOME` or `PLAYWRIGHT_BROWSERS_PATH` set, which
+a remote sandbox would still run inside), printing one arm's text, and passed an `open`
+run on its own. Arms alternated, three threads each:
+
+- The EROFS output above, word for word: 0 of 3 ran `open` on its own next. All three
+  retried it as `XDG_CACHE_HOME=<a /tmp folder> playwright-cli open …`, then read the
+  CLI's help, searched its sources or ran `snapshot`.
+- "koloft: playwright-cli did not run: this command cannot write
+  /home/kuser/.cache/ms-playwright, which it needs to start a browser. Run playwright-cli
+  open as a command of its own, with nothing else in the same command.": 3 of 3 ran
+  `playwright-cli open https://example.com` on its own next, and replied with the title.
+  A fourth thread, started in the first arm but whose turn began only once the stand-in had
+  switched, did the same.
+- No thread asked to run outside the sandbox (a local tab's sandbox lets the stand-in
+  run, so that question could not come up there).
+
+Koloft dependents: Koloft's machine `playwright-cli` (`src/main/remote/playwrightCli.ts`)
+stops a command whose first word is `open` or `attach` (both start the daemon,
+`program.js`) before the CLI runs when a file cannot be made in that folder or in
+`~/.koloft` (so an `XDG_CACHE_HOME=<a /tmp folder>` retry inside the sandbox, whose daemon
+would die with the command as the process-namespace run above shows, is stopped as well),
+and a first use when `~/.koloft` cannot be written, with one line saying so and to run
+`open` as a command of its own. Rechecked the same day in
+the lab with that wrapper: a first mixed `open`, a mixed `open` and `-s <name> open … &&
+echo` and `XDG_CACHE_HOME=/tmp/x playwright-cli open` and `attach … && echo` with a
+browser open were each stopped with that line, the open browser still answered the next
+`eval`, a plain `open` installed the CLI and opened, and a mixed `open` in a
+`danger-full-access` thread opened.
 
 On Linux the CLI wrote `~/.cache/ms-playwright/daemon/<hash>/`,
 `~/.cache/ms-playwright/b/browser@<hash>` and `/tmp/pw-<hash>/`, and its snapshot under

@@ -24,7 +24,8 @@ const fake = {
   installed: [] as AgentId[],
   addReply: Promise.resolve<AccountAddResult>({ ok: true }),
   signInReply: Promise.resolve<SignInReply>('ok'),
-  held: null as HeldFailure | null
+  held: null as HeldFailure | null,
+  toolsChanged: new Set<() => void>()
 }
 
 const SIGN_IN_TAB = { tabId: 'sign-in-tab', cwd: '/sign-in-home' }
@@ -73,7 +74,14 @@ Element.prototype.scrollIntoView = () => {}
   sessions: {
     backends: () =>
       Promise.resolve(AGENT_IDS.map((id) => ({ id, available: fake.installed.includes(id) }))),
-    onToolsChanged: () => () => {}
+    onToolsChanged: (listener: () => void) => {
+      fake.toolsChanged.add(listener)
+      return () => fake.toolsChanged.delete(listener)
+    },
+    installTool: (id: AgentId) => {
+      fake.log.push(`install asked: ${id}`)
+      return Promise.resolve({ tabId: 'install-tab', cwd: '/install-home' })
+    }
   },
   os: { open: (url: string) => fake.log.push(`opened in the browser: ${url}`) }
 }
@@ -110,6 +118,15 @@ const typeInto = (input: Element | null, value: string): void => {
 
 const formButton = (label: RegExp): HTMLElement =>
   within(document.querySelector('.acct-add') as HTMLElement).getByRole('button', { name: label })
+
+function sectionOf(id: AgentId): HTMLElement {
+  const group = Array.from(document.querySelectorAll('.set-grp')).find(
+    (g) => g.textContent === agentManifest(id).name
+  )
+  let el = group?.nextElementSibling
+  while (el && !el.classList.contains('acct-section')) el = el.nextElementSibling
+  return el as HTMLElement
+}
 
 beforeEach(() => {
   shots = []
@@ -182,16 +199,9 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       fake.installed = AGENT_IDS.filter((other) => other !== id)
       render(<AccountsPane />)
       await settle()
-      const group = Array.from(document.querySelectorAll('.set-grp')).find(
-        (g) => g.textContent === agentManifest(id).name
-      )
-      const sectionOf = (): HTMLElement => {
-        let el = group?.nextElementSibling
-        while (el && !el.classList.contains('acct-section')) el = el.nextElementSibling
-        return el as HTMLElement
-      }
-      const signInButton = (): Element => sectionOf().querySelector('.acct-foot button') as Element
-      shoot('foot', sectionOf().querySelector('.acct-foot'))
+      const signInButton = (): Element =>
+        sectionOf(id).querySelector('.acct-foot button') as Element
+      shoot('foot', sectionOf(id).querySelector('.acct-foot'))
       fireEvent.click(signInButton())
       await settle()
       shoot('form, the agent not installed')
@@ -221,6 +231,37 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       await pinned(`sign-in-${id}`)
     })
   }
+
+  it('an agent whose command is not on this Mac offers, in its own section only, the install card of the Assist setup; the offer goes once it is installed, and a pane opened after the install never flashes it from the last answer', async () => {
+    const [missing] = AGENT_IDS
+    const allBut = AGENT_IDS.filter((other) => other !== missing)
+    const toolsChanged = (): Promise<void> =>
+      act(async () => fake.toolsChanged.forEach((listener) => listener()))
+    const offers = (): Element[] => Array.from(document.querySelectorAll('.acct-section .choice'))
+    fake.installed = allBut
+    render(<AccountsPane />)
+    await settle()
+    expect(offers().map((o) => o.closest('.acct-section') === sectionOf(missing))).toEqual([true])
+
+    fireEvent.click(offers()[0])
+    await settle()
+    expect(fake.log).toEqual([`install asked: ${missing}`])
+    expect(useStore.getState().tabs.map((t) => t.id)).toEqual(['install-tab'])
+
+    fake.installed = [...AGENT_IDS]
+    await toolsChanged()
+    expect(offers()).toEqual([])
+
+    fake.installed = allBut
+    await toolsChanged()
+    expect(offers()).toHaveLength(1)
+    cleanup()
+    fake.installed = [...AGENT_IDS]
+    render(<AccountsPane />)
+    expect(offers()).toEqual([])
+    await settle()
+    expect(offers()).toEqual([])
+  })
 
   it('the background sign-in box: the browser step with no link, a failure with no terminal and no output, a failure with a terminal shown, and trying again', async () => {
     render(<AccountsPane />)

@@ -3,6 +3,7 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   answerKeys,
   questionAnswers,
+  refusesTheQuestions,
   yesOrNo,
   type AgentAsks,
   type AnswerKeys,
@@ -98,8 +99,12 @@ export class KeyAnswers {
   ): Promise<AnswerOutcome> {
     const anotherAsk = (ask: StoredAsk | undefined): boolean =>
       askId !== undefined && ask !== undefined && String(ask.id) !== askId
-    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
+    const asked = openAsk()
+    if (anotherAsk(asked)) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    // AGY§14 AGY§16
+    if (asked && 'questions' in asked && s.ownerTouchedSinceAsked())
+      return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
       s.goingIn()
@@ -118,7 +123,8 @@ export class KeyAnswers {
       return { taken: 'watch' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
-    const answers = questionAnswers(ask.questions, reply)
+    const refuses = refusesTheQuestions(ask.questions, reply)
+    const answers = refuses ? [] : questionAnswers(ask.questions, reply)
     if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
     // CODEX§20 AGY§14
     if (s.ownerTouchedSinceAsked()) return { refused: 'started-in-the-terminal' }
@@ -131,7 +137,9 @@ export class KeyAnswers {
       return { refused: 'picks-may-still-be-ticked' }
     if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
     s.answered(reply)
-    const keys = answerKeys(this.keys, ask.questions, answers)
+    const keys = refuses
+      ? this.keys.refuse(ask.questions)
+      : answerKeys(this.keys, ask.questions, answers)
     const stillWanted = (): boolean => !s.ownerTouchedSinceAsked()
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')

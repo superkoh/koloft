@@ -180,7 +180,7 @@ const SITUATIONS: Situation[] = [
         }
       })
     },
-    replies: ['1', 'Green', 'Blue, please']
+    replies: ['1', 'Green', 'Blue, please', 'no']
   },
   {
     file: 'one-question-no-own-words',
@@ -253,7 +253,7 @@ const SITUATIONS: Situation[] = [
         }
       })
     },
-    replies: ['1\n2', '1', 'Blue\nLarge']
+    replies: ['1\n2', '1', 'Blue\nLarge', 'no']
   },
   {
     file: 'several-questions-no-own-words',
@@ -316,7 +316,7 @@ const SITUATIONS: Situation[] = [
         }
       })
     },
-    replies: ['1, 3', 'Cheese', 'Anchovies']
+    replies: ['1, 3', 'Cheese', 'Anchovies', 'no']
   },
   {
     file: 'approve-a-plan',

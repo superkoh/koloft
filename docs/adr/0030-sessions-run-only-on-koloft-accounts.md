@@ -12,7 +12,8 @@ says why.
   `KOLOFT_ACCOUNT_PICKED=1`, is used as it is (an Assist job has no tab to pick for).
 - No account, a pick that times out, or a Keychain read that fails: the shim prints the
   reason and exits 78. A Codex launch with no Codex account, and a remote Claude launch
-  with no account, refuse with a message before the tab starts.
+  with no account, refuse with a message too, from Koloft's main process rather than with
+  that exit code.
 - The price: a passing Keychain hiccup or a slow pick makes a launch fail where it used
   to start on the machine's login; the user tries again.
 **Rejected**: falling back to the machine's own login when the pick fails (what the

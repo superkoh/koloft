@@ -1105,14 +1105,16 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       })
 
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'High'])
-      await chip('Gemini 4 Argon').click()
+      await chip('Gemini 4 Hydrogen').click()
+      await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
+      await chip('Extra high').click()
+      await chip('Gemini 4 Carbon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
-      await chip('Medium').click()
-      await chip('Gemini 3.1 Pro').click()
-      await expect(thinking).toHaveText(['Same as usual', 'Low', 'High'])
       await expect(dlg.locator('.chip.on', { hasText: /^Same as usual$/ })).toHaveCount(1)
       await chip('Gemini 4 Neon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
+      await expect(dlg.locator('.chip.on', { hasText: /^Extra high$/ })).toHaveCount(1)
+      await chip('Medium').click()
       await chip('Gemini 4 Carbon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
       await expect(dlg.locator('.chip.on', { hasText: /^Medium$/ })).toHaveCount(1)
@@ -1586,7 +1588,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
           '--output-format',
           'json',
           '--model',
-          'gemini-3.8-flash',
+          'gemini-4-hydrogen',
           '--effort',
           'low'
         ])

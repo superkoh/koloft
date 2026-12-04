@@ -450,6 +450,21 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
   })
 })
 
+describe('PtyManager.timesKoloftReached: how often Koloft typed or sent something into a tab', () => {
+  it('counts what goes through type and every message Koloft marks, and not a bare write, the way the owner’s keys come in', async () => {
+    const mgr = new PtyManager()
+    const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = mgr.timesKoloftReached(h.id)
+    mgr.write(h.id, 'hello')
+    expect(mgr.timesKoloftReached(h.id)).toBe(before)
+    await mgr.type(h.id, ['2'])
+    const afterTyping = mgr.timesKoloftReached(h.id)
+    expect(afterTyping).toBeGreaterThan(before)
+    mgr.koloftReached(h.id)
+    expect(mgr.timesKoloftReached(h.id)).toBeGreaterThan(afterTyping)
+  })
+})
+
 describe('PtyManager.paste: a ✎ comment reaches the tool with the hunk pasted and the note typed', () => {
   it('writes the pasted part as one bracketed paste that starts with two line feeds, so it never runs on from what the input box already holds, and nothing else when there is nothing to type after it', async () => {
     const write = vi.spyOn(mocks.proc, 'write')

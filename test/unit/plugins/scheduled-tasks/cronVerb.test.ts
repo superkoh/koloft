@@ -408,6 +408,25 @@ describe('koloft cron: printing tasks', () => {
     expect(second).toMatch(/^2\. weekly · .* · off · .*never run/)
   })
 
+  it('list names an earlier run still open after the last result', () => {
+    const text = formatList(
+      [job({ history: [{ dueAt: new Date(2026, 8, 2, 9, 30).getTime(), state: 'finished' }] })],
+      [
+        {
+          jobId: 'j1',
+          tabId: 't1',
+          state: 'done',
+          dueAt: new Date(2026, 8, 2, 9, 0).getTime(),
+          startedAt: new Date(2026, 8, 2, 9, 0).getTime()
+        }
+      ],
+      NOW
+    )
+    expect(text).toMatch(
+      / · last run today 09:30 · done — closed itself · earlier run today 09:00 · done — waiting for you$/
+    )
+  })
+
   it('show prints the task, its settings and its recent runs, each with its full local time and the session it ran in', () => {
     const text = formatShow(
       job({

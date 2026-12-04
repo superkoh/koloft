@@ -239,26 +239,31 @@ it('a wait for the git answer ends when the machine is no longer pinned, or when
   expect(stoppedAnswered).toBe(true)
 })
 
-// CC§8
-it("hands on the claude tool calls in flight the machine's heartbeat lists, and none once the heartbeat fails, so a call seen before the link dropped holds nothing", async () => {
-  const said: string[][] = []
+it("hands on each agent's lines of the machine's heartbeat, stamped with when that heartbeat was asked, and that it cannot tell once the heartbeat fails", async () => {
+  const said: [readonly string[] | null, number][] = []
   sync = new RemoteSync({
     run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
     rsync: () => Promise.resolve(rsyncAnswer),
     targets: () => [target],
-    heartbeatPieces: () => [],
+    heartbeatPieces: () => [
+      { id: 'claude', shell: ':', shellAfterTheShellTabs: ':', linesStartWith: ['late '] }
+    ],
     onChange: () => {},
-    onToolShells: (_host, outputs) => said.push(outputs),
+    onHeartbeat: (_host, saidByAgent, at) =>
+      said.push([saidByAgent && (saidByAgent.get('claude') ?? []), at]),
     listen: () => () => {}
   })
-  const output = '/tmp/claude-1000/-home-koh-api/sid/tasks/bfg.output'
-  answers.push(() => Promise.resolve(ok(`k-aaa\ntoolshell ${output}\n`)))
+  let askedAt = 0
+  answers.push(() => {
+    askedAt = Date.now()
+    return new Promise((resolve) => setTimeout(() => resolve(ok('k-aaa\nlate 4242\n')), 500))
+  })
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
   sync.start()
-  await tick(1)
-  expect(said).toEqual([[output]])
+  await tick(501)
+  expect(said).toEqual([[['late 4242'], askedAt]])
   await tick(2000)
-  expect(said.at(-1)).toEqual([])
+  expect(said.at(-1)?.[0]).toBeNull()
 })
 
 it('keeps the lines each agent asked the heartbeat for, never as a tmux session, until the next answered heartbeat, through a failed one, and forgets them once the machine is no longer a target', async () => {
@@ -268,8 +273,18 @@ it('keeps the lines each agent asked the heartbeat for, never as a tmux session,
     rsync: () => Promise.resolve(rsyncAnswer),
     targets: () => pinned,
     heartbeatPieces: () => [
-      { id: 'claude', shell: 'echo "tmp /x"', linesStartWith: ['tmp '] },
-      { id: 'codex', shell: 'echo "home /h"', linesStartWith: ['home '] }
+      {
+        id: 'claude',
+        shell: 'echo "tmp /x"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['tmp ']
+      },
+      {
+        id: 'codex',
+        shell: 'echo "home /h"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['home ']
+      }
     ],
     onChange: () => {},
     listen: () => () => {}
