@@ -140,8 +140,7 @@ function checkHookedFile() {
     return []
   }
   const rel = path.relative(ROOT, file)
-  const outside = rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)
-  if (outside || !CODE_FILE.test(file)) return []
+  if (rel.startsWith('..' + path.sep) || !CODE_FILE.test(file)) return []
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
     cwd: path.dirname(file),
     encoding: 'utf8'
