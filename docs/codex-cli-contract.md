@@ -3081,6 +3081,20 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `{answers: {colour: {answers: ["None of the above", "user_note: Purple with dots"]}}}`,
   as on a non-blocking one, and the model repeated the words. Not probed: Esc on it, and
   whether a non-null `autoResolutionMs` counts down on its own.
+- **Esc on a question's list stops the turn, and the model is told the question was
+  aborted; the answer frame has no way to decline.** 2026-12-03, codex-cli 0.169.0, the
+  full-screen `codex --no-daemon` in a python pty (120×40, `pyte`), a throwaway `HOME`
+  and `CODEX_HOME` whose `config.toml` points `model_provider` at a fake Responses
+  server on localhost (`wire_api = "responses"`, a made-up key, model `probe-model`),
+  `features.default_mode_request_user_input=true`; the fake answered the first turn with
+  a `request_user_input` call; one run each. The footer read "tab to add notes | enter
+  to submit answer | esc to interrupt". One Esc on question 1/1, and one on question 2/2
+  after `1` answered question 1, drew "■ Conversation interrupted", and OSC 7501 went
+  `working` then `idle` 10 ms later. The next turn's request carried the call's
+  `function_call_output` `"aborted by user after 5.0s"` and a user message
+  `<turn_aborted> The user interrupted the previous turn on purpose. …`. `codex
+  app-server generate-json-schema` on 0.169.0: `ToolRequestUserInputResponse` is only
+  `{answers: {<id>: {answers: string[]}}}`, no field that declines.
 - **Several questions by keys: one answer per question, the last one sends them all.**
   2026-10-29, codex-cli 0.162.0, the full-screen `codex --no-daemon` in a python pty
   (120×40, screen read through `pyte`), a throwaway `CODEX_HOME` whose `config.toml` points
