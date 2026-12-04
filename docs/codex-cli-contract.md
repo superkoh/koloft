@@ -1024,9 +1024,9 @@ managed daemon), the headless-Linux keyring (#63544; remote tabs use
 a failed reconnect, `/archive` in side chats, `/cd` then resume, the collapsed
 full-screen transcript, numeric MCP form fields, `/status` with a login, and 0.161.0 on
 the app-server side. Sections 2–4, 6, 9, 10, 12, 19, 22, 26, 29–32 and 38 stand on
-earlier measurements. Nothing here breaks a Koloft tab: the one-shot's new approval is
-set back by Assist's argv (§15), and `/status` sent through Koloft now answers with its
-first tab only (issue #2926). So `TESTED_CODEX_LINE` moves to 0.174.
+earlier measurements. The one-shot's new approval is set back by Assist's argv (§15).
+But `/status` sent through Koloft now answers with its first tab only (issue #2926), so,
+as for 0.171.0, `TESTED_CODEX_LINE` stays at 0.173 until Koloft handles it.
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
@@ -3665,8 +3665,9 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   Configuration, and Thread name, Collaboration mode and Session on Session. One Esc
   closes it, `q` does nothing there, and nothing of it stays in the transcript. Koloft's
   keys (`/status`, Esc, CR, then Esc, `q`, Ctrl-E Ctrl-U) left an empty composer, and the
-  next typed command and prompt ran as typed, so the `/statusline` trap above does not
-  repeat; but the screen Koloft returns for `/status` now holds only the Overview tab
+  next typed command and prompt ran as typed. On the captured screen no `›` row is drawn
+  below the modal (the last is the transcript's `› hello`, above it), so
+  `codexShowsAPanel` returns true for it; but the screen Koloft returns for `/status` now holds only the Overview tab
   (issue #2926). So "`/status` and `/mcp` open nothing" above holds for `/mcp` alone from
   0.174.0. `/diff` with `-c features.tui_workspace=false` is still the pager (` q close`,
   drawn 0.15 s after the CR), not the sidebar tab of openai/codex#64258.
