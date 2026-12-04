@@ -4317,9 +4317,9 @@ not, ADR-0052.
 
 Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) reads `<tab>.env`
 into a shell variable and deletes it before the machine's setup, and writes it back
-only just before it starts tmux, whose new session's script reads and deletes it at once
-(a start that lands on a session already running leaves it until its own end); sending a
-tab deletes such files left over an hour ago whose tab has no script running.
+only just before it starts tmux and only when no session of that name is already running,
+whose new session's script reads and deletes it at once; sending a tab deletes such files
+left over an hour ago whose tab has no script running.
 
 ## §76 A tmux server shows the command line of the client that started it
 
