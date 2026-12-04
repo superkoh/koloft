@@ -35,6 +35,7 @@ import {
   AGY_START_ENV,
   agyLogLine,
   koloftHookEntry,
+  NO_CONVERSATION_YET,
   runWithSh,
   sessionStartOutput,
   writeAgyScripts,
@@ -271,6 +272,7 @@ interface AgyRun extends StoredRun {
   givenTitle?: string
   titleChase?: { id: string; readsLeft: number; timer?: ReturnType<typeof setTimeout> }
   workingTitleChasedFor?: string
+  leftForTheResumePicker?: boolean
   touched: Map<string, FileAcc>
   liveWrites: number
   unattributedBackground?: boolean
@@ -1876,8 +1878,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const before = run.title
     const wasConfirming = before?.agentState === 'tool_use' && !!before.confirmationPending
     run.title = state
+    // AGY§9
+    if (run.info && state.conversationId === NO_CONVERSATION_YET) run.leftForTheResumePicker = true
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId)
+    else if (state.conversationId) run.leftForTheResumePicker = undefined
     if (!run.info) return
     if (
       (state.agentState === 'idle' || state.agentState === 'reviewing') &&
@@ -2009,7 +2014,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private bindTo(run: AgyRun, conversationId: string): void {
     const key = agySessionKey(conversationId, run.remote?.host)
     const known = this.history.get(key)
-    const switched = !!run.info && !!known
+    const switched = !!run.info && (!!known || !!run.leftForTheResumePicker)
+    run.leftForTheResumePicker = undefined
     const earlyHooks = run.pendingForeignHooks?.get(conversationId)
     if (run.info) run.givenTitle = undefined
     this.stopTitleChase(run)

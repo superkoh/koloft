@@ -1166,9 +1166,7 @@ export class ClaudeBackend implements SessionBackend {
       this.emit(obj.tabId, {
         type: 'bound',
         key: nextId,
-        ...(prevId &&
-          nextId !== prevId &&
-          replacesTheConversation(obj.source || '') && { startedOver: true }),
+        ...(prevId && nextId !== prevId && obj.source === 'clear' && { startedOver: true }),
         ...(obj.source === 'compact' &&
           tracker.takeIdleCompaction(obj.tabId) && { idleCompaction: true })
       })

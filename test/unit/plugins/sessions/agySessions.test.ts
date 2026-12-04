@@ -854,6 +854,25 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
     expect(sessions.store.getMember(agySessionKey(A))).toBeUndefined()
   })
 
+  // AGY§9
+  it('says a /clear started the tab over, so a room follows it even once its first turn is in; a conversation picked with /resume that Koloft has not listed yet is a switch that keeps the one it left', async () => {
+    const cleared = await boundTab()
+    title(cleared, { conversation_id: B })
+    say(cleared, state('idle'))
+    expect(events('bound').map((e) => e.type === 'bound' && e.startedOver)).toEqual([
+      undefined,
+      true
+    ])
+
+    const unlisted = '0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b'
+    vi.mocked(sessions['deps'].events).mockClear()
+    title(cleared, { conversation_id: '' })
+    title(cleared, { conversation_id: unlisted })
+    say(cleared, state('idle'))
+    expect(events('bound')).toEqual([{ type: 'bound', key: agySessionKey(unlisted) }])
+    expect(sessions.store.getMember(agySessionKey(B))).toBeDefined()
+  })
+
   it("skips a line that names an id agy never makes, written into the tab's log by a program that inherited the tab's env, and still takes the lines after it", async () => {
     const id = await boundTab()
     title(id, { conversation_id: 'abc-123' })
