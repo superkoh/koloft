@@ -30,12 +30,12 @@ what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{
 Koloft said: (taken, no refusal)
 what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":[{"question":"Which colour do you prefer?","header":"Colour","options":[{"label":"Red","description":"Choose red."},{"label":"Green","description":"Choose green."}],"multiSelect":false},{"question":"Which size?","header":"Size","options":[{"label":"Small"},{"label":"Large"}],"multiSelect":false}],"answers":{"Which colour do you prefer?":"Red","Which size?":"Large"}}}}}
 --- replied "1" in the session's Discord room ---
-Discord said: reacted ✅
+Discord said: under the message: Reply with one line per question: a number or your own answer.
 handed to the session as a message: (nothing)
-what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":[{"question":"Which colour do you prefer?","header":"Colour","options":[{"label":"Red","description":"Choose red."},{"label":"Green","description":"Choose green."}],"multiSelect":false},{"question":"Which size?","header":"Size","options":[{"label":"Small"},{"label":"Large"}],"multiSelect":false}],"answers":{"Which colour do you prefer?":"Red","Which size?":"Small"}}}}}
+what reached the agent: (nothing)
 --- answered "1" with koloft session answer ---
-Koloft said: (taken, no refusal)
-what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":[{"question":"Which colour do you prefer?","header":"Colour","options":[{"label":"Red","description":"Choose red."},{"label":"Green","description":"Choose green."}],"multiSelect":false},{"question":"Which size?","header":"Size","options":[{"label":"Small"},{"label":"Large"}],"multiSelect":false}],"answers":{"Which colour do you prefer?":"Red","Which size?":"Small"}}}}}
+Koloft said: Reply with one line per question: a number or your own answer.
+what reached the agent: (nothing)
 --- replied "Blue\nLarge" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
