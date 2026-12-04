@@ -204,7 +204,7 @@ export class PtyManager extends EventEmitter {
   private running = new Set<pty.IPty>()
   private readyWaiters = new Map<string, Set<() => void>>()
   private typing = new Map<string, Promise<void>>()
-  private typedAt = new WeakMap<PtyHandle, number>()
+  private timesReached = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
   private instanceTag = `${process.pid.toString(36)}-${randomRunPart()}`
@@ -442,16 +442,20 @@ export class PtyManager extends EventEmitter {
 
   type(id: string, keys: string[], stillWanted?: () => boolean): Promise<boolean> {
     const typeOne = (data: string): void => {
-      const handle = this.ptys.get(id)
-      if (handle) this.typedAt.set(handle, Date.now())
+      this.koloftReached(id)
       this.write(id, data)
     }
     return this.exclusive(id, () => typeKeys(typeOne, keys, stillWanted))
   }
 
-  typedSince(id: string, at: number): boolean {
+  koloftReached(id: string): void {
     const handle = this.ptys.get(id)
-    return !!handle && (this.typedAt.get(handle) ?? 0) >= at
+    if (handle) this.timesReached.set(handle, this.timesKoloftReached(id) + 1)
+  }
+
+  timesKoloftReached(id: string): number {
+    const handle = this.ptys.get(id)
+    return (handle && this.timesReached.get(handle)) ?? 0
   }
 
   async paste(id: string, text: string, typedAfter = ''): Promise<void> {

@@ -40,7 +40,7 @@ export interface SlashDeps {
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
-  koloftTypedSince(tabId: string, at: number): boolean
+  timesKoloftReached(tabId: string): number
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -71,6 +71,7 @@ interface Pending {
   typedAt: number
   typing: number
   keyBefore?: string
+  koloftReachedBefore: number
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
@@ -203,6 +204,7 @@ export class SlashCommands {
       typedAt: Date.now(),
       typing: ++this.typings,
       keyBefore: this.d.keyOf(tab),
+      koloftReachedBefore: this.d.timesKoloftReached(tab),
       outputs: [],
       worked: false,
       turnEnded: false,
@@ -323,7 +325,7 @@ export class SlashCommands {
     const stillWanted = (): boolean => {
       if (
         this.d.ownerPressedAKeySince(tab, p.typedAt) ||
-        this.d.koloftTypedSince(tab, p.typedAt) ||
+        this.d.timesKoloftReached(tab) !== p.koloftReachedBefore ||
         this.aLaterCommandWasTyped(tab, p)
       )
         return false

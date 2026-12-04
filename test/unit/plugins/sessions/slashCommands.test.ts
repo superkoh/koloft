@@ -47,7 +47,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     nextMirrorPull: () => undefined,
     ownerPressedAKeySince: () => false,
     ownerPressedEnterSince: () => false,
-    koloftTypedSince: () => false,
+    timesKoloftReached: () => 0,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
@@ -683,18 +683,18 @@ describe('a slash command typed into a session', () => {
     }
   )
 
-  it('the Esc that closes a command’s panel is not pressed on what shows after Koloft typed something else into the tab, like a message from Discord', async () => {
-    let koloftTyped = false
+  it('the Esc that closes a command’s panel is not pressed on what shows after Koloft typed or sent something else into the tab, like a message from Discord', async () => {
+    let timesKoloftReached = 3
     let panel = false
     const { slash, typed } = setup({
       panelOpen: async () => panel,
-      koloftTypedSince: () => koloftTyped
+      timesKoloftReached: () => timesKoloftReached
     })
     await slash.typeWhenIdle(child, '/config', CALLER)
     panel = true
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
     expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
-    koloftTyped = true
+    timesKoloftReached++
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
     expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
   })

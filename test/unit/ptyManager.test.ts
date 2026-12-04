@@ -450,16 +450,18 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
   })
 })
 
-describe('PtyManager.typedSince: what Koloft typed into a tab, apart from what the owner pressed', () => {
-  it('counts a message Koloft types or pastes, and not the keys the owner presses', async () => {
+describe('PtyManager.timesKoloftReached: how often Koloft typed or sent something into a tab', () => {
+  it('counts what goes through type and every message Koloft marks, and not a bare write, the way the owner’s keys come in', async () => {
     const mgr = new PtyManager()
     const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    const before = Date.now()
+    const before = mgr.timesKoloftReached(h.id)
     mgr.write(h.id, 'hello')
-    expect(mgr.typedSince(h.id, before)).toBe(false)
-    await mgr.paste(h.id, 'from Discord')
-    expect(mgr.typedSince(h.id, before)).toBe(true)
-    expect(mgr.typedSince(h.id, Date.now() + 1)).toBe(false)
+    expect(mgr.timesKoloftReached(h.id)).toBe(before)
+    await mgr.type(h.id, ['2'])
+    const afterTyping = mgr.timesKoloftReached(h.id)
+    expect(afterTyping).toBeGreaterThan(before)
+    mgr.koloftReached(h.id)
+    expect(mgr.timesKoloftReached(h.id)).toBeGreaterThan(afterTyping)
   })
 })
 
