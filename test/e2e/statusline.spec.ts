@@ -4,8 +4,10 @@ import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { agySessionCalls, installAgy, installCodex, seedSettings, trustInAgy } from './helpers/env'
 import {
+  centerTerm,
   chooseBackend,
   gitCommitAll,
+  runIn,
   gitInit,
   openWorktreeSession,
   startSessionIn,
@@ -23,6 +25,8 @@ import { CODEX_ASKS_AND_WAITS } from '../../src/agents/codex/main/codexLaunchCon
 
 const COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS = 30_000
 const LAUNCH_WORKTREE_AND_TWO_COLD_RENDERS_MS = 180_000
+const FAKE_CLAUDES_EFFORT = 'xhigh'
+const WARM_SECONDS_LEFT = 52 * 60 + 30
 
 async function worktreeSessionIn(
   page: Page,
@@ -80,6 +84,58 @@ test.describe('built-in statusline', () => {
     const rendered = fs.readFileSync(out, 'utf8')
     expect(rendered).toContain('[')
     expect(rendered).toContain('xhigh')
+  })
+
+  // CC§6 PLATFORM§36
+  test('a Claude tab’s status line shows its prompt cache: nothing before the first reply, the minutes left while warm, cold once expired', async ({
+    env,
+    page
+  }) => {
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const out = path.join(env.home, 'fake-claude-statusline.out')
+    const drawn = (): string => {
+      try {
+        return fs.readFileSync(out, 'utf8')
+      } catch {
+        return ''
+      }
+    }
+    const cacheSegment = /\bcache (\d+m|cold)\b/
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toContain(FAKE_CLAUDES_EFFORT)
+    expect(drawn()).not.toMatch(cacheSegment)
+
+    const promptCacheAfterAReply = (expiresAt: number): void =>
+      fs.writeFileSync(
+        path.join(env.home, 'fake-claude-prompt-cache'),
+        JSON.stringify({
+          warm: true,
+          caching_observed: true,
+          ttl: '1h',
+          expires_at: expiresAt,
+          requests: 1,
+          misses: 0,
+          last_miss_cause: null,
+          miss_causes: {}
+        })
+      )
+    const now = (): number => Math.floor(Date.now() / 1000)
+
+    promptCacheAfterAReply(now() + WARM_SECONDS_LEFT)
+    fs.rmSync(out)
+    await runIn(page, centerTerm(page), 'a reply that warms the cache')
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toMatch(/\bcache 5[23]m\b/)
+
+    promptCacheAfterAReply(now() - 60)
+    fs.rmSync(out)
+    await runIn(page, centerTerm(page), 'a reply after the cache expired')
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toContain('cache cold')
   })
 
   test('an existing install’s theme is replaced by the current default on start', async ({

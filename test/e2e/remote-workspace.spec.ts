@@ -227,6 +227,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     const { app, page } = await launchWithRemote(env)
     try {
       expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-prompt-cache'),
+        JSON.stringify({ warm: true, caching_observed: true, ttl: '1h', expires_at: 1 })
+      )
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
 
       const rows = wsRows(page, REMOTE_WS_NAME)
@@ -256,7 +260,9 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
           .locator('.ws-conn.on')
       ).toBeVisible({ timeout: 30_000 })
 
-      await expect.poll(() => remoteStatuslineOut(env), { timeout: 60_000 }).toBeTruthy()
+      await expect
+        .poll(() => remoteStatuslineOut(env) ?? '', { timeout: 60_000 })
+        .toContain('cache cold')
 
       await runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
       await expect(rows.first()).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
