@@ -48,6 +48,7 @@ export const CHANNELS = {
   authAnswer: 'browser:auth-answer',
   jsDialog: 'browser:js-dialog',
   jsDialogAnswer: 'browser:js-dialog-answer',
+  dialogGone: 'browser:dialog-gone',
   overlayReady: 'browser:overlay-ready',
   overlayOpen: 'browser:overlay-open',
   overlayGuest: 'browser:overlay-guest',

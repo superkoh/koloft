@@ -116,6 +116,7 @@ export interface WorkbenchBridge {
     answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void
     onJsDialog(cb: (d: BrowserJsDialog) => void): () => void
     answerJsDialog(id: string, answer: BrowserDialogAnswer): void
+    onDialogGone(cb: (id: string) => void): () => void
     onOverlayOpen(cb: (o: BrowserOverlayOpen) => void): () => void
     overlayReady(): void
     setOverlayGuest(guestId: number, on: boolean): void
@@ -208,6 +209,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     answerAuthChallenge: (id, answer) => ipc.send(CHANNELS.authAnswer, id, answer),
     onJsDialog: (cb) => ipc.listen(CHANNELS.jsDialog, cb),
     answerJsDialog: (id, answer) => ipc.send(CHANNELS.jsDialogAnswer, id, answer),
+    onDialogGone: (cb) => ipc.listen(CHANNELS.dialogGone, cb),
     onOverlayOpen: (cb) => ipc.listen(CHANNELS.overlayOpen, cb),
     overlayReady: () => ipc.send(CHANNELS.overlayReady),
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
