@@ -1257,6 +1257,50 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   was and sent the model nothing; `2` then sent `A1: Banana`. In the inline mode the box
   left alone for 150 s stayed on screen, 7501 stayed `blocked:kind=question`, and no
   request reached the model.
+- **A no can carry the person's words: `userDenyInstruction`.** agy 1.5.24 (build
+  `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked), Docker
+  `--network none` (`koloft-probe-muse-agy`, a plain user, tmux 160×50), a fresh
+  `--gemini_dir` with onboarding and trust seeded, a fake Gemini server calling
+  `run_command {CommandLine: "touch x.txt"}` or `write_file` and logging every request,
+  `AGY_CLI_OSC7501=on`, the ask answered 1.5 s after it showed, 2026-12-04.
+  `HandleCascadeUserInteraction` (§16) with `permission: {allow: false,
+  userDenyInstruction: "use pnpm instead"}` → `200 {}`; the model got, 4–6 ms later,
+  `…user denied permission to run command:\ntouch x.txt\nThe following instruction was
+  provided by the user as an alternative: use pnpm instead` in place of the usual "Do not
+  attempt to circumvent this denial…" line (3 runs), and for a file to create `…user
+  denied permission for write_file(<path>). The following instruction was provided by the
+  user as an alternative: use pnpm instead` (2 runs). Nothing ran or was written; the turn
+  went on to the model's answer and one `done`. The field is in the binary as
+  `user_deny_instruction,json=userDenyInstruction` on `PermissionInteraction`, beside
+  `editedTarget` (not probed).
+- **A plain API no (`allow: false`) does not end the turn; a key or a cancel does.** Same
+  setup. `allow: false` on a command: `working` 3–6 ms later, and the model got the
+  denial at once and answered it; a line sent 0.3 s or 2 s after (typed + Enter or
+  `SendUserCascadeMessage`) waited until that answer and went as the next request, with
+  one `done` at the end (4 runs, the fake holding its answer 5 s). `4`: `idle` 21–26 ms
+  later, no `done`, no model request; Esc: `idle` 71–80 ms later. A line typed + Enter or
+  sent by the API 0.3 s or 2 s after either reached the model 19–28 ms after the Enter or
+  send (10 runs), after a `functionResponse` of `Encountered error in tool execution:
+  permission check failed for command "touch x.txt": user denied permission to run
+  command:\ntouch x.txt\nDo not attempt to circumvent this denial…` (`4`, 5 of 6 runs; 1
+  got `Tool execution was canceled` though the screen said "User declined the tool call")
+  or `Tool execution was canceled` (Esc, 5 of 5), then `<USER_REQUEST>\nuse pnpm
+  instead\n</USER_REQUEST>`. `CancelCascadeInvocation` on the open ask did what Esc does
+  (`idle` 20–24 ms, step CANCELED, 3 runs).
+- **1.5.24 names its asks differently, and Tab on a command ask is a yes.** Same setup.
+  The 7501 msg of a command ask is `Approve Bash: <cmd>` and of a file to create inside
+  the workspace `Approve Edit: Write: <path>` (tool `write_file`); the command box's
+  footer reads "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command". Tab turns row 1
+  into "Yes, and tell Antigravity CLI what to do next" with a box under it; words and
+  Enter ran the command and then sent the words as the next message (1 run). Letters
+  typed into the open command ask (`use pnpm`) did nothing: the box stayed, no request in
+  8 s, nothing ran (1 run). The create box offers only `1. Yes, allow creation` and `2.
+  No, deny creation`: `4` did nothing, and `use pnpm instead` then Enter created the file
+  (Enter takes the highlighted "Yes"; 1 run); Esc declined it (1 run).
+- **A plan reject with words goes as one message.** `SendUserCascadeMessage` of
+  `[Rejected] implementation_plan.md\nuse pnpm instead` reached the model as
+  `<USER_REQUEST>\n[Rejected] implementation_plan.md\nuse pnpm instead\n</USER_REQUEST>`
+  (1 run, 1.5.24). The plan-review state itself was not reached in this run.
 
 ## §15 Typing into it
 
