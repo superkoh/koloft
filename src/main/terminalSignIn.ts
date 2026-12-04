@@ -87,13 +87,18 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       : validateNewAccount(name, kind)
     if (v !== 'ok') return { ok: false, error: v }
     const backend = BACKEND_OF_SIGN_IN_FOLDER[kind]
+    const runningInstallBroughtForward = (tab: InstallTab): SignInStart => ({
+      ok: true,
+      progress: { kind, name, again, phase: 'inATab', tab }
+    })
+    const installingBefore = installTabOf(backend)
+    if (installingBefore) return runningInstallBroughtForward(installingBefore)
     if (!again && keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name)))
       return { ok: false, error: 'keychain' }
     if (heldSignInFailure()) forgetHeldSignInFailure()
     const login = await own.homeLogin(name)
-    const installing = login.binary ? null : installTabOf(backend)
-    if (installing)
-      return { ok: true, progress: { kind, name, again, phase: 'inATab', tab: installing } }
+    const installingSince = login.binary ? null : installTabOf(backend)
+    if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
     const envChanges = [
       ...login.envThatWouldSignItInAsAnotherAccount.map((k) => `-u ${k}`),
