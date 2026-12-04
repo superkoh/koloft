@@ -535,21 +535,23 @@ describe('pickCodexHome (starting a Codex session)', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  const launcher = (over: Partial<AccountView>) => {
-    const acct = account('work', {
+  const readJustNow = (name: string, over: Partial<AccountView> = {}): AccountView =>
+    account(name, {
       limits: { windows: [{ minutes: 10080, used: 0.1, resetsAt: 0 }], at: Date.now() },
       ...over
     })
-    const readAccount = vi.fn(async () => {
+
+  const launcher = (...accts: AccountView[]) => {
+    const readAccount = vi.fn(async (_home: string) => {
       throw new Error('offline')
     })
     const { pickCodexHome } = codexHomeAccounts({
       app: { getPath: () => dir },
-      accountViews: () => [acct],
+      accountViews: () => accts,
       allLimitedNotice: () => undefined,
-      findAccount: () => acct,
+      findAccount: (name) => accts.find((a) => a.name === name),
       foldHomeSignIn: () => {},
-      listAccounts: () => [acct],
+      listAccounts: () => accts,
       noteHomeAccount: () => {},
       pushHomeAccount: () => {},
       savedHomeUsageOf: () => undefined,
@@ -568,18 +570,18 @@ describe('pickCodexHome (starting a Codex session)', () => {
 
   const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
 
-  it('starting a session reads again when the last read failed, even while the usage from the read before it is under 5 minutes old; with that read fine it does not', () => {
-    const failed = launcher({ probeError: 'network' })
-    failed.pickCodexHome()
-    expect(failed.readAccount).toHaveBeenCalledOnce()
-    const fine = launcher({})
-    fine.pickCodexHome()
-    expect(fine.readAccount).not.toHaveBeenCalled()
+  it('starting a session reads again an account whose last read failed, even while the usage from the read before it is under 5 minutes old, and leaves an account whose last read worked', () => {
+    const { pickCodexHome, readAccount } = launcher(
+      readJustNow('failed', { probeError: 'network' }),
+      readJustNow('fine')
+    )
+    pickCodexHome()
+    expect(readAccount.mock.calls.map(([home]) => path.basename(home))).toEqual(['failed'])
   })
 
   it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { pickCodexHome, readAccount } = launcher({ probeError: 'network' })
+    const { pickCodexHome, readAccount } = launcher(readJustNow('work', { probeError: 'network' }))
     pickCodexHome()
     await roundEnds()
     vi.advanceTimersByTime(FAILED_READ_RETRY_MS)

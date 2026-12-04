@@ -478,8 +478,8 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const stale = (a: AccountView): boolean =>
       Date.now() - (agyProbedAt.get(a.name) ?? 0) >
       (a.probeError ? FAILED_READ_RETRY_MS : AUTO_PROBE_MS)
-    if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
-      void probeAgyAccounts()
+    const due = views.filter((a) => a.kind === 'agy-home' && a.enabled && stale(a))
+    if (!onlyAsking && due.length > 0) void probeAgyAccounts(new Set(due.map((a) => a.name)))
     return (
       picked && {
         account: picked.name,
@@ -503,11 +503,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     if (apiKey) usageViews.set(key, { apiKey: true })
     else if (signedIn) {
       const quota = await agyUsage(home)
+      if (!quota) agyProbedAt.set(name, Date.now())
       usageViews.set(
         key,
         quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
       )
-    }
+    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
     pushHomeAccount(name, 'agy-home')
   }
 
@@ -525,10 +526,10 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
 
   let agyProbeRound: Promise<void> | null = null
 
-  function probeAgyAccounts(): Promise<void> {
+  function probeAgyAccounts(only?: Set<string>): Promise<void> {
     agyProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'agy-home' && a.enabled)
+        .filter((a) => a.kind === 'agy-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeAgyAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Antigravity account ${a.name}:`, err)

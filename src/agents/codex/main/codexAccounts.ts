@@ -200,8 +200,8 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       a.probeError
         ? Date.now() - (codexReadTriedAt.get(a.name) ?? 0) > FAILED_READ_RETRY_MS
         : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
-    if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a)))
-      void probeCodexAccounts()
+    const due = views.filter((a) => a.kind === 'codex-home' && a.enabled && stale(a))
+    if (due.length > 0) void probeCodexAccounts(new Set(due.map((a) => a.name)))
     const home = codexHomeOf(app.getPath('userData'), picked.name)
     prepareCodexHome(home, codexSharedConfig())
     return {
@@ -231,6 +231,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
             }
       )
     } catch {
+      codexReadTriedAt.set(name, Date.now())
       usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
     }
     pushHomeAccount(name, 'codex-home')
@@ -248,10 +249,10 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   let codexProbeRound: Promise<void> | null = null
 
-  function probeCodexAccounts(): Promise<void> {
+  function probeCodexAccounts(only?: Set<string>): Promise<void> {
     codexProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'codex-home' && a.enabled)
+        .filter((a) => a.kind === 'codex-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeCodexAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Codex account ${a.name}:`, err)
