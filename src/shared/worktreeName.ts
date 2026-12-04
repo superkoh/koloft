@@ -15,6 +15,16 @@ export function isUsableNewWorktreeName(name: string): boolean {
   return isValidWorktreeName(name) && name.toLowerCase() !== 'main'
 }
 
+export function newWorktreeNameFrom(written: string): string | null {
+  const name = written
+    .trim()
+    .toLowerCase()
+    .replace(/_+/g, '-')
+    .slice(0, NEW_WORKTREE_NAME_MAX_CHARS)
+    .replace(/-+$/, '')
+  return isUsableNewWorktreeName(name) ? name : null
+}
+
 import { fnv1a32 } from './fnv1a'
 
 const PORT_OFFSETS = 99

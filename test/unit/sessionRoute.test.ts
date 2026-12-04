@@ -150,7 +150,11 @@ describe('parseRoute: an answer is checked before anything uses it', () => {
       const r = parseRoute(reply({ workspace: 1, worktree }), LIST)
       return r?.kind === 'workspace' ? r.worktree : undefined
     }
-    expect(tree({ new: 'Fix-Login' })).toEqual({ kind: 'new', name: 'Fix-Login-2' })
+    expect(tree({ new: 'Fix-Login' })).toEqual({ kind: 'new', name: 'fix-login-2' })
+    expect(tree({ new: 'Fix_The_Very_Long_Sidebar_Title_Bug_Now' })).toEqual({
+      kind: 'new',
+      name: 'fix-the-very-long-sidebar-titl'
+    })
     expect(tree({ new: '../x' })).toBeNull()
     expect(tree({ new: 'main' })).toBeNull()
     expect(tree({ existing: 'redis-cache' })).toBeNull()
