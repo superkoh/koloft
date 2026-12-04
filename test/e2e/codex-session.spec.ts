@@ -292,7 +292,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       expect(codexCalls(env)).toHaveLength(0)
       await expect(
         wsRows(page, 'ws-a').getByRole('img', { name: 'Claude', exact: true })
-      ).toHaveCount(0)
+      ).toHaveCount(1)
     } finally {
       await quitAndClose(app)
     }
