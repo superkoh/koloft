@@ -2162,6 +2162,8 @@ test.describe('Codex sessions through the real method chooser, process transport
       await page.keyboard.press('Escape')
       await expect(page.locator('.acct-row')).toHaveCount(0)
 
+      expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
+
       await expect
         .poll(() =>
           page.evaluate(async () =>
@@ -2177,9 +2179,6 @@ test.describe('Codex sessions through the real method chooser, process transport
           .locator('.tbu-pop .tbu-row', { hasText: 'roomy' })
           .locator('.acct-meter[data-win="7d"] .m-pct')
       ).toHaveText('20%')
-      await page.keyboard.press('Escape')
-
-      expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
     } finally {
       await quitAndClose(app)
     }
