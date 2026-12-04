@@ -121,6 +121,7 @@ export interface WorkbenchBridge {
     setOverlayGuest(guestId: number, on: boolean): void
     setGuestOwner(guestId: number, ownerTabId: string): void
     reportComposing(on: boolean): void
+    onTakeInputMethodBack(cb: () => void): () => void
     onMemoryCritical(cb: (inUse: BrowserPagesInUse) => void): () => void
     certProceed(url: string): Promise<void>
     clearData(): Promise<void>
@@ -212,6 +213,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
     setGuestOwner: (guestId, ownerTabId) => ipc.send(CHANNELS.guestOwner, guestId, ownerTabId),
     reportComposing: (on) => ipc.send(CHANNELS.hostComposing, on),
+    onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),
     certProceed: (url) => ipc.invoke(CHANNELS.certProceed, url),
     clearData: () => ipc.invoke(CHANNELS.clearData),

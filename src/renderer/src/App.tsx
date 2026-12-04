@@ -163,6 +163,7 @@ import { UpdateModal } from './components/UpdateModal'
 import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
+import { takeTheInputMethodBack } from './inputMethodBack'
 import { BrowserOverlay } from './components/BrowserOverlay'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
@@ -536,12 +537,28 @@ export default function App(): JSX.Element {
   }, [])
   // PLATFORM§10
   useEffect(() => {
-    const composing = (): void => window.api.browser.reportComposing(true)
-    const done = (): void => window.api.browser.reportComposing(false)
+    let wordOpen = false
+    let owedTheInputMethod = false
+    const composing = (): void => {
+      wordOpen = true
+      window.api.browser.reportComposing(true)
+    }
+    const done = (): void => {
+      wordOpen = false
+      window.api.browser.reportComposing(false)
+      if (!owedTheInputMethod) return
+      owedTheInputMethod = false
+      takeTheInputMethodBack()
+    }
+    const offFieldLeft = window.api.browser.onTakeInputMethodBack(() => {
+      if (wordOpen) owedTheInputMethod = true
+      else takeTheInputMethodBack()
+    })
     document.addEventListener('compositionstart', composing, true)
     document.addEventListener('compositionupdate', composing, true)
     document.addEventListener('compositionend', done, true)
     return () => {
+      offFieldLeft()
       document.removeEventListener('compositionstart', composing, true)
       document.removeEventListener('compositionupdate', composing, true)
       document.removeEventListener('compositionend', done, true)

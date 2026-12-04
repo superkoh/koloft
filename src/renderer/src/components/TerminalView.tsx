@@ -20,6 +20,10 @@ import {
 import { registerScreen, screenSizedToPane } from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
+import { keysAreBeingHandedBack } from '../inputMethodBack'
+
+// PLATFORM§10 CC§12
+const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
 let sessionScreen = window.api.sessionScreenAtLoad
 
@@ -449,6 +453,7 @@ function LiveTerminal({
     // PLATFORM§22
     const inputSub = term.onData((data) => {
       if (composing || commitGrace) return
+      if (keysAreBeingHandedBack() && FOCUS_REPORTS.has(data)) return
       window.api.terminal.write(id, data)
     })
 

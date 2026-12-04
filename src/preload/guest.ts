@@ -51,6 +51,68 @@ const backgroundOpen = (e: GuestClick): void => {
 guest.addEventListener('click', backgroundOpen, true)
 guest.addEventListener('auxclick', backgroundOpen, true)
 
+interface PageField {
+  isContentEditable?: boolean
+  tagName?: string
+  type?: string
+  readOnly?: boolean
+  disabled?: boolean
+}
+
+const page = globalThis as unknown as {
+  document: { activeElement: PageField | null }
+  addEventListener(
+    type: 'focusin' | 'focusout' | 'pagehide',
+    fn: () => void,
+    capture: boolean
+  ): void
+  setTimeout(fn: () => void, ms: number): unknown
+}
+
+const TYPED_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week'
+])
+
+const takesTyping = (el: PageField | null): boolean => {
+  if (!el) return false
+  if (el.isContentEditable) return true
+  if (el.disabled || el.readOnly) return false
+  if (el.tagName === 'TEXTAREA') return true
+  return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has((el.type || 'text').toLowerCase())
+}
+
+let aFieldHasTheCaret = false
+const fieldLeft = (): void => {
+  aFieldHasTheCaret = false
+  ipcRenderer.send('browser:page-field-left')
+}
+const recheckTheCaret = (): void => {
+  const now = takesTyping(page.document.activeElement)
+  if (aFieldHasTheCaret && !now) fieldLeft()
+  else aFieldHasTheCaret = now
+}
+// PLATFORM§10
+page.addEventListener('focusin', recheckTheCaret, true)
+page.addEventListener('focusout', () => void page.setTimeout(recheckTheCaret, 0), true)
+page.addEventListener(
+  'pagehide',
+  () => {
+    if (aFieldHasTheCaret) fieldLeft()
+  },
+  true
+)
+
 contextBridge.executeInMainWorld({
   func: (
     ask: (kind: string, message: string, defaultValue: string) => BrowserDialogAnswer,
