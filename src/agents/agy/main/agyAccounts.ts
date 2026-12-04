@@ -94,6 +94,18 @@ function linkTo(own: string, owners: string): void {
 
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
+  try {
+    linkAgyHome(home, ownersGemini)
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { dest?: string }
+    throw new Error(
+      `Koloft could not set up the folder of Antigravity account "${path.basename(home)}": ${err.dest ?? err.path ?? home} is in the way (${err.code ?? err.message}). Move it or fix its permissions, then try again.`,
+      { cause: e }
+    )
+  }
+}
+
+function linkAgyHome(home: string, ownersGemini: string): void {
   for (const dir of [AGY_APP_DIR, 'config'])
     fs.mkdirSync(path.join(home, dir), { recursive: true, mode: 0o700 })
   for (const folder of SHARED_FOLDERS) {
@@ -487,22 +499,11 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return (
       picked && {
         account: picked.name,
-        home: readyAgyHomeFor(picked.name),
+        home: agyHomeFor(picked.name),
         banner: launchLine(picked, Date.now()),
         notice: allLimitedNotice(picked, 'agy')
       }
     )
-  }
-
-  function readyAgyHomeFor(name: string): string {
-    try {
-      return agyHomeFor(name)
-    } catch (e) {
-      const err = e as NodeJS.ErrnoException
-      throw new Error(
-        `Koloft could not set up the folder of Antigravity account "${name}": ${err.path ?? agyHomeOf(app.getPath('userData'), name)} could not be made (${err.code ?? err.message}). Move what is at that path or fix its permissions, then start the tab again.`
-      )
-    }
   }
 
   // AGY§5 AGY§6

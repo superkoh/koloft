@@ -542,9 +542,15 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     fs.writeFileSync(blocker, '')
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { pickAgyHome } = launcher(agyAccount('work'))
-    expect(() => pickAgyHome()).toThrow(
-      `Koloft could not set up the folder of Antigravity account "work": ${blocker} could not be made (EEXIST).`
-    )
+    let refusal = ''
+    try {
+      pickAgyHome()
+    } catch (e) {
+      refusal = (e as Error).message
+    }
+    expect(refusal).toContain('"work"')
+    expect(refusal).toContain(blocker)
+    expect(refusal).not.toContain('file already exists')
     await roundEnds()
     logged.mockRestore()
   })
