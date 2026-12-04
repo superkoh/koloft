@@ -4863,5 +4863,6 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
   (`env_key`, `supports_websockets = false`, `request_max_retries = 2`,
   `stream_max_retries = 2`), one run of each case.
 
-Koloft dependents: `CodexObservation.status` in `src/agents/codex/main/codexObservation.ts`,
-which reads `systemError` as a turn that ended and does not listen to `error`.
+Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
+reads `systemError` as a turn that ended and tells the owner only an `error` with
+`willRetry: false`.

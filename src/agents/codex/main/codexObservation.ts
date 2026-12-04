@@ -74,6 +74,7 @@ export function userThread(value: unknown): CodexThread | null {
 export type CodexEvent =
   | Exclude<SessionEvent, { type: 'bound' }>
   | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | { type: 'turn-failed'; message: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -159,7 +160,8 @@ const SERVER_METHODS_OBSERVED = [
   'turn/started',
   'turn/completed',
   'thread/name/updated',
-  'thread/tokenUsage/updated'
+  'thread/tokenUsage/updated',
+  'error'
 ]
 
 // CODEX§3
@@ -566,6 +568,12 @@ export class CodexObservation {
           model: this.model
         }
       })
+    } else if (method === 'error' && p.willRetry === false) {
+      // CODEX§39
+      this.emit({
+        type: 'turn-failed',
+        message: String(record(p.error).message ?? 'Codex reported an error.')
+      })
     }
   }
 
@@ -770,7 +778,7 @@ export class CodexObservation {
             ? flags.length
               ? 'unknown'
               : 'working'
-            : status.type === 'idle' || status.type === 'notLoaded'
+            : status.type === 'idle' || status.type === 'notLoaded' || status.type === 'systemError'
               ? 'waiting'
               : 'unknown'
         changed = true

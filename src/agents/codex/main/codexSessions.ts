@@ -254,7 +254,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' }>
+type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' }>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -960,6 +960,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = (event: CodexEvent): void => {
+      if (event.type === 'turn-failed') {
+        this.deps.error(event.message)
+        return
+      }
       if (event.type !== 'bound') {
         if (machine && event.type === 'open') return
         if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
