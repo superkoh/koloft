@@ -1463,7 +1463,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
-    const linesOfATurnItsStopEnded = this.aStopAwaitsItsLines(t) || !!t.endingTurn
+    const linesOfATurnItsStopEnded = this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
     let sawLines = false
     let sawUserPrompt = false
     let sawAssistant = false

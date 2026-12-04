@@ -15,15 +15,15 @@ vi.mock('electron', async () => {
 let trackerWiredAsTheAppWiresIt: typeof import('../../helpers/claudeRunState').trackerWiredAsTheAppWiresIt
 let home: string
 
-const RESUME_AFTER_STOP_MS = 2000
-const PAST_THE_TIME_A_REPLY_AFTER_A_STOP_MEANS_A_NEW_TURN_MS = RESUME_AFTER_STOP_MS + 500
-const TURN_TEXT_WAIT_LONGER_THAN_THAT_MS = 6000
+const RESUME_AFTER_STOP_SHORTENED_MS = 500
+const PAST_THE_TIME_A_REPLY_AFTER_A_STOP_MEANS_A_NEW_TURN_MS = RESUME_AFTER_STOP_SHORTENED_MS + 400
+const TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS = 1500
 
 beforeAll(async () => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-late-reply-home-'))
   process.env.HOME = home
-  process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_AFTER_STOP_MS)
-  process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(TURN_TEXT_WAIT_LONGER_THAN_THAT_MS)
+  process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_AFTER_STOP_SHORTENED_MS)
+  process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS)
   ;({ trackerWiredAsTheAppWiresIt } = await import('../../helpers/claudeRunState'))
 })
 
@@ -75,7 +75,7 @@ describe('a remote tab whose Stop reaches the Mac before its turn’s lines', ()
       )
       fs.appendFileSync(file, record('assistant', [{ type: 'text', text: 'Hi.' }]))
       await expect
-        .poll(() => replies, { timeout: TURN_TEXT_WAIT_LONGER_THAN_THAT_MS })
+        .poll(() => replies, { timeout: TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS * 4 })
         .toEqual(['Hi.'])
       expect(status()).not.toBe('working')
     } finally {
