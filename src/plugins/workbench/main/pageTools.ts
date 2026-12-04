@@ -80,12 +80,12 @@ export class PageTools {
       contents.on('enter-html-full-screen', () => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
         pageFullscreen = true
-        this.d.push(CHANNELS.fullscreen, true)
+        this.d.push(CHANNELS.fullscreen, { guestId: contents.id, on: true })
       })
       contents.on('leave-html-full-screen', () => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
         pageFullscreen = false
-        this.d.push(CHANNELS.fullscreen, false)
+        this.d.push(CHANNELS.fullscreen, { guestId: contents.id, on: false })
       })
     })
   }

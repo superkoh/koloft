@@ -56,7 +56,7 @@ export class SitePermissions {
     }
     const id = crypto.randomUUID()
     this.pending.set(id, { guestId, origin, permission, answer: callback })
-    this.d.push(CHANNELS.permissionAsk, { id, origin, permission })
+    this.d.push(CHANNELS.permissionAsk, { id, origin, permission, guestId })
   }
 
   answer(id: unknown, granted: unknown): void {
