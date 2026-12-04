@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { parse } from '@babel/parser'
 import postcss from 'postcss'
 import { LEDGERS } from './ledgers.mjs'
@@ -146,8 +146,7 @@ function checkHookedFile() {
     encoding: 'utf8'
   }).trim()
   if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) return []
-  const ignored = spawnSync('git', ['check-ignore', '-q', '--', rel], { cwd: ROOT }).status === 0
-  if (ignored) return []
+  if (!repoFiles(rel).includes(rel)) return []
   let found
   try {
     found = scan(rel, read(rel))
