@@ -53,7 +53,7 @@ export interface SessionBound {
   tabId: string
   key: string
   idleCompaction: boolean
-  startedOver: boolean
+  startedOver?: boolean
 }
 
 export interface StateChanged {

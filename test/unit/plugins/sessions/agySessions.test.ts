@@ -871,6 +871,16 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
     say(cleared, state('idle'))
     expect(events('bound')).toEqual([{ type: 'bound', key: agySessionKey(unlisted) }])
     expect(sessions.store.getMember(agySessionKey(B))).toBeDefined()
+
+    const afterAClosedPicker = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a'
+    vi.mocked(sessions['deps'].events).mockClear()
+    title(cleared, { conversation_id: '' })
+    title(cleared, { conversation_id: unlisted })
+    title(cleared, { conversation_id: afterAClosedPicker })
+    say(cleared, state('idle'))
+    expect(events('bound')).toEqual([
+      { type: 'bound', key: agySessionKey(afterAClosedPicker), startedOver: true }
+    ])
   })
 
   it("skips a line that names an id agy never makes, written into the tab's log by a program that inherited the tab's env, and still takes the lines after it", async () => {
