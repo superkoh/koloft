@@ -345,6 +345,9 @@ const CONTEXT_SUMMARY = 'context_summary'
 // AGY§8
 const LISTED_TITLE_AFTER_PROMPT_MS = 1000
 const LISTED_TITLE_REREADS_AFTER_A_TURN = 10
+// AGY§16
+const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
+const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
 // AGY§14 AGY§26
 const KEYS = { yes: '1', noCommand: '4', noEdit: '2', noCreateOrRead: '\x1b' } as const
 const TOOL_IN_BLOCKED_MESSAGE_RE = /^Approve (\w+):/
@@ -2835,7 +2838,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     void this.renameInAgy(run, id, given).then(
       () => {
         if (run.givenTitle === given) run.givenTitle = undefined
-        if (run.remote) void this.relistOnceTheMachineListsIt(run.remote.host, id, given)
+        if (run.remote)
+          void this.relistOnceTheMachineListsIt(run.remote.host, id, given).catch((e) =>
+            this.deps.error(String(e))
+          )
       },
       (e) => this.deps.error(`could not give the Antigravity conversation ${id} its name: ${e}`)
     )
@@ -2847,10 +2853,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     id: string,
     title: string
   ): Promise<void> {
-    for (let reads = 0; reads < LISTED_TITLE_REREADS_AFTER_A_TURN; reads++) {
-      await wait(LISTED_TITLE_AFTER_PROMPT_MS, undefined, { ref: false })
+    const deadline = Date.now() + A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS
+    while (Date.now() < deadline) {
+      await wait(REREAD_THE_MACHINES_TITLE_EVERY_MS, undefined, { ref: false })
+      if (this.shuttingDown || !this.deps.remote.connected(host)) return
       const listed = await this.readRemoteTitle(host, id).catch(() => undefined)
-      if (listed === title) return this.refreshHistory()
+      if (listed === title) return this.refreshHistoryStartedNow()
     }
   }
 

@@ -1426,7 +1426,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   second before the tab closed still gave the model's title with `step_count` 0; the new
   title landed about 5 s after the rename, with agy still running, or when the tab's close
   ended agy, whichever came first. Koloft dependent: once the rename lands, Koloft reads the
-  machine's title again each second until it is the new one, then lists the machine again;
+  machine's title again each second, for up to 30 s, until it is the new one, then lists
+  the machine again;
   a listing done only at the rename or at the close kept the model's title on the closed row.
 
 ## §17 Compaction
