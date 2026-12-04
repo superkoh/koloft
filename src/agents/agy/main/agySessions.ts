@@ -194,6 +194,7 @@ export interface AgyRemoteDeps {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  newInTheMirrorSince(host: string): number
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
 }
@@ -276,7 +277,7 @@ interface AgyRun extends StoredRun {
   unattributedBackground?: boolean
   mainTurnActive?: boolean
   exitedAskToIdle?: boolean
-  lastTool?: { name: string; args: Record<string, unknown> }
+  lastTool?: { name: string; args: Record<string, unknown>; onScreenNoSoonerThan: number }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -640,11 +641,10 @@ function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined 
     (run.shown === undefined || run.shown === 'blocked' || interruptedMidTurn || exitedReview)
   )
     return { state: 'idle' }
-  if (agentState === 'tool_use' && confirmationPending)
-    return {
-      state: 'blocked',
-      kind: run.lastTool?.name === 'ask_question' ? 'question' : 'permission'
-    }
+  const asksAQuestion = run.lastTool?.name === 'ask_question'
+  // AGY§11
+  if (agentState === 'tool_use' && (confirmationPending || asksAQuestion))
+    return { state: 'blocked', kind: asksAQuestion ? 'question' : 'permission' }
   if (agentState === 'working' && run.shown === 'blocked') return { state: 'working' }
   return undefined
 }
@@ -2432,7 +2432,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const name = String(call.name ?? '')
         const args = record(call.args)
         const key = `${hook.conversationId}:${String(input.stepIdx)}`
-        run.lastTool = { name, args }
+        // AGY§12 AGY§29
+        run.lastTool = {
+          name,
+          args,
+          onScreenNoSoonerThan: run.remote
+            ? this.deps.remote.newInTheMirrorSince(run.remote.host)
+            : Date.now()
+        }
         if (name === 'send_message') {
           if (this.wakeChildrenByRecipient(run, key, argOf(args, 'Recipient'))) changed = true
         } else if (name === 'post_message') {
@@ -3035,6 +3042,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (status.msg === 'Approve plan') return this.readPlan(run)
     const fromHook = this.askFromHook(run, status)
     run.waiting = fromHook
+    const shownBy = fromHook.question?.shownBy ?? Date.now()
     const pending = await run.api?.pending(id).catch(() => undefined)
     if (!pending || run.waiting !== fromHook) return
     const askId = (fromHook.approval ?? fromHook.question)!.id
@@ -3062,7 +3070,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
                     q.options.map((o) => o.text),
                     !!q.multiSelect
                   )
-                )
+                ),
+                shownBy
               }
             }
           : {})
@@ -3088,7 +3097,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
               q.options,
               q.is_multi_select === true
             )
-          )
+          ),
+          shownBy: tool.onScreenNoSoonerThan
         }
       }
     }

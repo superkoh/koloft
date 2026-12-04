@@ -677,6 +677,18 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     turn ends; completed entries stay in the list for the rest of the session, and when
     an internal orchestrator passes no short `Role`, `role` holds the full multi-kilobyte
     `Prompt` (reaching ~184 KB per title input at 45 descendants).
+  - **`tool_confirmation_pending` is `true` only for a permission ask; a model question
+    (`ask_question`) sends `tool_use` without it.** The order for a question: hook
+    `PreToolUse` (`toolCall.name` `ask_question`), then title `tool_use` with no
+    `tool_confirmation_pending`, while the screen shows "Question 1/1: …"; after the
+    answer, `working` and `PostToolUse`. For a `run_command` ask: `PreToolUse`, then
+    `tool_use` with `tool_confirmation_pending:true` (twice). Measured 2026-12-04 on agy
+    1.5.10 (Docker `koloft-probe-muse-agy`, `--network none`, tmux, a fake Gemini server
+    answering `ask_question` then `run_command`, a title script and PreToolUse/PostToolUse
+    hooks appending their stdin to one file, 1 run) and, for the question, on 1.5.24 (a
+    Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
+    mirrored log, 4 runs). So this is not a change between versions: a question never
+    carried the flag.
   - `conversation_title` is `null` until `/rename` or a resume pick, even after the
     summaries row has its made-up title.
   - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside

@@ -230,7 +230,7 @@ export class CodexObservation {
   private approvalThreads = new Map<string | number, string>()
   private approvalAsks = new Map<
     string | number,
-    { command?: string; reason?: string; question?: { questions: Question[] } }
+    { command?: string; reason?: string; question?: { questions: Question[]; shownBy: number } }
   >()
   private generation = 0
   private threadId?: string
@@ -486,7 +486,7 @@ export class CodexObservation {
         ...(typeof p.command === 'string' ? { command: p.command } : {}),
         ...(file ? { file } : {}),
         ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
-        ...(question ? { question } : {})
+        ...(question ? { question: { ...question, shownBy: Date.now() } } : {})
       })
       this.mainTurn = method.endsWith('/requestApproval') ? 'approval' : 'input'
       this.publishActivity()

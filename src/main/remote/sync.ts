@@ -93,6 +93,8 @@ interface HostState {
   bellAfter: number
   rang: boolean
   endedAt: number
+  lookedAt: number
+  lookedBeforeAt: number
 }
 
 interface Watch {
@@ -218,6 +220,10 @@ export class RemoteSync {
     })
   }
 
+  newInTheMirrorSince(host: string): number {
+    return this.hosts.get(host)?.lookedBeforeAt ?? 0
+  }
+
   nextPullDone(host: string): Promise<void> {
     return new Promise((done) => this.state(host).waitingForNextPull.push(done))
   }
@@ -334,7 +340,9 @@ export class RemoteSync {
           waitingForFirstRound: [],
           bellAfter: 0,
           rang: false,
-          endedAt: 0
+          endedAt: 0,
+          lookedAt: 0,
+          lookedBeforeAt: 0
         })
       )
     return st
@@ -406,6 +414,8 @@ export class RemoteSync {
       if (hb.code === 0) {
         st.connected = true
         st.failures = 0
+        st.lookedBeforeAt = st.lookedAt
+        st.lookedAt = askedAt
         const parsed = parseHeartbeat(hb.stdout, pieces)
         mirrors = parsed.mirrors
         this.noticeStamps(host, watched, parsed.stamps)

@@ -75,7 +75,6 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
       if (typed && session.takesKeys) asks.dialogGone(t, false)
       return typed
     },
-    touchedSinceAsked: () => false,
     ownerTouchedSince: () => false,
     ...more
   }
@@ -272,23 +271,34 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CODEX§20 AGY§14 AGY§16
-  it('a Codex or Antigravity question the owner already pressed keys in is left to the owner: Koloft neither presses keys nor answers or declines it through the session’s own API, and says so', async () => {
+  it('a Codex or Antigravity question the owner pressed keys in once it was on screen, even before Koloft read it, is left to the owner: Koloft neither presses keys nor answers or declines it through the session’s own API, and says so; keys pressed before it showed do not count', async () => {
+    const shownBy = 1_000
     const question: CodexQuestion = {
       id: 0,
-      questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
+      questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }],
+      shownBy
     }
     for (const backend of ['codex', 'agy'] as const) {
       const inPlace: string[] = []
       const { asks, writes } = setup({
         backendOf: () => backend,
         pendingQuestion: () => question,
-        touchedSinceAsked: () => true,
+        ownerTouchedSince: (_tab, at) => shownBy >= at,
         answerInPlace: async (_tab, reply) => (inPlace.push(reply), {})
       })
       expect(await asks.answerSession(MANAGED, '2')).toBe(STARTED_IN_THE_TERMINAL)
       expect(await asks.answerSession(MANAGED, 'no')).toBe(STARTED_IN_THE_TERMINAL)
       expect(writes).toEqual([])
       expect(inPlace).toEqual([])
+    }
+    for (const backend of ['codex', 'agy'] as const) {
+      const { asks } = setup({
+        backendOf: () => backend,
+        pendingQuestion: () => question,
+        ownerTouchedSince: (_tab, at) => shownBy - 1 >= at,
+        answerInPlace: async () => ({})
+      })
+      expect(await asks.answerSession(MANAGED, '2')).toBeUndefined()
     }
   })
 
@@ -308,7 +318,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     const { asks, writes, answered } = setup({
       backendOf: () => 'codex',
       pendingQuestion: () => question,
-      touchedSinceAsked: () => touched
+      ownerTouchedSince: () => touched
     })
     const typing = asks.answerSession(MANAGED, 'Purple')
     await vi.waitFor(() => expect(writes.length).toBe(1))

@@ -11,6 +11,8 @@ import {
   type AgyHomePick,
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
+import { AGY_ANSWER_KEYS } from '../../../../src/agents/agy/main/backend'
+import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
@@ -128,6 +130,7 @@ let machine: {
   tmuxThere: string | null
 }
 let mirror: string
+let mirrorLookedBefore: number
 
 let server: http.Server
 let apiAnswers: boolean
@@ -251,6 +254,7 @@ beforeEach(() => {
   browserEndpoint = ''
   picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
   apiKey = undefined
+  mirrorLookedBefore = 0
   skipPermissions = false
   assist = undefined
   apiAnswers = false
@@ -361,6 +365,7 @@ beforeEach(() => {
       alive: () => machine.alive,
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => mirrorLookedBefore,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -3311,7 +3316,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
           takesOwnWords: true,
           picksSeveral: false
         }
-      ]
+      ],
+      shownBy: expect.any(Number)
     }
     expect(sessions.openQuestion(id)).toEqual(open)
     expect(await sessions.answer(id, 'A ripe mango')).toBe(false)
@@ -3592,6 +3598,60 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { type: 'prompt' },
       { type: 'stop' }
     ])
+  })
+
+  // AGY§11 AGY§29
+  it('a question agy asks there, whose title line says tool_use with no confirmation pending, waits for an answer; a key the owner pressed since the mirror pull before the one that brought it, up to 2 s before Koloft read it, leaves it to the owner, an earlier key does not', async () => {
+    const asks = storedAgentAsks({
+      openAsk: (tabId) => sessions.openAsk(tabId),
+      keys: AGY_ANSWER_KEYS,
+      answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      askWentUnanswered: () => false
+    })
+    for (const keyBeforeRead of [1500, 2500]) {
+      vi.mocked(sessions['deps'].events).mockClear()
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const readAt = Date.now()
+      mirrorLookedBefore = readAt - 2000
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        {
+          event: 'PreToolUse',
+          input: {
+            conversationId: A,
+            toolCall: {
+              name: 'ask_question',
+              args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
+            }
+          }
+        },
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+      )
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'input' }])
+      const keyAt = readAt - keyBeforeRead
+      const typed: string[] = []
+      const outcome = await asks.answer(id, undefined, 'Green', {
+        status: () => runtime.statusOf(id),
+        awaitsInput: () => runtime.awaitsInput(id),
+        turnOver: () => runtime.turnOver(id),
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      if (keyBeforeRead <= 2000) {
+        expect(outcome).toEqual({ refused: 'started-in-the-terminal' })
+        expect(typed).toEqual([])
+      } else {
+        expect(outcome).toEqual({ taken: 'watch' })
+        expect(typed).toEqual(['2'])
+      }
+      await sessions.stop(id)
+    }
   })
 
   it('an ask declined with Esc or 4 there, which sends the title script idle and no Stop, leaves waiting for approval at once', async () => {

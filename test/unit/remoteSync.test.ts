@@ -266,6 +266,20 @@ it("hands on each agent's lines of the machine's heartbeat, stamped with when th
   expect(said.at(-1)?.[0]).toBeNull()
 })
 
+// AGY§29
+it('says what is new in the mirror appeared on the machine after the answered heartbeat before the last answered one was asked, skipping a failed heartbeat between them', async () => {
+  const asked: number[] = []
+  const answered = (): Promise<RunResult> => (asked.push(Date.now()), Promise.resolve(ok('')))
+  answers.push(answered, () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }))
+  answerWhenQueueEmpty = answered
+  sync.start()
+  await tick(1)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(0)
+  while (asked.length < 2) await tick(100)
+  expect(runs).toHaveLength(3)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+})
+
 it('keeps the lines each agent asked the heartbeat for, never as a tmux session, until the next answered heartbeat, through a failed one, and forgets them once the machine is no longer a target', async () => {
   let pinned = [target]
   sync = new RemoteSync({

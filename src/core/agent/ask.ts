@@ -53,7 +53,6 @@ export interface AskServices {
   turnOver(): boolean
   type(keys: string[], stillWanted?: () => boolean): Promise<boolean>
   ownerTouchedSince(at: number): boolean
-  ownerTouchedSinceAsked(): boolean
   answered(reply: string): void
   goingIn(): void
 }
