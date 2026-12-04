@@ -129,7 +129,7 @@ export class KeyAnswers {
     const ticks = ask.questions.some((q) => q.picksSeveral)
       ? JSON.stringify(ask.questions)
       : undefined
-    if (!refuses && ticks !== undefined && this.ticksPressed.get(tab) === ticks)
+    if (ticks !== undefined && this.ticksPressed.get(tab) === ticks)
       return { refused: 'picks-may-still-be-ticked' }
     if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
     s.answered(reply)

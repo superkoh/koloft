@@ -168,8 +168,8 @@ export function questionAnswers(qs: Question[], reply: string): QuestionAnswer[]
 }
 
 export function refusesTheQuestions(qs: Question[], reply: string): boolean {
-  const text = reply.trim()
-  return REFUSAL.test(text) && !(qs.length === 1 && picksFor(qs[0]!, text))
+  const word = REFUSAL.exec(reply.trim())?.[1]
+  return !!word && !(qs.length === 1 && picksFor(qs[0]!, word))
 }
 
 export interface AnswerKeys {
