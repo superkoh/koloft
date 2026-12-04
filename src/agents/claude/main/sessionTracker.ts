@@ -873,6 +873,16 @@ export class SessionTracker extends EventEmitter<{
     return busy
   }
 
+  private aReportedShellRunsAJob(t: Tracked): boolean {
+    return t.reported.some(
+      (task) =>
+        task.type === 'shell' &&
+        !t.ledger.isMonitor(task.id) &&
+        (t.shellActivity.get(task.id)?.programStartsSeenAt.length ?? 0) >=
+          PROGRAM_STARTS_SEEN_BY_A_JOB
+    )
+  }
+
   private setBackgroundItems(t: Tracked, items: BackgroundItem[]): void {
     if (this.tracked.get(t.info.tabId) !== t || !this.runtime.setBackground(t.info.tabId, items))
       return
@@ -1402,7 +1412,10 @@ export class SessionTracker extends EventEmitter<{
       return
     }
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
-      if (s !== 'working' && s !== 'approval') this.judgeReported(t, false)
+      if (s === 'working' || s === 'approval') return
+      if (t.caughtUp && this.aReportedShellRunsAJob(t))
+        this.applyStatus(t, 'ended', this.judgeReported(t))
+      else this.judgeReported(t, false)
       return
     }
     // CC§8

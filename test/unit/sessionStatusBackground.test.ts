@@ -1530,6 +1530,56 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 20_000)
 
+  it('a shell already parked as a server brings the tab back to working once it starts programs again and again, never for CPU or output alone, and the tab rests once the shell is gone (a test run that sat quiet before its tests began)', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL13', cwd, initialLines(cwd))
+    tracker.setStatus('tabL13', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_late', cwd, 'npm run serve-then-test'),
+      shellAckRec('toolu_late', cwd)
+    ])
+    const edges: SessionStatus[] = []
+    runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => edges.push(e.next))
+    const cpuMsByPid = new Map([[1, 100]])
+    let phase: 'quiet' | 'served' | 'testing' | 'gone' = 'quiet'
+    let outputBytes = 0
+    let scan = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      scan++
+      if (phase === 'gone') return { at: Date.now(), shells: new Map() }
+      if (phase === 'served') {
+        cpuMsByPid.set(1, cpuMsByPid.get(1)! + 60_000)
+        outputBytes += 100
+      }
+      if (phase === 'testing') cpuMsByPid.set(100 + scan, 10)
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_late',
+            { pid: 1, ageMs: 0, listening: true, cpuMsByPid: new Map(cpuMsByPid), outputBytes }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd('tabL13', [{ id: 'btoolu_late', type: 'shell' }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'idle', IDLE_MS * 3)
+    phase = 'served'
+    await sleep(SERVER_QUIET_MS * 5 + SCAN_MS * 2)
+    expect(status(tracker, 'tabL13')).toBe('idle')
+    expect(edges).toEqual(['waiting', 'idle'])
+    phase = 'testing'
+    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'working', SCAN_MS * 8)
+    expect(parked(tracker, 'tabL13')).toEqual([
+      { id: 'btoolu_late', kind: 'command', label: 'npm run serve-then-test', state: 'working' }
+    ])
+    phase = 'gone'
+    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'waiting', HOLD_MS * 4)
+    expect(edges).toEqual(['waiting', 'idle', 'working', 'waiting'])
+  }, 20_000)
+
   it('a server that restarts its program after each of two edits (a dev server reloading) is parked as soon as it goes quiet again', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
