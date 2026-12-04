@@ -434,27 +434,46 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
       ids.includes(b)
   const every = (): boolean => true
 
-  it('with only Codex on this Mac and an account of every agent, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex and Antigravity', () => {
+  it('with only Codex on this Mac and an account of every agent, a local workspace starts Codex and still lists Claude Code and Antigravity as not installed, while a remote one offers Claude Code first, then Codex and Antigravity', () => {
     const menus = launchMenus(methods('claude'), only('codex'), every)
-    expect(menus.local).toEqual({ listed: ['codex'], named: null, sole: 'codex' })
+    expect(menus.local).toEqual({
+      listed: ['claude', 'codex', 'agy'],
+      named: ['codex', 'claude', 'agy'],
+      sole: 'codex',
+      unavailable: ['claude', 'agy']
+    })
     expect(menus.ssh).toEqual({
       listed: ['claude', 'codex', 'agy'],
       named: ['claude', 'codex', 'agy'],
-      sole: 'claude'
+      sole: 'claude',
+      unavailable: []
     })
   })
 
-  it('a remote workspace offers Codex only when this Mac has it, as its tab runs codex on this Mac, and offers Claude Code and Antigravity when this Mac has them or they have an account', () => {
-    expect(launchMenus(methods('agy'), only(), every).ssh).toEqual({
+  it('with the default agent turned off, the menu names each agent it lists, the one that can start first', () => {
+    expect(launchMenus(methods('codex', false), only('agy'), every).local).toEqual({
       listed: ['claude', 'agy'],
       named: ['agy', 'claude'],
-      sole: 'agy'
+      sole: 'agy',
+      unavailable: ['claude']
     })
+  })
+
+  it('an agent whose program is not on this Mac and that has no account is not listed, locally or for a remote Codex', () => {
+    expect(launchMenus(methods('claude'), only('claude'), only()).local.listed).toEqual(['claude'])
     expect(launchMenus(methods('claude'), only('codex', 'agy'), only()).ssh.listed).toEqual([
       'codex',
       'agy'
     ])
-    expect(launchMenus(methods('claude'), only('claude'), only()).ssh.listed).toEqual(['claude'])
+  })
+
+  it('a remote workspace lists Codex with an account but not on this Mac as not installed, as its tab runs codex on this Mac, and offers Claude Code and Antigravity when they have an account', () => {
+    expect(launchMenus(methods('agy'), only(), every).ssh).toEqual({
+      listed: ['claude', 'codex', 'agy'],
+      named: ['agy', 'claude', 'codex'],
+      sole: 'agy',
+      unavailable: ['codex']
+    })
   })
 
   it('with none of their programs on this Mac, a remote workspace offers only the agents that have an account, and the default one when none has', () => {
@@ -462,12 +481,14 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
     expect(launchMenus(methods('claude'), only(), only('agy')).ssh).toEqual({
       listed: ['agy'],
       named: null,
-      sole: 'agy'
+      sole: 'agy',
+      unavailable: []
     })
     expect(launchMenus(methods('claude'), only(), only()).ssh).toEqual({
       listed: ['claude'],
       named: null,
-      sole: 'claude'
+      sole: 'claude',
+      unavailable: []
     })
   })
 })

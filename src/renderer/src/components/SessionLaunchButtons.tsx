@@ -37,6 +37,8 @@ export type SessionLaunchOptions = Pick<
   CreateTabOptions,
   'worktree' | 'worktreeResourceId' | 'firstPrompt' | 'name' | 'trustFolder'
 > & { cwd: string }
+export const UNAVAILABLE = 'Unavailable'
+
 export type StartSession = (opts: SessionLaunchOptions, backend: BackendId) => Promise<void>
 
 export function useLaunchChoice(host: HostId) {
@@ -46,11 +48,9 @@ export function useLaunchChoice(host: HostId) {
   const accountIssue = useAccountIssue()
   const accounts = useStore((s) => s.accounts)
   const found = (backend: BackendId) => detected?.find((b) => b.id === backend)
-  const listedOn = (on: HostId): BackendId[] =>
-    listedBackends(methods, detected && ((b) => backendAvailable(detected, b)), on, (b) =>
-      hasAnAccountOf(accounts, b)
-    )
-  const listed = listedOn(host)
+  const listed = listedBackends(methods, detected && ((b) => backendAvailable(detected, b)), (b) =>
+    hasAnAccountOf(accounts, b)
+  )
   const setupIssue = (backend: BackendId, on = host): string => {
     if (!methods.enabled[backend]) return 'Disabled in Settings ▸ Sessions'
     if (!runsItsProgramOnThisMac(backend, on)) return ''
@@ -60,10 +60,10 @@ export function useLaunchChoice(host: HostId) {
   const issue = (backend: BackendId, on = host): string =>
     setupIssue(backend, on) || accountIssue(backend)
   const note = (backend: BackendId, on = host): string =>
-    setupIssue(backend, on) ? 'Unavailable' : accountIssue(backend) ? 'No account' : ''
+    setupIssue(backend, on) ? UNAVAILABLE : accountIssue(backend) ? 'No account' : ''
   const choice = ({
     on = host,
-    backends = listedOn(on),
+    backends = listed,
     chosen
   }: { on?: HostId; backends?: BackendId[]; chosen?: BackendId } = {}): AgentChoice => ({
     listed: backends,
@@ -205,7 +205,7 @@ export function SessionLaunchButtons({
 }
 
 const AGENT_ROW_H = 30
-const AGENT_LIST_W = 240
+const AGENT_LIST_W = 248
 
 export function AgentList({
   anchor,
