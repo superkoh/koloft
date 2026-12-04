@@ -63,6 +63,7 @@ export const start: StartAgent = (koloft) => {
         machine: {
           instance: codexMachineInstance(userData),
           machine: machines.machine,
+          connected: machines.connected,
           keyed: machines.keyed,
           mirrorDir: machines.mirrorDir,
           nextPull: machines.nextPull

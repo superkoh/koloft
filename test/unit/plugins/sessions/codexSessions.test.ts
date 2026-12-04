@@ -179,9 +179,13 @@ const historyOrTrustedHooks = async (method: string) =>
 
 type MachineDeps = NonNullable<CodexSessionDeps['machine']>
 
-function fakeMachine(standIn: StandInSetup = {}): MachineDeps {
+function fakeMachine(
+  standIn: StandInSetup = {},
+  connected: (machine: string) => boolean = () => true
+): MachineDeps {
   return {
     instance: 'test',
+    connected,
     machine: (name) =>
       standInMachine(name, {
         tabFiles: () => ({ dir: directory, pushedLine: () => '' }),
@@ -939,6 +943,30 @@ describe('CodexSessions', () => {
 
     mocks.request.mockRejectedValue(new Error('state database locked'))
     expect(await sessions.searchSnippets('parser')).toEqual([])
+  })
+
+  // CODEX§16 CODEX§24
+  it('a search asks thread/search on each connected machine holding a thread not yet found, keys its hits with that machine, and never reaches a machine Koloft is not connected to', async () => {
+    deps.machine = fakeMachine({}, (machine) => machine === 'box')
+    mocks.request.mockImplementation(async (method) =>
+      method === 'thread/search'
+        ? {
+            data: [{ snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } }],
+            nextCursor: null
+          }
+        : { data: [] }
+    )
+    const found: { id: string; snippet: string }[] = []
+    await sessions.searchMachines(
+      [codexSessionKey(A), codexSessionKey(B, 'box'), codexSessionKey(A, 'far')],
+      'parser',
+      new AbortController().signal,
+      (hit) => found.push(hit)
+    )
+    expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
+    const reached = mocks.rpcOptions.map((o) => o.args ?? [])
+    expect(reached.some((args) => args.includes('box'))).toBe(true)
+    expect(reached.some((args) => args.includes('far'))).toBe(false)
   })
 
   // CODEX§24

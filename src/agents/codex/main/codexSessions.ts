@@ -237,6 +237,33 @@ async function saidInThread(
   }
 }
 
+// CODEX§15 CODEX§24
+async function searchThreads(
+  rpc: CodexRpc,
+  term: string,
+  signal?: AbortSignal,
+  machine?: string
+): Promise<{ id: string; snippet: string }[]> {
+  const found: { id: string; snippet: string }[] = []
+  const params = { searchTerm: term, archived: false, sourceKinds }
+  for await (const value of everyPage(rpc, 'thread/search', params)) {
+    if (signal?.aborted) return []
+    const item = record(value)
+    const thread = userThread(item.thread)
+    if (thread)
+      found.push({
+        id: thread.id,
+        snippet: typeof item.snippet === 'string' ? item.snippet : ''
+      })
+  }
+  const said = await mapAtMost(found, THREADS_CHECKED_AT_ONCE, async (hit) => {
+    if (signal?.aborted) return undefined
+    const snippet = await saidInThread(rpc, hit, term)
+    return snippet === undefined ? undefined : { id: codexSessionKey(hit.id, machine), snippet }
+  })
+  return said.filter((h): h is { id: string; snippet: string } => !!h)
+}
+
 interface ListedThread {
   thread: CodexThread
   archived: boolean
@@ -272,6 +299,7 @@ class MachineOutOfReach extends Error {}
 export interface CodexMachineDeps {
   instance: string
   machine(name: string): Machine
+  connected(machine: string): boolean
   keyed(machine: string, onMachine: string): string
   mirrorDir(machine: string): string
   nextPull(machine: string): Promise<void>
@@ -797,34 +825,27 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     signal?: AbortSignal
   ): Promise<{ id: string; snippet: string }[]> {
     if (!(await this.availability()).available) return []
-    return this.searchSharedHome(term, signal).catch(() => [])
+    return this.withRpc(undefined, (rpc) => searchThreads(rpc, term, signal)).catch(() => [])
   }
 
-  // CODEX§15 CODEX§24
-  private searchSharedHome(
+  // CODEX§16 CODEX§24
+  async searchMachines(
+    keys: string[],
     term: string,
-    signal?: AbortSignal
-  ): Promise<{ id: string; snippet: string }[]> {
-    return this.withRpc(undefined, async (rpc) => {
-      const found: { id: string; snippet: string }[] = []
-      const params = { searchTerm: term, archived: false, sourceKinds }
-      for await (const value of everyPage(rpc, 'thread/search', params)) {
-        if (signal?.aborted) return []
-        const item = record(value)
-        const thread = userThread(item.thread)
-        if (thread)
-          found.push({
-            id: thread.id,
-            snippet: typeof item.snippet === 'string' ? item.snippet : ''
-          })
-      }
-      const said = await mapAtMost(found, THREADS_CHECKED_AT_ONCE, async (hit) => {
-        if (signal?.aborted) return undefined
-        const snippet = await saidInThread(rpc, hit, term)
-        return snippet === undefined ? undefined : { id: codexSessionKey(hit.id), snippet }
-      })
-      return said.filter((h): h is { id: string; snippet: string } => !!h)
-    })
+    signal: AbortSignal,
+    found: (hit: { id: string; snippet: string }) => void
+  ): Promise<void> {
+    const machines = new Set(keys.flatMap((key) => hostOfKey(key) ?? []))
+    await Promise.all(
+      [...machines]
+        .filter((machine) => this.machineDeps().connected(machine))
+        .map((machine) =>
+          this.withMachineRpc(machine, (rpc) => searchThreads(rpc, term, signal, machine)).then(
+            (hits) => hits.forEach(found),
+            () => {}
+          )
+        )
+    )
   }
 
   // CODEX§15

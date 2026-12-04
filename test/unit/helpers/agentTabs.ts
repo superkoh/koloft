@@ -450,6 +450,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
     machine: {
       instance: 'table-instance',
+      connected: () => true,
       machine: (name) =>
         standInMachine(name, {
           run: (cmd) => {
