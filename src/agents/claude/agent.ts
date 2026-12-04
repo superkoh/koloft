@@ -50,7 +50,7 @@ export const agent = {
   memoryFoldersItsFileToolsWrite: ['.claude/projects/*/memory'],
   questionToolName: 'AskUserQuestion',
   // CC§30
-  instructionFileNames: ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md'],
+  instructionFileNames: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md'],
   // CC§30
   instructionFolders: ['.claude/rules'],
   // CC§9
