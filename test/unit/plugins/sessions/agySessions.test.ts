@@ -3102,6 +3102,12 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       ['write_to_file', { TargetFile: OUTSIDE }, 'no tool named', ESC],
       ['view_file', { AbsolutePath: OUTSIDE }, 'no tool named', ESC],
       ['run_command', { CommandLine: 'ls' }, 'no tool named', '4'],
+      [
+        'call_mcp_tool',
+        { ServerName: 'probe', ToolName: 'ping' },
+        'Approve McpTool: probe/ping',
+        '4'
+      ],
       ['call_mcp_tool', { ToolName: 'ping' }, 'no tool named', '4']
     ]
     for (const [name, args, message] of asks) {
@@ -3181,6 +3187,35 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       expect(sessions.openApproval(id)?.read).toBeUndefined()
       expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
+  })
+
+  // AGY§26
+  it("names the MCP server, tool and arguments in an approval for call_mcp_tool from its hook alone, as in a tab on a machine where no blocked message comes — never when agy's blocked message names another tool, and any other tool's ask keeps that message as its reason", async () => {
+    const id = await boundTab()
+    const args = { url: 'https://example.com/a?b=1', count: 3 }
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'probe', ToolName: 'ping', Arguments: args }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', ':kind=permission'))
+    expect(sessions.openApproval(id)).toMatchObject({
+      tool: { name: 'probe/ping', nameWithoutItsServer: 'ping' },
+      input: JSON.stringify(args)
+    })
+    expect(sessions.openApproval(id)?.reason).toBeUndefined()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf build')}`))
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
+    expect(sessions.openApproval(id)?.reason).toBe('Approve RunCommand: rm -rf build')
+    hook(id, 'PreToolUse', {
+      toolCall: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
+    expect(sessions.openApproval(id)).toMatchObject({ reason: 'Approve Schedule' })
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
   })
 
   // AGY§26
