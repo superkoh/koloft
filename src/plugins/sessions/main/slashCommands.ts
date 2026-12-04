@@ -39,6 +39,7 @@ export interface SlashDeps {
   screen(tabId: string): Promise<string[] | undefined>
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
+  ownerPressedEnterSince(tabId: string, at: number): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -106,7 +107,8 @@ function screenShot(lines: string[] | undefined): string | undefined {
   return `It printed nothing Koloft can read, so here is its screen:\n${screenBlock(shown)}`
 }
 
-const NOTHING_READABLE = 'It printed nothing Koloft can read, and its screen could not be read either.'
+const NOTHING_READABLE =
+  'It printed nothing Koloft can read, and its screen could not be read either.'
 const NOTHING_BEFORE_THE_OWNERS_TURN = 'It printed nothing Koloft can read.'
 
 function resultOf(
@@ -418,7 +420,7 @@ export class SlashCommands {
   }
 
   private theOwnersTurn(tab: string, p: Pending): boolean {
-    return !p.worked && this.d.ownerPressedAKeySince(tab, p.typedAt)
+    return !p.worked && this.d.ownerPressedEnterSince(tab, p.typedAt)
   }
 
   private finishBeforeTheOwnersTurn(tab: string): void {
