@@ -8,7 +8,9 @@ import {
   panelTerm,
   runIn,
   startSessionIn,
-  waitBooted
+  waitBooted,
+  writeTo,
+  wsRows
 } from './helpers/p1'
 import {
   BROWSER,
@@ -26,6 +28,12 @@ import {
   tabByTitle
 } from './helpers/browser'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
+import { CH } from '../../src/shared/ipcChannels'
+
+// CC§12
+const FOCUS_REPORTS_ON = '\x1b[?1004h'
+const REPORT_FOCUS_LOST = '\x1b[O'
+const REPORT_FOCUS_GOT = '\x1b[I'
 
 test.describe('CDP relay driven by a real Playwright client over the endpoint Koloft injects into the launch env', () => {
   async function drivenSession(page: Page, env: E2EEnv): Promise<string> {
@@ -200,13 +208,18 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   })
 
   // PLATFORM§16 PLATFORM§10
-  test('input through the relay lands in the driven page and never takes the user’s keys: the only focus moves are the terminal handing its input method back to itself', async ({
+  test('input through the relay lands in the driven page and never takes the user’s keys: the only focus moves are the terminal handing its input method back to itself, which nothing listening in the window hears and which sends no focus report to a program that asked for them', async ({
+    app,
     page,
     env
   }) => {
     test.setTimeout(240_000)
+    type Main = typeof globalThis & { __sentToTheProgram: string[] }
+    const sentToTheProgram = (): Promise<string> =>
+      app.evaluate(() => (globalThis as Main).__sentToTheProgram.join(''))
     await withServer(async (server) => {
       const url = await drivenSession(page, env)
+      const tabId = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')) ?? ''
       const browser = await connect(page, url)
       try {
         const p = await browser.contexts()[0].newPage()
@@ -224,15 +237,40 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           .poll(() => page.evaluate(() => document.activeElement?.className ?? ''))
           .toContain('xterm-helper-textarea')
 
+        await app.evaluate(
+          ({ ipcMain }, [channel, id]) => {
+            const g = globalThis as Main
+            g.__sentToTheProgram = []
+            ipcMain.on(channel, (_e, tab: string, data: string) => {
+              if (tab === id) g.__sentToTheProgram.push(data)
+            })
+          },
+          [CH.terminal.write, tabId] as const
+        )
+        await writeTo(page, tabId, FOCUS_REPORTS_ON)
+        await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+        await centerTerm(page).click()
+        await expect
+          .poll(async () =>
+            (await sentToTheProgram()).endsWith(REPORT_FOCUS_LOST + REPORT_FOCUS_GOT)
+          )
+          .toBe(true)
+        await app.evaluate(() => {
+          ;(globalThis as Main).__sentToTheProgram.length = 0
+        })
+
         await page.evaluate(() => {
-          const w = window as unknown as { __focusMoves: string[] }
+          const w = window as unknown as { __focusMoves: string[]; __focusMovesHeard: string[] }
           w.__focusMoves = []
+          w.__focusMovesHeard = []
           const named = (e: Event): string => {
             const at = e.target as Element
             return at.classList.contains('xterm-helper-textarea') ? 'terminal' : at.tagName
           }
-          document.addEventListener('focusin', (e) => w.__focusMoves.push('in:' + named(e)), true)
-          document.addEventListener('focusout', (e) => w.__focusMoves.push('out:' + named(e)), true)
+          window.addEventListener('focusin', (e) => w.__focusMoves.push('in:' + named(e)), true)
+          window.addEventListener('focusout', (e) => w.__focusMoves.push('out:' + named(e)), true)
+          for (const type of ['focusin', 'focusout', 'focus', 'blur'])
+            document.addEventListener(type, () => w.__focusMovesHeard.push(type), true)
         })
 
         await p.fill('#name', 'Kolof')
@@ -244,16 +282,24 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.click('button')
         expect(await p.textContent('#out')).toBe('got Again')
 
+        await expect
+          .poll(async () =>
+            (
+              await page.evaluate(
+                () => (window as unknown as { __focusMoves: string[] }).__focusMoves
+              )
+            ).join(' ')
+          )
+          .toMatch(/^((out:terminal in:TEXTAREA out:TEXTAREA in:terminal) ?)+$/)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
           'xterm-helper-textarea'
         )
         expect(
-          (
-            await page.evaluate(
-              () => (window as unknown as { __focusMoves: string[] }).__focusMoves
-            )
-          ).join(' ')
-        ).toMatch(/^((out:terminal in:TEXTAREA out:TEXTAREA in:terminal) ?)*$/)
+          await page.evaluate(
+            () => (window as unknown as { __focusMovesHeard: string[] }).__focusMovesHeard
+          )
+        ).toEqual([])
+        expect(await sentToTheProgram()).toBe('')
       } finally {
         await browser.close()
       }

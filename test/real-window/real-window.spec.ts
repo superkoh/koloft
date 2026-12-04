@@ -1,7 +1,7 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { ATTENTION_REASON } from '../../src/shared/types'
 import { test as e2eTest, expect, launchApp, quitAndClose } from '../e2e/helpers/app'
 import { seedSettings, type E2EEnv } from '../e2e/helpers/env'
@@ -10,6 +10,7 @@ import {
   boundSessionId,
   centerTerm,
   focusOwner,
+  notesArea,
   startSessionIn,
   terminalText,
   transcriptFile,
@@ -24,6 +25,7 @@ import {
   PICK_PAGE,
   cdpEndpointOf,
   connectCdp,
+  newWebTab,
   openPickPage
 } from '../e2e/helpers/browser'
 import { startEchoServer } from '../e2e/helpers/fixtureServer'
@@ -516,6 +518,64 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await driven.focus('#go')
       await typeAWord()
       screenshot(testInfo.outputPath('pinyin-whole.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word typed in the workspace note, and one typed in the Workbench address bar, after a session’s agent moves its page’s caret out of a field to a button comes out as the picked word after the words already there, and the field keeps the caret', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    const note = notesArea(page)
+    const address = page.locator('.wb-panel .baddr input:visible')
+    const typeAWord = async (field: Locator, fieldAfter: string): Promise<void> => {
+      typeNihao()
+      realKey(KEY_SPACE)
+      await expect.poll(() => field.inputValue()).toBe(fieldAfter)
+    }
+    const agentMovesItsCaretFromAFieldToAButton = async (driven: Page): Promise<void> => {
+      await driven.focus('#name')
+      await driven.focus('#go')
+    }
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(
+        server.page(
+          '/form',
+          '<body><input id="name"><button type="button" id="go">go</button></body>'
+        )
+      )
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      const inTheNote = await screenPointOf(app, note)
+      realClick(inTheNote)
+      await expect.poll(() => windowFocused(app)).toBe(true)
+      realClick(inTheNote)
+      await expect(note).toBeFocused()
+      await typeAWord(note, '你好')
+      await agentMovesItsCaretFromAFieldToAButton(driven)
+      await typeAWord(note, '你好你好')
+      await expect(note).toBeFocused()
+      screenshot(testInfo.outputPath('pinyin-whole-in-note.png'))
+
+      await newWebTab(page)
+      realClick(await screenPointOf(app, address))
+      await expect(address).toBeFocused()
+      await typeAWord(address, '你好')
+      await agentMovesItsCaretFromAFieldToAButton(driven)
+      await typeAWord(address, '你好你好')
+      await expect(address).toBeFocused()
+      screenshot(testInfo.outputPath('pinyin-whole-in-address-bar.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)
       await browser.close().catch(() => {})
