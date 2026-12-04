@@ -47,6 +47,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     nextMirrorPull: () => undefined,
     ownerPressedAKeySince: () => false,
     ownerPressedEnterSince: () => false,
+    koloftTypedSince: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
@@ -681,6 +682,22 @@ describe('a slash command typed into a session', () => {
       expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
     }
   )
+
+  it('the Esc that closes a command’s panel is not pressed on what shows after Koloft typed something else into the tab, like a message from Discord', async () => {
+    let koloftTyped = false
+    let panel = false
+    const { slash, typed } = setup({
+      panelOpen: async () => panel,
+      koloftTypedSince: () => koloftTyped
+    })
+    await slash.typeWhenIdle(child, '/config', CALLER)
+    panel = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+    koloftTyped = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+  })
 
   it('no Esc at all when Claude says nothing is open, since a second Esc at an empty prompt opens the rewind menu', async () => {
     const { slash, typed, posts } = setup({ panelOpen: async () => false })

@@ -450,6 +450,19 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
   })
 })
 
+describe('PtyManager.typedSince: what Koloft typed into a tab, apart from what the owner pressed', () => {
+  it('counts a message Koloft types or pastes, and not the keys the owner presses', async () => {
+    const mgr = new PtyManager()
+    const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = Date.now()
+    mgr.write(h.id, 'hello')
+    expect(mgr.typedSince(h.id, before)).toBe(false)
+    await mgr.paste(h.id, 'from Discord')
+    expect(mgr.typedSince(h.id, before)).toBe(true)
+    expect(mgr.typedSince(h.id, Date.now() + 1)).toBe(false)
+  })
+})
+
 describe('PtyManager.paste: a ✎ comment reaches the tool with the hunk pasted and the note typed', () => {
   it('writes the pasted part as one bracketed paste that starts with two line feeds, so it never runs on from what the input box already holds, and nothing else when there is nothing to type after it', async () => {
     const write = vi.spyOn(mocks.proc, 'write')

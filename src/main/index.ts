@@ -522,6 +522,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   },
   ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
   ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
+  koloftTypedSince: (tabId, at) => ptyMgr.typedSince(tabId, at),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>

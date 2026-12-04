@@ -40,6 +40,7 @@ export interface SlashDeps {
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
+  koloftTypedSince(tabId: string, at: number): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -320,7 +321,11 @@ export class SlashCommands {
     firstKeyGoesOut: () => void = () => undefined
   ): Promise<boolean> {
     const stillWanted = (): boolean => {
-      if (this.d.ownerPressedAKeySince(tab, p.typedAt) || this.aLaterCommandWasTyped(tab, p))
+      if (
+        this.d.ownerPressedAKeySince(tab, p.typedAt) ||
+        this.d.koloftTypedSince(tab, p.typedAt) ||
+        this.aLaterCommandWasTyped(tab, p)
+      )
         return false
       firstKeyGoesOut()
       firstKeyGoesOut = () => undefined
