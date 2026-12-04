@@ -1,5 +1,48 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { execFileSync } from 'child_process'
 import { describe, it, expect } from 'vitest'
-import { installThen, pathWithInstallDir } from '../../src/main/toolInstall'
+import {
+  RunningInstalls,
+  installThen,
+  installThenExit,
+  pathWithInstallDir
+} from '../../src/main/toolInstall'
+
+describe('RunningInstalls', () => {
+  const tab = { tabId: 'pty-1', cwd: '/home' }
+
+  it("an install that ends without installing is no longer running, even when its tab's output comes a byte at a time", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'install-ended-'))
+    let printed: string
+    try {
+      const installer = path.join(home, 'installer')
+      fs.writeFileSync(installer, '#!/bin/sh\necho could not resolve host\n', { mode: 0o755 })
+      printed = execFileSync('/bin/sh', ['-c', installThenExit('codex', installer)], {
+        env: { ...process.env, HOME: home },
+        encoding: 'utf8'
+      })
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+    const running = new RunningInstalls()
+    running.started('codex', tab)
+    for (const byte of printed.slice(0, -1)) running.said(tab.tabId, byte)
+    expect(running.of('codex')).toEqual(tab)
+    running.said(tab.tabId, printed.slice(-1))
+    expect(running.of('codex')).toBeNull()
+  })
+
+  it('an install whose tab ended is no longer running, and another agent’s is', () => {
+    const running = new RunningInstalls()
+    running.started('codex', tab)
+    running.started('agy', { tabId: 'pty-2', cwd: '/home' })
+    running.ended(tab.tabId)
+    expect(running.of('codex')).toBeNull()
+    expect(running.of('agy')).toEqual({ tabId: 'pty-2', cwd: '/home' })
+  })
+})
 
 // CC§10 CODEX§22 AGY§3
 describe('installThen', () => {
