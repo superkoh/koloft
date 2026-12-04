@@ -261,7 +261,13 @@ beforeEach(() => {
   machine = {
     launches: [],
     ended: [],
-    config: { ownersSettings: {}, ownersHooks: {}, ownSettings: {}, accountsSettings: [] },
+    config: {
+      ownersSettings: {},
+      ownersHooks: {},
+      ownSettings: {},
+      accountsSettings: [],
+      home: '/home/me'
+    },
     rows: [],
     titles: {},
     titleReads: 0,
@@ -635,10 +641,8 @@ describe('AgySessions launch', () => {
     const [notTrusted, ...before] = await trustedThere()
     expect(before).not.toContain(notTrusted)
     machine.config = {
-      ownersSettings: { trustedWorkspaces: ['/home/me/proj'] },
-      ownersHooks: {},
-      ownSettings: {},
-      accountsSettings: []
+      ...machine.config,
+      ownersSettings: { trustedWorkspaces: ['/home/me/proj'] }
     }
     const [trusted, ...after] = await trustedThere()
     expect(after).toContain(trusted)
@@ -668,14 +672,25 @@ describe('AgySessions launch', () => {
     expect(allowHere()).toEqual({ allow: ['command(koloft)'] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
-    expect(there.permissions).toEqual({ allow: ['command(koloft)'] })
+    expect(there.permissions.allow).toContain('command(koloft)')
     agentTools = false
     await launch()
     expect(allowHere()).toBeUndefined()
     machine.config = { ...machine.config, ownSettings: there }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
     const after = JSON.parse(machine.launches[1].program.files['pty-r2.settings.json'])
-    expect(after.permissions).toBeUndefined()
+    expect(after.permissions.allow).not.toContain('command(koloft)')
+  })
+
+  // AGY§26
+  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there", async () => {
+    agentTools = false
+    machine.config = { ...machine.config, home: '/home/someone' }
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
+    const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
+    expect(there.permissions).toEqual({
+      allow: ['read_file(/home/someone/.koloft/playwright-output)']
+    })
   })
 
   // ADR-0048 AGY§26 AGY§30
@@ -3502,10 +3517,9 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
     apiKey = 'key-1'
     machine.config = {
+      ...machine.config,
       ownersSettings: { theme: 'dark', trustedWorkspaces: ['/elsewhere'] },
-      ownersHooks: { mine: { Stop: [] } },
-      ownSettings: {},
-      accountsSettings: []
+      ownersHooks: { mine: { Stop: [] } }
     }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, trustFolder: true, firstPrompt: 'hi' })
     const [spec] = machine.launches
