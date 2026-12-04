@@ -41,7 +41,7 @@ export function installThen(
 const INSTALL_ENDED = ']7600;koloft-install-ended'
 const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
 
-// PLATFORM§78
+// PLATFORM§79
 export function installThenExit(backend: BackendId, testInstaller?: string): string {
   const { run, binary } = installer(backend, testInstaller)
   const endsEvenWhenStoppedByAKey = `sh -c ${shq(`trap 'exit 130' INT QUIT; ${run}`)}`

@@ -118,12 +118,12 @@ what reached the agent: (nothing)
 Koloft said: Reply with the number or the name of one option.
 what reached the agent: (nothing)
 --- replied "no" in the session's Discord room ---
-Discord said: under the message: Tap a button, or reply with the number or the name of one option. To answer in your own words, answer it at the Mac.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: keys pressed: "\u001b"
 --- answered "no" with koloft session answer ---
-Koloft said: Reply with the number or the name of one option.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
 Discord said: under the message: Tap a button, or reply with the number or the name of one option. To answer in your own words, answer it at the Mac.
 handed to the session as a message: (nothing)
