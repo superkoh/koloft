@@ -2528,6 +2528,7 @@ app.whenReady().then(() => {
     keyPressedAt.delete(e.id)
     enterPressedAt.delete(e.id)
     wordsTypedAt.delete(e.id)
+    promptSentAt.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
@@ -4218,12 +4219,22 @@ function touchesADialog(tabId: string, data: string): boolean {
   )
 }
 
-function ownerTouchedTheScreen(tabId: string): void {
-  ownerTouchedAt.set(tabId, Date.now())
+const promptSentAt = new Map<string, number>()
+
+function ownerTouchedTheScreen(tabId: string, at: number): void {
+  ownerTouchedAt.set(tabId, at)
+}
+
+function enterPressed(tabId: string, at: number): void {
+  enterPressedAt.set(tabId, at)
+  const status = runtime.statusOf(tabId)
+  if (status !== 'working' && status !== 'approval' && !runtime.awaitsInput(tabId))
+    promptSentAt.set(tabId, at)
 }
 
 function ownerTouchedSince(tabId: string, at: number): boolean {
-  return (ownerTouchedAt.get(tabId) ?? 0) >= at
+  const touched = ownerTouchedAt.get(tabId)
+  return touched !== undefined && touched >= at && touched > (promptSentAt.get(tabId) ?? 0)
 }
 const TOUCHED_BEFORE_LEAVING_WITHIN_MS = 30 * 60_000
 
@@ -4509,10 +4520,10 @@ function registerIpc(): void {
     if (ownerTyped(data)) void guard?.free(live)
     if (ownerTyped(data) && data.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, now)
+      enterPressed(live, now)
     }
     if (ownerTyped(data)) ownerTouched(live)
-    if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
+    if (touchesADialog(id, data)) ownerTouchedTheScreen(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
     if (typesWords(data)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
@@ -4528,10 +4539,10 @@ function registerIpc(): void {
     void guard?.free(live)
     if (typedAfter?.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, now)
+      enterPressed(live, now)
     }
     ownerTouched(live)
-    ownerTouchedTheScreen(live)
+    ownerTouchedTheScreen(live, now)
     keyPressedAt.set(live, now)
     wordsTypedAt.set(live, now)
     if (sleepers.heldPaste(id, text, typedAfter)) return

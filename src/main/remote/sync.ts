@@ -414,8 +414,6 @@ export class RemoteSync {
       if (hb.code === 0) {
         st.connected = true
         st.failures = 0
-        st.lookedBeforeAt = st.lookedAt
-        st.lookedAt = askedAt
         const parsed = parseHeartbeat(hb.stdout, pieces)
         mirrors = parsed.mirrors
         this.noticeStamps(host, watched, parsed.stamps)
@@ -497,7 +495,11 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) this.deps.onHooksPulled?.(host)
+        if (!hooks || hooks.code === 0) {
+          st.lookedBeforeAt = st.lookedAt
+          st.lookedAt = askedAt
+          this.deps.onHooksPulled?.(host)
+        }
       }
       if (
         before.connected !== st.connected ||

@@ -3654,6 +3654,36 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   })
 
+  // AGY§11 AGY§12
+  it('a tool_use title line there after its question was answered, with no new tool call before it, is no question', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const asked = {
+      event: 'PreToolUse',
+      input: {
+        conversationId: A,
+        toolCall: { name: 'ask_question', args: { questions: [{ question: 'Which colour?' }] } }
+      }
+    }
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      asked,
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working' },
+      { event: 'PostToolUse', input: { ...asked.input } },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    expect(sessions.openQuestion(id)).toBeUndefined()
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'notify', need: 'input' },
+      { type: 'prompt' }
+    ])
+  })
+
   it('an ask declined with Esc or 4 there, which sends the title script idle and no Stop, leaves waiting for approval at once', async () => {
     const asking = { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true }
     const idle = { conversation_id: A, agent_state: 'idle' }

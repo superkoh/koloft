@@ -2448,6 +2448,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
       }
       case 'PostToolUse':
+        run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
       case 'Stop':
@@ -3042,7 +3043,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (status.msg === 'Approve plan') return this.readPlan(run)
     const fromHook = this.askFromHook(run, status)
     run.waiting = fromHook
-    const shownBy = fromHook.question?.shownBy ?? Date.now()
+    const shownBy = fromHook.fromTool?.onScreenNoSoonerThan ?? Date.now()
     const pending = await run.api?.pending(id).catch(() => undefined)
     if (!pending || run.waiting !== fromHook) return
     const askId = (fromHook.approval ?? fromHook.question)!.id

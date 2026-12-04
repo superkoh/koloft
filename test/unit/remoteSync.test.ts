@@ -267,16 +267,22 @@ it("hands on each agent's lines of the machine's heartbeat, stamped with when th
 })
 
 // AGY§29
-it('says what is new in the mirror appeared on the machine after the answered heartbeat before the last answered one was asked, skipping a failed heartbeat between them', async () => {
+it('says what is new in the mirror appeared on the machine after the round before the last one that pulled it began, skipping a failed heartbeat and a round whose pull failed', async () => {
+  const pullFails = { code: 23, stdout: '', stderr: 'rsync error' }
   const asked: number[] = []
-  const answered = (): Promise<RunResult> => (asked.push(Date.now()), Promise.resolve(ok('')))
+  const answered = (): Promise<RunResult> => {
+    asked.push(Date.now())
+    rsyncAnswer = asked.length === 2 ? pullFails : ok('')
+    return Promise.resolve(ok(''))
+  }
   answers.push(answered, () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }))
   answerWhenQueueEmpty = answered
   sync.start()
   await tick(1)
   expect(sync.newInTheMirrorSince('devbox')).toBe(0)
-  while (asked.length < 2) await tick(100)
-  expect(runs).toHaveLength(3)
+  while (asked.length < 3) await tick(100)
+  await tick(1)
+  expect(runs).toHaveLength(4)
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
 })
 

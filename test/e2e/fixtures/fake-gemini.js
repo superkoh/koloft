@@ -5,6 +5,7 @@ const http = require('http')
 const [port, title, reply, log, turnTakesMs] = process.argv.slice(2)
 const STREAM = /\/models\/([^/:]+):streamGenerateContent/
 const RUN_COMMAND_ASKED = /^run_command: (.+)$/m
+const QUESTION_ASKED = /^ask_question: (.+)$/m
 // AGY§13
 const RUN_COMMAND_WAITS_AT_MOST_MS = 10_000
 
@@ -27,8 +28,20 @@ function commandAskedFor(request) {
   return typed.find((command) => command !== undefined)
 }
 
+function questionAskedFor(request) {
+  const contents = request.contents ?? []
+  const last = contents[contents.length - 1]
+  if ((last?.parts ?? []).some((p) => p.functionResponse)) return undefined
+  const asked = QUESTION_ASKED.exec(lastUserText(request))?.[1]
+  if (asked === undefined) return undefined
+  const [question, ...options] = asked.split('|')
+  return { question, options, is_multi_select: false }
+}
+
 function answerFor(tools, request) {
   if (!tools) return { text: title }
+  const question = questionAskedFor(request)
+  if (question) return { functionCall: { name: 'ask_question', args: { questions: [question] } } }
   const command = commandOutput(request) === undefined ? commandAskedFor(request) : undefined
   if (command === undefined) return { text: reply }
   return {
