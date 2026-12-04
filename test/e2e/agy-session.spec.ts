@@ -38,6 +38,7 @@ import {
   dialogPrimary,
   gitCommitAll,
   gitInit,
+  koloftSessionCommandFromAClaudeTabReadsAgysScreen,
   newSessionInWith,
   oneStillRunning,
   openMenu,
@@ -607,6 +608,28 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect
         .poll(() => transcriptOf(env, parent.id), { timeout: 30_000 })
         .toMatch(/Answer to: \(From the session .+all done/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§23
+  test('koloft session command from another session hands back the card agy drew for /help, read off its screen soon after the Enter; a command agy does not know comes back as agy’s own refusal, never reaches the model, and leaves agy’s box empty for the next prompt', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const agy = await agyConversationOnceFirstTurnEnded(page)
+      await koloftSessionCommandFromAClaudeTabReadsAgysScreen(page, env, agy, () =>
+        transcriptOf(env, agy.id)
+      )
     } finally {
       await quitAndClose(app)
     }

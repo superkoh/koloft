@@ -1988,9 +1988,24 @@ function koloftCommand(args) {
     say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
   )
 }
+const isUnknownCommand = (text) =>
+  /^\/\S+$/.test(text) && !INSTANT_COMMANDS.has(text) && !SCENARIOS[text]
+let refusedCommand = null
+function drawInputBox(row) {
+  const rule = '─'.repeat(process.stdout.columns || 80)
+  say(`${rule}\n${row}\n${rule}`)
+}
+// AGY§23
+function refuseUnknownCommand(text) {
+  refusedCommand = text
+  typed = text
+  drawInputBox(`> Unknown command: ${text}`)
+}
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
+  if (text === refusedCommand) return
+  if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
     queue.push({ text, origin: { typed: true } })
@@ -2173,6 +2188,7 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
+  if (key === ESC && refusedCommand) return
   if (key === ESC) {
     typed = ''
     if (turnRunning) cancelTurn()
@@ -2180,7 +2196,7 @@ function onKey(key) {
   }
   if (key === ENTER) {
     const line = typed
-    typed = ''
+    typed = line === refusedCommand ? line : ''
     return submit(line)
   }
   // AGY§15
@@ -2188,6 +2204,10 @@ function onKey(key) {
   else if (key === CLEAR_THE_LINE)
     typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
+  if (refusedCommand && typed !== refusedCommand) {
+    refusedCommand = null
+    if (!typed) drawInputBox('>')
+  }
 }
 function feed(chunk) {
   let text = chunk
