@@ -3,7 +3,11 @@ import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
-import type { EnsureOnTheMachine, HeartbeatPiece } from '@core/agent/agentsMain'
+import {
+  STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS,
+  type EnsureOnTheMachine,
+  type HeartbeatPiece
+} from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
@@ -287,9 +291,10 @@ const EACH_SHELLS_FOREGROUND_AND_FOLDER =
 // PLATFORM§37
 const A_REMOVED_FOLDER_ON_LINUX = ' (deleted)'
 // PLATFORM§37
+const ST = STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS
 const EVERY_FILE_STAMPED =
-  'if stat -c %s / >/dev/null 2>&1; then st="stat -c %n:%.9Y:%s"; else st="stat -f %N:%Fm:%z"; fi; ' +
-  'stamped() { find "$@" -type f -exec $st {} + 2>/dev/null; }'
+  `if stat -c %s / >/dev/null 2>&1; then ${ST}="stat -c %n:%.9Y:%s"; else ${ST}="stat -f %N:%Fm:%z"; fi; ` +
+  `stamped() { find "$@" -type f -exec $${ST} {} + 2>/dev/null; }`
 const HOOK_DIR_SUM = `stamped "${REMOTE_HOOK_DIR}" | cksum`
 
 export function heartbeatCmd(

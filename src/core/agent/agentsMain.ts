@@ -69,6 +69,8 @@ export interface AgentMachinePackage {
   ensureOnTheMachine: EnsureOnTheMachine | null
 }
 
+export const STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS = 'st'
+
 export interface AgentHeartbeat {
   shell: string
   shellAfterTheShellTabs: string

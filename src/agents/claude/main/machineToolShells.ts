@@ -1,3 +1,4 @@
+import { STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS } from '@core/agent/agentsMain'
 import { parsePsDuration } from '../../../main/processTable'
 
 export interface ToolShellOnMachine {
@@ -42,7 +43,7 @@ export const TOOL_SHELLS_IN_FLIGHT =
   `printf '%s\\n' "$ts" | awk '$1 == "${LOOKED}" { print "${TOOL_SHELLS_LOOKED_FOR}"; next } NF { print "${TOOL_SHELL_LINE}" $0 }'; ` +
   `r="$(printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { printf "%s ", $1 }')"; ` +
   `if [ -n "$r" ]; then printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { sub(/^[^ ]+ /, ""); print }' | ` +
-  `tr '\\n' '\\000' | xargs -0 $st 2>/dev/null | sed 's/^/${TOOL_SIZE_LINE}/'; tp="$(ps -A -o pid= -o ppid= -o etime= -o time= 2>/dev/null | awk -v r="$r" ` +
+  `tr '\\n' '\\000' | xargs -0 $${STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS} 2>/dev/null | sed 's/^/${TOOL_SIZE_LINE}/'; tp="$(ps -A -o pid= -o ppid= -o etime= -o time= 2>/dev/null | awk -v r="$r" ` +
   `'{ e[$1] = $3; c[$1] = $4; k[$2] = k[$2] " " $1 } END { if (NR) print "${TOOL_PROCS_LISTED}"; n = split(r, s, " "); for (i = 1; i <= n; i++) { ` +
   `h = 1; t = 1; q[1] = s[i]; while (h <= t) { p = q[h++]; if (p in e) print "${TOOL_PROC_LINE}" s[i] " " p " " e[p] " " c[p]; ` +
   `m = split(k[p], x, " "); for (j = 1; j <= m; j++) q[++t] = x[j] } } }')"; printf '%s\\n' "$tp"; ` +
