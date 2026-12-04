@@ -296,6 +296,53 @@ async function histStates(page: Page): Promise<string[]> {
   return (await histLines(page)).map((l) => l.state)
 }
 
+const HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT =
+  'with "Close it" on, a run held by a session it started says so on its card and in History from the moment the relaunch reopens it, never "closing" first'
+
+async function theRunIsHeldByTheSessionItStarted(
+  page: Page,
+  env: E2EEnv,
+  wsName: string,
+  job: string
+): Promise<void> {
+  const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
+  await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+  fs.writeFileSync(path.join(env.home, 'go-run'), '')
+  await expect(card(page, job).locator('.job-last')).toContainText(HELD_BY_THE_KID, {
+    timeout: 90_000
+  })
+}
+
+async function relaunchAndSeeTheRunHeldFromTheStart(
+  env: E2EEnv,
+  wsName: string,
+  job: string
+): Promise<void> {
+  env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await openCron(page, wsName)
+    const last = card(page, job).locator('.job-last')
+    const seen = new Set<string>()
+    await expect
+      .poll(
+        async () => {
+          const words = [await last.innerText(), ...(await histStates(page))].join(' | ')
+          seen.add(words)
+          return words
+        },
+        { timeout: 120_000, intervals: [50] }
+      )
+      .toContain('Done — 1 session it started is still open')
+    await expect(last).toContainText(HELD_BY_THE_KID)
+    expect([...seen].filter((words) => /closing/i.test(words))).toEqual([])
+  } finally {
+    await quitAndClose(app)
+  }
+}
+
 async function theRunWaitsForTheSessionItStartedThenClosesItself(
   page: Page,
   env: E2EEnv,
@@ -953,7 +1000,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test('BB-M37 after a relaunch: a "Close it" run held by a session it started says so on its card and in History from the moment the relaunch reopens it, never "closing" first', async ({
+  test(`BB-M37 after a relaunch: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -969,40 +1016,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         task: `/run ${START_A_KID}; ${untilThere(env, 'go-run')}`
       })
       await clickRunNow(page, 'Nightly report')
-      const kidRow = plainRows(page, 'ws-a').filter({ hasText: 'kid' })
-      await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
-      fs.writeFileSync(path.join(env.home, 'go-run'), '')
-      await expect(card(page, 'Nightly report').locator('.job-last')).toContainText(
-        HELD_BY_THE_KID,
-        { timeout: 90_000 }
-      )
+      await theRunIsHeldByTheSessionItStarted(page, env, 'ws-a', 'Nightly report')
     } finally {
       await quitAndClose(app1)
     }
-
-    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS)
-    const app2 = await launchApp(env)
-    try {
-      const page = await app2.firstWindow()
-      await waitBooted(page)
-      await openCron(page, 'ws-a')
-      const last = card(page, 'Nightly report').locator('.job-last')
-      const seen = new Set<string>()
-      await expect
-        .poll(
-          async () => {
-            const words = [await last.innerText(), ...(await histStates(page))].join(' | ')
-            seen.add(words)
-            return words
-          },
-          { timeout: 60_000, intervals: [50] }
-        )
-        .toContain('Done — 1 session it started is still open')
-      await expect(last).toContainText(HELD_BY_THE_KID)
-      expect([...seen].filter((words) => /closing/i.test(words))).toEqual([])
-    } finally {
-      await quitAndClose(app2)
-    }
+    await relaunchAndSeeTheRunHeldFromTheStart(env, 'ws-a', 'Nightly report')
   })
 
   test('BB-M30: closing a run yourself keeps a folder that holds a file not committed, and its History line says why', async ({
@@ -1647,6 +1665,31 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       } finally {
         await quitAndClose(app)
       }
+    })
+
+    test(`BB-M37 after a relaunch in ${agent}: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      setUp(env)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const dlg = await openCron(page, 'ws-a')
+        await createClosingJob(dlg, {
+          agent,
+          name: 'Nightly report',
+          task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+          permission
+        })
+        await clickRunNow(page, 'Nightly report')
+        await theRunIsHeldByTheSessionItStarted(page, env, 'ws-a', 'Nightly report')
+      } finally {
+        await quitAndClose(app)
+      }
+      await relaunchAndSeeTheRunHeldFromTheStart(env, 'ws-a', 'Nightly report')
     })
   }
 
@@ -2650,6 +2693,36 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         )
       } finally {
         await quitAndClose(app)
+        killFakeRemote(env)
+      }
+    })
+
+    test(`BB-M37 after a relaunch${agent ? ` in ${agent}` : ''} on a remote workspace: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
+      env
+    }) => {
+      test.setTimeout(360_000)
+      installFakeRemote(env)
+      setUp(env)
+      gitInit(remoteDir(env))
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      try {
+        const { app, page } = await launchWithRemote(env)
+        try {
+          await addRemoteWorkspace(page, env)
+          const dlg = await openCron(page, REMOTE_WS_NAME)
+          await createClosingJob(dlg, {
+            agent,
+            name: 'Remote report',
+            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+            permission
+          })
+          await clickRunNow(page, 'Remote report')
+          await theRunIsHeldByTheSessionItStarted(page, env, REMOTE_WS_NAME, 'Remote report')
+        } finally {
+          await quitAndClose(app)
+        }
+        await relaunchAndSeeTheRunHeldFromTheStart(env, REMOTE_WS_NAME, 'Remote report')
+      } finally {
         killFakeRemote(env)
       }
     })

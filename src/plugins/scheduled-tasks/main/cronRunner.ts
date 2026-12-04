@@ -656,15 +656,17 @@ export class CronRunner {
         tabId,
         state: line.liveState ?? 'done',
         startedAt: this.d.now(),
-        ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {})
+        ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+        ...(job.autoClose && line.sessionsItStartedOpen
+          ? {
+              closing: 'after-sessions-it-started',
+              sessionsItStartedOpen: line.sessionsItStartedOpen
+            }
+          : {})
       }
       this.live.set(tabId, run)
       if (run.state === 'done') this.closeAtTheNextCheck(run, job)
       else if (run.state === 'running') this.tellToCarryOn(run)
-      if (run.closing && line.sessionsItStartedOpen) {
-        run.closing = 'after-sessions-it-started'
-        run.sessionsItStartedOpen = line.sessionsItStartedOpen
-      }
       this.d.store.save(this.jobs)
       this.push()
       return
@@ -672,7 +674,7 @@ export class CronRunner {
   }
 
   private closeAtTheNextCheck(run: LiveRun, job: CronJob): void {
-    if (job.autoClose) run.closing = 'soon'
+    if (job.autoClose) run.closing ??= 'soon'
     this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
 
@@ -1072,7 +1074,7 @@ export class CronRunner {
             ? {
                 liveState: run.state,
                 ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
-                ...(run.state === 'done' && run.closing === 'after-sessions-it-started'
+                ...(run.closing === 'after-sessions-it-started'
                   ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
                   : {})
               }

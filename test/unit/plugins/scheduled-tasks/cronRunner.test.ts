@@ -1430,7 +1430,8 @@ describe('CronRunner — quitting', () => {
   })
 
   async function relaunchedAfterQuittingOnARunHeldBySessionsItStarted(
-    open: number
+    open: number,
+    { workingAgainAtQuit = false } = {}
   ): Promise<ReturnType<typeof makeHarness>> {
     const before = makeHarness([makeJob({ autoClose: true })])
     before.flags.startedOpen = open
@@ -1438,6 +1439,7 @@ describe('CronRunner — quitting', () => {
     before.runner.onBound('tab-1', 's1')
     before.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
+    if (workingAgainAtQuit) before.runner.onStatus('tab-1', 'waiting', 'working')
     before.runner.quitSweep()
     const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
     const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
@@ -1473,6 +1475,21 @@ describe('CronRunner — quitting', () => {
     h.flags.startedOpen = 0
     await h.fireTimers(T0 + 1 * MIN)
     expect(h.closeForGood).toHaveBeenCalledWith('tab-back', '/ws/a', 'nightly-report-260902-1000')
+  })
+
+  it('with "Close it" on, a run held by sessions it started that Koloft quit on while it worked again reads how many still hold it the moment the telling to carry on is over', async () => {
+    const h = await relaunchedAfterQuittingOnARunHeldBySessionsItStarted(2, {
+      workingAgainAtQuit: true
+    })
+    h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'undelivered')
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    await flush()
+    expect(h.runner.state().live[0]).toMatchObject({
+      state: 'done',
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2
+    })
   })
 
   it('a run that let the next run go, ended by a quit, writes its line below the lines of newer runs, and keeps it in a full History', async () => {
