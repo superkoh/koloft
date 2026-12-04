@@ -3757,6 +3757,19 @@ rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command f
 its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
 written by the daemon outside the sandbox.
 
+**With the network and the Playwright cache folder open to the sandbox, `playwright-cli
+open`, `snapshot` and `click` on a page at 127.0.0.1 ran with no ask.** 2026-12-04, Codex
+CLI 0.169.0 (macOS arm64, the Homebrew build installed on that Mac), a real ChatGPT
+login, in the hand-test sandbox (`npm run handtest`), skipping permission prompts off.
+The app-server ran with `-c sandbox_workspace_write.network_access=true` and
+`~/Library/Caches/ms-playwright` in `sandbox_workspace_write.writable_roots`, and no
+`prefix_rule` for `playwright-cli`; the thread's approval policy and sandbox mode were not
+read back. Three fresh tabs, each given three one-line prompts in turn ("Run exactly this
+one Bash command and nothing else: `playwright-cli open http://127.0.0.1:<port>/`", then
+`snapshot`, then `click <ref>` of a button on that page): 9 of 9 commands ran, none
+showed an approval box, and each printed its result (the page title, the snapshot,
+"Clicked"). Not probed: a remote machine's tab, an outside page.
+
 **`view_image` reads a picture outside the project with no ask.** 2026-12-03, Codex CLI
 0.174.0 (linux-arm64 from `npm pack @openai/codex@0.174.0-linux-arm64`), Docker
 `--network none`, a plain user, a throwaway `CODEX_HOME` with a made-up API key and
