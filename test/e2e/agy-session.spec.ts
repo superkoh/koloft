@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
+import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -220,10 +221,11 @@ async function onlyThisSessionsFiles(page: Page): Promise<void> {
 
 test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501 status, title script, hooks and local API, with only the CLI faked', () => {
   // AGY§1 AGY§7
-  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token, no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving a red dot and the bell's count though its tab is on screen", async ({
+  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token in its environment (an agy new enough to take it there), no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving a red dot and the bell's count though its tab is on screen", async ({
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
+    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -1202,7 +1204,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.5.24 · found'
+        '1.4.0 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()

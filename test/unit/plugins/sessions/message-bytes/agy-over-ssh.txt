@@ -149,17 +149,22 @@ for (let size = 0; size !== tree.size; ) {
   for (const p of procs) if (tree.has(p.ppid)) tree.add(p.pid)
 }
 const isTheRelay = (args) => args.includes('\''/status-relay.py '\'')
-const tokenOf = (p) => {
-  const flag = /--csrf_token=(\S+)/.exec(p.args)
-  if (flag) return flag[1]
+let argsThenEnvByPid
+const fromEnv = (p) => {
   try {
     const env = fs.readFileSync('\''/proc/'\'' + p.pid + '\''/environ'\'', '\''utf8'\'').split('\''\0'\'')
     return env.find((e) => e.startsWith('\''ANTIGRAVITY_SERVER_CSRF_TOKEN='\''))?.slice(30)
   } catch {
-    const argsThenEnv = out('\''ps'\'', ['\''eww'\'', '\''-o'\'', '\''args='\'', '\''-p'\'', p.pid])
-    return [...argsThenEnv.matchAll(/ ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)/g)].pop()?.[1]
+    argsThenEnvByPid ??= new Map(
+      out('\''ps'\'', ['\''e'\'', '\''-A'\'', '\''-ww'\'', '\''-o'\'', '\''pid=,args='\'']).split('\''\n'\'').flatMap((line) => {
+        const m = /^\s*(\d+)\s(.*)$/.exec(line)
+        return m ? [[m[1], m[2]]] : []
+      })
+    )
+    return [...(argsThenEnvByPid.get(p.pid) ?? '\'''\'').matchAll(/ ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)/g)].pop()?.[1]
   }
 }
+const tokenOf = (p) => fromEnv(p) ?? /--csrf_token=(\S+)/.exec(p.args)?.[1]
 const holders = procs
   .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
   .map((p) => ({ ...p, token: tokenOf(p) }))

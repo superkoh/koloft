@@ -16,7 +16,6 @@ process.emitWarning = function (warning, ...rest) {
 }
 const { DatabaseSync } = require('node:sqlite')
 
-const VERSION = '1.5.24'
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const ESC = '\x1b'
 const BEL = '\x07'
@@ -229,6 +228,9 @@ const csrfToken =
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
+const VERSION = fs.existsSync(sentinel('fake-agy-version'))
+  ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
+  : '1.4.0'
 const readSentinel = (name, fallback) => {
   try {
     return fs.readFileSync(sentinel(name), 'utf8').trim()

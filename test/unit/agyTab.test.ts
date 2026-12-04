@@ -167,16 +167,21 @@ it("a rename on a machine where /proc cannot give agy's environment, as on macOS
   fs.mkdirSync(bin, { recursive: true })
   const fake = (name: string, script: string): void =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-  fake('tmux', `echo ${pane}`)
+  const real = 'PATH=/usr/sbin:/usr/bin:/bin exec'
+  const prompt = 'say --csrf_token=typed ANTIGRAVITY_SERVER_CSRF_TOKEN=typed'
+  fake('tmux', `case "$1 $2" in "-L koloft") echo ${pane} ;; *) ${real} tmux "$@" ;; esac`)
   fake(
     'ps',
     `case "$*" in
-"-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run" " ${agy} ${pane} agy --gemini_dir=/x" ;;
-"eww -o args= -p ${agy}") echo "agy --gemini_dir=/x -i say ANTIGRAVITY_SERVER_CSRF_TOKEN=typed HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
-"eww -o args= -p ${pane}") echo "sh tab.sh run HOME=/h" ;;
+"-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run" " ${agy} ${pane} agy --gemini_dir=/x -i ${prompt}" ;;
+"e -A -ww -o pid=,args=") printf '%s\\n' " ${pane} sh tab.sh run HOME=/h" " ${agy} agy --gemini_dir=/x -i ${prompt} HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
+*) ${real} ps "$@" ;;
 esac`
   )
-  fake('lsof', `[ "$4" = ${agy} ] && printf 'p${agy}\\nn127.0.0.1:${port}\\n'`)
+  fake(
+    'lsof',
+    `case "$*" in *" -p ${agy} "*) printf 'p${agy}\\nn127.0.0.1:${port}\\n' ;; *) ${real} lsof "$@" ;; esac`
+  )
   const nodeBin = path.join(home, '.koloft', 'node', 'bin')
   fs.mkdirSync(nodeBin, { recursive: true })
   fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'))
