@@ -113,6 +113,7 @@ export interface AgentManifest {
   memoryFoldersItsFileToolsWrite: readonly string[]
   questionToolName: string
   instructionFileNames: readonly string[]
+  instructionFolders: readonly string[]
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]

@@ -5087,7 +5087,7 @@ remote machine turn the advisor off for each Fable launch and back on for each o
 tab or nested, and read a resumed session's model from its transcript
 (`src/agents/claude/main/advisorOnFable.ts`).
 
-## §30 Which of a folder's `CLAUDE.md` and `AGENTS.md` CC reads
+## §30 Which of a folder's instruction files CC reads
 
 2026-11-20, CC 2.1.330, measured: `claude -p hello` in a throwaway `HOME`, against a fake
 Messages API that wrote down each request body and answered 400, one folder (not a git
@@ -5105,8 +5105,17 @@ request.
   session): refused — "it is a symbolic link. Write to the link's target path instead" —
   so it never replaces the link with a plain file.
 
+- **`CLAUDE.local.md` and `.claude/rules/`** (2026-12-03, CC 2.1.336 from
+  `~/.local/share/claude/versions`, the same method run with `env -i`): read are the
+  folder's `CLAUDE.local.md`, `.claude/rules/top.md`, `.claude/rules/deep/inner.md` (a
+  subfolder of `rules` counts) and the home's `~/.claude/rules/h.md`; not read is the
+  control `.claude/notes/x.md`.
+- **A folder under CC's own temp folder reads nothing**: with the project or `HOME` under
+  `/private/tmp/claude-<uid>/`, not even the folder's `CLAUDE.md` reached the request; the
+  same files under `/private/tmp/<other>` did. A probe keeps both outside it.
+
 Not probed: a subfolder's file loaded later in a session that started at the repo root;
-a git repo's parent folders.
+a git repo's parent folders; rules files with `paths:` frontmatter.
 
 Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks to the
 `AGENTS.md` beside them (`test/unit/devRules.test.ts`, ADR-0053).

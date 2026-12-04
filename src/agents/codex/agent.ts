@@ -52,6 +52,8 @@ export const agent = {
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
+  // CODEX§17
+  instructionFolders: [],
   // CODEX§11
   trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
