@@ -604,13 +604,16 @@ promise nobody handled to the same log, with no toast.
 - **Host captures do not draw a guest.** Neither Playwright's `page.screenshot()` of the
   host nor `win.capturePage()` shows any trace of a `<webview>` filling the area.
 - **On a wide-gamut screen a capture holds the screen's colours, and reading it back as
-  sRGB is off by up to one step.** `capturePage()` then `toPNG()` writes the screen's
+  sRGB came out one step off.** `capturePage()` then `toPNG()` writes the screen's
   values with the screen's profile in an `iCCP` chunk: a page of `rgb(10,120,250)` is
   stored as `62,104,245`, and `rgb(200,10,10)` as `174,41,23`. `nativeImage.createFromPath`
   converts it back to sRGB as `9,120,250` and `200,9,9`. Measured 2026-12-03 on Electron
-  43.8.7 and macOS 27.2.1, with a hidden `BrowserWindow` holding one flat colour and no
-  Koloft code. The screen reported a wide-gamut `colorSpace`
-  (`r:[0.6816,0.3106] g:[0.2656,0.6502] b:[0.1406,0.0605]`) at scale 2.
+  43.8.7 and macOS 27.2.1, on one screen whose `colorSpace` reads
+  `r:[0.6816,0.3106] g:[0.2656,0.6502] b:[0.1406,0.0605]` at scale 2, in two ways:
+  a hidden `BrowserWindow` holding one flat colour with no Koloft code, and a
+  `<webview>` guest's `capturePage(rect)` of a picked element (the element-pick e2e),
+  which read the same two values. Only these two colours were tried; other colours and
+  other screen profiles were not measured.
 
 ## §10 Focus between the host page and a `<webview>`
 
