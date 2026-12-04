@@ -61,7 +61,7 @@ interface PageField {
 }
 
 const page = globalThis as unknown as {
-  document: { activeElement: PageField | null }
+  document: { activeElement: PageField | null; hasFocus(): boolean }
   addEventListener(
     type: 'focusout',
     fn: (e: { composedPath(): PageField[] }) => void,
@@ -86,13 +86,14 @@ const TYPED_INPUT_TYPES = new Set([
   'week'
 ])
 
-const takesTyping = (el: PageField | null): boolean => {
+const isATextField = (el: PageField | null): boolean => {
   if (!el) return false
-  if (el.isContentEditable) return true
-  if (el.disabled || el.readOnly) return false
-  if (el.tagName === 'TEXTAREA') return true
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true
   return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has((el.type || 'text').toLowerCase())
 }
+
+const takesTyping = (el: PageField | null): boolean =>
+  isATextField(el) && !el?.disabled && !el?.readOnly
 
 const caretHolder = (): PageField | null => {
   let el = page.document.activeElement
@@ -104,9 +105,9 @@ const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
 page.addEventListener(
   'focusout',
   (e) => {
-    if (!takesTyping(e.composedPath()[0] ?? null)) return
+    if (!isATextField(e.composedPath()[0] ?? null)) return
     page.setTimeout(() => {
-      if (!takesTyping(caretHolder())) fieldLeft()
+      if (!page.document.hasFocus() || !takesTyping(caretHolder())) fieldLeft()
     }, 0)
   },
   true

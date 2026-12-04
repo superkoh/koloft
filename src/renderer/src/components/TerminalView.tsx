@@ -38,6 +38,18 @@ const COMMAND_KEY_LINE_EDITS = new Map([
   ['Backspace', CLEAR_TO_LINE_START]
 ])
 
+const inputMethodHandBacks = new Set<() => void>()
+let listeningForHandBacks = false
+
+function whenAPageFieldLosesTheCaret(handBack: () => void): () => void {
+  if (!listeningForHandBacks) {
+    listeningForHandBacks = true
+    window.api.browser.onTakeInputMethodBack(() => inputMethodHandBacks.forEach((f) => f()))
+  }
+  inputMethodHandBacks.add(handBack)
+  return () => void inputMethodHandBacks.delete(handBack)
+}
+
 function commandKeyLineEdit(e: KeyboardEvent): string | undefined {
   if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return undefined
   return COMMAND_KEY_LINE_EDITS.get(e.key)
@@ -389,10 +401,11 @@ function LiveTerminal({
       }, 0)
       if (!owedTheInputMethod) return
       owedTheInputMethod = false
-      setTimeout(handItBackNextFrame, 0)
+      owedTimer = setTimeout(handItBackNextFrame, 0)
     }
 
     let owedTheInputMethod = false
+    let owedTimer: ReturnType<typeof setTimeout> | undefined
     let handingTheKeysBack = false
     let handBackFrame = 0
     // PLATFORM§10
@@ -415,7 +428,7 @@ function LiveTerminal({
     const handItBackNextFrame = (): void => {
       handBackFrame ||= requestAnimationFrame(handTheInputMethodBack)
     }
-    const offFieldLeft = window.api.browser.onTakeInputMethodBack(handItBackNextFrame)
+    const offFieldLeft = whenAPageFieldLosesTheCaret(handItBackNextFrame)
     ta?.addEventListener('compositionstart', onCompStart)
     ta?.addEventListener('compositionend', onCompEnd)
 
@@ -528,6 +541,7 @@ function LiveTerminal({
       stopWaitingForSyncFrame()
       cancelAnimationFrame(clampRaf)
       cancelAnimationFrame(handBackFrame)
+      clearTimeout(owedTimer)
       offFieldLeft()
       clearTimeout(clearTimer)
       clearTimeout(fitTimer)

@@ -668,15 +668,13 @@ promise nobody handled to the same log, with no toast.
   host's xterm textarea held the caret. A guest page's own script moving focus has the
   same effect and no host-side hook can stop it.
 - **A guest field losing the caret breaks the host's next input-method word, even with
-  no word open at the time.** Measured 2026-12-04, Electron 43.8.7, macOS 27 Pinyin
+  no word open at the time.** Measured 2026-12-03, Electron 43.8.7, macOS 27 Pinyin
   (cirruslabs golden-gate tart image) through real keys: once a `<webview>` page's
   text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
   form sent with Enter that reloads the page — the next "nihao" typed in the host
   terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
   in the same session's tab and in another's. Moving the caret field to field, a
-  screenshot, a new tab, and typing into the already-focused field left it whole. With
-  the hand-back below in place, the page removing the focused field left the next word
-  whole too; that case was not measured without it.
+  screenshot, a new tab, and typing into the already-focused field left it whole.
   What gave the word back, 3 of 3 each: in the host, focusing another hidden
   `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
   `blur()` then `focus()` of the terminal's textarea a frame or a `setTimeout(0)`
