@@ -204,7 +204,7 @@ ${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'
-${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run') || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; i='=${spec.tmuxName}'; }
+${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run') || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
 tmux -L koloft -u attach -d -t "$i"
 exited
 `

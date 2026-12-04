@@ -1622,9 +1622,12 @@ cat "$p" >> "$L/prompt"
     const landed = box(withAccount())
     fs.writeFileSync(path.join(landed.logs, 'running'), '')
     expect(landed.run().status).toBe(0)
-    expect(
-      fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')
-    ).not.toContain('T.env')
+    const whileAttached = fs.readFileSync(
+      path.join(landed.logs, 'tab-files-while-attached'),
+      'utf8'
+    )
+    expect(whileAttached).not.toContain('T.env')
+    expect(whileAttached).not.toContain('T.pass')
     expect(accountFileLeft(landed)).toBe(false)
   })
 

@@ -4368,6 +4368,10 @@ inside a subshell before its `exit`.
   (Debian 12) and 3.1c (Alpine 3.13): `new-session -d -s s1 …` a second time printed
   `duplicate session: s1` and exited 1. `-P -F '#{session_id}'` printed the new session's
   id (`$1`), and `has-session -t '$1'` still found it after `rename-session`.
+- **A width or height of 0 is refused the same way.** tmux 3.3a: `new-session -d -x 0 -y 24`
+  printed `width too small`, `-x 80 -y 0` `height too small`, each exiting 1 with no
+  session, and `has-session -t '=<name>'` then exited 1. A pty set to `stty cols 0 rows 0`
+  printed `0 0` for `stty size`.
 - **With `-x <cols> -y <rows>` from the outer terminal's `stty size`, the program in a
   detached session starts at the client's size; without them at 80×24.** An outer python
   pty of 120×40, Koloft's `tmux.conf`, tmux 3.3a: a program that prints `stty size` at
@@ -4392,7 +4396,8 @@ inside a subshell before its `exit`.
   images, `--network none`), one run per line unless a count is given.
 
 Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) starts the
-agent's tmux session with `new-session -d -P` at the size `stty size` gives, then
-attaches with `attach -d` to the id that printed; when that start exits non-zero, as on
-a name already running, it deletes the tab's account and pass files, which no script
-there will read, and attaches to the session of that name.
+agent's tmux session with `new-session -d -P` at the size `stty size` gives (none when
+either number is 0), then attaches with `attach -d` to the id that printed; when that
+start exits non-zero, it deletes the tab's account and pass files, and attaches to the
+session of that name only when `has-session` finds one running, whose script will never
+read those files; otherwise it ends with the error tmux printed.
