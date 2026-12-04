@@ -37,7 +37,12 @@ beforeAll(() => {
 
 afterEach(cleanup)
 
-const claudeAlone: LaunchMenu = { listed: ['claude'], named: null, sole: 'claude' }
+const claudeAlone: LaunchMenu = {
+  listed: ['claude'],
+  named: null,
+  sole: 'claude',
+  notInstalled: []
+}
 const onlyClaude = { local: claudeAlone, ssh: claudeAlone }
 
 function row(id: string, backendId: BackendId, running: boolean): SessionRow {

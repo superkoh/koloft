@@ -401,16 +401,31 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('with no claude on this Mac the plain entrance starts Codex', async ({ env }) => {
+  test('with no claude on this Mac but a Claude account, Claude stays in the agent list shut as "Unavailable" (hover: "Not installed") under a line saying so, a digit cannot start it, and the workspace menu starts Codex first and shows "New Claude session" shut', async ({
+    env
+  }) => {
     installCodex(env)
     env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      const empty = page.locator('.w-empty')
+      await expect(empty.getByRole('button', { name: /New Codex session/ })).toBeEnabled()
+      await expect(empty.locator('.field-hint span')).toHaveText('Claude: Unavailable')
+      await empty.getByRole('button', { name: 'Pick an agent' }).click()
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('aria-disabled', 'true')
+      await expect(agentRow(page, 'Claude')).toContainText('Unavailable')
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('title', 'Not installed')
+      await page.keyboard.press('1')
+      await expect(page.getByRole('listbox', { name: 'Agents' })).toBeVisible()
+      await page.keyboard.press('Escape')
+
       const menu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
-      await expect(menu.locator('.mi', { hasText: 'New Codex session' })).toHaveCount(0)
-      await menu.locator('.mi', { hasText: 'New session' }).click()
+      await expect(menu.locator('.mi', { hasText: /^New Claude session/ })).toHaveClass(
+        /\bdisabled\b/
+      )
+      await menu.locator('.mi', { hasText: /^New Codex session/ }).click()
       await expect.poll(() => codexCalls(env).length).toBe(1)
       await expect(page.locator('.modal')).toHaveCount(0)
       expect(readCalls(env)).toHaveLength(0)

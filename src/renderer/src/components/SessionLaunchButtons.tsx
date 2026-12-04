@@ -37,6 +37,9 @@ export type SessionLaunchOptions = Pick<
   CreateTabOptions,
   'worktree' | 'worktreeResourceId' | 'firstPrompt' | 'name' | 'trustFolder'
 > & { cwd: string }
+export const NOT_INSTALLED = 'Not installed'
+export const UNAVAILABLE = 'Unavailable'
+
 export type StartSession = (opts: SessionLaunchOptions, backend: BackendId) => Promise<void>
 
 export function useLaunchChoice(host: HostId) {
@@ -55,12 +58,12 @@ export function useLaunchChoice(host: HostId) {
     if (!methods.enabled[backend]) return 'Disabled in Settings ▸ Sessions'
     if (!runsItsProgramOnThisMac(backend, on)) return ''
     const result = found(backend)
-    return !detected || result?.available ? '' : result?.reason || 'Not installed'
+    return !detected || result?.available ? '' : result?.reason || NOT_INSTALLED
   }
   const issue = (backend: BackendId, on = host): string =>
     setupIssue(backend, on) || accountIssue(backend)
   const note = (backend: BackendId, on = host): string =>
-    setupIssue(backend, on) ? 'Unavailable' : accountIssue(backend) ? 'No account' : ''
+    setupIssue(backend, on) ? UNAVAILABLE : accountIssue(backend) ? 'No account' : ''
   const choice = ({
     on = host,
     backends = listedOn(on),
@@ -205,7 +208,7 @@ export function SessionLaunchButtons({
 }
 
 const AGENT_ROW_H = 30
-const AGENT_LIST_W = 240
+const AGENT_LIST_W = 248
 
 export function AgentList({
   anchor,

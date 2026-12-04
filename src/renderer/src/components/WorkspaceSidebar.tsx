@@ -711,9 +711,15 @@ function SidebarFloating({
     const { target } = menu
     const style = { left: menu.left, top: menu.top }
     if (target.kind === 'workspace') {
-      const { named: namedMethods, sole: soleMethod } = launchable[hostOf(target.wsPath)]
+      const {
+        named: namedMethods,
+        sole: soleMethod,
+        notInstalled
+      } = launchable[hostOf(target.wsPath)]
       const newSessionItem = (label: string, backend?: BackendId, key?: string): JSX.Element => {
-        const shut = accounts && noAccountLine(accounts, backend ?? soleMethod)
+        const shut =
+          notInstalled.includes(backend ?? soleMethod) ||
+          (accounts && noAccountLine(accounts, backend ?? soleMethod))
         return (
           <div
             className={'mi' + (shut ? ' disabled' : '')}
