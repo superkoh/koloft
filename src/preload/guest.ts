@@ -62,33 +62,33 @@ interface PageField {
   focus(options: { preventScroll: boolean }): void
 }
 
-const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
+interface PageEvent {
+  composedPath(): PageField[]
+  stopImmediatePropagation(): void
+}
 
 const page = globalThis as unknown as {
   document: { activeElement: PageField | null; hasFocus(): boolean }
-  addEventListener(
-    type: 'focusout' | 'compositionstart' | 'compositionupdate',
-    fn: (e: { composedPath(): PageField[] }) => void,
-    capture: boolean
-  ): void
-  addEventListener(
-    type: (typeof WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)[number],
-    fn: (e: { stopImmediatePropagation(): void }) => void,
-    capture: boolean
-  ): void
-  addEventListener(type: 'pagehide' | 'compositionend', fn: () => void, capture: boolean): void
+  addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
   setTimeout(fn: () => void, ms: number): unknown
 }
 
-const INPUT_TYPES_WORDS_ARE_TYPED_IN = ['text', 'search', 'url', 'tel', 'email', 'password']
-const TYPED_INPUT_TYPES = new Set([
-  ...INPUT_TYPES_WORDS_ARE_TYPED_IN,
+const INPUT_TYPES_NO_WORD_IS_TYPED_IN = [
   'number',
   'date',
   'time',
   'datetime-local',
   'month',
   'week'
+]
+const TYPED_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  ...INPUT_TYPES_NO_WORD_IS_TYPED_IN
 ])
 
 const inputType = (el: PageField): string => (el.type || 'text').toLowerCase()
@@ -103,8 +103,7 @@ const takesTyping = (el: PageField | null): boolean =>
   isATextField(el) && !el?.disabled && !el?.readOnly
 
 const wordsAreTypedIn = (el: PageField): boolean =>
-  takesTyping(el) &&
-  (el.tagName !== 'INPUT' || INPUT_TYPES_WORDS_ARE_TYPED_IN.includes(inputType(el)))
+  takesTyping(el) && !INPUT_TYPES_NO_WORD_IS_TYPED_IN.includes(inputType(el))
 
 const caretHolder = (): PageField | null => {
   let el = page.document.activeElement
@@ -129,19 +128,21 @@ const handTheInputMethodBack = (): void => {
   field.focus({ preventScroll: true })
   handingBack = false
 }
-for (const type of WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)
+for (const whatAFieldHearsWhenTheCaretMoves of ['blur', 'focusout', 'focus', 'focusin'])
   page.addEventListener(
-    type,
+    whatAFieldHearsWhenTheCaretMoves,
     (e) => {
       if (handingBack) e.stopImmediatePropagation()
     },
     true
   )
-const aWordIsOpen = (e: { composedPath(): PageField[] }): void => {
-  fieldWithAWordOpen = e.composedPath()[0] ?? null
-}
-page.addEventListener('compositionstart', aWordIsOpen, true)
-page.addEventListener('compositionupdate', aWordIsOpen, true)
+page.addEventListener(
+  'compositionstart',
+  (e) => {
+    fieldWithAWordOpen = e.composedPath()[0] ?? null
+  },
+  true
+)
 page.addEventListener(
   'compositionend',
   () => {

@@ -718,7 +718,16 @@ promise nobody handled to the same log, with no toast.
   caret has left for the host terminal still answers `document.hasFocus()` true, keeps
   its field as active element and hears no `blur`, so only the host's active element —
   that `<webview>` or not — says which page holds the caret (such a page swapped anyway
-  fired `change`; the word typed in the terminal still came out whole, 3 of 3). The
+  fired `change`; the word typed in the terminal still came out whole, 3 of 3). Inside
+  one guest the frames do tell: a cross-site iframe (its own process) the caret has left
+  for a field of the top frame answers `hasFocus()` false with `<body>` active, and the
+  swap works in a field inside such an iframe too (hidden e2e window, the same day). A
+  `<webview>` whose page crashed while it held the caret stays the host's active
+  element, and sending to its frames (`mainFrame.framesInSubtree`, then `frame.send`)
+  throws "Render frame was disposed before WebFrameMain could be accessed". With the
+  app in the background (Finder in front) the guest that held the caret hears no `blur`
+  either and still answers `hasFocus()` true; the swap done then gave the word back
+  once the app was in front again, 3 of 3, as the host's swap did for the terminal. The
   preload's isolated world can keep the swap from the page:
   `stopImmediatePropagation` in its own capture-phase `window` listeners for `blur`,
   `focusout`, `focus` and `focusin` stops the page's listeners for them, on the field

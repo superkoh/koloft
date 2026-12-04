@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect } from './helpers/app'
-import type { ElectronApplication, Page } from '@playwright/test'
+import { test, expect, expectNoToastAtAnyMomentOfAWindow } from './helpers/app'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   centerTerm,
   clickAppMenuItem,
@@ -15,7 +15,9 @@ import {
 import {
   BROWSER_MENU_IDS,
   addressField,
+  crashGuest,
   guestByUrl,
+  guestContents,
   newWebTab,
   rendererZoomFactor,
   typeInAddressBar
@@ -50,6 +52,53 @@ async function sessionWithWebTab(page: Page, url: string): Promise<void> {
   await newWebTab(page)
   await expect(addressField(page)).toBeVisible({ timeout: 20_000 })
   await typeInAddressBar(page, url)
+}
+
+async function aPageTheOwnerTypesInAndAnotherSessionsPage(
+  app: ElectronApplication,
+  page: Page,
+  caseId: string
+): Promise<{
+  own: Page
+  line: Locator
+  heard: () => Promise<string[]>
+  forgetWhatWasHeard: () => Promise<void>
+  aFieldOfTheOtherPageLosesTheCaret: () => Promise<void>
+}> {
+  await sessionWithWebTab(
+    page,
+    server.page(
+      `/${caseId}-driven`,
+      '<!doctype html><input id="name"><button type="button" id="go">go</button>'
+    )
+  )
+  const driven = await guestByUrl(app, `/${caseId}-driven`)
+  await startSessionIn(page, 'ws-b')
+  await newWebTab(page)
+  await typeInAddressBar(
+    page,
+    server.page(
+      `/${caseId}-own`,
+      '<!doctype html><input id="line"><div id="block" contenteditable>one two</div>' +
+        '<script>window.__heard=[];const types=["blur","focus","focusout","focusin","change"];' +
+        'for (const id of ["line","block"]) for (const t of types) document.getElementById(id).addEventListener(t,()=>window.__heard.push(id+":"+t));' +
+        'for (const t of types) document.addEventListener(t,()=>window.__heard.push("document:"+t),true)</script>'
+    )
+  )
+  const own = await guestByUrl(app, `/${caseId}-own`)
+  return {
+    own,
+    line: own.locator('#line'),
+    heard: () => own.evaluate(() => (window as unknown as { __heard: string[] }).__heard),
+    forgetWhatWasHeard: () =>
+      own.evaluate(() => {
+        ;(window as unknown as { __heard: string[] }).__heard.length = 0
+      }),
+    aFieldOfTheOtherPageLosesTheCaret: async () => {
+      await driven.locator('#name').focus()
+      await driven.locator('#go').focus()
+    }
+  }
 }
 
 // PLATFORM§10
@@ -337,38 +386,8 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     page
   }) => {
     test.setTimeout(300_000)
-    await sessionWithWebTab(
-      page,
-      server.page(
-        '/fx08-driven',
-        '<!doctype html><input id="name"><button type="button" id="go">go</button>'
-      )
-    )
-    const driven = await guestByUrl(app, '/fx08-driven')
-    await startSessionIn(page, 'ws-b')
-    await newWebTab(page)
-    await typeInAddressBar(
-      page,
-      server.page(
-        '/fx08-own',
-        '<!doctype html><input id="line"><div id="block" contenteditable>one two</div>' +
-          '<script>window.__heard=[];const types=["blur","focus","focusout","focusin","change"];' +
-          'for (const id of ["line","block"]) for (const t of types) document.getElementById(id).addEventListener(t,()=>window.__heard.push(id+":"+t));' +
-          'for (const t of types) document.addEventListener(t,()=>window.__heard.push("document:"+t),true)</script>'
-      )
-    )
-    const own = await guestByUrl(app, '/fx08-own')
-    const line = own.locator('#line')
-    const heard = (): Promise<string[]> =>
-      own.evaluate(() => (window as unknown as { __heard: string[] }).__heard)
-    const forgetWhatWasHeard = (): Promise<void> =>
-      own.evaluate(() => {
-        ;(window as unknown as { __heard: string[] }).__heard.length = 0
-      })
-    const aFieldOfTheOtherPageLosesTheCaret = async (): Promise<void> => {
-      await driven.locator('#name').focus()
-      await driven.locator('#go').focus()
-    }
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx08')
     const composition = (type: string): Promise<void> =>
       line.evaluate((el, t) => {
         el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
@@ -417,5 +436,30 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await aFieldOfTheOtherPageLosesTheCaret()
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
     expect(await heard()).toEqual([])
+  })
+
+  // PLATFORM§10
+  test('T-FX-09: a page that crashed while it held the caret raises no error when a field of another session’s page loses the caret', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx09')
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+
+    await crashGuest(app, '/fx09-own')
+    await expect
+      .poll(
+        async () => (await guestContents(app)).find((g) => g.url.includes('/fx09-own'))?.crashed
+      )
+      .toBe(true)
+    expect(await activeTag(page)).toBe('WEBVIEW')
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expectNoToastAtAnyMomentOfAWindow(page)
   })
 })

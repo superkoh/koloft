@@ -55,6 +55,7 @@ import {
   realDrag,
   realKey,
   typeNihao,
+  screenPointInGuest,
   screenPointOf,
   screenshot,
   selectInputSource,
@@ -160,28 +161,27 @@ async function clickIntoTerminal(app: ElectronApplication, page: Page): Promise<
   await expect.poll(() => focusOwner(page)).toBe('tui')
 }
 
-async function screenPointInGuest(
-  app: ElectronApplication,
-  page: Page,
-  guest: Page,
-  target: Locator
-): Promise<{ x: number; y: number }> {
-  const content = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].getContentBounds()
-  )
-  const host = await page.evaluate((u) => {
-    const el = [...document.querySelectorAll('webview')].find(
-      (w) => (w as unknown as { getURL(): string }).getURL() === u
-    )
-    const r = el?.getBoundingClientRect()
-    return r ? { x: r.x, y: r.y } : null
-  }, guest.url())
-  const inGuest = await target.boundingBox()
-  if (!host || !inGuest) throw new Error('the target in the page has no place on screen')
-  return {
-    x: content.x + host.x + inGuest.x + inGuest.width / 2,
-    y: content.y + host.y + inGuest.y + inGuest.height / 2
-  }
+const textIn = (field: Locator): Promise<string> =>
+  field.evaluate((el) => (el as HTMLInputElement).value ?? el.textContent ?? '')
+
+async function typeAWordInto(field: Locator, fieldAfter: string): Promise<void> {
+  typeNihao()
+  realKey(KEY_SPACE)
+  await expect.poll(() => textIn(field)).toBe(fieldAfter)
+}
+
+async function theNextWordComesOutWholeIn(
+  field: Locator,
+  clickIntoIt: () => Promise<void>,
+  pageWhoseFieldLosesTheCaret: Page
+): Promise<void> {
+  await clickIntoIt()
+  await expect(field).toBeFocused()
+  await typeAWordInto(field, '你好')
+  await pageWhoseFieldLosesTheCaret.focus('#name')
+  await pageWhoseFieldLosesTheCaret.focus('#go')
+  await typeAWordInto(field, '你好你好')
+  await expect(field).toBeFocused()
 }
 
 async function goToBackground(app: ElectronApplication): Promise<void> {
@@ -564,11 +564,6 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     await sessionIn(page, 'ws-a')
     const browser = await connectCdp(page, await cdpEndpointOf(env))
     await sessionIn(page, 'ws-b')
-    const typeAWord = async (field: Locator, fieldAfter: string): Promise<void> => {
-      typeNihao()
-      realKey(KEY_SPACE)
-      await expect.poll(() => field.inputValue()).toBe(fieldAfter)
-    }
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(
@@ -577,26 +572,17 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
           '<body><input id="name"><button type="button" id="go">go</button></body>'
         )
       )
-      const theNextWordComesOutWholeIn = async (field: Locator, shot: string): Promise<void> => {
-        await clickInto(app, field)
-        await expect(field).toBeFocused()
-        await typeAWord(field, '你好')
-        await driven.focus('#name')
-        await driven.focus('#go')
-        await typeAWord(field, '你好你好')
-        await expect(field).toBeFocused()
-        screenshot(testInfo.outputPath(shot))
-      }
       await goToBackground(app)
       // PLATFORM§52
       selectInputSource(PINYIN_SIMPLIFIED)
       await comeBackThroughTheDock(app)
-      await theNextWordComesOutWholeIn(notesArea(page), 'pinyin-whole-in-note.png')
+      const note = notesArea(page)
+      await theNextWordComesOutWholeIn(note, () => clickInto(app, note), driven)
+      screenshot(testInfo.outputPath('pinyin-whole-in-note.png'))
       await newWebTab(page)
-      await theNextWordComesOutWholeIn(
-        page.locator(BROWSER.addressField).filter({ visible: true }),
-        'pinyin-whole-in-address-bar.png'
-      )
+      const addressBar = page.locator(BROWSER.addressField).filter({ visible: true })
+      await theNextWordComesOutWholeIn(addressBar, () => clickInto(app, addressBar), driven)
+      screenshot(testInfo.outputPath('pinyin-whole-in-address-bar.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)
       await browser.close().catch(() => {})
@@ -613,13 +599,6 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     await sessionIn(page, 'ws-a')
     const browser = await connectCdp(page, await cdpEndpointOf(env))
     await sessionIn(page, 'ws-b')
-    const textIn = (field: Locator): Promise<string> =>
-      field.evaluate((el) => (el as HTMLInputElement).value ?? el.textContent ?? '')
-    const typeAWord = async (field: Locator, fieldAfter: string): Promise<void> => {
-      typeNihao()
-      realKey(KEY_SPACE)
-      await expect.poll(() => textIn(field)).toBe(fieldAfter)
-    }
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(
@@ -646,15 +625,12 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
         own.locator('#lines'),
         own.locator('#block'),
         own.frameLocator('#framed').locator('input')
-      ]) {
-        realClick(await screenPointInGuest(app, page, own, field))
-        await expect(field).toBeFocused()
-        await typeAWord(field, '你好')
-        await driven.focus('#name')
-        await driven.focus('#go')
-        await typeAWord(field, '你好你好')
-        await expect(field).toBeFocused()
-      }
+      ])
+        await theNextWordComesOutWholeIn(
+          field,
+          async () => realClick(await screenPointInGuest(app, page, field)),
+          driven
+        )
       screenshot(testInfo.outputPath('pinyin-whole-in-page.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)
@@ -677,7 +653,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       realClick(await screenPointOf(app, page.locator(BROWSER.pickButton)))
       await expect(page.locator(BROWSER.pickButton)).toHaveAttribute('aria-pressed', 'true')
       await page.waitForTimeout(INSPECT_MODE_SETTLES_MS)
-      realClick(await screenPointInGuest(app, page, guest, guest.locator('#buy')))
+      realClick(await screenPointInGuest(app, page, guest.locator('#buy')))
       await expect(page.locator(BROWSER.pickButton)).toHaveAttribute('aria-pressed', 'false')
       await expect.poll(() => focusOwner(page)).toBe('tui')
       realKey(KEY_O)

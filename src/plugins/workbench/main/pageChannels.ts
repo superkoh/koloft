@@ -59,7 +59,7 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   // PLATFORM§10
   ipc.on(CHANNELS.takeInputMethodBackInPage, (guestId: unknown) => {
     const page = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
-    if (page?.session !== session.fromPartition(BROWSER_PARTITION)) return
+    if (page?.session !== session.fromPartition(BROWSER_PARTITION) || page.isCrashed()) return
     for (const frame of page.mainFrame.framesInSubtree) frame.send(CHANNELS.takeInputMethodBack)
   })
   ipc.on(CHANNELS.openExternal, (url: string) => {
