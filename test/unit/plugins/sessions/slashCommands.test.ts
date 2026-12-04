@@ -413,21 +413,28 @@ describe('a slash command typed into a session', () => {
   const CODEX_REFUSED_STAUTS =
     '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
 
-  it('in Codex, an unknown command left in the box gets no second Enter and is not taken for its output; once nothing comes back Koloft closes a pager, empties the box and posts the screen as it was before those keys', async () => {
+  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
+      panelOpen: async () => false,
       typeNow: async (_t, keys) => void typed.push(...keys),
       screen: async () =>
-        typed.includes('q') ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
+        !typed.length
+          ? SCREEN_BEFORE_TYPING
+          : typed.length > 4
+            ? ['›']
+            : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
     })
     await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\``
+    ])
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
-    expect(typed.slice(4)).toEqual(['\x1b', 'q', '\x05\x15'])
-    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
-    expect(posts[0]).toContain(
-      `here is its screen:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\`\n\nNothing came back within 8 seconds`
-    )
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toHaveLength(1)
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {

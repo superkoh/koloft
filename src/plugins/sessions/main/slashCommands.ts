@@ -255,16 +255,23 @@ export class SlashCommands {
     if (!quiet()) return
     const lines = await this.d.screen(tab).catch(() => undefined)
     const shown = withoutBlankEdges(lines ?? [])
+    const refused = !!this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(
+      shown,
+      p.text
+    )
     const output =
       !nothingCameBack &&
       shown.length > 0 &&
       shown.join('\n') !== p.screenBeforeTyping &&
-      !this.stillInTheBox(tab, p.text, shown)
+      (refused || !this.stillInTheBox(tab, p.text, shown))
     if (!nothingCameBack && !output) return
     const panel = await this.d.panelOpen(tab, lines)
     if (!quiet()) return
-    if (output) p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
-    else {
+    if (output) {
+      p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
+      const leftover = this.manifestOf(tab)?.inputBoxKeys.clearALeftoverCommand ?? []
+      if (refused && leftover.length) await this.press(tab, [...leftover])
+    } else {
       p.screen = lines
       p.pressedEsc = panel !== false
     }
