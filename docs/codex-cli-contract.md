@@ -3314,7 +3314,7 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   - Not probed: an Esc in the few milliseconds between the answer and `turn/started`,
     and a round trip over 8 s.
 - **With a real ChatGPT login, `/status` draws its limits at once.** Measured
-  2026-12-03 with Codex CLI 0.169.0 on macOS, a ChatGPT Pro login lent by the hand-test
+  2026-12-03 with Codex CLI 0.169.0 on macOS, a paid ChatGPT login lent by the hand-test
   sandbox, in a local Koloft tab:
   - Typed as Koloft does; the screen was read every 50 ms for 8 s.
   - 28 runs: right as the tab bound, 3 s after it, and after one turn.
