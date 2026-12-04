@@ -487,11 +487,22 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return (
       picked && {
         account: picked.name,
-        home: agyHomeFor(picked.name),
+        home: readyAgyHomeFor(picked.name),
         banner: launchLine(picked, Date.now()),
         notice: allLimitedNotice(picked, 'agy')
       }
     )
+  }
+
+  function readyAgyHomeFor(name: string): string {
+    try {
+      return agyHomeFor(name)
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException
+      throw new Error(
+        `Koloft could not set up the folder of Antigravity account "${name}": ${err.path ?? agyHomeOf(app.getPath('userData'), name)} could not be made (${err.code ?? err.message}). Move what is at that path or fix its permissions, then start the tab again.`
+      )
+    }
   }
 
   // AGY§5 AGY§6

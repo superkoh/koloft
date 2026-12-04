@@ -536,6 +536,19 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     expect(reads()).toEqual(['failed', 'fine', 'failed'])
   })
 
+  it('when a file in the owner’s ~/.gemini is in the way of the account’s folder, starting a session is refused in words that name the account and the path, not with the raw file-system error', async () => {
+    const blocker = path.join(owners, SHARED_FOLDERS[0])
+    fs.mkdirSync(path.dirname(blocker), { recursive: true })
+    fs.writeFileSync(blocker, '')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { pickAgyHome } = launcher(agyAccount('work'))
+    expect(() => pickAgyHome()).toThrow(
+      `Koloft could not set up the folder of Antigravity account "work": ${blocker} could not be made (EEXIST).`
+    )
+    await roundEnds()
+    logged.mockRestore()
+  })
+
   it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const { pickAgyHome, reads } = launcher(agyAccount('work', { probeError: 'network' }))
