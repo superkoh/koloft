@@ -520,11 +520,11 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     const host = remoteHostOfTab(tabId)
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
+  ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
-  typeNow: async (tabId, keys) => {
-    await typeKeys((data) => ptyMgr.write(tabId, data), keys)
-  }
+  typeNow: (tabId, keys, stillWanted) =>
+    typeKeys((data) => ptyMgr.write(tabId, data), keys, stillWanted)
 }
 const dirtyTabIds = new Set<string>()
 runtimeDeps.activeTabId = () => uiActiveTabId
@@ -2506,6 +2506,7 @@ app.whenReady().then(() => {
       markAttached(e.id, false)
     }
     ownerTouchedAt.delete(e.id)
+    keyPressedAt.delete(e.id)
     questionSeen.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
@@ -4188,6 +4189,7 @@ function askUnreadablySoon(tabId: string): void {
 }
 
 const touchedAt = new Map<string, number>()
+const keyPressedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { askId: string; at: number }>()
 
@@ -4503,6 +4505,7 @@ function registerIpc(): void {
     if (ownerTyped(data) && data.includes('\r')) ownerCameBack()
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
+    if (pressesAKey(data)) keyPressedAt.set(live, Date.now())
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -4516,6 +4519,7 @@ function registerIpc(): void {
     if (typedAfter?.includes('\r')) ownerCameBack()
     ownerTouched(live)
     ownerTouchedTheScreen(live)
+    keyPressedAt.set(live, Date.now())
     if (sleepers.heldPaste(id, text, typedAfter)) return
     return ptyMgr.paste(live, text, typedAfter)
   })

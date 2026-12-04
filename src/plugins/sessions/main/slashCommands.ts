@@ -38,9 +38,10 @@ export interface SlashDeps {
   panelOpen(tabId: string, screen?: string[]): Promise<boolean | undefined>
   screen(tabId: string): Promise<string[] | undefined>
   nextMirrorPull(tabId: string): Promise<void> | undefined
+  ownerPressedAKeySince(tabId: string, at: number): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
-  typeNow(tabId: string, keys: string[]): Promise<void>
+  typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
 }
 
 export interface SlashResult {
@@ -170,7 +171,7 @@ export class SlashCommands {
           : await this.d.screen(tab).catch(() => undefined)
         const p = this.arm(target, text, to)
         p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
-        await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)))
+        await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)), () => true)
         this.checkTheEnterLanded(tab, p)
         this.readScreenSoon(tab, p)
         return true
@@ -232,7 +233,7 @@ export class SlashCommands {
       const anotherEnterRunsIt =
         this.stillInTheBox(tab, p.text, lines) &&
         !this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(lines, p.text)
-      if (anotherEnterRunsIt) await this.press(tab, ['\r'])
+      if (anotherEnterRunsIt) await this.press(tab, p, ['\r'])
       this.readScreenSoon(tab, p)
     }
     p.timers.push(setTimeout(() => void enterAgainIfStillTyped(), AN_ENTER_LANDS_WITHIN_MS))
@@ -270,14 +271,11 @@ export class SlashCommands {
       p.outputs.push({ kind: 'printed', text: screenBlock(shown) })
       const leftover = this.manifestOf(tab)?.inputBoxKeys.clearALeftoverCommand ?? []
       if (refused && leftover.length && !panel) {
-        await this.press(tab, [...leftover])
+        await this.press(tab, p, [...leftover])
         panel = false
       }
-    } else {
-      p.screen = lines
-      p.pressedEsc = panel !== false
-    }
-    await this.closeWhatItDrew(tab, p, panel)
+    } else p.screen = lines
+    await this.closeWhatItDrew(tab, p, panel, !output)
   }
 
   private backToAnEmptyBox(tab: string): string[] {
@@ -287,22 +285,35 @@ export class SlashCommands {
   private async closeWhatItDrew(
     tab: string,
     p: Pending,
-    panel: boolean | undefined
+    panel: boolean | undefined,
+    noOutputRead: boolean
   ): Promise<void> {
-    if (panel !== false) await this.press(tab, this.backToAnEmptyBox(tab))
-    for (let more = 1; panel && more < ESC_PRESSES_AT_MOST; more++) {
+    const pressed =
+      panel !== false &&
+      (await this.press(tab, p, this.backToAnEmptyBox(tab), () => {
+        if (noOutputRead) p.pressedEsc = true
+      }))
+    for (let more = 1; pressed && panel && more < ESC_PRESSES_AT_MOST; more++) {
       await sleep(PANEL_CLOSES_WITHIN_MS)
       panel = await this.d.panelOpen(tab)
-      if (panel) await this.press(tab, [ESC])
+      if (panel) await this.press(tab, p, [ESC])
     }
     if (this.pending.get(tab) === p) this.settleSoon(tab, p)
   }
 
-  private press(tab: string, keys: string[]): Promise<boolean> {
-    return this.d.exclusive(tab, async () => {
-      await this.d.typeNow(tab, keys)
+  private press(
+    tab: string,
+    p: Pending,
+    keys: string[],
+    firstKeyGoesOut: () => void = () => undefined
+  ): Promise<boolean> {
+    const stillWanted = (): boolean => {
+      if (this.d.ownerPressedAKeySince(tab, p.typedAt)) return false
+      firstKeyGoesOut()
+      firstKeyGoesOut = () => undefined
       return true
-    })
+    }
+    return this.d.exclusive(tab, () => this.d.typeNow(tab, keys, stillWanted))
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
