@@ -58,26 +58,31 @@ interface PageField {
   readOnly?: boolean
   disabled?: boolean
   shadowRoot?: { activeElement: PageField | null } | null
+  blur(): void
+  focus(options: { preventScroll: boolean }): void
 }
+
+const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
 
 const page = globalThis as unknown as {
   document: { activeElement: PageField | null; hasFocus(): boolean }
   addEventListener(
-    type: 'focusout',
+    type: 'focusout' | 'compositionstart' | 'compositionupdate',
     fn: (e: { composedPath(): PageField[] }) => void,
     capture: boolean
   ): void
-  addEventListener(type: 'pagehide', fn: () => void, capture: boolean): void
+  addEventListener(
+    type: (typeof WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)[number],
+    fn: (e: { stopImmediatePropagation(): void }) => void,
+    capture: boolean
+  ): void
+  addEventListener(type: 'pagehide' | 'compositionend', fn: () => void, capture: boolean): void
   setTimeout(fn: () => void, ms: number): unknown
 }
 
+const INPUT_TYPES_WORDS_ARE_TYPED_IN = ['text', 'search', 'url', 'tel', 'email', 'password']
 const TYPED_INPUT_TYPES = new Set([
-  'text',
-  'search',
-  'url',
-  'tel',
-  'email',
-  'password',
+  ...INPUT_TYPES_WORDS_ARE_TYPED_IN,
   'number',
   'date',
   'time',
@@ -86,20 +91,69 @@ const TYPED_INPUT_TYPES = new Set([
   'week'
 ])
 
+const inputType = (el: PageField): string => (el.type || 'text').toLowerCase()
+
 const isATextField = (el: PageField | null): boolean => {
   if (!el) return false
   if (el.isContentEditable || el.tagName === 'TEXTAREA') return true
-  return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has((el.type || 'text').toLowerCase())
+  return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has(inputType(el))
 }
 
 const takesTyping = (el: PageField | null): boolean =>
   isATextField(el) && !el?.disabled && !el?.readOnly
+
+const wordsAreTypedIn = (el: PageField): boolean =>
+  takesTyping(el) &&
+  (el.tagName !== 'INPUT' || INPUT_TYPES_WORDS_ARE_TYPED_IN.includes(inputType(el)))
 
 const caretHolder = (): PageField | null => {
   let el = page.document.activeElement
   while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
   return el
 }
+
+let fieldWithAWordOpen: PageField | null = null
+let owedOnceTheWordIsPicked = false
+let handingBack = false
+
+// PLATFORM§10
+const handTheInputMethodBack = (): void => {
+  const field = caretHolder()
+  if (!field || !page.document.hasFocus() || !wordsAreTypedIn(field)) return
+  if (field === fieldWithAWordOpen) {
+    owedOnceTheWordIsPicked = true
+    return
+  }
+  handingBack = true
+  field.blur()
+  field.focus({ preventScroll: true })
+  handingBack = false
+}
+for (const type of WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)
+  page.addEventListener(
+    type,
+    (e) => {
+      if (handingBack) e.stopImmediatePropagation()
+    },
+    true
+  )
+const aWordIsOpen = (e: { composedPath(): PageField[] }): void => {
+  fieldWithAWordOpen = e.composedPath()[0] ?? null
+}
+page.addEventListener('compositionstart', aWordIsOpen, true)
+page.addEventListener('compositionupdate', aWordIsOpen, true)
+page.addEventListener(
+  'compositionend',
+  () => {
+    fieldWithAWordOpen = null
+    if (!owedOnceTheWordIsPicked) return
+    owedOnceTheWordIsPicked = false
+    page.setTimeout(handTheInputMethodBack, 0)
+  },
+  true
+)
+ipcRenderer.on('browser:take-input-method-back', handTheInputMethodBack)
+
 const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
 // PLATFORM§10
 page.addEventListener(

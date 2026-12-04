@@ -1,4 +1,4 @@
-import { session } from 'electron'
+import { session, webContents } from 'electron'
 import type { MainIpc } from '@core/ipc'
 import {
   BROWSER_PARTITION,
@@ -55,6 +55,12 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   ipc.onEvent(CHANNELS.pageFieldLeft, (e) => {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     ipc.push(CHANNELS.takeInputMethodBack)
+  })
+  // PLATFORM§10
+  ipc.on(CHANNELS.takeInputMethodBackInPage, (guestId: unknown) => {
+    const page = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
+    if (page?.session !== session.fromPartition(BROWSER_PARTITION)) return
+    for (const frame of page.mainFrame.framesInSubtree) frame.send(CHANNELS.takeInputMethodBack)
   })
   ipc.on(CHANNELS.openExternal, (url: string) => {
     if (typeof url === 'string') deps.openExternal(url)

@@ -25,6 +25,10 @@ import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 
 let server: FixtureServer
 
+const TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS = 1_000
+// PLATFORM§10
+const A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT = ['document:change', 'line:change']
+
 test.beforeAll(async () => {
   server = await startEchoServer()
 })
@@ -325,5 +329,93 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
       .toBe(true)
     await expect(workbenchPanel(page)).toBeVisible()
     await expect(page.locator(WORKBENCH.panel)).not.toHaveClass(/full/)
+  })
+
+  // PLATFORM§10
+  test('T-FX-08: when a field of another session’s page loses the caret, the page field the owner types in keeps its caret and selection and hears neither a blur nor a focus, a word open in it holds the hand-back until it is picked, and a page the caret has left for the terminal hears nothing', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    await sessionWithWebTab(
+      page,
+      server.page(
+        '/fx08-driven',
+        '<!doctype html><input id="name"><button type="button" id="go">go</button>'
+      )
+    )
+    const driven = await guestByUrl(app, '/fx08-driven')
+    await startSessionIn(page, 'ws-b')
+    await newWebTab(page)
+    await typeInAddressBar(
+      page,
+      server.page(
+        '/fx08-own',
+        '<!doctype html><input id="line"><div id="block" contenteditable>one two</div>' +
+          '<script>window.__heard=[];const types=["blur","focus","focusout","focusin","change"];' +
+          'for (const id of ["line","block"]) for (const t of types) document.getElementById(id).addEventListener(t,()=>window.__heard.push(id+":"+t));' +
+          'for (const t of types) document.addEventListener(t,()=>window.__heard.push("document:"+t),true)</script>'
+      )
+    )
+    const own = await guestByUrl(app, '/fx08-own')
+    const line = own.locator('#line')
+    const heard = (): Promise<string[]> =>
+      own.evaluate(() => (window as unknown as { __heard: string[] }).__heard)
+    const forgetWhatWasHeard = (): Promise<void> =>
+      own.evaluate(() => {
+        ;(window as unknown as { __heard: string[] }).__heard.length = 0
+      })
+    const aFieldOfTheOtherPageLosesTheCaret = async (): Promise<void> => {
+      await driven.locator('#name').focus()
+      await driven.locator('#go').focus()
+    }
+    const composition = (type: string): Promise<void> =>
+      line.evaluate((el, t) => {
+        el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
+      }, type)
+
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await line.evaluate((el) => (el as HTMLInputElement).setSelectionRange(1, 2))
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+    await expect(line).toBeFocused()
+    expect(
+      await line.evaluate((el) => {
+        const field = el as HTMLInputElement
+        return [field.selectionStart, field.selectionEnd]
+      })
+    ).toEqual([1, 2])
+
+    await own.keyboard.type('d')
+    await composition('compositionstart')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+    await composition('compositionend')
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+
+    const block = own.locator('#block')
+    await block.click()
+    await block.evaluate((el) => getSelection()?.collapse(el.firstChild, 'one '.length))
+    await own.keyboard.type('X')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+    await expect(block).toBeFocused()
+    await own.keyboard.type('Y')
+    await expect(block).toHaveText('one XYtwo')
+
+    await line.click()
+    await own.keyboard.type('e')
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
   })
 })
