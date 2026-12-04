@@ -39,6 +39,7 @@ export interface SlashDeps {
   screen(tabId: string): Promise<string[] | undefined>
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
+  ownerPressedEnterSince(tabId: string, at: number): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -106,7 +107,15 @@ function screenShot(lines: string[] | undefined): string | undefined {
   return `It printed nothing Koloft can read, so here is its screen:\n${screenBlock(shown)}`
 }
 
-function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undefined {
+const NOTHING_READABLE =
+  'It printed nothing Koloft can read, and its screen could not be read either.'
+const NOTHING_BEFORE_THE_OWNERS_TURN = 'It printed nothing Koloft can read.'
+
+function resultOf(
+  p: Pending,
+  screen: string[] | undefined,
+  noScreen = NOTHING_READABLE
+): SlashResult | undefined {
   const details = p.outputs.filter((o) => o.kind === 'details').map((o) => o.text)
   const printed = p.outputs.filter((o) => o.kind !== 'details').map((o) => o.text)
   const said = details.length && !p.worked ? details : printed
@@ -116,11 +125,7 @@ function resultOf(p: Pending, screen: string[] | undefined): SlashResult | undef
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
-  if (!body.length)
-    body.push(
-      screenShot(screen) ??
-        'It printed nothing Koloft can read, and its screen could not be read either.'
-    )
+  if (!body.length) body.push(screenShot(screen) ?? noScreen)
   if (p.pressedEsc)
     body.push(
       `Nothing came back within ${NOTHING_CAME_BACK_MS / 1000} seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? `, like ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}.`
@@ -373,6 +378,7 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p) return
     if (!over) {
+      if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
       p.worked = true
       clearTimeout(p.settle)
     } else if (p.worked) this.settleAfterMirrorPull(tab, p)
@@ -381,6 +387,7 @@ export class SlashCommands {
   turnEnded(tab: string, turn: Turn): void {
     const p = this.pending.get(tab)
     if (!p || turn.at < p.typedAt) return
+    if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
     if (turn.reply.trim()) p.reply = turn.reply
     if (!p.worked) return
     p.turnEnded = true
@@ -410,6 +417,16 @@ export class SlashCommands {
       const result = resultOf(p, lines)
       if (result) p.to.result(result)
     })
+  }
+
+  private theOwnersTurn(tab: string, p: Pending): boolean {
+    return !p.worked && this.d.ownerPressedEnterSince(tab, p.typedAt)
+  }
+
+  private finishBeforeTheOwnersTurn(tab: string): void {
+    const p = this.take(tab)
+    const result = p && resultOf(p, p.screen, NOTHING_BEFORE_THE_OWNERS_TURN)
+    if (result) p.to.result(result)
   }
 
   private take(tab: string): Pending | undefined {
