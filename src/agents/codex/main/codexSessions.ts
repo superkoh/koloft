@@ -212,6 +212,8 @@ async function* everyPage(
 
 const THREADS_CHECKED_AT_ONCE = 8
 
+export const MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS = 3000
+
 // CODEX§24
 const CODEX_OWN_BLOCK =
   /<\/?(environment_context|cwd|shell|current_date|timezone|INSTRUCTIONS)>|AGENTS\.md instructions for /
@@ -237,31 +239,38 @@ async function saidInThread(
   }
 }
 
+interface SaidHit {
+  id: string
+  snippet: string
+}
+
 // CODEX§15 CODEX§24
 async function searchThreads(
   rpc: CodexRpc,
   term: string,
-  signal?: AbortSignal,
-  machine?: string
-): Promise<{ id: string; snippet: string }[]> {
-  const found: { id: string; snippet: string }[] = []
+  signal: AbortSignal | undefined,
+  wantedKey: (threadId: string) => string | undefined
+): Promise<SaidHit[]> {
+  const found: (SaidHit & { key: string })[] = []
   const params = { searchTerm: term, archived: false, sourceKinds }
   for await (const value of everyPage(rpc, 'thread/search', params)) {
     if (signal?.aborted) return []
     const item = record(value)
     const thread = userThread(item.thread)
-    if (thread)
+    const key = thread && wantedKey(thread.id)
+    if (key)
       found.push({
         id: thread.id,
+        key,
         snippet: typeof item.snippet === 'string' ? item.snippet : ''
       })
   }
   const said = await mapAtMost(found, THREADS_CHECKED_AT_ONCE, async (hit) => {
     if (signal?.aborted) return undefined
     const snippet = await saidInThread(rpc, hit, term)
-    return snippet === undefined ? undefined : { id: codexSessionKey(hit.id, machine), snippet }
+    return snippet === undefined ? undefined : { id: hit.key, snippet }
   })
-  return said.filter((h): h is { id: string; snippet: string } => !!h)
+  return said.flatMap((h) => h ?? [])
 }
 
 interface ListedThread {
@@ -820,12 +829,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§24
-  async searchSnippets(
-    term: string,
-    signal?: AbortSignal
-  ): Promise<{ id: string; snippet: string }[]> {
+  async searchSnippets(term: string, signal?: AbortSignal): Promise<SaidHit[]> {
     if (!(await this.availability()).available) return []
-    return this.withRpc(undefined, (rpc) => searchThreads(rpc, term, signal)).catch(() => [])
+    return this.withRpc(undefined, (rpc) =>
+      searchThreads(rpc, term, signal, (id) => codexSessionKey(id))
+    ).catch(() => [])
   }
 
   // CODEX§16 CODEX§24
@@ -833,19 +841,33 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     keys: string[],
     term: string,
     signal: AbortSignal,
-    found: (hit: { id: string; snippet: string }) => void
+    found: (hit: SaidHit) => void
   ): Promise<void> {
+    const wanted = new Set(keys)
     const machines = new Set(keys.flatMap((key) => hostOfKey(key) ?? []))
-    await Promise.all(
+    const searched = Promise.all(
       [...machines]
         .filter((machine) => this.machineDeps().connected(machine))
-        .map((machine) =>
-          this.withMachineRpc(machine, (rpc) => searchThreads(rpc, term, signal, machine)).then(
-            (hits) => hits.forEach(found),
-            () => {}
-          )
-        )
+        .map(async (machine) => {
+          if (signal.aborted || this.shuttingDown) return
+          const wantedKey = (id: string): string | undefined => {
+            const key = codexSessionKey(id, machine)
+            return wanted.has(key) ? key : undefined
+          }
+          const hits = await this.withMachineRpc(machine, (rpc) =>
+            searchThreads(rpc, term, signal, wantedKey)
+          ).catch((): SaidHit[] => [])
+          if (!signal.aborted) hits.forEach(found)
+        })
     )
+    let gaveUp: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      searched,
+      new Promise<void>((resolve) => {
+        gaveUp = setTimeout(resolve, MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS)
+      })
+    ])
+    clearTimeout(gaveUp)
   }
 
   // CODEX§15

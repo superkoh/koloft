@@ -1,6 +1,6 @@
 import path from 'path'
 import { jsonlUnder } from '@agents/kit/main/usageFiles'
-import { storedSessionsSearch, storedSessionsUsage } from '@agents/kit/main/storedUsage'
+import { storedSessionsUsage } from '@agents/kit/main/storedUsage'
 import type { AgentUsage, UsageFile, UsagePlaces } from '@core/agent/usage'
 import type { AgentSearch } from '@core/agent/search'
 import { snippetAround } from '@core/snippetAround'
@@ -36,19 +36,17 @@ export function codexUsage(
 }
 
 export function codexSearch(sessions: () => CodexSessions | null): AgentSearch {
-  const onTheMac = storedSessionsSearch(sessions)
   return {
-    rows: onTheMac.rows,
+    rows: (workspaces) => sessions()?.searchable(workspaces) ?? [],
     snippets: (rows, term, found, signal) => {
       const own = sessions()
+      if (!own) return { streamed: Promise.resolve(), said: Promise.resolve([]) }
       const keys = rows.map(({ row }) => row.id)
       return {
-        streamed: own
-          ? own.searchMachines(keys, term, signal, (hit) =>
-              found(hit.id, snippetAround(hit.snippet, term))
-            )
-          : Promise.resolve(),
-        said: onTheMac.snippets(rows, term, found, signal).said
+        streamed: own.searchMachines(keys, term, signal, (hit) =>
+          found(hit.id, snippetAround(hit.snippet, term))
+        ),
+        said: own.searchSnippets(term, signal)
       }
     }
   }
