@@ -51,6 +51,75 @@ const backgroundOpen = (e: GuestClick): void => {
 guest.addEventListener('click', backgroundOpen, true)
 guest.addEventListener('auxclick', backgroundOpen, true)
 
+interface PageField {
+  isContentEditable?: boolean
+  tagName?: string
+  type?: string
+  readOnly?: boolean
+  disabled?: boolean
+  shadowRoot?: { activeElement: PageField | null } | null
+}
+
+const page = globalThis as unknown as {
+  document: { activeElement: PageField | null; hasFocus(): boolean }
+  addEventListener(
+    type: 'focusout',
+    fn: (e: { composedPath(): PageField[] }) => void,
+    capture: boolean
+  ): void
+  addEventListener(type: 'pagehide', fn: () => void, capture: boolean): void
+  setTimeout(fn: () => void, ms: number): unknown
+}
+
+const TYPED_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week'
+])
+
+const isATextField = (el: PageField | null): boolean => {
+  if (!el) return false
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true
+  return el.tagName === 'INPUT' && TYPED_INPUT_TYPES.has((el.type || 'text').toLowerCase())
+}
+
+const takesTyping = (el: PageField | null): boolean =>
+  isATextField(el) && !el?.disabled && !el?.readOnly
+
+const caretHolder = (): PageField | null => {
+  let el = page.document.activeElement
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+  return el
+}
+const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
+// PLATFORM§10
+page.addEventListener(
+  'focusout',
+  (e) => {
+    if (!isATextField(e.composedPath()[0] ?? null)) return
+    page.setTimeout(() => {
+      if (!page.document.hasFocus() || !takesTyping(caretHolder())) fieldLeft()
+    }, 0)
+  },
+  true
+)
+page.addEventListener(
+  'pagehide',
+  () => {
+    if (takesTyping(caretHolder())) fieldLeft()
+  },
+  true
+)
+
 contextBridge.executeInMainWorld({
   func: (
     ask: (kind: string, message: string, defaultValue: string) => BrowserDialogAnswer,
