@@ -14,12 +14,20 @@ export interface ToolShellsOnMachine {
   shells: ToolShellOnMachine[] | null
 }
 
-export const TOOL_SHELL_LINE = 'toolshell '
-export const TOOL_PROC_LINE = 'toolproc '
-export const TOOL_LISTEN_LINE = 'toollisten '
-export const TOOL_SIZE_LINE = 'toolsize '
-export const TOOL_SHELLS_LOOKED_FOR = 'toolscan'
-export const TOOL_PROCS_LISTED = 'toolps'
+const TOOL_SHELL_LINE = 'toolshell '
+const TOOL_PROC_LINE = 'toolproc '
+const TOOL_LISTEN_LINE = 'toollisten '
+const TOOL_SIZE_LINE = 'toolsize '
+const TOOL_SHELLS_LOOKED_FOR = 'toolscan'
+const TOOL_PROCS_LISTED = 'toolps'
+export const TOOL_SHELL_LINES_START_WITH = [
+  TOOL_SHELL_LINE,
+  TOOL_PROC_LINE,
+  TOOL_LISTEN_LINE,
+  TOOL_SIZE_LINE,
+  TOOL_SHELLS_LOOKED_FOR,
+  TOOL_PROCS_LISTED
+]
 const LOOKED = 'looked'
 // CC§8 PLATFORM§67
 export const TOOL_SHELLS_IN_FLIGHT =
@@ -44,7 +52,28 @@ export const TOOL_SHELLS_IN_FLIGHT =
   `awk '$1 == "i" { l["socket:[" $2 "]"] = 1; next } $2 in l { split($1, a, "/"); print "${TOOL_LISTEN_LINE}" a[3] }'; ` +
   `else lsof -n -P -a -p "$(printf '%s\\n' "$q" | paste -sd, -)" -iTCP -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p/${TOOL_LISTEN_LINE}/p'; fi; fi`
 
-export function toolShellsFrom(
+export function toolShellsSaid(said: readonly string[]): ToolShellsOnMachine | null {
+  const shellLines: string[] = []
+  const procLines: string[] = []
+  const sizeLines: string[] = []
+  const listening = new Set<number>()
+  let lookedForToolShells = false
+  let procsListed = false
+  for (const line of said) {
+    if (line.startsWith(TOOL_SHELL_LINE)) shellLines.push(line.slice(TOOL_SHELL_LINE.length))
+    else if (line.startsWith(TOOL_PROC_LINE)) procLines.push(line.slice(TOOL_PROC_LINE.length))
+    else if (line.startsWith(TOOL_SIZE_LINE)) sizeLines.push(line.slice(TOOL_SIZE_LINE.length))
+    else if (line.startsWith(TOOL_LISTEN_LINE))
+      listening.add(Number(line.slice(TOOL_LISTEN_LINE.length)))
+    else if (line === TOOL_SHELLS_LOOKED_FOR) lookedForToolShells = true
+    else if (line === TOOL_PROCS_LISTED) procsListed = true
+  }
+  return lookedForToolShells
+    ? toolShellsFrom(shellLines, sizeLines, procLines, listening, procsListed)
+    : null
+}
+
+function toolShellsFrom(
   shellLines: string[],
   sizeLines: string[],
   procLines: string[],

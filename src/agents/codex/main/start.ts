@@ -51,7 +51,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)

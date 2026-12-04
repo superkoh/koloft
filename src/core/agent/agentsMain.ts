@@ -19,7 +19,6 @@ import {
 import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
-import type { ToolShellsOnMachine } from '../../agents/claude/main/machineToolShells'
 
 export interface OneShotTarget {
   binary: string
@@ -72,6 +71,7 @@ export interface AgentMachinePackage {
 
 export interface AgentHeartbeat {
   shell: string
+  shellAfterTheShellTabs: string
   linesStartWith: readonly string[]
 }
 
@@ -120,7 +120,7 @@ export interface AgentMain {
   terminalEnded(tabId: string): void
   hookSettingsInAnyTab(tabId: string): string | undefined
   machineChanged(host: string): void
-  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void
+  heartbeatAnswered(host: string, said: readonly string[] | null, at: number): void
 }
 
 export class AgentsMain {
@@ -154,8 +154,13 @@ export class AgentsMain {
     for (const agent of this.inListOrder()) agent.machineChanged(host)
   }
 
-  toolShellsOnMachineSaid(host: string, said: ToolShellsOnMachine | null, at: number): void {
-    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, said, at)
+  heartbeatAnswered(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void {
+    for (const agent of this.inListOrder())
+      agent.heartbeatAnswered(host, saidByAgent && (saidByAgent.get(agent.id) ?? []), at)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {

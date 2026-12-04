@@ -4,17 +4,6 @@ import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } f
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import type { EnsureOnTheMachine, HeartbeatPiece } from '@core/agent/agentsMain'
-import {
-  TOOL_LISTEN_LINE,
-  TOOL_PROC_LINE,
-  TOOL_PROCS_LISTED,
-  TOOL_SHELL_LINE,
-  TOOL_SHELLS_IN_FLIGHT,
-  TOOL_SHELLS_LOOKED_FOR,
-  TOOL_SIZE_LINE,
-  toolShellsFrom,
-  type ToolShellsOnMachine
-} from '../../agents/claude/main/machineToolShells'
 import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
@@ -325,7 +314,8 @@ export function heartbeatCmd(
         .join('') +
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
       `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
-      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ${TOOL_SHELLS_IN_FLIGHT}; ` +
+      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
+      pieces.map((piece) => `${piece.shellAfterTheShellTabs}; `).join('') +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
@@ -391,17 +381,10 @@ export function parseHeartbeat(
   stamps: string[]
   mirrors: MirrorStamps
   shells: ShellReport[]
-  toolShells: ToolShellsOnMachine | null
 } {
   const alive: string[] = []
   const stamps: string[] = []
   const shells: ShellReport[] = []
-  const toolShellLines: string[] = []
-  const toolProcLines: string[] = []
-  const toolSizeLines: string[] = []
-  const listening = new Set<number>()
-  let lookedForToolShells = false
-  let procsListed = false
   const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
   const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
@@ -441,18 +424,6 @@ export function parseHeartbeat(
         name: name ?? '',
         cwd: cwd.endsWith(A_REMOVED_FOLDER_ON_LINUX) ? '' : cwd
       })
-    } else if (!current && line.startsWith(TOOL_SHELL_LINE)) {
-      toolShellLines.push(line.slice(TOOL_SHELL_LINE.length))
-    } else if (!current && line.startsWith(TOOL_PROC_LINE)) {
-      toolProcLines.push(line.slice(TOOL_PROC_LINE.length))
-    } else if (!current && line.startsWith(TOOL_SIZE_LINE)) {
-      toolSizeLines.push(line.slice(TOOL_SIZE_LINE.length))
-    } else if (!current && line.startsWith(TOOL_LISTEN_LINE)) {
-      listening.add(Number(line.slice(TOOL_LISTEN_LINE.length)))
-    } else if (!current && line === TOOL_SHELLS_LOOKED_FOR) {
-      lookedForToolShells = true
-    } else if (!current && line === TOOL_PROCS_LISTED) {
-      procsListed = true
     } else if (!current) {
       if (line.trim()) alive.push(line.trim())
     } else if (line === 'git') {
@@ -470,10 +441,7 @@ export function parseHeartbeat(
     saidByAgent,
     stamps,
     mirrors,
-    shells,
-    toolShells: lookedForToolShells
-      ? toolShellsFrom(toolShellLines, toolSizeLines, toolProcLines, listening, procsListed)
-      : null
+    shells
   }
 }
 
