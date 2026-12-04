@@ -514,6 +514,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     const host = remoteHostOfTab(tabId)
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
+  ownerTypedSince: (tabId, at) => (touchedAt.get(tabId) ?? 0) >= at,
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: async (tabId, keys) => {

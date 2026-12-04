@@ -34,6 +34,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     panelOpen: async () => undefined,
     screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
+    ownerTypedSince: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: async (_t, keys) => void typed.push(...keys),
@@ -487,6 +488,29 @@ describe('a slash command typed into a session', () => {
       `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${RULE}\n> Unknown command: /stauts\n${RULE}\n\`\`\``
     ])
   })
+
+  it.each([
+    ['codex', '/status', ['', 'Model: gpt-5', '› hello', '']],
+    ['codex', '/stauts', ['', CODEX_REFUSED_STAUTS, '› /stauts', '']],
+    ['codex', '/status', ['', '› /status', '']],
+    ['agy', '/usage', [RULE, '> hello', RULE, '└ Models & Quota']]
+  ] as const)(
+    'in %s, once the owner has typed into the tab after %s, Koloft still posts the screen but presses no more keys, which would wipe what the owner typed',
+    async (backend, command, screen) => {
+      let ownerTyped = false
+      const { slash, typed, posts } = setup(
+        { backendOf: () => backend, ownerTypedSince: () => ownerTyped },
+        [...screen]
+      )
+      await slash.typeWhenIdle(child, command, CALLER)
+      ownerTyped = true
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+      expect(typed).toEqual(commandKeys(command, backend))
+      expect(posts).toHaveLength(1)
+      expect(posts[0]).toContain(screen.filter((line) => line).join('\n'))
+      expect(posts[0]).not.toContain('Koloft pressed Esc')
+    }
+  )
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {
     const { slash, typed, posts } = setup({
