@@ -4414,5 +4414,5 @@ read those files; otherwise it ends with the error tmux printed.
   trapped), and `sh` then ends by `exit`, not by the signal, so the shell runs on.
 - Measured 2026-12-03, macOS 27.2.1, zsh 5.9, bash 3.2.57, one run of each of the eight.
 
-Koloft dependents: `installThenExit` (`src/main/toolInstall.ts`) runs an agent's
+Koloft dependents: `installThen` (`src/main/toolInstall.ts`) runs an agent's
 installer in the tab's shell and needs its end mark to print however the installer ends.

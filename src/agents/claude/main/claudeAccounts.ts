@@ -30,6 +30,7 @@ import {
 import type { PtyManager } from '../../../main/ptyManager'
 import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import type { InstallTab, RunningInstall } from '../../../main/toolInstall'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
   AccountPicker,
@@ -101,7 +102,8 @@ export interface ClaudeAccountDeps {
   setupLine(): string | undefined
   PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
   installThen(backend: 'claude', then: (binary: string) => string, testInstaller?: string): string
-  toolInstallPtys: { add(id: string): unknown }
+  installStarted(backend: 'claude', install: RunningInstall): void
+  installTabOf(backend: 'claude'): InstallTab | null
   signInsWithoutATab: OpensSignInsWithoutATab
 }
 
@@ -123,7 +125,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     setupLine,
     PLAIN_KOLOFT_SHIM,
     installThen,
-    toolInstallPtys,
+    installStarted,
+    installTabOf,
     signInsWithoutATab
   } = deps
 
@@ -399,7 +402,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           loginWatchers.get(handle.id)?.installing ? INSTALL_FAILED : ENDED_WITH_NO_TOKEN
         )
     })
-    if (installFirst) toolInstallPtys.add(handle.id)
+    if (installFirst)
+      installStarted('claude', { tab: { tabId: handle.id, cwd: os.homedir() }, shown: false })
     sendLoginProgress({ phase: 'starting', name }, again)
     return handle.id
   }
@@ -407,13 +411,15 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   async function startLogin(
     name: string,
     reauth?: boolean
-  ): Promise<'ok' | 'invalid-name' | 'duplicate' | 'unknown'> {
+  ): Promise<'ok' | 'invalid-name' | 'duplicate' | 'unknown' | InstallTab> {
     const v = reauth
       ? findAccount(name, 'oauth')
         ? 'ok'
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
+    const installing = installTabOf('claude')
+    if (installing) return installing
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
@@ -482,6 +488,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     folderSaysItRunsOnAKey: () => false,
     signIn: async (_kind, name, again) => {
       const started = await startLogin(name, again)
+      if (typeof started === 'object')
+        return { ok: true, progress: { kind: 'oauth', name, again, phase: 'inATab', tab: started } }
       return started === 'ok'
         ? { ok: true, progress: { kind: 'oauth', name, again, phase: 'starting' } }
         : { ok: false, error: started }

@@ -21,6 +21,7 @@ import {
   snap,
   terminalText,
   termIds,
+  waitBooted,
   waitForCalls
 } from './helpers/p1'
 
@@ -621,14 +622,70 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expectStep(page, 1)
       await agentCard(page, 'Codex').locator('button', { hasText: 'Install' }).click()
       await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
       await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
 
       await advanceTo(page, 3)
       await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
       await expect(primary(page)).toHaveText(/Install Codex and sign in/)
       await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
       expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, Install runs it again', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    codexInstalledOnlyLater(env)
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    const installs = path.join(env.home, 'fake-tool-installs.txt')
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const codexAccounts = page
+        .locator('.set-grp', { hasText: /^Codex$/ })
+        .locator('xpath=following-sibling::div[contains(@class,"acct-section")][1]')
+      const openAccounts = async (): Promise<void> => {
+        await page.locator('.tb-ico[title="Settings"]').click()
+        await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+        await expect(codexAccounts).toBeVisible({ timeout: 20_000 })
+      }
+
+      await openAccounts()
+      await codexAccounts.locator('.acct-foot button', { hasText: 'Sign in to Codex' }).click()
+      await codexAccounts.locator('.acct-add input').fill('work')
+      await codexAccounts.locator('.acct-add-actions button', { hasText: /^Sign in$/ }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+
+      if (!(await codexAccounts.isVisible())) await openAccounts()
+      await codexAccounts.locator('.choice').click()
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(installs, 'utf8')).toBe('codex\n')
+
+      fs.rmSync(stalls)
+      await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
+      await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 20_000 })
+        .toMatch(/^shell-is-back$/m)
+      if (!(await codexAccounts.isVisible())) await openAccounts()
+      await codexAccounts.locator('.choice').click()
+      await expect
+        .poll(() => fs.readFileSync(installs, 'utf8'), { timeout: 20_000 })
+        .toBe('codex\ncodex\n')
     } finally {
       await quitAndClose(app)
     }

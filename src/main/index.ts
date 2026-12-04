@@ -355,7 +355,9 @@ import {
 } from './agentPlugin'
 import {
   RunningInstalls,
-  installThenExit,
+  installThen,
+  type InstallTab,
+  type RunningInstall,
   pathWithDirFirst,
   pathWithDirLast,
   pathWithInstallDir
@@ -2030,7 +2032,8 @@ const { signInPtys, endHomeSignIn, signInToHome } = terminalSignInsOf({
   forgetAccount,
   noteHomeAccount,
   homeShellTab,
-  toolInstallPtys: { add: (id) => toolInstallPtys.add(id) },
+  installStarted,
+  installTabOf,
   signInChanged: (progress) => agentsMain.signInChanged(progress),
   heldSignInFailure: () => agentsMain.heldSignInFailure(),
   forgetHeldSignInFailure: () => agentsMain.forgetHeldSignInFailure()
@@ -2062,12 +2065,28 @@ function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
 const toolInstallPtys = new Set<string>()
 const runningInstalls = new RunningInstalls()
 
-function installTool(backend: BackendId): { tabId: string; cwd: string } {
+function runningInstallOf(backend: BackendId): RunningInstall | null {
   const running = runningInstalls.of(backend)
-  if (running && ptyMgr.get(running.tabId)?.alive) return running
-  const tab = homeShellTab(installThenExit(backend, process.env.KOLOFT_TEST_TOOL_INSTALLER))
-  toolInstallPtys.add(tab.tabId)
-  runningInstalls.started(backend, tab)
+  return running && ptyMgr.get(running.tab.tabId)?.alive ? running : null
+}
+
+function installTabOf(backend: BackendId): InstallTab | null {
+  const running = runningInstallOf(backend)
+  return running?.shown ? running.tab : null
+}
+
+function installStarted(backend: BackendId, install: RunningInstall): void {
+  toolInstallPtys.add(install.tab.tabId)
+  runningInstalls.started(backend, install)
+}
+
+function installTool(backend: BackendId): InstallTab | null {
+  const running = runningInstallOf(backend)
+  if (running) return running.shown ? running.tab : null
+  const tab = homeShellTab(
+    installThen(backend, () => 'exit', process.env.KOLOFT_TEST_TOOL_INSTALLER)
+  )
+  installStarted(backend, { tab, shown: true })
   return tab
 }
 
@@ -5336,9 +5355,8 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     loginEnvReady,
     cronTestMs,
     setupLine: () => setupLine(),
-    toolInstalling: (tabId) => {
-      toolInstallPtys.add(tabId)
-    },
+    installStarted,
+    installTabOf,
     signInsWithoutATab,
     dialogClosed: (tabId) => {
       askEnded(tabId)
