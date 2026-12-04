@@ -40,6 +40,7 @@ export interface SlashDeps {
   nextMirrorPull(tabId: string): Promise<void> | undefined
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
+  ownerHasUnsentKeys(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
@@ -96,6 +97,8 @@ export function commandKeys(text: string, backend: BackendId | undefined): strin
 
 const SCREEN_LINES_IN_A_RESULT = 40
 
+const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
+
 function screenBlock(shown: string[]): string {
   return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
 }
@@ -140,7 +143,7 @@ function resultOf(
 export class SlashCommands {
   private pending = new Map<string, Pending>()
   private typings = 0
-  private lastTyped = new Map<string, { typing: number; text: string }>()
+  private lastTyped = new Map<string, { typing: number; text: string; typedAt: number }>()
 
   constructor(private d: SlashDeps) {}
 
@@ -176,7 +179,7 @@ export class SlashCommands {
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
         const lines = await this.d.screen(tab).catch(() => undefined)
-        ownersWords = !!lines && this.holdsWordsKoloftDidNotType(tab, lines)
+        ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
         if (ownersWords) return false
         const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
         const p = this.arm(target, text, to)
@@ -198,12 +201,16 @@ export class SlashCommands {
     }
   }
 
-  private holdsWordsKoloftDidNotType(tab: string, lines: string[]): boolean {
-    const pure = this.manifestOf(tab)?.pureFunctions
-    const draft = pure?.draftInItsInputBox(lines)
+  private holdsTheOwnersUnsentWords(tab: string, lines: string[]): boolean {
+    if (!this.d.ownerHasUnsentKeys(tab)) return false
+    const draft = this.manifestOf(tab)?.pureFunctions.draftInItsInputBox(lines)
     if (!draft) return false
-    const last = this.lastTyped.get(tab)?.text
-    return !last || (draft !== last.trim() && !pure?.refusedTheCommandLeftInItsBox(lines, last))
+    const last = this.lastTyped.get(tab)
+    const koloftsOwnLeftover =
+      !!last &&
+      !this.d.ownerPressedAKeySince(tab, last.typedAt) &&
+      withoutSpaces(draft).includes(withoutSpaces(last.text))
+    return !koloftsOwnLeftover
   }
 
   private arm(target: SlashTarget, text: string, to: SlashReplyTo): Pending {
@@ -225,7 +232,7 @@ export class SlashCommands {
     p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))
     p.timers.push(setTimeout(() => this.finish(tab), RESULT_WITHIN_MS))
     this.pending.set(tab, p)
-    this.lastTyped.set(tab, { typing: p.typing, text })
+    this.lastTyped.set(tab, { typing: p.typing, text, typedAt: p.typedAt })
     return p
   }
 

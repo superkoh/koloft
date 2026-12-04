@@ -47,6 +47,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     nextMirrorPull: () => undefined,
     ownerPressedAKeySince: () => false,
     ownerPressedEnterSince: () => false,
+    ownerHasUnsentKeys: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
@@ -702,9 +703,13 @@ describe('a slash command typed into a session', () => {
       ]
     ]
   ] as const)(
-    'in %s, is not typed while the box holds words the owner has not sent, and nothing is pressed',
+    'in %s, is not typed while the box holds words the owner typed after their last Enter, and nothing is pressed',
     async (backend, screen) => {
-      const { slash, typed } = setup({ backendOf: () => backend, screen: async () => [...screen] })
+      const { slash, typed } = setup({
+        backendOf: () => backend,
+        ownerHasUnsentKeys: () => true,
+        screen: async () => [...screen]
+      })
       await expect(slash.typeWhenIdle(child, '/status', CALLER)).rejects.toThrow(
         /has words in its box that the owner has not sent/
       )
@@ -715,10 +720,40 @@ describe('a slash command typed into a session', () => {
   it('in Codex, the words an empty composer shows are not taken as the owner’s', async () => {
     const { slash, typed } = setup({
       backendOf: () => 'codex',
+      ownerHasUnsentKeys: () => true,
       screen: async () => [RULE, '› Ask Codex to do anything', RULE, '  GPT-6-Sol medium · /work']
     })
     await slash.typeWhenIdle(child, '/status', CALLER)
     expect(typed).toEqual(commandKeys('/status', 'codex'))
+  })
+
+  it('in Codex, words the owner typed after a command Koloft typed was refused are not taken for that command, though its refusal still shows', async () => {
+    let ownerTyped = false
+    const { slash, typed } = setup({
+      backendOf: () => 'codex',
+      ownerHasUnsentKeys: () => ownerTyped,
+      ownerPressedAKeySince: () => ownerTyped,
+      screen: async () =>
+        ownerTyped
+          ? ["• Unrecognized command '/stauts'", RULE, '› hello', RULE]
+          : ["• Unrecognized command '/stauts'", RULE, '› Ask Codex to do anything', RULE]
+    })
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    ownerTyped = true
+    typed.length = 0
+    await expect(slash.typeWhenIdle(child, '/status', CALLER)).rejects.toThrow(
+      /has words in its box that the owner has not sent/
+    )
+    expect(typed).toEqual([])
+  })
+
+  it('text in the box the owner did not type since their last Enter, like a suggested next prompt, is not taken as their words', async () => {
+    const { slash, typed } = setup({
+      screen: async () => [RULE, '❯ Try "fix the failing test"', RULE]
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    expect(typed).toEqual(commandKeys('/status', 'claude'))
   })
 
   it.each([
@@ -727,10 +762,9 @@ describe('a slash command typed into a session', () => {
   ] as const)(
     'in %s, a command Koloft typed that is still in the box is not taken as the owner’s words',
     async (backend, screen) => {
-      const { slash, typed } = setup(
-        { backendOf: () => backend, ownerPressedAKeySince: () => true },
-        [...screen]
-      )
+      const { slash, typed } = setup({ backendOf: () => backend, ownerHasUnsentKeys: () => true }, [
+        ...screen
+      ])
       await slash.typeWhenIdle(child, '/stauts', CALLER)
       await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
       typed.length = 0
