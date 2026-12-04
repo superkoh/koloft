@@ -393,14 +393,17 @@ describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
     ])
   })
 
-  it('reads a bucket agy prints with remaining_amount and no remaining_fraction — the server left the fraction out at 0 — as used up, so the account shows walled', () => {
+  it('reads a bucket agy prints as remaining_amount 0 with no remaining_fraction — what it prints when the server sent no fraction — as used up, so the account shows walled; a bucket with some amount left and no fraction stays unread', () => {
     const out = JSON.stringify({
       command: {
         data: {
           groups: [
             {
               name: 'Gemini Models',
-              buckets: [{ name: 'Weekly Limit Remaining', window: 'weekly', remaining_amount: 0 }]
+              buckets: [
+                { name: 'Weekly Limit Remaining', window: 'weekly', remaining_amount: 0 },
+                { name: 'Five Hour Limit Remaining', window: '5h', remaining_amount: 500 }
+              ]
             }
           ]
         }

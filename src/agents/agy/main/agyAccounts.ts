@@ -298,7 +298,7 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
       const left =
         typeof bucket.remaining_fraction === 'number'
           ? bucket.remaining_fraction
-          : 'remaining_amount' in bucket
+          : bucket.remaining_amount === 0
             ? 0
             : undefined
       if (left === undefined) return []
