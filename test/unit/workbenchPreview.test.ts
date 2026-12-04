@@ -50,7 +50,7 @@ describe('Workbench preview card: the docs it lists', () => {
     expect(docs[0]).toEqual({ src: '/tmp/scratch/mock.html', kind: 'page', at: 700 })
   })
 
-  it('leaves out what any agent writes for itself — memory, instruction files and folders, SKILL.md, skill, command and subagent folders — unless the agent opens it', () => {
+  it('leaves out what any agent writes for itself — memory, instruction files and folders, SKILL.md, skill, command and subagent folders — even when a saved Assist verdict said show, unless the agent opens it', () => {
     const docs = previewDocs({
       files: [
         wrote('/Users/koh/.claude/projects/-Users-koh-repo/memory/MEMORY.md', 100),
@@ -86,6 +86,10 @@ describe('Workbench preview card: the docs it lists', () => {
         wrote('/Users/koh/.claude/plans/plan.md', 200),
         wrote('/tmp/review.md', 210)
       ],
+      verdicts: {
+        '/repo/.claude/rules/style.md': { show: true, at: 250 },
+        '/repo/CLAUDE.local.md': { show: true, at: 250 }
+      },
       webTabs: [],
       openFile: { src: '/repo/CLAUDE.md', openedAt: 300 }
     })
