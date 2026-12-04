@@ -16,7 +16,8 @@ import {
   prepareAgyHome,
   setAgyApiKeyRoute
 } from '../../src/agents/agy/main/agyAccounts'
-import type { AccountMeta } from '../../src/shared/types'
+import type { AccountMeta, AccountView } from '../../src/shared/types'
+import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
 
 let root: string
@@ -475,6 +476,102 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     fs.rmSync(blocker)
     await probeAgyAccounts()
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
+  })
+})
+
+describe('pickAgyHome (starting an Antigravity session)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const agyAccount = (name: string, over: Partial<AccountView> = {}): AccountView => ({
+    name,
+    kind: 'agy-home',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0,
+    ...over
+  })
+
+  const launcher = (...accts: AccountView[]) => {
+    const keychainRead = vi.fn(async (_kind: string, _name: string) => null)
+    const { pickAgyHome } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => accts,
+      allLimitedNotice: () => undefined,
+      findAccount: (name) => accts.find((a) => a.name === name),
+      foldHomeSignIn: () => {},
+      listAccounts: () => accts,
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    return { pickAgyHome, reads: () => keychainRead.mock.calls.map(([, name]) => name) }
+  }
+
+  const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('starting a session reads again 30 seconds after a read that failed, not only 5 minutes after it, and leaves an account whose last read did not fail', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickAgyHome, reads } = launcher(
+      agyAccount('failed', { probeError: 'network' }),
+      agyAccount('fine')
+    )
+    pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS + 1)
+    pickAgyHome()
+    expect(reads()).toEqual(['failed', 'fine', 'failed'])
+  })
+
+  it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickAgyHome, reads } = launcher(agyAccount('work', { probeError: 'network' }))
+    pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS)
+    pickAgyHome()
+    await roundEnds()
+    expect(reads()).toEqual(['work'])
+  })
+
+  it('a read that finds the account signed out drops the failure of an earlier read, so it is not read again every 30 seconds', async () => {
+    const acct = agyAccount('work')
+    const usageViews = new Map([['agy-home:work', { probeError: 'network' as const }]])
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [acct],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead: async () => null,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeAgyAccounts()
+    expect(usageViews.get('agy-home:work')?.probeError).toBeUndefined()
   })
 })
 
