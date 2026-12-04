@@ -1107,7 +1107,8 @@ export const useStore = create<AppState>((set, get) => ({
     })),
   openSignInTab: ({ tabId, cwd }, title) => {
     get().showSignInTab(tabId)
-    get().addTab({ id: tabId, kind: 'shell', title, cwd, alive: true })
+    if (get().tabs.some((t) => t.id === tabId)) get().activateTab(tabId)
+    else get().addTab({ id: tabId, kind: 'shell', title, cwd, alive: true })
   },
   beginLogin: (kind, reauthName) => set({ accountLogin: { kind, reauthName, progress: null } }),
   setLoginProgress: (progress) =>

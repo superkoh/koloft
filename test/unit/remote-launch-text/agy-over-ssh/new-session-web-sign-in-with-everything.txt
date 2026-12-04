@@ -62,7 +62,8 @@ KOLOFT_TAB_PASS=<pass>
   "altScreenMode": "always",
   "permissions": {
     "allow": [
-      "command(koloft)"
+      "command(koloft)",
+      "read_file(/home/me/.koloft/playwright-output)"
     ]
   },
   "title": {
@@ -211,3 +212,4 @@ cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null; printf ''
 cat "$HOME/.gemini/config/hooks.json" 2>/dev/null; printf ''
 cat "$A/antigravity-cli/settings.json" 2>/dev/null; printf ''
 for s in "$HOME/.koloft/agy"/*/antigravity-cli/settings.json; do cat "$s" 2>/dev/null; printf ''; done
+printf '%s' "$HOME"

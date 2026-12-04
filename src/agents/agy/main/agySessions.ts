@@ -80,6 +80,7 @@ import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
+import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import {
   AgyApi,
   agentStateUpdate,
@@ -920,7 +921,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       apiKey: !!apiKey,
       allowKoloft: !!agent,
       playwrightServers: ownersPlaywrightMcp(gemini),
-      workbenchBrowser: !!endpoint
+      workbenchBrowser: !!endpoint,
+      foldersToReadWithoutAsking: []
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
@@ -1064,7 +1066,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       apiKey: !!apiKey,
       allowKoloft: agentTools,
       playwrightServers: [],
-      workbenchBrowser: false
+      workbenchBrowser: false,
+      // AGY§26
+      foldersToReadWithoutAsking: [`${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`]
     })
     const hooks = mergedAgyHooks(
       config.ownersHooks,

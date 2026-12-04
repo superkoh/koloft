@@ -1173,7 +1173,7 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
   color: var(--fg);
 }
 .menu.wt-list {
-  width: 240px;
+  width: 248px;
   outline: none;
 }
 .split {
