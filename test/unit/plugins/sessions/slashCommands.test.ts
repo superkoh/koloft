@@ -20,6 +20,17 @@ const RULE = '─'.repeat(40)
 
 const SCREEN_BEFORE_TYPING = ['  REPLY(hi)', '', '›']
 
+const recordInto =
+  (typed: string[], onKey: (key: string) => void = () => undefined): SlashDeps['typeNow'] =>
+  async (_t, keys, stillWanted) => {
+    for (const key of keys) {
+      if (!stillWanted()) return false
+      typed.push(key)
+      onKey(key)
+    }
+    return true
+  }
+
 function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
   let status: SessionStatus = 'waiting'
   let key: string | undefined = 'session-1'
@@ -34,9 +45,10 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     panelOpen: async () => undefined,
     screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
+    ownerPressedAKeySince: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
-    typeNow: async (_t, keys) => void typed.push(...keys),
+    typeNow: recordInto(typed),
     ...over
   }
   const slash = new SlashCommands(deps)
@@ -129,10 +141,9 @@ describe('a slash command typed into a session', () => {
           screenReads++
           return shown
         },
-        typeNow: async (_t, keys) => {
-          typed.push(...keys)
+        typeNow: recordInto(typed, () => {
           if (typed.filter((k) => k === '\r').length === enterThatLands) shown = OUTPUT_SCREEN
-        }
+        })
       })
       return {
         slash,
@@ -417,7 +428,7 @@ describe('a slash command typed into a session', () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      typeNow: async (_t, keys) => void typed.push(...keys),
+      typeNow: recordInto(typed),
       screen: async () =>
         !typed.length
           ? SCREEN_BEFORE_TYPING
@@ -441,7 +452,7 @@ describe('a slash command typed into a session', () => {
     let readable = false
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      typeNow: async (_t, keys) => void typed.push(...keys),
+      typeNow: recordInto(typed),
       screen: async () => {
         if (!typed.length) return SCREEN_BEFORE_TYPING
         if (!readable) throw new Error('no screen')
@@ -462,7 +473,7 @@ describe('a slash command typed into a session', () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      typeNow: async (_t, keys) => void typed.push(...keys),
+      typeNow: recordInto(typed),
       screen: async () =>
         !typed.length ? SCREEN_BEFORE_TYPING : typed.includes('q') ? ['›'] : ['', '› /status', '']
     })
@@ -486,6 +497,47 @@ describe('a slash command typed into a session', () => {
     expect(posts).toEqual([
       `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${RULE}\n> Unknown command: /stauts\n${RULE}\n\`\`\``
     ])
+  })
+
+  it.each([
+    ['codex', '/status', ['', 'Model: gpt-5', '› hello', '']],
+    ['codex', '/stauts', ['', CODEX_REFUSED_STAUTS, '› /stauts', '']],
+    ['codex', '/status', ['', '› /status', '']],
+    ['agy', '/usage', [RULE, '> hello', RULE, '└ Models & Quota']],
+    ['claude', '/status', [RULE, '❯ hello', RULE]]
+  ] as const)(
+    'in %s, once the owner has typed into the tab after %s, Koloft still posts the screen but presses no more keys, which would wipe what the owner typed',
+    async (backend, command, screen) => {
+      let ownerTyped = false
+      const { slash, typed, posts } = setup(
+        { backendOf: () => backend, ownerPressedAKeySince: () => ownerTyped },
+        [...screen]
+      )
+      await slash.typeWhenIdle(child, command, CALLER)
+      ownerTyped = true
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+      expect(typed).toEqual(commandKeys(command, backend))
+      expect(posts).toHaveLength(1)
+      expect(posts[0]).toContain(screen.filter((line) => line).join('\n'))
+      expect(posts[0]).not.toContain('Koloft pressed Esc')
+    }
+  )
+
+  it('in Codex, when the owner starts typing between the keys Koloft presses to close what a command drew, the keys after that are not pressed', async () => {
+    let ownerTyped = false
+    const typed: string[] = []
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      ownerPressedAKeySince: () => ownerTyped,
+      typeNow: recordInto(typed, (key) => {
+        if (key === '\x1b' && typed.filter((k) => k === '\r').length === 2) ownerTyped = true
+      }),
+      screen: async () => (typed.length ? ['', '› /status', ''] : SCREEN_BEFORE_TYPING)
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/status', 'codex'), '\r', '\x1b'])
+    expect(posts[0]).toContain('Koloft pressed Esc')
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {
