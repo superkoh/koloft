@@ -10,7 +10,6 @@ import {
   resolvePick
 } from '../../src/shared/sessionPicks'
 import { ofEachAgent } from '../../src/core/agent/registry'
-import { effortsFor } from '../../src/shared/cronModels'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
   projectDefaults,
@@ -229,7 +228,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
   it('a typed model named like a property every object has, such as constructor, gets the agent’s own thinking levels, not that property', () => {
     const byFamily = { agy: familyEfforts('agy', undefined) }
     for (const typed of ['constructor', 'toString', '__proto__']) {
-      expect(effortsOfAPick(byFamily, 'agy', typed)).toEqual(effortsFor('agy', typed))
+      expect(effortsOfAPick(byFamily, 'agy', typed)).toEqual(['low', 'high'])
     }
     expect(effortsOfAPick(byFamily, 'agy', 'carbon')).toEqual(LMH)
   })
