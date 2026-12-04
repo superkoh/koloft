@@ -2,7 +2,7 @@ import type { AgentManifest } from '@core/agent/manifest'
 import { CRON_EFFORTS } from '@shared/efforts'
 import { ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
-import { inputBoxDraft } from './shared/inputBox'
+import { inputBoxDraft, linesSayingItDoesNotKnowTheCommand } from './shared/inputBox'
 import { claudePriceOf } from './shared/claudePrices'
 
 // CC§9
@@ -143,6 +143,7 @@ export const agent = {
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
     draftInItsInputBox: inputBoxDraft,
+    linesSayingItDoesNotKnowTheCommand,
     priceOf: claudePriceOf
   },
   // CC§7 CC§10

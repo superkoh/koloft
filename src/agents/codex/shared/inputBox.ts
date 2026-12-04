@@ -8,6 +8,12 @@ export function codexComposerDraft(lines: string[]): string | undefined {
     .trim()
 }
 
+// CODEX§21
+export function codexLinesSayingItDoesNotKnowTheCommand(lines: string[], typed: string): number {
+  const name = typed.trim().split(/\s+/)[0]
+  return lines.filter((line) => line.includes(`Unrecognized command '${name}'`)).length
+}
+
 const CODEX_PANEL_KEY_HINT = /\b(esc (back|close|exit)|q close)\b/
 
 // CODEX§21

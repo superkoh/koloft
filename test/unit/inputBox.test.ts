@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  codexLinesSayingItDoesNotKnowTheCommand,
   codexShowsAPanel,
   codexShowsAPanelOnItsScreen
 } from '../../src/agents/codex/shared/inputBox'
+import { linesSayingItDoesNotKnowTheCommand } from '../../src/agents/claude/shared/inputBox'
+import { agyLinesSayingItDoesNotKnowTheCommand } from '../../src/agents/agy/shared/inputBox'
 
 const FOOTER = ['', '  GPT-6.1-Sol default · ~/work', '  ? for shortcuts', '', '']
 const COMPOSER = ['› Ask Codex to do anything', ...FOOTER]
@@ -82,5 +85,26 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
         ''
       ])
     ).toBe(true)
+  })
+})
+
+// CC§12 CODEX§21 AGY§23
+describe('the lines that say an agent does not know a typed command, counted from its own refusal and only for that command', () => {
+  it.each([
+    [
+      'codex',
+      codexLinesSayingItDoesNotKnowTheCommand,
+      '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
+    ],
+    [
+      'claude',
+      linesSayingItDoesNotKnowTheCommand,
+      '● Unknown command: /stauts. Did you mean /status?'
+    ],
+    ['agy', agyLinesSayingItDoesNotKnowTheCommand, '> Unknown command: /stauts']
+  ] as const)('%s', (_agent, count, refusal) => {
+    expect(count([refusal, refusal, '› /stauts foo'], '/stauts foo')).toBe(2)
+    expect(count([refusal], '/stau')).toBe(0)
+    expect(count([refusal], '/status')).toBe(0)
   })
 })
