@@ -1035,7 +1035,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.history.set(key, { ...entry, cwd: run.cwd })
     this.deps.pty.clearResumeIntent(run.tabId)
     this.changed()
-    this.deps.events(run.tabId, { type: 'bound', key })
+    this.deps.events(run.tabId, {
+      type: 'bound',
+      key,
+      ...(change === 'replace' && old && old !== key && { startedOver: true })
+    })
   }
 
   protected retitle(info: BackendSessionInfo, title: string, named?: true): void {

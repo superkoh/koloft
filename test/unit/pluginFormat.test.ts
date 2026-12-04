@@ -247,7 +247,7 @@ interface PinnedFormats {
         }
       }
       QUESTION_ASKED: { tabId: string; id: string }
-      SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean }
+      SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver: boolean }
       STATE_CHANGED: { tabId: string; prev: V2RunState | undefined; next: V2RunState }
       TOOL_DONE: {
         tabId: string
