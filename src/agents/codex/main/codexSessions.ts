@@ -847,7 +847,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const machines = new Set(keys.flatMap((key) => hostOfKey(key) ?? []))
     const searched = Promise.all(
       [...machines]
-        .filter((machine) => this.machineDeps().connected(machine))
+        .filter((machine) => !!this.deps.machine?.connected(machine))
         .map(async (machine) => {
           if (signal.aborted || this.shuttingDown) return
           const wantedKey = (id: string): string | undefined => {
@@ -865,6 +865,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       searched,
       new Promise<void>((resolve) => {
         gaveUp = setTimeout(resolve, MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS)
+        signal.addEventListener('abort', () => resolve(), { once: true })
       })
     ])
     clearTimeout(gaveUp)
