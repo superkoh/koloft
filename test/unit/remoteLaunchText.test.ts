@@ -721,3 +721,11 @@ describe('the order a launch on another machine keeps', () => {
     expect(tab.ssh.ran[0]).toContain('antigravity-cli/settings.json')
   })
 })
+
+  it('a Claude Code or Antigravity start writes its account file back before tmux only when no session of that name is already running', async () => {
+    await claudeTabOn(claudeWith())
+    expect(scriptOfTheTab()).toContain(`! tmux -L koloft has-session -t '=k-`)
+    expect(scriptOfTheTab()).not.toMatch(/\[ -n "\$account_env" \] && \( umask 077;/)
+    await agyTabOn(agyWith())
+    expect(scriptOfTheTab()).toContain(`! tmux -L koloft has-session -t '=m-${TAB}-t'`)
+  })
