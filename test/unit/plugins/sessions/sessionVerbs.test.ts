@@ -2496,7 +2496,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         {
           callerTab: 'fix',
           name: 'Alfred',
-          why: expect.stringContaining('< /cross-session-message>')
+          why: expect.stringMatching(/^the message cannot hold the text < \/cross-session-message>/)
         }
       ])
     )

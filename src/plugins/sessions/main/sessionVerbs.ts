@@ -1150,11 +1150,15 @@ export function sessionVerb(d: SessionVerbDeps): {
   const deliverOrReport = (
     from: Pick<AgentCaller, 'tabId' | 'session'>,
     to: Target,
-    text: string
-  ): void =>
+    text: string,
+    reportOn = from.tabId
+  ): void => {
+    const cannotHold = textItCannotHold(to.backend, text)
+    if (cannotHold) return d.undelivered(reportOn, to, cannotHoldRefusal(cannotHold))
     void deliver('send', to, text, from, false)
-      .then((reply) => reply.exit === 0 || d.undelivered(from.tabId, to, reply.text))
-      .catch((error: unknown) => d.undelivered(from.tabId, to, errorText(error)))
+      .then((reply) => reply.exit === 0 || d.undelivered(reportOn, to, reply.text))
+      .catch((error: unknown) => d.undelivered(reportOn, to, errorText(error)))
+  }
 
   const tellFromKoloft = async (tabId: string, text: string): Promise<boolean> => {
     const session = d.allSessions().find((s) => s.tabId === tabId)
@@ -1389,11 +1393,8 @@ export function sessionVerb(d: SessionVerbDeps): {
       d.closeSoon([target, ...started.close], (closed, text) => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        if (!starter?.tabId || starter.overseer) return
-        const notice = `${FROM_KOLOFT}${text}`
-        const cannotHold = textItCannotHold(starter.backend, notice)
-        if (cannotHold) d.undelivered(starter.tabId, starter, cannotHoldRefusal(cannotHold))
-        else void deliver('send', starter, notice, caller, false).catch(() => {})
+        if (starter?.tabId && !starter.overseer)
+          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
       })
       return answered(
         [
