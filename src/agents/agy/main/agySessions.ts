@@ -371,12 +371,19 @@ function noKeyFor(blockedMessage: string | undefined, toolFromHook: string | und
 }
 // AGY§26
 const MCP_CALL = 'call_mcp_tool'
-function mcpCallOf(args: Record<string, unknown>): Pick<StoredApproval, 'tool' | 'input'> {
-  const server = argOf(args, 'ServerName')
-  const name = argOf(args, 'ToolName') ?? 'a tool'
+const MCP_IN_BLOCKED_MESSAGE = 'McpTool'
+function mcpAskOf(
+  blockedMessage: string | undefined,
+  tool: AgyRun['lastTool']
+): Pick<StoredApproval, 'tool' | 'input'> | undefined {
+  const asking = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1]
+  if (tool?.name !== MCP_CALL || (asking && asking !== MCP_IN_BLOCKED_MESSAGE)) return undefined
+  const server = argOf(tool.args, 'ServerName')
+  const name = argOf(tool.args, 'ToolName')
+  if (!name) return undefined
   return {
     tool: { name: server ? `${server}/${name}` : name, nameWithoutItsServer: name },
-    input: JSON.stringify(args.Arguments ?? {})
+    input: JSON.stringify(tool.args.Arguments ?? {})
   }
 }
 // AGY§9 AGY§24
@@ -3109,7 +3116,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           argOf(tool.args, 'Path') ??
           argOf(tool.args, 'AbsolutePath'))
         : undefined
-    const mcp = tool?.name === MCP_CALL ? mcpCallOf(tool.args) : undefined
+    const mcp = mcpAskOf(status.msg, tool)
     return {
       fromTool: tool,
       noKey: noKeyFor(status.msg, tool?.name),

@@ -3190,7 +3190,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   // AGY§26
-  it('names the MCP server, tool and arguments in an approval for call_mcp_tool from its hook alone, as in a tab on a machine where no blocked message comes', async () => {
+  it("names the MCP server, tool and arguments in an approval for call_mcp_tool from its hook alone, as in a tab on a machine where no blocked message comes — never when agy's blocked message names another tool, and any other tool's ask keeps that message as its reason", async () => {
     const id = await boundTab()
     const args = { url: 'https://example.com/a?b=1', count: 3 }
     hook(id, 'PreToolUse', {
@@ -3206,6 +3206,16 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       input: JSON.stringify(args)
     })
     expect(sessions.openApproval(id)?.reason).toBeUndefined()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf build')}`))
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
+    expect(sessions.openApproval(id)?.reason).toBe('Approve RunCommand: rm -rf build')
+    hook(id, 'PreToolUse', {
+      toolCall: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
+    expect(sessions.openApproval(id)).toMatchObject({ reason: 'Approve Schedule' })
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
   })
 
   // AGY§26
