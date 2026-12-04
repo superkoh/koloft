@@ -2140,8 +2140,9 @@ afterwards) and kept app-server A running while it asked:
 
 **Assist's one-shot with a model and a thinking level.** 2026-11-11, codex-cli 0.166.0,
 real account, Assist's argv (`exec --skip-git-repo-check --ephemeral --ignore-user-config
---ignore-rules -s read-only -m <model> -c model_reasoning_effort="<level>" -C <tmp> -`),
-`--json` added to read `turn.completed.usage`.
+--ignore-rules -s read-only -m <model> -c model_reasoning_effort="<level>" -C <tmp> -`, as
+it was then; it carries `-c approval_policy="never"` after `read-only` since 0.174.0,
+below), `--json` added to read `turn.completed.usage`.
 
 - The level lands under `--ignore-user-config`: one prompt on `gpt-6.1-sol` gave 12 and
   13 `reasoning_output_tokens` at `low`, 30 and 52 at `high`, 124 at `max`.
@@ -2179,7 +2180,8 @@ real account, Assist's argv (`exec --skip-git-repo-check --ephemeral --ignore-us
   never`, no warning, and used 2,410 tokens, so Assist's argv now gives it. With that
   `-c` and an empty `config.toml`, 0.173.0 printed `approval: never` and used 2,409
   tokens, and the minimum, 0.161.0, `approval: never` and 2,052, each with `ROUTED` and
-  exit code 0 (one real run each).
+  exit code 0 (one real run each). An account whose managed settings do not allow
+  `never` was **not probed yet**.
 
 **A ChatGPT login refreshes only within 5 minutes of its access token's expiry, and a
 refresh token works once.** Read 2026-11-19 from the 0.169.0 source
