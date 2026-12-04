@@ -1,12 +1,11 @@
-import { A_FIELD_WORDS_ARE_TYPED_IN } from './dialogOpen'
-
 const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
+const A_FIELD_WORDS_ARE_TYPED_IN =
+  'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email], input[type=password]'
 
 let fieldWithAWordOpen: EventTarget | null = null
 let owedOnceTheWordIsPicked = false
 let handBackFrame = 0
-
-const keepFromEveryListener = (e: Event): void => e.stopImmediatePropagation()
+let handingBack = false
 
 // PLATFORM§10
 function handTheInputMethodBack(): void {
@@ -20,12 +19,10 @@ function handTheInputMethodBack(): void {
   const stand = document.createElement('textarea')
   stand.style.cssText = 'position:fixed;left:-9999px'
   document.body.appendChild(stand)
-  for (const type of WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)
-    window.addEventListener(type, keepFromEveryListener, true)
+  handingBack = true
   stand.focus({ preventScroll: true })
   field.focus({ preventScroll: true })
-  for (const type of WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)
-    window.removeEventListener(type, keepFromEveryListener, true)
+  handingBack = false
   stand.remove()
 }
 
@@ -35,6 +32,12 @@ function handItBackNextFrame(): void {
 
 // PLATFORM§10
 export function watchTheHostInputMethod(): void {
+  const keepAHandBackFromEveryListener = (e: Event): void => {
+    if (handingBack) e.stopImmediatePropagation()
+  }
+  for (const type of WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES)
+    window.addEventListener(type, keepAHandBackFromEveryListener, true)
+
   const aWordIsOpen = (e: Event): void => {
     fieldWithAWordOpen = e.target
     window.api.browser.reportComposing(true)

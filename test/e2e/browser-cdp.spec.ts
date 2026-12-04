@@ -208,14 +208,14 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   })
 
   // PLATFORM§16 PLATFORM§10
-  test('input through the relay lands in the driven page and never takes the user’s keys: the only focus moves are the terminal handing its input method back to itself, which nothing listening in the window hears and which sends no focus report to a program that asked for them', async ({
+  test('input through the relay lands in the driven page and never takes the user’s keys: no focus move is heard in the window, not even the terminal handing its input method back to itself through a hidden field, and a program that asked for focus reports gets none', async ({
     app,
     page,
     env
   }) => {
     test.setTimeout(240_000)
     type Main = typeof globalThis & { __sentToTheProgram: string[] }
-    type Watched = Window & { __focusMoves: string[]; __focusMovesHeard: string[] }
+    type Watched = Window & { __handBacks: number; __focusMovesHeard: string[] }
     const sentToTheProgram = (): Promise<string> =>
       app.evaluate(() => (globalThis as Main).__sentToTheProgram.join(''))
     await withServer(async (server) => {
@@ -262,14 +262,13 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
 
         await page.evaluate(() => {
           const w = window as unknown as Watched
-          w.__focusMoves = []
+          w.__handBacks = 0
           w.__focusMovesHeard = []
-          const named = (e: Event): string => {
-            const at = e.target as Element
-            return at.classList.contains('xterm-helper-textarea') ? 'terminal' : at.tagName
-          }
-          window.addEventListener('focusin', (e) => w.__focusMoves.push('in:' + named(e)), true)
-          window.addEventListener('focusout', (e) => w.__focusMoves.push('out:' + named(e)), true)
+          new MutationObserver((changes) => {
+            for (const change of changes)
+              for (const added of change.addedNodes)
+                if (added.nodeName === 'TEXTAREA') w.__handBacks++
+          }).observe(document.body, { childList: true })
           for (const type of ['focusin', 'focusout', 'focus', 'blur'])
             document.addEventListener(type, () => w.__focusMovesHeard.push(type), true)
         })
@@ -284,10 +283,8 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         expect(await p.textContent('#out')).toBe('got Again')
 
         await expect
-          .poll(async () =>
-            (await page.evaluate(() => (window as unknown as Watched).__focusMoves)).join(' ')
-          )
-          .toMatch(/^((out:terminal in:TEXTAREA out:TEXTAREA in:terminal) ?)+$/)
+          .poll(() => page.evaluate(() => (window as unknown as Watched).__handBacks))
+          .toBeGreaterThan(0)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
           'xterm-helper-textarea'
         )

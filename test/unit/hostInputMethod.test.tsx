@@ -88,14 +88,14 @@ describe('handing the input method back when a Workbench page’s field loses th
     expect(document.activeElement).toBe(field)
   })
 
-  it('leaves the caret alone when it is on a checkbox, where no words are typed', async () => {
-    const { getByRole } = render(<input type="checkbox" />)
-    const box = getByRole('checkbox')
-    box.focus()
+  it('leaves the caret alone in a date field, where no words are typed', async () => {
+    const { container } = render(<input type="date" />)
+    const date = container.querySelector('input') as HTMLInputElement
+    date.focus()
     caretMoves.length = 0
     aPageFieldLosesTheCaret()
     await nextFrame()
     expect(caretMoves).toEqual([])
-    expect(document.activeElement).toBe(box)
+    expect(document.activeElement).toBe(date)
   })
 })
