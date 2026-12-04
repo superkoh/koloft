@@ -604,6 +604,36 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
+  test('T-OB-14c: Install and sign in clicked while that agent’s card install still runs starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    codexInstalledOnlyLater(env)
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      await agentCard(page, 'Codex').locator('button', { hasText: 'Install' }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+
+      await advanceTo(page, 3)
+      await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
+      await expect(primary(page)).toHaveText(/Install Codex and sign in/)
+      await primary(page).click()
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('T-OB-23: with no agent on this Mac, a folder’s empty panel offers the four installs in place of the grey button; one click installs in a terminal tab, and the panel comes back lit with no card flashing back', async ({
     env
   }) => {
