@@ -1486,6 +1486,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       while (Date.now() - seenFrom < SILENCE_CAP_MS * 3) {
         await expect(running).toBeVisible({ timeout: 1 })
         await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 1 })
+        await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
         await page.waitForTimeout(500)
       }
       await expect(running).toHaveCount(0, { timeout: 90_000 })

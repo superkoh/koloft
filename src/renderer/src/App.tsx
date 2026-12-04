@@ -77,7 +77,6 @@ import {
   DOCK_GUTTER_PX,
   everyWorkspaceRows,
   liveTabOf,
-  mixesBackends,
   notesHeightFromDrag,
   paneWidthFromDrag,
   PREVIEW_CARD_WIDTH_PX,
@@ -1839,9 +1838,7 @@ export default function App(): JSX.Element {
                                 <span className="ws-tab-title">{r.title}</span>
                               </div>
                               <div className="ws-tab-sub">
-                                {mixesBackends(welcomeWs.rows) && (
-                                  <SessionBackendIcon backend={r.backendId} />
-                                )}
+                                <SessionBackendIcon backend={r.backendId} />
                                 <span>{r.worktree}</span>
                               </div>
                             </div>
