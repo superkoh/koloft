@@ -5,7 +5,10 @@ import os from 'os'
 import type { SessionStatus } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
-import type { ToolShellOnMachine, ToolShellsOnMachine } from '@core/agent/agentsMain'
+import type {
+  ToolShellOnMachine,
+  ToolShellsOnMachine
+} from '../../src/agents/claude/main/machineToolShells'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')

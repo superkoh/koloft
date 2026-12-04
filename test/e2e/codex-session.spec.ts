@@ -2126,7 +2126,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, and Settings ▸ Accounts shows the limits read when Koloft was last open', async ({
+  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, Settings ▸ Accounts shows the limits read when Koloft was last open, and opening the top-bar usage reads them again though they are under 5 minutes old', async ({
     env
   }) => {
     installCodex(env)
@@ -2163,6 +2163,22 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(page.locator('.acct-row')).toHaveCount(0)
 
       expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
+
+      await expect
+        .poll(() =>
+          page.evaluate(async () =>
+            (await window.api.accounts.list()).filter((a) => a.probeError).map((a) => a.name)
+          )
+        )
+        .toEqual(expect.arrayContaining(['e2e-codex', 'roomy']))
+      fs.rmSync(path.join(env.home, 'fake-codex-account-read-fails'))
+      fs.writeFileSync(path.join(homeOf('roomy'), 'auth.json'), '{"usedPercent":20}')
+      await page.locator('.tbu').click()
+      await expect(
+        page
+          .locator('.tbu-pop .tbu-row', { hasText: 'roomy' })
+          .locator('.acct-meter[data-win="7d"] .m-pct')
+      ).toHaveText('20%')
     } finally {
       await quitAndClose(app)
     }

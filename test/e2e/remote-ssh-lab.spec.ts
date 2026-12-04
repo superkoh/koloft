@@ -183,6 +183,7 @@ const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
 // CODEX§16
 const NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE =
   'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n'
+const TOUCH_OUTSIDE_THE_PROJECT = 'touch ../.koloft/written-from-the-sandbox'
 const IN_THE_SANDBOX_CODEX_STARTS_IN =
   'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
 const STAND_IN_MODEL_CONFIG = [
@@ -1153,7 +1154,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // PLATFORM§33
-  test('E-SSH-28: a Claude Code session on a machine behind the jump host drives its Workbench browser with the playwright-cli Koloft fetched there, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off', async ({
+  test('E-SSH-28: a Claude Code session on a machine behind the jump host drives its Workbench browser with the playwright-cli Koloft fetched there, through an ssh -R on the tab’s connection, whose page snapshot lands under ~/.koloft there, where the agent reads it, and not in the project; and the address goes once browser control is switched off', async ({
     env
   }) => {
     const server = await startEchoServer()
@@ -1174,10 +1175,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           .page('/lab', `<title>${title}</title><body>from the lab</body>`)
           .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
         const run = agentShell(page, tabId, KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS)
-        expect((await run(`playwright-cli open ${url}`)).replace(/\n/g, '')).toContain(
-          `Page Title: ${title}`
-        )
+        const opened = (await run(`playwright-cli open ${url}`)).replace(/\n/g, '')
+        expect(opened).toContain(`Page Title: ${title}`)
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
+        const snapshot = /\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]
+        expect(snapshot).toContain(`.koloft/playwright-output/${tabId}/`)
+        expect((await run(`cat ${snapshot}`)).replace(/\n/g, '')).toContain('from the lab')
+        expect(runOnTarget(lab, 'kuser', 'ls -A proj')).not.toContain('.playwright-cli')
         await run('playwright-cli close')
 
         await page.evaluate(() => window.api.settings.set({ browserControl: false }))
@@ -2456,7 +2460,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // ADR-0055 CODEX§26 PLATFORM§33
-  test('E-SSH-58: a REAL Codex in its own sandbox on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser past one command with the playwright-cli Koloft fetches there, as Koloft’s rule runs each playwright-cli command outside that sandbox; in a thread started without the rule, playwright-cli cannot even write its cache inside the sandbox and no browser is open; and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
+  test('E-SSH-58: a REAL Codex in its own sandbox on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser past one command with the playwright-cli Koloft fetches there, as Koloft’s rule runs each playwright-cli command outside that sandbox, and a command inside the sandbox reads the page snapshot it left under ~/.koloft there, not in the project; with the browser open, playwright-cli piped or redirected inside the sandbox still snapshots, evaluates and screenshots, the picture written under ~/.koloft from outside the sandbox; in a thread started without the rule, playwright-cli cannot even write its cache inside the sandbox and no browser is open; and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
     env
   }) => {
     test.skip(
@@ -2527,7 +2531,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
               .split('\n')
               .filter(Boolean)
               .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
-              .filter((outputs) => outputs.length === 3)
+              .filter((outputs) => outputs.length === 8)
               .map((outputs) => outputs.map((o) => JSON.stringify(o)))
           const sendATurnUntilItsCommandsRan = async (before: number): Promise<string[]> => {
             await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'go'])
@@ -2545,8 +2549,33 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             }
             return whatEachTurnsCommandsSaid()[before] ?? []
           }
-          const [, evaluated] = await sendATurnUntilItsCommandsRan(0)
+          const [
+            opened,
+            evaluated,
+            snapshotReadInTheSandbox,
+            snapshotPiped,
+            snapshotRedirected,
+            screenshotPiped,
+            evaluatedPiped
+          ] = await sendATurnUntilItsCommandsRan(0)
+          expect(opened).toContain(`.koloft/playwright-output/${tabId}/`)
           expect(evaluated).toContain(title)
+          expect(snapshotReadInTheSandbox).toContain('from the lab')
+          for (const ranInTheSandbox of [
+            snapshotPiped,
+            snapshotRedirected,
+            screenshotPiped,
+            evaluatedPiped
+          ])
+            expect(ranInTheSandbox).toContain('Read-only file system')
+          expect(snapshotPiped).toContain('from the lab')
+          expect(snapshotRedirected).toContain('from the lab')
+          expect(screenshotPiped).toContain(`.koloft/playwright-output/${tabId}/`)
+          expect(evaluatedPiped).toContain(title)
+          expect(
+            runOnTarget(lab, 'kuser', `ls .koloft/playwright-output/${tabId}`).split('\n')
+          ).toContainEqual(expect.stringMatching(/^page-.*\.png$/))
+          expect(runOnTarget(lab, 'kuser', 'ls -A proj')).not.toContain('.playwright-cli')
 
           const threadOfTheTab = async (): Promise<string> =>
             (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
@@ -2568,6 +2597,11 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         (lab) => {
           startFakeResponsesOnTarget(lab, `playwright-cli open ${url}`, turns, [
             'playwright-cli eval document.title',
+            'cat ../.koloft/playwright-output/*/page-*.yml',
+            `playwright-cli snapshot | head -20; ${TOUCH_OUTSIDE_THE_PROJECT}`,
+            `playwright-cli snapshot > snap.txt; cat snap.txt; ${TOUCH_OUTSIDE_THE_PROJECT}`,
+            `playwright-cli screenshot | cat; ${TOUCH_OUTSIDE_THE_PROJECT}`,
+            `playwright-cli eval document.title | cat; ${TOUCH_OUTSIDE_THE_PROJECT}`,
             'playwright-cli close'
           ])
           runOnTarget(
