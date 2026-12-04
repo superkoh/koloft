@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   codexHomeAccounts,
   codexHomeOf,
@@ -12,7 +12,7 @@ import { USE_A_SAVED_RESET } from '../../src/agents/codex/shared/savedResets'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { allLimitedNotice } from '../../src/main/accountPicker'
-import { windowLabel } from '../../src/shared/accountUsage'
+import { FAILED_READ_RETRY_MS, windowLabel } from '../../src/shared/accountUsage'
 import type { AccountView } from '../../src/shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '../../src/core/agent/agentsMain'
 
@@ -521,6 +521,75 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
     expect(logged).toHaveBeenCalledOnce()
     logged.mockRestore()
     await probeCodexAccounts()
+    expect(readAccount).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('pickCodexHome (starting a Codex session)', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-launch-')))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const readJustNow = (name: string, over: Partial<AccountView> = {}): AccountView =>
+    account(name, {
+      limits: { windows: [{ minutes: 10080, used: 0.1, resetsAt: 0 }], at: Date.now() },
+      ...over
+    })
+
+  const launcher = (...accts: AccountView[]) => {
+    const readAccount = vi.fn(async (_home: string) => {
+      throw new Error('offline')
+    })
+    const { pickCodexHome } = codexHomeAccounts({
+      app: { getPath: () => dir },
+      accountViews: () => accts,
+      allLimitedNotice: () => undefined,
+      findAccount: (name) => accts.find((a) => a.name === name),
+      foldHomeSignIn: () => {},
+      listAccounts: () => accts,
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => path.join(dir, 'config.toml'),
+      codexSessions: () =>
+        ({ readAccount, launchedSessions: () => [] }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    return { pickCodexHome, readAccount }
+  }
+
+  const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('starting a session reads again an account whose last read failed, even while the usage from the read before it is under 5 minutes old, and leaves an account whose last read worked', () => {
+    const { pickCodexHome, readAccount } = launcher(
+      readJustNow('failed', { probeError: 'network' }),
+      readJustNow('fine')
+    )
+    pickCodexHome()
+    expect(readAccount.mock.calls.map(([home]) => path.basename(home))).toEqual(['failed'])
+  })
+
+  it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickCodexHome, readAccount } = launcher(readJustNow('work', { probeError: 'network' }))
+    pickCodexHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS)
+    pickCodexHome()
+    await roundEnds()
+    expect(readAccount).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1)
+    pickCodexHome()
     expect(readAccount).toHaveBeenCalledTimes(2)
   })
 })
