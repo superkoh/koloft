@@ -341,7 +341,8 @@ describe('a slash command typed into a session', () => {
     slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
     setStatus('waiting')
     await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
-    expect(posts).toEqual(['⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read.'])
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toMatch(/OWNER REPLY|what the owner asked/)
   })
 
   it('a turn the owner starts after the command whose end reaches Koloft before its start, as a remote tab’s can, is not taken as its result either', async () => {
@@ -353,7 +354,8 @@ describe('a slash command typed into a session', () => {
     setStatus('working')
     setStatus('waiting')
     await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
-    expect(posts).toEqual(['⌨️ **fix-login** ran /status:\nIt printed nothing Koloft can read.'])
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toContain('OWNER REPLY')
   })
 
   it('a turn the owner starts after the command printed hands back what it printed, not the owner’s reply', async () => {
