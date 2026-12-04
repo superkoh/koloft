@@ -46,6 +46,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
     ownerPressedAKeySince: () => false,
+    ownerPressedEnterSince: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
@@ -321,6 +322,72 @@ describe('a slash command typed into a session', () => {
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
     expect(posts).toEqual([])
     slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
+  })
+
+  it('a turn the owner starts after the command, before it printed anything, is not taken as its result, and no screen of the owner’s turn is posted', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent }, [
+      RULE,
+      '❯ what the owner asked',
+      RULE
+    ])
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerSent = true
+    setStatus('working')
+    expect(slash.running(TAB)).toBe(false)
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toMatch(/OWNER REPLY|what the owner asked/)
+  })
+
+  it('a turn the owner starts after the command whose end reaches Koloft before its start, as a remote tab’s can, is not taken as its result either', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerSent = true
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('working')
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toContain('OWNER REPLY')
+  })
+
+  it('a turn the owner starts after the command printed hands back what it printed, not the owner’s reply', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/cost', CALLER)
+    slash.output(TAB, { kind: 'printed', text: 'Total cost: $0.01' })
+    ownerSent = true
+    setStatus('working')
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /cost:\nTotal cost: $0.01'])
+  })
+
+  it('a turn the command started still hands back its reply when the owner types while it runs', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/review', CALLER)
+    setStatus('working')
+    ownerSent = true
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
+  })
+
+  it('a key the owner presses that sends nothing, before the command’s own turn reaches Koloft, does not cut that turn short', async () => {
+    const { slash, posts, setStatus } = setup({ ownerPressedAKeySince: () => true })
+    await slash.typeWhenIdle(child, '/review', CALLER)
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('working')
     setStatus('waiting')
     await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
     expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])

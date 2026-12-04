@@ -523,6 +523,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
   ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
+  ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>
@@ -2526,6 +2527,7 @@ app.whenReady().then(() => {
     }
     ownerTouchedAt.delete(e.id)
     keyPressedAt.delete(e.id)
+    enterPressedAt.delete(e.id)
     questionSeen.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
@@ -4209,6 +4211,7 @@ function askUnreadablySoon(tabId: string): void {
 
 const touchedAt = new Map<string, number>()
 const keyPressedAt = new Map<string, number>()
+const enterPressedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
 const questionSeen = new Map<string, { askId: string; at: number }>()
 
@@ -4521,7 +4524,10 @@ function registerIpc(): void {
   ipcMain.on(CH.terminal.write, (_e, id: string, data: string) => {
     const live = sleepers.liveTabOf(id)
     if (ownerTyped(data)) void guard?.free(live)
-    if (ownerTyped(data) && data.includes('\r')) ownerCameBack()
+    if (ownerTyped(data) && data.includes('\r')) {
+      ownerCameBack()
+      enterPressedAt.set(live, Date.now())
+    }
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
     if (pressesAKey(data)) keyPressedAt.set(live, Date.now())
@@ -4535,7 +4541,10 @@ function registerIpc(): void {
   ipcMain.handle(CH.terminal.paste, (_e, id: string, text: string, typedAfter?: string) => {
     const live = sleepers.liveTabOf(id)
     void guard?.free(live)
-    if (typedAfter?.includes('\r')) ownerCameBack()
+    if (typedAfter?.includes('\r')) {
+      ownerCameBack()
+      enterPressedAt.set(live, Date.now())
+    }
     ownerTouched(live)
     ownerTouchedTheScreen(live)
     keyPressedAt.set(live, Date.now())
