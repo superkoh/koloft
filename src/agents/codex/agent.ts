@@ -2,7 +2,7 @@ import type { AgentManifest } from '@core/agent/manifest'
 import { CRON_EFFORTS } from '@shared/efforts'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
-import { codexComposerDraft } from './shared/inputBox'
+import { codexComposerDraft, codexRefusedTheCommandLeftInItsComposer } from './shared/inputBox'
 import { codexPriceOf } from './shared/codexPrices'
 import { permissionFlags, PERMISSIONS } from './shared/permissions'
 
@@ -151,6 +151,7 @@ export const agent = {
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
     draftInItsInputBox: codexComposerDraft,
+    refusedTheCommandLeftInItsBox: codexRefusedTheCommandLeftInItsComposer,
     priceOf: codexPriceOf
   },
   // CODEX§15
