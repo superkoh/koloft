@@ -1790,6 +1790,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `> /stautsx` with the completion menu's "No matches", so the command was still in
   the box. `/stauts foo` (one run) was not refused: the box emptied and it went to the
   model as a prompt (a `streamGenerateContent` call).
+- **A command typed after words already in the box joins them, and Enter sends the whole
+  line to the model** (agy 1.5.24 Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, tmux 120×40, the API-key route against a stand-in Gemini server,
+  2026-12-03; keys as Koloft sends them, `/help` then Enter; one run each). With `hello`
+  in the box the row read `> hello/help` and the Enter sent `hello/help` to the model as
+  a prompt; `hello there ` sent `hello there /help`. With an empty box `/help` made no
+  model call. Idle after a finished turn the box row is a bare `>`. A draft longer than
+  the screen is wide wraps onto a second row between the same two rules, indented two
+  spaces.
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop

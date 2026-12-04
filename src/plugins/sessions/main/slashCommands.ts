@@ -140,7 +140,7 @@ function resultOf(
 export class SlashCommands {
   private pending = new Map<string, Pending>()
   private typings = 0
-  private lastTyping = new Map<string, number>()
+  private lastTyped = new Map<string, { typing: number; text: string }>()
 
   constructor(private d: SlashDeps) {}
 
@@ -170,13 +170,15 @@ export class SlashCommands {
           `${target.name} did not finish its turn within ${WAITS_FOR_IDLE_MS / 60_000} minutes, so ${text} was not typed.`
         )
       let panel = false
+      let ownersWords = false
       const typed = await this.d.exclusive(tab, async () => {
         if (!idle()) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
-        const before = this.itsTranscriptHoldsWhatItPrints(tab)
-          ? undefined
-          : await this.d.screen(tab).catch(() => undefined)
+        const lines = await this.d.screen(tab).catch(() => undefined)
+        ownersWords = !!lines && this.holdsWordsKoloftDidNotType(tab, lines)
+        if (ownersWords) return false
+        const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
         const p = this.arm(target, text, to)
         p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
         await this.d.typeNow(tab, commandKeys(text, this.d.backendOf(tab)), () => true)
@@ -189,7 +191,19 @@ export class SlashCommands {
         throw new Error(
           `${target.name} shows a menu or a panel right now, so ${text} was not typed: it would land in that menu.`
         )
+      if (ownersWords)
+        throw new Error(
+          `${target.name} has words in its box that the owner has not sent, so ${text} was not typed: it would be mixed with them.`
+        )
     }
+  }
+
+  private holdsWordsKoloftDidNotType(tab: string, lines: string[]): boolean {
+    const pure = this.manifestOf(tab)?.pureFunctions
+    const draft = pure?.draftInItsInputBox(lines)
+    if (!draft) return false
+    const last = this.lastTyped.get(tab)?.text
+    return !last || (draft !== last.trim() && !pure?.refusedTheCommandLeftInItsBox(lines, last))
   }
 
   private arm(target: SlashTarget, text: string, to: SlashReplyTo): Pending {
@@ -211,7 +225,7 @@ export class SlashCommands {
     p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))
     p.timers.push(setTimeout(() => this.finish(tab), RESULT_WITHIN_MS))
     this.pending.set(tab, p)
-    this.lastTyping.set(tab, p.typing)
+    this.lastTyped.set(tab, { typing: p.typing, text })
     return p
   }
 
@@ -330,7 +344,7 @@ export class SlashCommands {
   }
 
   private aLaterCommandWasTyped(tab: string, p: Pending): boolean {
-    return this.lastTyping.get(tab) !== p.typing
+    return this.lastTyped.get(tab)?.typing !== p.typing
   }
 
   private settleSoon(tab: string, p: Pending, ms = MORE_OUTPUT_SETTLES_MS): void {
@@ -402,7 +416,7 @@ export class SlashCommands {
   }
 
   closed(tab: string): void {
-    this.lastTyping.delete(tab)
+    this.lastTyped.delete(tab)
     const p = this.take(tab)
     if (p) p.to.say(`⌨️ ${p.target.name} closed before ${p.text} printed anything.`)
   }

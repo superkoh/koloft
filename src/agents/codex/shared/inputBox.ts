@@ -1,11 +1,14 @@
 const CODEX_COMPOSER_MARK = '›'
+// CODEX§21
+const WHAT_AN_EMPTY_COMPOSER_SHOWS = 'Ask Codex to do anything'
 
 // CODEX§21
 export function codexComposerDraft(lines: string[]): string | undefined {
-  return lines
+  const draft = lines
     .findLast((line) => line.startsWith(CODEX_COMPOSER_MARK))
     ?.slice(CODEX_COMPOSER_MARK.length)
     .trim()
+  return draft === WHAT_AN_EMPTY_COMPOSER_SHOWS ? '' : draft
 }
 
 // CODEX§21
