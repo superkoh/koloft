@@ -4344,8 +4344,8 @@ not, ADR-0052.
 Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) reads `<tab>.env`
 into a shell variable and deletes it before the machine's setup, and writes it back
 only just before it starts tmux, whose new session's script reads and deletes it at once
-(a start that lands on a session already running leaves it until its own end); sending a
-tab deletes such files left over an hour ago whose tab has no script running.
+(a start that lands on a session already running deletes it itself, §78); sending a tab
+deletes such files left over an hour ago whose tab has no script running.
 
 ## §76 A tmux server shows the command line of the client that started it
 
@@ -4377,3 +4377,43 @@ for good.
 Koloft dependents: `launchLine` (`src/main/remote/launch.ts`) types into a tab's
 interactive login shell, and starts the ssh that clears a read ending from the machine
 inside a subshell before its `exit`.
+
+## §78 tmux: starting a session detached, then attaching, against `new-session -A`
+
+- **A name already taken makes `new-session -d` exit 1 and start nothing.** tmux 3.3a
+  (Debian 12) and 3.1c (Alpine 3.13): `new-session -d -s s1 …` a second time printed
+  `duplicate session: s1` and exited 1. `-P -F '#{session_id}'` printed the new session's
+  id (`$1`), and `has-session -t '$1'` still found it after `rename-session`.
+- **A width or height of 0 is refused the same way.** tmux 3.3a: `new-session -d -x 0 -y 24`
+  printed `width too small`, `-x 80 -y 0` `height too small`, each exiting 1 with no
+  session, and `has-session -t '=<name>'` then exited 1. A pty set to `stty cols 0 rows 0`
+  printed `0 0` for `stty size`.
+- **With `-x <cols> -y <rows>` from the outer terminal's `stty size`, the program in a
+  detached session starts at the client's size; without them at 80×24.** An outer python
+  pty of 120×40, Koloft's `tmux.conf`, tmux 3.3a: a program that prints `stty size` at
+  start and on SIGWINCH printed `40 120` once under `new-session -A -D` and under
+  `new-session -d -x 120 -y 40` then `attach -d`, and `24 80` then `40 120` under a bare
+  `new-session -d` then `attach -d`. Real Claude Code 2.1.336 (`"tui": "fullscreen"`) and
+  agy 1.5.23 (Linux arm64, a made-up key, no network) saw `40 120` first under both the
+  `-A` start and the `-d -x -y` start (agy two runs each, Claude Code six and seven), and
+  `24 80` under the bare one. Under both, the client got one clear screen and one
+  alternate-screen switch (Claude Code, three runs each), bytes that vary as much from run
+  to run under one as between the two (Claude Code 3.1–3.6 KB under `-A`, 2.9–4.4 KB under
+  `-d`; agy 2296 B every time), and the screen after 8 s was the same, line for line. Resizing the outer pty to
+  100×30 then made the pane 100×30 under both. A second client started the same way
+  detached the first under both (`-A -D`, and `attach -d`).
+- **The detached session has no client for at most about 5 ms.** Twenty `new-session -d`
+  then `attach -d` starts, `list-panes` and `list-clients` polled back to back: the client
+  was there at the first poll that saw the pane in 19, one poll (5.2 ms) later in one. A
+  frame sent through tmux while no client is attached is lost (`docs/claude-code-contract.md`
+  §12), but Claude Code's first status frame comes 0.8 s or more after its start (the same
+  section).
+- Measured 2026-12-03 in Docker (the `koloft-e2e-sshd` and `koloft-e2e-sshd-oldgit`
+  images, `--network none`), one run per line unless a count is given.
+
+Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) starts the
+agent's tmux session with `new-session -d -P` at the size `stty size` gives (none when
+either number is 0), then attaches with `attach -d` to the id that printed; when that
+start exits non-zero, it deletes the tab's account and pass files, and attaches to the
+session of that name only when `has-session` finds one running, whose script will never
+read those files; otherwise it ends with the error tmux printed.

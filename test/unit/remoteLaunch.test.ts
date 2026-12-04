@@ -701,10 +701,18 @@ panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
 case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
 case " $* " in *" show-environment "*) [ -f ${JSON.stringify(path.join(logs, 'keyed'))} ]; exit $?;; esac
-case " $* " in *" attach "*) ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0;; esac
+pending=${JSON.stringify(path.join(logs, 'pane-to-start'))}
+case " $* " in *" attach "*)
+  ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}
+  [ -f "$pending" ] || exit 0
+  conf=$(sed -n 1p "$pending"); cmd=$(sed -n '2,$p' "$pending"); rm -f "$pending"
+  if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$cmd"; else "$SHELL" -c "$cmd"; fi
+  exit 0;;
+esac
 case " $* " in *" new-session "*) ;; *) exit 0;; esac
-[ -f ${JSON.stringify(path.join(logs, 'running'))} ] && { ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}; exit 0; }
-if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$last"; else "$SHELL" -c "$last"; fi
+[ -f ${JSON.stringify(path.join(logs, 'running'))} ] && exit 1
+{ printf '%s\\n' "$conf"; printf '%s\\n' "$last"; } > "$pending"
+printf '$1\\n'
 exit 0
 `,
     { mode: 0o755 }
@@ -870,7 +878,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const res = b.run()
 
     expect(res.status).toBe(0)
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s k-sess1')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s k-sess1')
     const env = b.env()
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-remote')
     expect(env.ANT_ACCOUNT).toBe('bravo')
@@ -1128,7 +1136,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       { mode: 0o755 }
     )
     expect(b.run().status).toBe(0)
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s m-T-t')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s m-T-t')
     const account = path.join(b.home, '.koloft', 'agy', "o'brien")
     expect(b.argv()).toEqual([`--gemini_dir=${account}`, '--csrf_token=x', 'say hi'])
     expect(b.env().GEMINI_API_KEY).toBe('koloft-key')
@@ -1414,9 +1422,11 @@ cat "$p" >> "$L/prompt"
     expect(b.run().status).toBe(3)
     liveThere(b)
     resumedInTabX(b, 'k-sess1')
+    const attaches = (): number => b.tmux().filter((a) => a === 'attach').length
+    const attachedBefore = attaches()
     const reconnected = b.runTab('NEW', 'attach')
     expect(reconnected.status).toBe(3)
-    expect(b.tmux().filter((a) => a === 'attach')).toHaveLength(1)
+    expect(attaches()).toBe(attachedBefore)
   })
 
   // ADR-0044
@@ -1603,7 +1613,7 @@ cat "$p" >> "$L/prompt"
     }
   })
 
-  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running leaves its account file there while attached, and takes it away when it ends', () => {
+  it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running, whose script will never read it, leaves no account file there while attached', () => {
     const reconnect = box(withAccount())
     expect(reconnect.run('attach').status).toBe(0)
     expect(
@@ -1612,9 +1622,12 @@ cat "$p" >> "$L/prompt"
     const landed = box(withAccount())
     fs.writeFileSync(path.join(landed.logs, 'running'), '')
     expect(landed.run().status).toBe(0)
-    expect(fs.readFileSync(path.join(landed.logs, 'tab-files-while-attached'), 'utf8')).toContain(
-      'T.env'
+    const whileAttached = fs.readFileSync(
+      path.join(landed.logs, 'tab-files-while-attached'),
+      'utf8'
     )
+    expect(whileAttached).not.toContain('T.env')
+    expect(whileAttached).not.toContain('T.pass')
     expect(accountFileLeft(landed)).toBe(false)
   })
 
@@ -1632,7 +1645,7 @@ cat "$p" >> "$L/prompt"
     const b = box(spec())
     expect(b.run('start', '120', '40').status).toBe(0)
     expect(b.standIn().join(' ')).toContain('stty cols 120 rows 40')
-    expect(b.tmux().join(' ')).toContain('new-session -A -D -s k-sess1')
+    expect(b.tmux().join(' ')).toContain('new-session -d -P -F #{session_id} -s k-sess1')
     expect(b.env().TERM).toBe('xterm-256color')
 
     b.run('attach', '90', '30')

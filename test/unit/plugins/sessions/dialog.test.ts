@@ -139,7 +139,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('a reply of only "no" or "deny" refuses the question, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+  it('a reply of only "no" or "deny" refuses the question, by the hook or by Esc, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
     const twoParts = {
       tool_name: 'AskUserQuestion',
       tool_input: {
@@ -158,6 +158,16 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
       behavior: 'allow',
       updatedInput: { answers: { 'Which colour?': 'No' } }
     })
+    expect(claudeKeysFor(twoParts, 'deny')).toEqual({ ok: true, value: ['\x1b'] })
+    expect(claudeKeysFor(own, 'No.', false)).toEqual({ ok: true, value: ['\x1b'] })
+    expect(decisionOf(hookAnswer(colour, 'No.'))).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which colour?': 'No.' } }
+    })
+    for (const reply of ['no', 'No.']) {
+      const pickNo = claudeKeysFor(colour, reply, false)
+      expect(pickNo.ok && pickNo.value).not.toContain('\x1b')
+    }
   })
 
   // CC§14
