@@ -196,7 +196,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
-      a.apiKey ? !!a.probeError : !a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS
+      !!a.probeError || (!a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS))
     if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a)))
       void probeCodexAccounts()
     const home = codexHomeOf(app.getPath('userData'), picked.name)

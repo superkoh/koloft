@@ -525,6 +525,43 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
   })
 })
 
+describe('pickCodexHome (starting a Codex session)', () => {
+  it('starting a session reads again when the last read failed, even while the usage from the read before it is under 5 minutes old; with that read fine it does not', () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-launch-')))
+    const launchReads = (over: Partial<AccountView>): number => {
+      const acct = account('work', {
+        limits: { windows: [{ minutes: 10080, used: 0.1, resetsAt: 0 }], at: Date.now() },
+        ...over
+      })
+      const readAccount = vi.fn(() => new Promise<never>(() => {}))
+      codexHomeAccounts({
+        app: { getPath: () => dir },
+        accountViews: () => [acct],
+        allLimitedNotice: () => undefined,
+        findAccount: () => acct,
+        foldHomeSignIn: () => {},
+        listAccounts: () => [acct],
+        noteHomeAccount: () => {},
+        pushHomeAccount: () => {},
+        savedHomeUsageOf: () => undefined,
+        usageViews: new Map(),
+        viewKey: (name, kind) => `${kind}:${name}`,
+        sessionAccounts: () => undefined,
+        codexSharedConfig: () => path.join(dir, 'config.toml'),
+        codexSessions: () =>
+          ({ readAccount, launchedSessions: () => [] }) as unknown as CodexSessions,
+        signInInATab: async () => {
+          throw new Error('no sign-in here')
+        }
+      }).pickCodexHome()
+      return readAccount.mock.calls.length
+    }
+    expect(launchReads({ probeError: 'network' })).toBe(1)
+    expect(launchReads({})).toBe(0)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 describe('acting on a Codex account', () => {
   const resetsWith = (
     outcome: string
