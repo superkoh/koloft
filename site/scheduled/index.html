@@ -220,9 +220,10 @@
                   closed itself, you closed it, it could not start, or its agent quit with an
                   error), or when its turn is done and only a session it started keeps it open; then
                   the next run starts. While a run is open for any other reason, nothing new starts,
-                  Run now included. Saving the job or turning it on starts the wait again. It is
-                  never missed: if the wait ran out while Koloft was closed or asleep, the run
-                  starts as soon as Koloft is back.
+                  Run now included. A run that has let the next one go never holds the job up again,
+                  even if it starts working again later. Saving the job or turning it on starts the
+                  wait again. It is never missed: if the wait ran out while Koloft was closed or
+                  asleep, the run starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
