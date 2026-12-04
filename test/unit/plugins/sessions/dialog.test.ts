@@ -139,7 +139,14 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('a reply of only "no" or "deny" refuses the question, unless "No" is one of its options; own words that start with "no" are the answer', () => {
+  it('a reply of only "no" or "deny" refuses the question, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+    const twoParts = {
+      tool_name: 'AskUserQuestion',
+      tool_input: {
+        questions: [colour.tool_input.questions[0], { question: 'Size?', options: [] }]
+      }
+    }
+    expect(decisionOf(hookAnswer(twoParts, 'no'))).toEqual({ behavior: 'deny', message: 'no' })
     const own = { ...colour, tool_input: { questions: [{ question: 'Go?', options: [] }] } }
     for (const reply of ['no', 'No.', 'deny!'])
       expect(decisionOf(hookAnswer(own, reply))).toEqual({ behavior: 'deny', message: reply })

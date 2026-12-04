@@ -15,7 +15,6 @@ import {
   NO,
   picksFor,
   REFUSAL,
-  replyLines,
   YES,
   type AgentAsks,
   type AnswerOutcome,
@@ -109,11 +108,9 @@ export function hookAnswer(
   })
   if (p.tool_name === 'AskUserQuestion') {
     const qs = questionsOf(p)
-    const isLabel = qs.some((q) =>
-      q.options.some((o) => o.label.toLowerCase() === text.toLowerCase())
-    )
-    if (REFUSAL.test(text) && !isLabel) return output({ behavior: 'deny', message: text })
     const lines = linesPerQuestion(qs, text)
+    const picksAnOption = qs.length === 1 && !!lines && !!picksFor(qs[0]!, lines[0]!)
+    if (REFUSAL.test(text) && !picksAnOption) return output({ behavior: 'deny', message: text })
     if (!lines) return { refused: 'does-not-fit-the-questions', questions: qs }
     const answers = Object.fromEntries(qs.map((q, i) => [q.question, answerOf(q, lines[i]!)]))
     return output({ behavior: 'allow', updatedInput: { ...input, answers } })
