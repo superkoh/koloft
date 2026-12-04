@@ -83,6 +83,7 @@ import { bracketedPaste } from '@core/typeKeys'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import { isNewer } from '../../../main/releaseNotes'
+import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
   agentStateUpdate,
@@ -946,7 +947,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       allowKoloft: !!agent,
       playwrightServers: ownersPlaywrightMcp(gemini),
       workbenchBrowser: !!endpoint,
-      foldersToReadWithoutAsking: []
+      // AGY§26
+      foldersToReadWithoutAsking: [everyTabsPlaywrightOutputRealPath()]
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined

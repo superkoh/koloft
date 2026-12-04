@@ -206,6 +206,9 @@ function hook(tabId: string, event: string, input: Record<string, unknown> = {})
   })
 }
 
+const snapshotsHere = (): string =>
+  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`
+
 function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
@@ -696,13 +699,13 @@ describe('AgySessions launch', () => {
       ).permissions
     agentTools = true
     await launch()
-    expect(allowHere()).toEqual({ allow: ['command(koloft)'] })
+    expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
     agentTools = false
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
     machine.config = { ...machine.config, ownSettings: there }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
     const after = JSON.parse(machine.launches[1].program.files['pty-r2.settings.json'])
@@ -710,8 +713,25 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26
-  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there", async () => {
+  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
     agentTools = false
+    const realTemp = path.join(home, 'real-temp')
+    const linkedTemp = path.join(home, 'linked-temp')
+    fs.mkdirSync(realTemp)
+    fs.symlinkSync(realTemp, linkedTemp)
+    const tmpdirBefore = process.env.TMPDIR
+    process.env.TMPDIR = linkedTemp
+    try {
+      await launch()
+    } finally {
+      if (tmpdirBefore === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmpdirBefore
+    }
+    expect(
+      JSON.parse(
+        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions
+    ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
     machine.config = { ...machine.config, home: '/home/someone' }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
@@ -733,11 +753,11 @@ describe('AgySessions launch', () => {
     )
     browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
-    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)'] })
+    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
     expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(browserEndpoint)
     browserEndpoint = ''
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
   })
 
   // AGY§31
