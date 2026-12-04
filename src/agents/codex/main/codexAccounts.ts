@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { AUTO_PROBE_MS, launchLine } from '@shared/accountUsage'
+import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
 import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
@@ -181,6 +181,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     viewKey
   } = deps
   const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
+  const codexReadTriedAt = new Map<string, number>()
 
   // CODEX§15
   function pickCodexHome(
@@ -196,7 +197,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
-      !!a.probeError || (!a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS))
+      a.probeError
+        ? Date.now() - (codexReadTriedAt.get(a.name) ?? 0) > FAILED_READ_RETRY_MS
+        : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
     if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a)))
       void probeCodexAccounts()
     const home = codexHomeOf(app.getPath('userData'), picked.name)
@@ -213,6 +216,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const codexSessions = deps.codexSessions()
     const acct = findAccount(name, 'codex-home')
     if (!acct || !codexSessions) return
+    codexReadTriedAt.set(name, Date.now())
     const key = viewKey(name, 'codex-home')
     try {
       const r = await codexSessions.readAccount(codexHomeOf(app.getPath('userData'), name))

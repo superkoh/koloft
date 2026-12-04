@@ -233,6 +233,7 @@ export function launchUsageProbe(
 }
 
 export const AUTO_PROBE_MS = 5 * 60_000
+export const FAILED_READ_RETRY_MS = 30_000
 
 export function autoProbeDue(
   views: AccountView[],

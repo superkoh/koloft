@@ -16,7 +16,8 @@ import {
   prepareAgyHome,
   setAgyApiKeyRoute
 } from '../../src/agents/agy/main/agyAccounts'
-import type { AccountMeta } from '../../src/shared/types'
+import type { AccountMeta, AccountView } from '../../src/shared/types'
+import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
 
 let root: string
@@ -475,6 +476,72 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     fs.rmSync(blocker)
     await probeAgyAccounts()
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
+  })
+})
+
+describe('pickAgyHome (starting an Antigravity session)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const launcher = (over: Partial<AccountView>) => {
+    const acct: AccountView = {
+      name: 'work',
+      kind: 'agy-home',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 0,
+      ...over
+    }
+    const keychainRead = vi.fn(async () => null)
+    const { pickAgyHome } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [acct],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    return { pickAgyHome, reads: () => keychainRead.mock.calls.length }
+  }
+
+  const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('starting a session reads again 30 seconds after a read that failed, not only 5 minutes after it; after a read that worked it does not', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const failed = launcher({ probeError: 'network' })
+    const fine = launcher({})
+    for (const { pickAgyHome } of [failed, fine]) pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS + 1)
+    for (const { pickAgyHome } of [failed, fine]) pickAgyHome()
+    expect(failed.reads()).toBe(2)
+    expect(fine.reads()).toBe(1)
+  })
+
+  it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickAgyHome, reads } = launcher({ probeError: 'network' })
+    pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS)
+    pickAgyHome()
+    await roundEnds()
+    expect(reads()).toBe(1)
   })
 })
 

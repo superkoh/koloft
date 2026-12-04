@@ -13,6 +13,7 @@ import {
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import {
   AUTO_PROBE_MS,
+  FAILED_READ_RETRY_MS,
   FIVE_HOUR_MINUTES,
   WEEK_MINUTES,
   launchLine,
@@ -475,7 +476,8 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           agySessions?.launchedSessions()
         )
     const stale = (a: AccountView): boolean =>
-      Date.now() - (agyProbedAt.get(a.name) ?? 0) > AUTO_PROBE_MS
+      Date.now() - (agyProbedAt.get(a.name) ?? 0) >
+      (a.probeError ? FAILED_READ_RETRY_MS : AUTO_PROBE_MS)
     if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
       void probeAgyAccounts()
     return (

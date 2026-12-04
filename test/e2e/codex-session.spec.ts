@@ -2126,7 +2126,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, Settings ▸ Accounts shows the limits read when Koloft was last open, and starting that session and opening the top-bar usage each read them again though they are under 5 minutes old', async ({
+  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, Settings ▸ Accounts shows the limits read when Koloft was last open, and opening the top-bar usage reads them again though they are under 5 minutes old', async ({
     env
   }) => {
     installCodex(env)
@@ -2162,12 +2162,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await page.keyboard.press('Escape')
       await expect(page.locator('.acct-row')).toHaveCount(0)
 
-      await page.evaluate(() => window.api.accounts.probe())
-      const failedReads = (): number =>
-        fakeCodexLog(env, 'fake-codex-account-read-failures.jsonl').length
-      const failedBeforeTheStart = failedReads()
       expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
-      await expect.poll(failedReads).toBeGreaterThanOrEqual(failedBeforeTheStart + 2)
 
       await expect
         .poll(() =>
