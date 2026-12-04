@@ -280,10 +280,11 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
       npmExit?: number
       address?: string
       listeners?: { port: number; uid: number }[]
+      readOnly?: string[]
     } = {}
   ): {
     home: string
-    run: () => { status: number | null; env: string; stderr: string }
+    run: (...args: string[]) => { status: number | null; env: string; stderr: string }
     npmCalls: () => string[]
   } {
     const home = path.join(dir, 'home')
@@ -302,10 +303,14 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     if (opts.listeners) fs.writeFileSync(tcp, procNetTcp(opts.listeners))
     const script = path.join(dir, 'playwright-cli')
     fs.writeFileSync(script, MACHINE_PLAYWRIGHT_CLI, { mode: 0o755 })
+    for (const sub of opts.readOnly ?? []) {
+      fs.mkdirSync(path.join(home, sub), { recursive: true })
+      fs.chmodSync(path.join(home, sub), 0o555)
+    }
     return {
       home,
-      run: () => {
-        const r = spawnSync('/bin/sh', [script, 'snapshot'], {
+      run: (...args) => {
+        const r = spawnSync('/bin/sh', [script, ...(args.length ? args : ['snapshot'])], {
           encoding: 'utf8',
           env: {
             HOME: home,
@@ -369,5 +374,39 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('playwright-cli could not be installed')
     expect(fs.readdirSync(path.join(mc.home, '.koloft'))).toEqual(['tabs'])
+  })
+
+  const CACHES = process.platform === 'darwin' ? path.join('Library', 'Caches') : '.cache'
+  const CANNOT_START = 'playwright-cli did not run: this command cannot write'
+  const ON_ITS_OWN =
+    'Run playwright-cli open as a command of its own, with nothing else in the same command.'
+
+  it('an open from a command that cannot write the cli cache folder, as in a sandbox, stops before the cli runs, so a browser already open stays open, and says to run open on its own', () => {
+    const r = machine({ installed: true, readOnly: [CACHES] }).run('open', 'https://example.com')
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`${CANNOT_START} ${path.join(dir, 'home', CACHES, 'ms-playwright')}`)
+    expect(r.stderr).toContain(ON_ITS_OWN)
+    expect(r.stderr).not.toContain('playwright-cli.js')
+  })
+
+  it('the first open on a machine, with no cli cache folder yet, runs', () => {
+    const r = machine({ installed: true }).run('-s=koloft-tab1', 'open', 'https://example.com')
+    expect(r.stderr).not.toContain(CANNOT_START)
+    expect(r.stderr).toContain('playwright-cli.js -s=koloft-tab1 open https://example.com')
+  })
+
+  it('a command other than open runs even where the cli cache folder cannot be written, since it only talks to a browser already open', () => {
+    const r = machine({ installed: true, readOnly: [CACHES] }).run('snapshot')
+    expect(r.stderr).toContain('playwright-cli.js snapshot')
+  })
+
+  it('a first use from a command that cannot write the Koloft folder says so and how to run it, not that npm failed, and fetches nothing', () => {
+    const mc = machine({ npmExit: 0, readOnly: ['.koloft'] })
+    const r = mc.run('open', 'https://example.com')
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`${CANNOT_START} ${path.join(dir, 'home', '.koloft')}`)
+    expect(r.stderr).toContain(ON_ITS_OWN)
+    expect(r.stderr).not.toContain('could not be installed')
+    expect(mc.npmCalls()).toEqual([])
   })
 })

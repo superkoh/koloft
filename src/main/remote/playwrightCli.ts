@@ -14,8 +14,16 @@ const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
 
-// PLATFORM§17 PLATFORM§33
+const CLI_CACHE_DIR = `"$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "\${XDG_CACHE_HOME:-$HOME/.cache}")/ms-playwright"`
+
+// PLATFORM§17 PLATFORM§33 CODEX§26
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
+writable() { mkdir -p "$1" 2>/dev/null && [ -w "$1" ]; }
+refuse_unwritable() {
+  echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to start a browser. Run playwright-cli open as a command of its own, with nothing else in the same command." >&2
+  exit 1
+}
+[ -f "${CLI_JS}" ] || writable "${REMOTE_HOME}" || refuse_unwritable "${REMOTE_HOME}"
 if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   printf '[Koloft] %s\\n' "installing playwright-cli ${PLAYWRIGHT_CLI_VERSION}, which drives the Workbench browser (about 20 MB, once)" >&2
   pw_dir="${CLI_DIR}.$$"
@@ -26,6 +34,13 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   fi
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
+for arg in "$@"; do
+  case "$arg" in -*) ;; *) subcommand="$arg"; break ;; esac
+done
+if [ "$subcommand" = open ]; then
+  cache=${CLI_CACHE_DIR}
+  writable "$cache" || refuse_unwritable "$cache"
+fi
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"

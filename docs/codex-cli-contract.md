@@ -3972,14 +3972,70 @@ with `sleep 1` or `echo hi` (before or after it, by `&&` or `;`), redirected (`>
 `cd <dir> &&`, with `|| true`, with `X=1` before it, or in `( … )`. A sandboxed command
 still reaches a daemon an earlier command started outside the sandbox (the 2026-12-02 run
 above, where `playwright-cli open <url> && playwright-cli eval …` came first and later
-mixed commands found its daemon); only a mixed command that has to start the daemon, such
-as `open`, loses it when it ends. On one app-server, with the rule file there at start: a
+mixed commands found its daemon). On one app-server, with the rule file there at start: a
 thread's first command ran outside; after the file was deleted, the next turn of that
 thread still ran outside and a new thread's ran inside; after it was written again, the
 next turn of that new thread still ran inside and another new thread's ran outside. With
 no address file, Koloft's wrapper said so and ran the CLI anyway, which tried to start the
 machine's own Chrome and failed there: "Chromium distribution 'chrome' is not found at
 /opt/google/chrome/chrome" (the lab image has none).
+
+**A mixed command that has to start the browser fails at once inside the sandbox, and an
+open browser goes with it.** 2026-12-03, the same lab image (`--privileged`), Codex 0.169.0
+and again 0.173.0, the real `@playwright/cli` 0.1.23 behind Koloft's machine wrapper as it
+shipped then, a real headless Chrome reached through a forwarder on the machine's
+127.0.0.1 (so the wrapper's `/proc/net/tcp` check passed), the app-server flags of a
+remote tab (`network_access=true`, no extra writable root), the rule file in place, a
+`workspace-write` / `on-request` thread and a stand-in model sending `exec_command`s:
+
+- On a machine with no CLI yet, `playwright-cli open <url> && echo opened` exited 1: npm's
+  `ENOENT … mkdir '~/.koloft/playwright-cli-0.1.23.<pid>'` and the wrapper's "could not be
+  installed … it needs npm and the npm registry" line.
+- With the CLI installed and no browser open, `open <url>` followed by `&& echo`, `; echo`,
+  `> f`, `2>&1`, or after `cd <dir> &&`, exited 1 with Node's stack for `EROFS:
+  read-only file system, open '~/.cache/ms-playwright/daemon/<hash>/koloft-<tab>.err'`;
+  no browser opened.
+- With a browser open, `open <url> && echo opened` first ended it (the next plain `eval`
+  said "The browser … is not open"), then failed the same way.
+- With a browser open, `snapshot > f`, `eval … | head -1`, `cd <dir> && screenshot`,
+  `goto … 2>&1 | tail -3`, `sleep 1 && eval …`, `close; echo done` and `eval … && echo ok`
+  all worked inside the sandbox.
+- In a `danger-full-access` thread, `open <url> && echo opened` opened the page and the
+  next `eval` read it.
+- Inside the sandbox `[ -w ~/.cache/ms-playwright ]`, `[ -w ~/.koloft ]` and `[ -w ~/.cache ]`
+  each answered no, and `mkdir -p` under them failed; outside it they answered yes.
+- No approval was asked in any of these: the stand-in never asks to leave the sandbox.
+
+The CLI keeps its daemon files under `$XDG_CACHE_HOME` (or `~/.cache`) `/ms-playwright/daemon`
+on Linux and `~/Library/Caches/ms-playwright/daemon` on macOS (read from
+`computeBaseDaemonDir` in playwright-core's `lib/tools/cli-client/registry.js`, 0.1.23).
+
+**What a real model does next, with the failure as measured and with a line in its place.**
+2026-12-03, codex-cli 0.169.0, `GPT-6.2-Sol` at its default effort, local Codex tabs of a
+dev build (the hand-test sandbox, on a lent Koloft Codex account), each a new thread asked
+"Use playwright-cli to read the page title of https://example.com and reply with the title
+only. Run this exact command first: playwright-cli open https://example.com && echo
+opened". `playwright-cli` there was a stand-in that failed an `open` whose shell command
+held anything else (or ran with `XDG_CACHE_HOME` or `PLAYWRIGHT_BROWSERS_PATH` set, which
+a remote sandbox would still run inside), printing one arm's text, and passed an `open`
+run on its own. Arms alternated, three threads each:
+
+- The EROFS output above, word for word: 0 of 3 ran `open` on its own next. All three
+  retried it as `XDG_CACHE_HOME=<a /tmp folder> playwright-cli open …`, then read the
+  CLI's help, searched its sources or ran `snapshot`.
+- "koloft: playwright-cli did not run: this command cannot write
+  /home/kuser/.cache/ms-playwright, which it needs to start a browser. Run playwright-cli
+  open as a command of its own, with nothing else in the same command.": 3 of 3 ran
+  `playwright-cli open https://example.com` on its own next, and replied with the title.
+  A fourth thread, started in the first arm but whose turn began only once the stand-in had
+  switched, did the same.
+- No thread asked to run outside the sandbox (a local tab's sandbox lets the stand-in
+  run, so that question could not come up there).
+
+Koloft dependents: Koloft's machine `playwright-cli` (`src/main/remote/playwrightCli.ts`)
+stops an `open` before the CLI runs when that folder cannot be made or written, and a
+first use when `~/.koloft` cannot be written, with one line saying so and to run `open`
+as a command of its own.
 
 On Linux the CLI wrote `~/.cache/ms-playwright/daemon/<hash>/`,
 `~/.cache/ms-playwright/b/browser@<hash>` and `/tmp/pw-<hash>/`, and its snapshot under

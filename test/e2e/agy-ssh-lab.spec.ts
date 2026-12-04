@@ -953,7 +953,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§25 PLATFORM§33
-  test('E-SSH-A16: a REAL agy on the Linux machine, through its own shell tool, drives its Workbench browser with the playwright-cli Koloft fetched there, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off (downloads agy and playwright-cli, spends nothing)', async ({
+  test('E-SSH-A16: a REAL agy on the Linux machine, through its own shell tool, drives its Workbench browser with the playwright-cli Koloft fetched there, even with its open written together with another command, as agy runs it outside any sandbox, through an ssh -R on the tab’s connection, and the address goes once browser control is switched off (downloads agy and playwright-cli, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
@@ -979,7 +979,11 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           const url = server
             .page('/lab', `<title>${title}</title><body>from the lab</body>`)
             .replace('127.0.0.1', LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC)
-          await runIn(page, centerTerm(page), `run_command: playwright-cli open ${url}`)
+          await runIn(
+            page,
+            centerTerm(page),
+            `run_command: playwright-cli open ${url} && echo opened`
+          )
           await expect
             .poll(() => commandOutputsOn(lab), { timeout: A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS })
             .toContainEqual(expect.stringContaining(`Page Title: ${title}`))
