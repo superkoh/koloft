@@ -436,8 +436,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     return 'ok'
   }
 
-  function cancelLogins(): void {
-    for (const id of [...loginWatchers.keys()]) cancelGuidedLogin(id)
+  function cancelLoginOf(name: string): void {
+    for (const [id, w] of [...loginWatchers]) if (w.name === name) cancelGuidedLogin(id)
   }
 
   async function completeLogin(
@@ -503,7 +503,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         ? { ok: true, progress: { kind: 'oauth', name, again, phase: 'starting' } }
         : { ok: false, error: started }
     },
-    cancelSignIn: () => cancelLogins(),
+    cancelSignIn: (_kind, name) => cancelLoginOf(name),
     act: async () => NO_SUCH_ACTION,
     takeWhyAStartFoundNoAccount: (tabId) => {
       const why = shimAccountRefusals.get(tabId)
