@@ -8,6 +8,7 @@ import type {
   BrowserJsDialog,
   BrowserOpenRequest,
   BrowserOverlayOpen,
+  BrowserPageFullscreen,
   BrowserPagesInUse,
   BrowserPermissionAsk,
   BrowserPermissionRefusal,
@@ -110,7 +111,7 @@ export interface WorkbenchBridge {
     onAudioState(cb: (s: BrowserAudioState) => void): () => void
     setMuted(guestId: number, muted: boolean): void
     copyText(text: string): void
-    onFullscreen(cb: (on: boolean) => void): () => void
+    onFullscreen(cb: (f: BrowserPageFullscreen) => void): () => void
     onBlockedScheme(cb: (url: string) => void): () => void
     onAuthChallenge(cb: (c: BrowserAuthChallenge) => void): () => void
     answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void

@@ -579,6 +579,13 @@ promise nobody handled to the same log, with no toast.
   - `disableHtmlFullscreenWindowResize` changes nothing, set on the guest or on the
     host window.
   - A hidden window that is allowed to follow the guest shows itself.
+  - **The `<webview>` itself becomes the host document's `fullscreenElement`, even while it
+    is `visibility: hidden`, and the rest of the host page then takes no clicks**:
+    `elementFromPoint` on a sidebar row answers `<html>`, and Playwright's click on it waits
+    forever on "`<html>` intercepts pointer events". A guest not on screen can enter
+    fullscreen (here with the user gesture of a CDP evaluate) and its `requestFullscreen()`
+    resolves. Measured 2026-12-04, Electron 43.8.7, the e2e suite's hidden window, with a
+    probe in BB-C74.
 - **Taking a `<webview>` out of the DOM ends its renderer process and gives its memory
   back; one that is only `visibility: hidden` keeps both.** With three hidden-or-shown
   pages on three origins (a title and about 100 KB of text each), `app.getAppMetrics()`

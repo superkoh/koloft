@@ -968,6 +968,12 @@ export interface BrowserPermissionAsk {
   id: string
   origin: string
   permission: string
+  guestId: number
+}
+
+export interface BrowserPageFullscreen {
+  guestId: number
+  on: boolean
 }
 
 export interface BrowserPermissionRefusal {
