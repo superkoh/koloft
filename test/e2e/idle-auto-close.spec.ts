@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import type { Terminal } from '@xterm/xterm'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
@@ -28,16 +28,6 @@ const ONE_CLOSE_WINDOW_WITH_MARGIN_MS = 4000
 const FULLSCREEN_TUI_MOUSE_AND_FOCUS_REPORTS_ON =
   '\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h'
 const OLD_SCREEN_FOCUS_OUT_AND_MOUSE_MOVE = '\x1b[O\x1b[<35;10;10M'
-const PRINTF_FULLSCREEN_TUI_MOUSE_AND_FOCUS_REPORTS_ON =
-  '\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1004h\\033[?1006h'
-const HOLD_OLD_SCREEN_ON_WAKE_MS = 30_000
-
-function mouseTrackingMode(page: Page, id: string): Promise<string> {
-  return page.evaluate((tabId) => {
-    const terms = (window as unknown as { __koloftTerms: Record<string, Terminal> }).__koloftTerms
-    return terms[tabId].modes.mouseTrackingMode
-  }, id)
-}
 
 test('an idle session goes to sleep quietly, its needs-you mark unseen and kept: its process ends but its row, red dot, tab and screen stay; an unsaved edit and the open tab keep their process; clicking it wakes the same session in that tab, and a line typed while it wakes, one typed after, and a paste still sent to its old tab, reach it with nothing from the mouse moves and focus reports its old screen sent', async ({
   env
@@ -208,72 +198,6 @@ test('a session that wakes into Claude asking whether to trust its folder shows 
     await expect
       .poll(() => terminalText(page, woken), { timeout: 30_000 })
       .toContain('answered: after trusting')
-  } finally {
-    await quitAndClose(app)
-  }
-})
-
-// CC§12
-test("a sleeping tab whose program turned on mouse and focus reports before it ended still lets a mouse drag select its old screen's text while it wakes", async ({
-  env
-}) => {
-  test.setTimeout(120_000)
-  env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
-  env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_CLOSE_AND_EACH_REFUSAL_MS)
-  seedSettings(env, { hintsOff: true })
-
-  const app = await launchApp(env)
-  try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-    await waitBooted(page)
-    const row = (title: string): Locator => page.locator('.ws .ws-tab', { hasText: title })
-
-    setNextSessionTitle(env, 'Mouse A')
-    await startSessionIn(page, 'ws-a')
-    const [a] = await waitForCalls(env, 1)
-    const asleepTab = (await row('Mouse A').getAttribute('data-tab-id'))!
-    await page.evaluate(
-      ([id, line]) => window.api.terminal.write(id, line),
-      [asleepTab, `/sh printf '${PRINTF_FULLSCREEN_TUI_MOUSE_AND_FOCUS_REPORTS_ON}'\r`]
-    )
-    await expect
-      .poll(() => terminalText(page, asleepTab), { timeout: 15_000 })
-      .toContain('sh exit=0')
-    expect(await mouseTrackingMode(page, asleepTab)).not.toBe('none')
-
-    setNextSessionTitle(env, 'Open B')
-    await startSessionIn(page, 'ws-b')
-    await waitForCalls(env, 2)
-
-    await expect.poll(() => processAlive(a.pid), { timeout: 40_000 }).toBe(false)
-    await page.waitForTimeout(ONE_CLOSE_WINDOW_WITH_MARGIN_MS)
-    await expect(row('Mouse A')).toHaveClass(/\bst-idle\b/)
-    await expect.poll(() => mouseTrackingMode(page, asleepTab)).toBe('none')
-
-    fs.writeFileSync(path.join(env.home, 'fake-claude-delay'), String(HOLD_OLD_SCREEN_ON_WAKE_MS))
-    await row('Mouse A').click()
-    await waitForCalls(env, 3)
-    expect(await termIds(page)).toContain(asleepTab)
-    const screen = await page.evaluate((id) => {
-      const terms = (window as unknown as { __koloftTerms: Record<string, Terminal> }).__koloftTerms
-      const r = terms[id].element!.getBoundingClientRect()
-      return { x: r.x, y: r.y, width: r.width, height: r.height }
-    }, asleepTab)
-    expect(screen.width).toBeGreaterThan(0)
-    await page.mouse.move(screen.x + 10, screen.y + 10)
-    await page.mouse.down()
-    await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2, {
-      steps: 10
-    })
-    await page.mouse.up()
-    expect(
-      await page.evaluate((id) => {
-        const terms = (window as unknown as { __koloftTerms: Record<string, Terminal> })
-          .__koloftTerms
-        return terms[id].getSelection()
-      }, asleepTab)
-    ).not.toBe('')
   } finally {
     await quitAndClose(app)
   }

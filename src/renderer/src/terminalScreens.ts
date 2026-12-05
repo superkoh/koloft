@@ -6,6 +6,11 @@ interface Shown {
 }
 
 const shown = new Map<string, Shown>()
+const screensOfEndedPrograms = new Set<string>()
+
+function wheelWouldTypeArrowKeysForAnEndedProgram(id: string, term: Terminal): boolean {
+  return screensOfEndedPrograms.has(id) && term.buffer.active.type === 'alternate'
+}
 const awaitingAScreen = new Map<string, ((term: Terminal) => void)[]>()
 const LONGEST_WAIT_FOR_OUTPUT_ALREADY_SENT_MS = 1000
 const ATTRIBUTE_RESET_THAT_MARKS_WHAT_IS_WRITTEN = '\x1b[0m'
@@ -54,6 +59,7 @@ function answerScreenRequests(): void {
 export function registerScreen(id: string, term: Terminal): () => void {
   answerScreenRequests()
   shown.set(id, { term, sizedToPane: false })
+  term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
   for (const resolve of awaitingAScreen.get(id) ?? []) resolve(term)
   awaitingAScreen.delete(id)
   return () => {
@@ -85,11 +91,8 @@ export function writeOnScreen(id: string, text: string): void {
   shown.get(id)?.term.write(text)
 }
 
-// CC§12 CODEX§25 AGY§27
-const MOUSE_AND_FOCUS_REPORTS_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l'
-
-export function stopReportsFromEndedScreen(id: string): void {
-  writeOnScreen(id, MOUSE_AND_FOCUS_REPORTS_OFF)
+export function markProgramEnded(id: string): void {
+  screensOfEndedPrograms.add(id)
 }
 
 export function screenSizedToPane(id: string): void {
