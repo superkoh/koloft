@@ -9,6 +9,34 @@ const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const LOGIN_HOLD_CHECKED_EVERY_MS = 50
+// CODEX§26
+const TOOL_APPROVAL_ROWS = [
+  {
+    label: 'Allow',
+    description: 'Run the tool and continue',
+    result: { action: 'accept', content: null, _meta: null }
+  },
+  {
+    label: 'Allow for this session',
+    description: 'Run the tool and remember this choice for this session',
+    result: { action: 'accept', _meta: { persist: 'session' } }
+  },
+  {
+    label: 'Always allow',
+    description: 'Run the tool and remember this choice for future tool calls',
+    result: { action: 'accept', _meta: { persist: 'always' } }
+  },
+  {
+    label: 'Cancel',
+    description: 'Cancel this tool call',
+    result: {
+      action: 'cancel',
+      content: null,
+      _meta: { codex_approval_cancellation_reason: 'user' }
+    }
+  }
+]
+const TOOL_APPROVAL_CANCEL = TOOL_APPROVAL_ROWS[3]
 
 const argv = process.argv.slice(2)
 const colsAtStart = process.stdout.columns ?? null
@@ -435,6 +463,32 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const [, tool, rest] = ran
         const command = tool === 'koloft' ? `koloft ${rest.trim()}` : rest.trim()
         runTool(tool, command, () => complete(thread, turn))
+        return
+      }
+      // CODEX§26
+      if (text.includes('call the probe tool')) {
+        pendingApproval = { id: 'tool-approval-' + turn.id, thread, turn }
+        status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
+        emit({
+          id: pendingApproval.id,
+          method: 'mcpServer/elicitation/request',
+          params: {
+            threadId: thread.id,
+            turnId: turn.id,
+            serverName: 'probe',
+            mode: 'form',
+            _meta: {
+              codex_approval_kind: 'mcp_tool_call',
+              persist: ['session', 'always'],
+              tool_name: 'ping',
+              tool_description: 'Ping a host',
+              tool_params: { host: 'example.com' },
+              tool_params_display: [{ name: 'host', value: 'example.com', display_name: 'host' }]
+            },
+            message: 'Allow the probe MCP server to run tool "ping"?',
+            requestedSchema: { type: 'object', properties: {} }
+          }
+        })
         return
       }
       if (text.includes('approve')) {
@@ -959,6 +1013,7 @@ async function startTui() {
   let turnId
   let working = false
   let approval
+  let toolApproval
   let question
   let typed = ''
   const pending = new Map()
@@ -1030,6 +1085,30 @@ async function startTui() {
     if (frame.method === 'item/commandExecution/requestApproval') {
       approval = frame.id
       process.stdout.write('\r\nApprove command? [y/n] ')
+    } else if (
+      frame.method === 'mcpServer/elicitation/request' &&
+      frame.params._meta?.codex_approval_kind === 'mcp_tool_call'
+    ) {
+      // CODEX§26
+      const { message, _meta } = frame.params
+      toolApproval = frame.id
+      const params = _meta.tool_params_display
+        .slice(0, 3)
+        .map((p) => `${p.display_name}: ${p.value}`)
+      const shown = TOOL_APPROVAL_ROWS.map((row, i) => `${i + 1}. ${row.label}  ${row.description}`)
+      process.stdout.write(
+        [
+          '',
+          'Field 1/1',
+          message,
+          '',
+          ...params,
+          '',
+          ...shown,
+          'enter to submit | esc to cancel',
+          ''
+        ].join('\r\n')
+      )
     } else if (frame.method === 'item/tool/requestUserInput') {
       const [q] = frame.params.questions
       question = { id: frame.id, key: q.id, labels: q.options.map((o) => o.label) }
@@ -1052,6 +1131,7 @@ async function startTui() {
       turnId = frame.params.turn.id
     } else if (frame.method === 'turn/completed') {
       working = false
+      toolApproval = undefined
       if (frame.params.turn.status === 'interrupted')
         process.stdout.write('\r\n■ Conversation interrupted')
       process.stdout.write('\r\nCodex done\r\n> ')
@@ -1112,7 +1192,10 @@ async function startTui() {
       process.stdin.resume()
       // CODEX§3 CODEX§20 CODEX§25
       const pressEsc = () => {
-        if (approval) {
+        if (toolApproval) {
+          ws.send(JSON.stringify({ id: toolApproval, result: TOOL_APPROVAL_CANCEL.result }))
+          toolApproval = undefined
+        } else if (approval) {
           ws.send(JSON.stringify({ id: approval, result: { decision: 'cancel' } }))
           approval = undefined
         } else if (question?.note !== undefined) question.note = undefined
@@ -1124,6 +1207,20 @@ async function startTui() {
       const typeIn = (part) => {
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
+          // CODEX§26
+          if (toolApproval) {
+            const row =
+              ch === '\r'
+                ? TOOL_APPROVAL_ROWS[0]
+                : ch === '\u0003'
+                  ? TOOL_APPROVAL_CANCEL
+                  : TOOL_APPROVAL_ROWS[Number(ch) - 1]
+            if (row) {
+              ws.send(JSON.stringify({ id: toolApproval, result: row.result }))
+              toolApproval = undefined
+            }
+            continue
+          }
           // CODEX§3
           if (approval && ['y', '1', 'p'].includes(ch)) {
             ws.send(JSON.stringify({ id: approval, result: { decision: 'accept' } }))
