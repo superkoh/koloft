@@ -367,13 +367,13 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
           .toBe('approval')
         const id = (await row())!.sessionId!
         fake.say(OWNER, `/koloft session answer ${id} "use pnpm instead"`)
-        const askedOfTheModel = (): string[] =>
+        const saidToTheModel = (): string[] =>
           runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG}`)
             .split('\n')
             .filter(Boolean)
-            .map((l) => (JSON.parse(l) as { asked: string }).asked)
+            .flatMap((l) => (JSON.parse(l) as { everyUserText: string[] }).everyUserText)
         await expect
-          .poll(() => askedOfTheModel().some((a) => a.includes('use pnpm instead')), {
+          .poll(() => saidToTheModel().some((said) => said.includes('use pnpm instead')), {
             timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
           })
           .toBe(true)
