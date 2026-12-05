@@ -2169,6 +2169,7 @@ function rendererTeardown(): void {
   closeAllDirWatchers()
   closeAllFileWatchers()
   remoteSync?.unwatchAll()
+  signInsWithoutATab.rememberShown((id) => terminalOutput.isAttached(id))
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
@@ -4606,7 +4607,7 @@ function registerIpc(): void {
     // CC§7
     const ptys = ptyMgr
       .list()
-      .filter((h) => !signInsWithoutATab.isSigningIn(h.id) && !sleepers.has(h.id))
+      .filter((h) => !signInsWithoutATab.staysHiddenOnReload(h.id) && !sleepers.has(h.id))
     const tracked = allSessions()
     const cwdByTab = new Map(tracked.map((s) => [s.tabId, s.cwd]))
     const tabs = adoptableTabs(
