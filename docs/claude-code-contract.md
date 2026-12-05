@@ -4932,9 +4932,26 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
 - **A `.mcp.json` server connects only after approval:** `mcp list` showed it `⏸ Pending
   approval` until the folder's trust was accepted and its name was in
   `enabledMcpjsonServers` (which claude moves into `<A>/.claude/settings.local.json`).
+- **claude.ai connectors never load in a tab Koloft starts.** Measured 2026-12-05, CC 2.1.337 linux-arm64, Docker `--network none`, a
+  non-root user, `claude -p hi --debug-file <f>` against a stand-in Messages API, a
+  scratch `CLAUDE_CONFIG_DIR`, 1 run each. With `CLAUDE_CODE_OAUTH_TOKEN` (what the shim
+  injects for a Claude account, §7) the log said `[claudeai-mcp] Missing user:mcp_servers
+  scope (scopes=user:inference)` and asked for no list; the same with a stand-in full
+  `/login` (`.credentials.json`, scopes including `user:mcp_servers`) beside it. With
+  `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` (an API-key or custom-endpoint account),
+  beside that login: `[claudeai-mcp] Disabled: API-key auth precedence active`, and claude
+  printed "claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth
+  source is set". Only the stand-in login alone fetched the list, at every start, from
+  `https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true`
+  (not `ANTHROPIC_BASE_URL`); with that fetch failing (no network), no file appeared in
+  the config folder for it — what a successful fetch leaves, `mcp-discovery-cache/`
+  included, was not probed. Read from
+  the binary (`strings`): each connector is named `claude.ai <display_name>`, and
+  `.claude.json`'s `claudeAiMcpEverConnected` only ever gains the name of a connector
+  whose tools were listed once — a history, not the current list.
 
-Koloft dependents: `claudeServers` in `src/agents/claude/main/claudeCatalog.ts`, which `koloft todo` lists,
-and `claudeProjectKey` in `src/agents/claude/main/claudeTrust.ts`, which picks the `projects` key it reads.
+Koloft dependents: `claudeServers` in `src/agents/claude/main/claudeCatalog.ts`, which `koloft todo` lists
+with no claude.ai connector, and `claudeProjectKey` in `src/agents/claude/main/claudeTrust.ts`, which picks the `projects` key it reads.
 
 ## §23 A resumed conversation keeps its first system prompt, until its next compaction
 
