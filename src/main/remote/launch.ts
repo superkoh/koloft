@@ -339,6 +339,8 @@ done
 for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   [ -f "$g" ] || continue
   tab=\${g##*/}; tab=\${tab%%.*}
+  [ "$tab" = "$seen" ] && continue
+  seen=$tab
   [ -f "$tab.sh" ] && continue
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*

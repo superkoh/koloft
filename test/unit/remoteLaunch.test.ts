@@ -574,6 +574,7 @@ describe('the Workbench shell of a remote session', () => {
       ...hookFilesOnlyOf(tab(8)),
       leave(hooks, `${tab(8)}.status.jsonl`, aDayAgo)
     ]
+    const sweptByAnOlderKoloftButInABackgroundSession = hookFilesOnlyOf(tab(10))
     const notNamedByATab = [leave(hooks, 'req-1234.json'), leave(hooks, 'k-abc123.agy-log')]
 
     const started = path.join(r.dir, 'running-started')
@@ -583,7 +584,8 @@ describe('the Workbench shell of a remote session', () => {
         '-c',
         `: > ${JSON.stringify(started)}; sleep 30; :`,
         path.join(tabs, `${tab(2)}.sh`),
-        `--settings=${path.join(tabs, `${tab(5)}.json`)}`
+        `--settings=${path.join(tabs, `${tab(5)}.json`)}`,
+        `--settings=${path.join(tabs, `${tab(10)}.json`)}`
       ],
       { detached: true, stdio: 'ignore' }
     )
@@ -611,6 +613,7 @@ describe('the Workbench shell of a remote session', () => {
     const kept = [
       settingsOfEnded,
       ...sweptByAnOlderKoloftButUsedADayAgo,
+      ...sweptByAnOlderKoloftButInABackgroundSession,
       ...notNamedByATab,
       ...running,
       ...takenBackFromRunning,
