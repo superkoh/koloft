@@ -3593,7 +3593,19 @@ word made of "ban" and "jo", with the marker `zebrafinch42` in the prompt; it an
   not being archived. That `false` hides an archived thread was not run. An empty
   `searchTerm` is refused with `-32600 "thread/search requires a non-empty searchTerm"`.
 - Not probed: how long it takes on a home with thousands of threads (no real home was
-  searched), and Codex on a remote machine (§16).
+  searched).
+- **A Linux machine's app-server searches its threads the same way** (2026-12-04,
+  `@openai/codex@0.174.0-linux-arm64`, `codex-cli 0.174.0`, in the e2e SSH lab image,
+  Debian 12 arm64, run as `kuser` through `docker exec` on stdio rather than over ssh; no
+  account, one run): one real turn on `app-server --stdio` against a stand-in Responses
+  server in a scratch `CODEX_HOME`, that server stopped, then a second, fresh `app-server
+  --stdio` on the same home, as Koloft's side server is. Its `thread/list` listed the
+  thread (`source: vscode`); `thread/search` with `archived: false` and the `sourceKinds`
+  Koloft sends found it by `zebrafinch42` (only in the prompt, snippet the prompt line), by
+  `banjoheron77` and `BANJOHERON77` (only in the reply, snippet the reply line), 6–8 ms
+  each, and gave `data: []` for a word in neither; `thread/searchOccurrences` gave the
+  reply line with `snippetMatchRange {start: 21, end: 33}`. Older versions on Linux:
+  inferred, not checked, from the Mac's 0.161.0–0.171.0 above.
 - **From 0.170.0 a term with repeated spaces, a tab or a line break matches** (2026-11-18,
   0.170.0 against 0.169.0, a stand-in Responses server, a prompt holding
   `alpha  beta\n\tgamma`): `"alpha  beta"` and `"beta\n\tgamma"` returned no hit on
