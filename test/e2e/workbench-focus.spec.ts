@@ -480,6 +480,8 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     const handBacksInTheWindow = await countHandBacksInTheWindow(page)
     await centerTerm(page).click()
     await expect.poll(() => focusOwner(page)).toBe('tui')
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await handBacksInTheWindow()).toBe(0)
     await forgetWhatWasHeard()
     await pickTheWord()
     await expect.poll(handBacksInTheWindow).toBe(1)
