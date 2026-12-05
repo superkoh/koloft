@@ -4874,3 +4874,29 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-server in
 `src/agents/codex/main/codexSessions.ts`.
+
+## 39. A model error inside a turn: the `error` notification and `systemError`
+
+- **`error` is about one turn, never about the connection.** Its params are `{error,
+  willRetry, threadId, turnId}`, all four required (`ErrorNotification` in `app-server
+  generate-json-schema`).
+- **A reply stream cut short is retried inside the same turn, with an `error` per try.**
+  The fake provider sent `response.created` and closed the connection, twice: each time
+  the app-server sent `error` with `willRetry: true`, `message: "Reconnecting... 1/2"`
+  (then `2/2`), `codexErrorInfo: {responseStreamDisconnected: …}`, while the thread stayed
+  `active`; the third try answered and the turn ended `completed` with `idle`, as a turn
+  with no error does.
+- **An HTTP 500 that a retry fixes sends no `error` at all**: two 500s, then a reply — the
+  turn ran on and ended `completed` with no notification between.
+- **A turn that fails for good sends `thread/status/changed` `systemError`, then `error`
+  with `willRetry: false`, then `turn/completed` with `status: "failed"`** (an HTTP 400
+  answer). No `idle` follows; the thread stays `systemError` until the next `turn/start`,
+  which goes `active`, then `idle` and `completed` as usual.
+- Measured 2026-12-04: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), a Node client on a
+  stdio `app-server` in a throwaway `CODEX_HOME` with a fake Responses provider
+  (`env_key`, `supports_websockets = false`, `request_max_retries = 2`,
+  `stream_max_retries = 2`), one run of each case.
+
+Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
+reads `systemError` as a turn that ended and tells the owner only an `error` that does not
+say `willRetry: true`.
