@@ -36,7 +36,7 @@ describe('the guest preload', () => {
     expect(src).not.toMatch(/webFrame|shell|clipboard/)
   })
 
-  it('speaks seven channels and no others: the dialog, the undecided permission, the refused link, the background open, the word the user is typing, the field that lost the caret, the input method to hand back', () => {
+  it('speaks seven channels and no others: the dialog, the undecided permission, the refused link, the background open, the word the user is typing, the input method someone needs back, the input method to hand back', () => {
     const src = code(GUEST)
     expect(src.match(/ipcRenderer\.\w+/g)).toEqual([
       'ipcRenderer.sendSync',
@@ -53,7 +53,7 @@ describe('the guest preload', () => {
       "'browser:link-blocked'",
       "'browser:open-background'",
       "'browser:user-composing'",
-      "'browser:page-field-left'",
+      "'browser:input-method-back-needed'",
       "'browser:take-input-method-back'"
     ])
   })

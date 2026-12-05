@@ -54,7 +54,7 @@ export const CHANNELS = {
   overlayGuest: 'browser:overlay-guest',
   guestOwner: 'browser:guest-owner',
   userComposing: 'browser:user-composing',
-  pageFieldLeft: 'browser:page-field-left',
+  inputMethodBackNeeded: 'browser:input-method-back-needed',
   takeInputMethodBack: 'browser:take-input-method-back',
   takeInputMethodBackInPage: 'browser:take-input-method-back-in-page',
   memoryCritical: 'browser:memory-critical',

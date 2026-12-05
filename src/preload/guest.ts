@@ -137,22 +137,26 @@ for (const whatAFieldHearsWhenTheCaretMoves of ['blur', 'focusout', 'focus', 'fo
     },
     true
   )
-const tellMainWhetherTheUsersWordIsOpen = (e: PageEvent, open: boolean): void => {
-  if (e.isTrusted) ipcRenderer.send('browser:user-composing', open)
-}
-const askTheWindowToHandItBack = (): void => ipcRenderer.send('browser:page-field-left')
+const tellMainTheUsersWordIsOpen = (open: boolean): void =>
+  ipcRenderer.send('browser:user-composing', open)
+const askTheWindowToHandItBack = (): void => ipcRenderer.send('browser:input-method-back-needed')
 const aWordIsOpen = (e: PageEvent): void => {
+  if (!e.isTrusted) return
   fieldWithAWordOpen = e.composedPath()[0] ?? null
-  tellMainWhetherTheUsersWordIsOpen(e, true)
+  tellMainTheUsersWordIsOpen(true)
 }
 page.addEventListener('compositionstart', aWordIsOpen, true)
 page.addEventListener('compositionupdate', aWordIsOpen, true)
+const theUsersWordWasOpenUntilNow = (): boolean => {
+  if (!fieldWithAWordOpen) return false
+  fieldWithAWordOpen = null
+  tellMainTheUsersWordIsOpen(false)
+  return true
+}
 page.addEventListener(
   'compositionend',
-  (e) => {
-    fieldWithAWordOpen = null
-    tellMainWhetherTheUsersWordIsOpen(e, false)
-    if (!owedOnceTheWordIsPicked) return
+  () => {
+    if (!theUsersWordWasOpenUntilNow() || !owedOnceTheWordIsPicked) return
     owedOnceTheWordIsPicked = false
     askTheWindowToHandItBack()
   },
@@ -174,6 +178,7 @@ page.addEventListener(
 page.addEventListener(
   'pagehide',
   () => {
+    theUsersWordWasOpenUntilNow()
     if (takesTyping(caretHolder())) askTheWindowToHandItBack()
   },
   true

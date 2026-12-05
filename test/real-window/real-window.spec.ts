@@ -120,6 +120,8 @@ const MACOS_ASKS_TO_ALLOW_NOTIFICATIONS = 'Notifications may include'
 const TIME_FOR_COMING_BACK_TO_CLEAR_ANYTHING_MS = 3_000
 const TIME_FOR_A_MENU_KEY_TO_LAND_MS = 1_500
 const PAST_KOLOFTS_GUARD_AGAINST_REPEATING_A_NOTICE_MS = 6_000
+const TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS = 1_000
+const WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS = 3_000
 
 async function allowNotificationsWhenMacOSAsks(shownAnyway: () => boolean): Promise<void> {
   await expect
@@ -469,7 +471,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       const before = (await terminalText(page, typing)).trimEnd()
       typeNihao()
       const clicked = driven.click('#name')
-      await page.waitForTimeout(1_000)
+      await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
       realKey(KEY_SPACE)
       await expect
         .poll(async () =>
@@ -517,10 +519,12 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
         await expect(field).toBeFocused()
         typeNihao()
         const clicked = driven.click(`#${agentsField}`)
-        await page.waitForTimeout(1_000)
+        await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
         realKey(KEY_SPACE)
         await expect.poll(() => textIn(field)).toBe('你好')
+        const picked = Date.now()
         await clicked
+        expect(Date.now() - picked).toBeLessThan(WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS)
         expect(await driven.evaluate(() => document.activeElement?.id)).toBe(agentsField)
       }
       screenshot(testInfo.outputPath('pinyin-kept-in-page.png'))

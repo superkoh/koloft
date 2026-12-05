@@ -52,7 +52,7 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   ipc.on(CHANNELS.overlayReady, () => pageRouting.overlayReady())
   ipc.on(CHANNELS.userComposing, (on: unknown) => userComposing(on === true))
   // PLATFORM§10
-  ipc.onEvent(CHANNELS.pageFieldLeft, (e) => {
+  ipc.onEvent(CHANNELS.inputMethodBackNeeded, (e) => {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     ipc.push(CHANNELS.takeInputMethodBack)
   })

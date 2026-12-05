@@ -21,8 +21,10 @@ import {
   cdpRefusal,
   closeBrowser,
   connectCdp,
+  countHandBacksInTheWindow,
   globeIcon,
   guestByUrl,
+  inputMethodIn,
   newWebTab,
   openBrowser,
   openTabs,
@@ -38,6 +40,7 @@ const FOCUS_REPORTS_ON = '\x1b[?1004h'
 const REPORT_FOCUS_LOST = '\x1b[O'
 const REPORT_FOCUS_GOT = '\x1b[I'
 const TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS = 3_000
+const TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS = 500
 
 test.describe('CDP relay driven by a real Playwright client over the endpoint Koloft injects into the launch env', () => {
   async function drivenSession(page: Page, env: E2EEnv): Promise<string> {
@@ -219,7 +222,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   }) => {
     test.setTimeout(240_000)
     type Main = typeof globalThis & { __sentToTheProgram: string[] }
-    type Watched = Window & { __handBacks: number; __focusMovesHeard: string[] }
+    type Watched = Window & { __focusMovesHeard: string[] }
     const sentToTheProgram = (): Promise<string> =>
       app.evaluate(() => (globalThis as Main).__sentToTheProgram.join(''))
     await withServer(async (server) => {
@@ -264,15 +267,10 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           ;(globalThis as Main).__sentToTheProgram.length = 0
         })
 
+        const handBacks = await countHandBacksInTheWindow(page)
         await page.evaluate(() => {
           const w = window as unknown as Watched
-          w.__handBacks = 0
           w.__focusMovesHeard = []
-          new MutationObserver((changes) => {
-            for (const change of changes)
-              for (const added of change.addedNodes)
-                if (added.nodeName === 'TEXTAREA') w.__handBacks++
-          }).observe(document.body, { childList: true })
           for (const type of ['focusin', 'focusout', 'focus', 'blur'])
             document.addEventListener(type, () => w.__focusMovesHeard.push(type), true)
         })
@@ -286,9 +284,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.click('button')
         expect(await p.textContent('#out')).toBe('got Again')
 
-        await expect
-          .poll(() => page.evaluate(() => (window as unknown as Watched).__handBacks))
-          .toBeGreaterThan(0)
+        await expect.poll(handBacks).toBeGreaterThan(0)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
           'xterm-helper-textarea'
         )
@@ -305,7 +301,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   })
 
   // PLATFORM§10
-  test('a word the user has open in a field of their own Workbench page holds another session’s client until the word is picked; a composition event the page made up itself holds nothing', async ({
+  test('a word the user has open in a field of their own Workbench page holds another session’s client until the word is picked; a composition event the page made up itself holds nothing, and neither does a word left open in a page that has gone elsewhere', async ({
     app,
     page,
     env
@@ -322,28 +318,34 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const own = await guestByUrl(app, '/own')
         const line = own.locator('#line')
         await line.click({ timeout: 20_000 })
+        const theClientsCommandComesBackUnheld = async (): Promise<void> => {
+          const asked = Date.now()
+          await driven.evaluate(() => 'ran')
+          expect(Date.now() - asked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        }
 
         await line.evaluate((el) => {
           el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
         })
-        await app.evaluate(() => 'main has heard whatever the page sent')
-        const asked = Date.now()
-        await driven.evaluate(() => 'ran')
-        expect(Date.now() - asked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        await page.waitForTimeout(TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS)
+        await theClientsCommandComesBackUnheld()
 
-        const ime = await own.context().newCDPSession(own)
-        await ime.send('Input.imeSetComposition', {
-          text: 'ni',
-          selectionStart: 2,
-          selectionEnd: 2
-        })
+        const { openAWord, pickTheWord } = await inputMethodIn(own)
+        await openAWord()
         let ran = false
         const held = driven.evaluate(() => 'ran').then(() => (ran = true))
         await page.waitForTimeout(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
         expect(ran).toBe(false)
-        await ime.send('Input.insertText', { text: '你' })
+        const picked = Date.now()
+        await pickTheWord()
         await held
+        expect(Date.now() - picked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
         await expect(line).toHaveValue('你')
+
+        await openAWord()
+        await page.waitForTimeout(TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS)
+        await own.goto(server.page('/elsewhere', '<title>Elsewhere</title>'))
+        await theClientsCommandComesBackUnheld()
       } finally {
         await browser.close()
       }

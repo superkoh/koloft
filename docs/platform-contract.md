@@ -747,15 +747,20 @@ promise nobody handled to the same log, with no toast.
   button or back, left raw "ni hao" in the field and the Space typed a space; with no
   focus move in the other guest the word was picked, 3 of 3. Holding the other guest's
   focus move until the word is picked keeps it (measured 2026-12-05, the same image and
-  Electron): a session preload script hears `compositionstart`, a `compositionupdate`
-  per key and `compositionend`, all with `isTrusted` true, for a word typed in an
-  `<input>` of the top frame and of a `srcdoc` iframe; with the Playwright `click` on
-  the other guest's field held from the first of them to the last, Space picked 你好
-  and the click then landed, 4 of 4, where the same case without the hold left
-  "ni hao ". An event the page's own script dispatches (`new CompositionEvent`) reaches
-  that listener with `isTrusted` false, and one made by CDP's
-  `Input.imeSetComposition` with true, ended by `Input.insertText` (hidden e2e window,
-  the same day).
+  Electron): with the Playwright `click` on the other guest's field held from the
+  word's `compositionstart` to its `compositionend`, as a session preload script hears
+  them in an `<input>` of the top frame and of a `srcdoc` iframe, Space picked 你好 and
+  the click then landed, 4 of 4, where the same case without the hold left "ni hao ".
+  For that Pinyin word a listener in the page hears `compositionstart` and a
+  `compositionupdate` per key (and one more at Space) with `isTrusted` true, then
+  `compositionend` with `isTrusted` false, 2 of 2; a word made by CDP's
+  `Input.imeSetComposition` and ended by `Input.insertText` reads the same (hidden e2e
+  window, the same day). So `isTrusted` tells a word's start and keys from an event the
+  page's own script dispatches (`new CompositionEvent`, always false), and cannot tell
+  its end. A page that navigates away with such a word open fires no `compositionend`
+  for it, and its `pagehide` listener still runs and its `ipcRenderer.send` from there
+  reaches main (same window, same day: a hold ended only by `compositionend` lasted
+  its full 8 s after the navigation, one ended in `pagehide` too was over at once).
 
 ## §11 `<webview>` guests: permissions
 

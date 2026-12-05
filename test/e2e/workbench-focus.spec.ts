@@ -15,9 +15,11 @@ import {
 import {
   BROWSER_MENU_IDS,
   addressField,
+  countHandBacksInTheWindow,
   crashGuest,
   guestByUrl,
   guestContents,
+  inputMethodIn,
   newWebTab,
   rendererZoomFactor,
   typeInAddressBar
@@ -388,10 +390,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     test.setTimeout(300_000)
     const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
       await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx08')
-    const composition = (type: string): Promise<void> =>
-      line.evaluate((el, t) => {
-        el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
-      }, type)
+    const { openAWord, pickTheWord } = await inputMethodIn(own)
 
     await line.click({ timeout: 20_000 })
     await own.keyboard.type('abc')
@@ -408,12 +407,12 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     ).toEqual([1, 2])
 
     await own.keyboard.type('d')
-    await composition('compositionstart')
+    await openAWord()
     await forgetWhatWasHeard()
     await aFieldOfTheOtherPageLosesTheCaret()
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
     expect(await heard()).toEqual([])
-    await composition('compositionend')
+    await pickTheWord()
     await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
 
     const block = own.locator('#block')
@@ -469,33 +468,23 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     page
   }) => {
     test.setTimeout(300_000)
-    type Watched = Window & { __handBacks: number }
     const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
       await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx10')
-    const composition = (type: string): Promise<void> =>
-      line.evaluate((el, t) => {
-        el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
-      }, type)
+    const { openAWord, pickTheWord } = await inputMethodIn(own)
 
     await line.click({ timeout: 20_000 })
     await own.keyboard.type('abc')
-    await composition('compositionstart')
+    await openAWord()
     await aFieldOfTheOtherPageLosesTheCaret()
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    const handBacksInTheWindow = await countHandBacksInTheWindow(page)
     await centerTerm(page).click()
     await expect.poll(() => focusOwner(page)).toBe('tui')
     await forgetWhatWasHeard()
-    await page.evaluate(() => {
-      const w = window as unknown as Watched
-      w.__handBacks = 0
-      new MutationObserver((changes) => {
-        for (const change of changes)
-          for (const added of change.addedNodes) if (added.nodeName === 'TEXTAREA') w.__handBacks++
-      }).observe(document.body, { childList: true })
-    })
-    await composition('compositionend')
-    await expect.poll(() => page.evaluate(() => (window as unknown as Watched).__handBacks)).toBe(1)
+    await pickTheWord()
+    await expect.poll(handBacksInTheWindow).toBe(1)
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await handBacksInTheWindow()).toBe(1)
     expect(await heard()).toEqual([])
   })
 })
