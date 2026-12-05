@@ -21,7 +21,7 @@ export function codexRefusedTheCommandLeftInItsComposer(lines: string[], typed: 
   return withoutWrapsOrSpaces.startsWith(`•Unrecognizedcommand'${name}'`)
 }
 
-const CODEX_PANEL_KEY_HINT = /\b(esc (back|close|exit)|q close)\b/
+const CODEX_PANEL_KEY_HINT = /\b(esc (back|cancel|close|exit)|q close)\b/
 
 // CODEX§21
 export function codexShowsAPanel(lines: string[]): true | undefined {
