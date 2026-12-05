@@ -91,7 +91,7 @@ import {
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
 import { unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
-import { lastLinesOnceWritten, writeOnScreen } from './terminalScreens'
+import { lastLinesOnceWritten, stopReportsFromEndedScreen, writeOnScreen } from './terminalScreens'
 import { requestCloseSession, requestCloseTab } from './closeFlow'
 import {
   allDirty,
@@ -1030,6 +1030,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const off = window.api.terminal.onExit((e) => {
+      stopReportsFromEndedScreen(e.id)
       const runStarted = fillsOf(STARTED_BEFORE_EXIT)
         .map((started) => started(e.id))
         .some(Boolean)

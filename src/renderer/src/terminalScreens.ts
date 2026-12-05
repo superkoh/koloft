@@ -85,6 +85,13 @@ export function writeOnScreen(id: string, text: string): void {
   shown.get(id)?.term.write(text)
 }
 
+// CC§12 CODEX§25 AGY§27
+const MOUSE_AND_FOCUS_REPORTS_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l'
+
+export function stopReportsFromEndedScreen(id: string): void {
+  writeOnScreen(id, MOUSE_AND_FOCUS_REPORTS_OFF)
+}
+
 export function screenSizedToPane(id: string): void {
   const s = shown.get(id)
   if (s) s.sizedToPane = true
