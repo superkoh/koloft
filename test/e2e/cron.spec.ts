@@ -41,6 +41,7 @@ import {
   menuItemTexts,
   openMenu,
   openWorktreeSession,
+  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -283,10 +284,23 @@ async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('.modal-foot .btn-primary').click()
 }
 
-function startAKidOnlyInTheFirstRun(env: E2EEnv): string {
-  const once = path.join(env.home, 'kid-started')
-  return `[ -f ${once} ] || { touch ${once}; ${START_A_KID}; }`
+const BACKEND_OF_AGENT: Record<NonNullable<JobSpec['agent']>, BackendId> = {
+  Codex: 'codex',
+  Antigravity: 'agy'
 }
+
+function startAKidIn(agent: NonNullable<JobSpec['agent']>): string {
+  const backend = BACKEND_OF_AGENT[agent]
+  return `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
+}
+
+function startAKidOnlyInTheFirstRun(env: E2EEnv, startAKid = START_A_KID): string {
+  const once = path.join(env.home, 'kid-started')
+  return `[ -f ${once} ] || { touch ${once}; ${startAKid}; }`
+}
+
+const KEPT_FOR_A_SESSION_OF_THE_SAME_AGENT =
+  'the session it started is of the same agent as the run'
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'
 const KEPT_FOR_THE_SESSION_IT_STARTED =
@@ -1668,7 +1682,31 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       }
     })
 
-    test(`BB-M37 after a relaunch in ${agent}: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
+    test(`BB-M37 in ${agent}, ${KEPT_FOR_A_SESSION_OF_THE_SAME_AGENT}: ${KEPT_FOR_THE_SESSION_IT_STARTED}`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      setUp(env)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const dlg = await openCron(page, 'ws-a')
+        await createClosingJob(dlg, {
+          agent,
+          name: 'Nightly report',
+          task: `${shell} ${startAKidOnlyInTheFirstRun(env, startAKidIn(agent))}; ${untilThere(env, 'go-run')}`,
+          permission
+        })
+        await clickRunNow(page, 'Nightly report')
+        await theRunWaitsForTheSessionItStartedThenClosesItself(page, env, 'ws-a', 'Nightly report')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    test(`BB-M37 after a relaunch in ${agent}:${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -2698,7 +2736,40 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       }
     })
 
-    test(`BB-M37 after a relaunch${agent ? ` in ${agent}` : ''} on a remote workspace: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
+    if (agent) {
+      test(`BB-M37 in ${agent} on a remote workspace, ${KEPT_FOR_A_SESSION_OF_THE_SAME_AGENT}: ${KEPT_FOR_THE_SESSION_IT_STARTED}`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        installFakeRemote(env)
+        setUp(env)
+        gitInit(remoteDir(env))
+        env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+        const { app, page } = await launchWithRemote(env)
+        try {
+          await addRemoteWorkspace(page, env)
+          const dlg = await openCron(page, REMOTE_WS_NAME)
+          await createClosingJob(dlg, {
+            agent,
+            name: 'Remote report',
+            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${startAKidOnlyInTheFirstRun(env, startAKidIn(agent))}; ${untilThere(env, 'go-run')}`,
+            permission
+          })
+          await clickRunNow(page, 'Remote report')
+          await theRunWaitsForTheSessionItStartedThenClosesItself(
+            page,
+            env,
+            REMOTE_WS_NAME,
+            'Remote report'
+          )
+        } finally {
+          await quitAndClose(app)
+          killFakeRemote(env)
+        }
+      })
+    }
+
+    test(`BB-M37 after a relaunch${agent ? ` in ${agent}` : ''} on a remote workspace:${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
       env
     }) => {
       test.setTimeout(360_000)
