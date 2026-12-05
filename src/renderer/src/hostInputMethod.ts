@@ -1,3 +1,6 @@
+import type { GuestElement } from './components/BrowserGuest'
+import { guestId } from './components/WorkbenchWebGuests'
+
 const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
 const A_FIELD_WORDS_ARE_TYPED_IN =
   'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email], input[type=password]'
@@ -11,7 +14,12 @@ let handingBack = false
 function handTheInputMethodBack(): void {
   handBackFrame = 0
   const field = document.activeElement
-  if (!(field instanceof HTMLElement) || !field.matches(A_FIELD_WORDS_ARE_TYPED_IN)) return
+  if (!(field instanceof HTMLElement)) return
+  if (field.tagName === 'WEBVIEW') {
+    window.api.browser.takeInputMethodBackInPage(guestId(field as GuestElement))
+    return
+  }
+  if (!field.matches(A_FIELD_WORDS_ARE_TYPED_IN)) return
   if (field === fieldWithAWordOpen) {
     owedOnceTheWordIsPicked = true
     return
