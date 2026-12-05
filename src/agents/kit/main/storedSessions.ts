@@ -194,6 +194,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private pendingLaunches = new Set<Promise<{ id: string; cwd: string }>>()
   private starting = new Set<LaunchedSession>()
   private startingIn = new Set<{ folder?: string }>()
+  private askWatchers = new Set<(tabId: string) => void>()
   protected shuttingDown = false
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
@@ -915,7 +916,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return { id: run.tabId, cwd }
   }
 
+  watchAsks(mayHaveChanged: (tabId: string) => void): () => void {
+    this.askWatchers.add(mayHaveChanged)
+    return () => void this.askWatchers.delete(mayHaveChanged)
+  }
+
   observe(tabId: string, event: SessionEvent): void {
+    for (const watch of this.askWatchers) watch(tabId)
     const run = this.runs.get(tabId)
     if (event.type === 'degraded') {
       this.markDegraded(run)

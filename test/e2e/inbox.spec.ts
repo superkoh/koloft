@@ -425,6 +425,42 @@ test('a command a Codex session wants to run is a card in the Inbox, and Allow t
   }
 })
 
+// CODEX§3
+test('two commands a Codex session asks for at once: Allow on the card of the first is taken, and the card then asks for the second, whose Allow approves it too', async ({
+  env
+}) => {
+  installCodex(env)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await newSessionInWith(page, 'ws-a', 'Codex')
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    const codexTab = (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.backendId === 'codex'
+    )!.tabId as string
+    await typeInto(page, codexTab, 'please approve both')
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-approval/, { timeout: 30_000 })
+    await openInbox(page)
+    const card = inboxCard(page, 'wants to run a command')
+    await expect(card).toContainText('echo first')
+    await card.locator('.ibx-btn', { hasText: 'Allow' }).click()
+    await expect
+      .poll(() => codexAnswers(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
+      .toEqual([{ decision: 'accept' }])
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-approval/)
+    const second = inboxCard(page, 'wants to run a command')
+    await expect(second).toContainText('echo second')
+    await second.locator('.ibx-btn', { hasText: 'Allow' }).click()
+    await expect
+      .poll(() => codexAnswers(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
+      .toEqual([{ decision: 'accept' }, { decision: 'accept' }])
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/, { timeout: 30_000 })
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
 // AGY§19
 test('a plan an Antigravity session waits on is a card quoting the whole plan; Approve there tells agy the plan is approved and moves the card to Done as Answered', async ({
   env

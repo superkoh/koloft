@@ -3777,7 +3777,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-      askWentUnanswered: () => false
+      askWentUnanswered: () => false,
+      watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged)
     })
     for (const keyBeforeRead of [1500, 2500]) {
       vi.mocked(sessions['deps'].events).mockClear()

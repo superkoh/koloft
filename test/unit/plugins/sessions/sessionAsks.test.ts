@@ -80,7 +80,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
     ownerTouchedSince: () => false,
     ...more
   }
-  const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
+  const { agents, given, askMayHaveChanged } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
   agentsOf.set(asks, agents)
@@ -89,7 +89,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
     asksChanged: (t) => void asksChanged.push(t),
     answered: (tab, reply) => void answered.push({ tab, reply })
   })
-  return { asks, session, writes, asksChanged, answered }
+  return { asks, session, writes, asksChanged, answered, askMayHaveChanged }
 }
 
 const HOOK = '4242'
@@ -457,6 +457,35 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
     expect(writes.map((w) => w.data)).toEqual(['y'])
   })
+
+  // CODEX§3 AGY§10
+  it.each(['codex', 'agy'] as const)(
+    'a %s approval whose place a second one takes while the session still waits for approval: the second is told as asked, the answer to the first counts as taken, and the second takes an answer at once',
+    async (backend) => {
+      let approval: { id: number; command: string } | undefined = { id: 0, command: 'touch a.txt' }
+      const { asks, session, writes, asksChanged, askMayHaveChanged } = setup({
+        backendOf: () => backend,
+        status: () => 'approval',
+        pendingApproval: () => approval
+      })
+      const asked: string[] = []
+      asks.listen({ asked: (_t, ask) => void asked.push(ask.id) })
+      askMayHaveChanged(MANAGED)
+      expect(asked).toEqual(['0'])
+      session.takesKeys = false
+      const first = asks.answerSession(MANAGED, 'yes', { askId: '0' })
+      await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['y']))
+      asksChanged.length = 0
+      approval = { id: 1, command: 'touch b.txt' }
+      askMayHaveChanged(MANAGED)
+      expect(asksChanged).toEqual([MANAGED])
+      expect(asked).toEqual(['0', '1'])
+      expect(await first).toBeUndefined()
+      session.takesKeys = true
+      expect(await asks.answerSession(MANAGED, 'yes', { askId: '1' })).toBeUndefined()
+      expect(writes.map((w) => w.data)).toEqual(['y', 'y'])
+    }
+  )
 
   // CODEX§20
   it('a Codex dialog of several questions takes one line per question, each pressed as its digit or as a note under "None of the above"; a reply of any other line count is refused and presses nothing', async () => {

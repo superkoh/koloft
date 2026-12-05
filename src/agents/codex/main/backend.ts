@@ -36,7 +36,8 @@ export function codexBackend(
         keys: CODEX_ANSWER_KEYS,
         answerInPlace: async () => false,
         // CODEX§20
-        askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId)
+        askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId),
+        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged)
       }),
       ...codexMessages({
         queue: (tabId, text, clientId) => sessions.queueMessage(tabId, text, clientId),
