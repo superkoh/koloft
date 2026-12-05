@@ -813,11 +813,11 @@ export class ClaudeBackend implements SessionBackend {
       machine ? MIRROR_STATUS_LOG_POLL_MS : LOCAL_STATUS_LOG_POLL_MS,
       tabNoteFirst
     )
-    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainAll)
+    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainChanged)
     return () => {
       drops?.close()
       logs.stop()
-      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainAll)
+      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainChanged)
         this.drainMirroredStatusLogs.delete(machine)
     }
   }
@@ -833,7 +833,7 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): { stop: () => void; drainAll: () => void } {
+  ): { stop: () => void; drainChanged: () => void } {
     const drain = (name: string): void => {
       const full = path.join(dir, name)
       before?.(full)
@@ -847,23 +847,32 @@ export class ClaudeBackend implements SessionBackend {
         drain(name)
       })
     } catch {}
-    const drainAll = (): void => {
-      void fs.promises.readdir(dir).then(
-        (names) => {
-          for (const name of names) {
-            if (name.endsWith(STATUS_LOG_SUFFIX)) drain(name)
-          }
-        },
-        () => {}
+    const logsIn = (): Promise<string[]> =>
+      fs.promises.readdir(dir).then(
+        (names) => names.filter((name) => name.endsWith(STATUS_LOG_SUFFIX)),
+        () => []
+      )
+    const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
+    const drainChanged = (): void => {
+      void logsIn().then((names) =>
+        Promise.all(
+          names.map(async (name) => {
+            const full = path.join(dir, name)
+            const size = await fs.promises.stat(full).then(
+              (s) => s.size,
+              () => undefined
+            )
+            if (size !== undefined && size !== this.statusLogCursors.get(full)?.offset) drain(name)
+          })
+        )
       )
     }
-    const poll = setInterval(drainAll, pollMs)
     return {
       stop: () => {
         watcher?.close()
         clearInterval(poll)
       },
-      drainAll
+      drainChanged
     }
   }
 

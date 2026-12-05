@@ -298,7 +298,8 @@ it('says the same while the hook pull that brings the lines in is still running 
   expect(asked).toHaveLength(1)
   hookPullGate = new Promise((done) => (letTheHookPullEnd = done))
   const hookPulls = (): number => rsyncs.filter((r) => r.endsWith('.koloft/hook-sessions')).length
-  while (hookPulls() < 2) await tick(100)
+  for (let waited = 0; waited < 50 && hookPulls() < 2; waited++) await tick(100)
+  expect(hookPulls()).toBe(2)
   expect(asked).toHaveLength(2)
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
   letTheHookPullEnd()
