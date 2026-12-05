@@ -1319,6 +1319,28 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   8 s, nothing ran (1 run). The create box offers only `1. Yes, allow creation` and `2.
   No, deny creation`: `4` did nothing, and `use pnpm instead` then Enter created the file
   (Enter takes the highlighted "Yes"; 1 run); Esc declined it (1 run).
+- **On 1.5.24 a file to create and a file to edit send the same 7501 msg, and their no
+  keys differ; only the hook's tool tells them apart.** agy 1.5.24 (build
+  `1.5.24-5270640559783936`, the binary above), Docker `--network none`
+  (`koloft-probe-muse-agy`, a plain user, tmux 160×50), a fresh `--gemini_dir` per run
+  with onboarding and trust seeded and a `PreToolUse` hook logging its `toolCall.name`
+  and a time stamp, a fake Gemini server making one tool call, `AGY_CLI_OSC7501=on`,
+  the key sent 1.5 s after `blocked`, 2026-12-04; 24 runs, 9 of them with the hook. In
+  those 9 the files were read afterwards (none created, none changed), and
+  `settings.json` never gained `allowNonWorkspaceAccess`.
+
+  | ask | 7501 msg | hook `toolCall.name` | the box | what declines | does nothing |
+  |---|---|---|---|---|---|
+  | create a file inside the workspace | `Approve Edit: Write: <path>` | `write_file` | 1 Yes / 2 No, deny creation | `2`, Esc | — |
+  | create a file outside it | `Approve Edit: Write: <path>` | `write_file` | 1 Yes / 2 Yes, and always allow non-workspace access / 3 No, deny creation | `3`, Esc | — |
+  | edit a file, inside or outside | `Approve Edit: Write: <path>` | `edit_file` | 1 Yes, accept / 2 No, reject | `2` | Esc ("Esc disabled during file edits"), `4` |
+  | read a file outside it | `Approve ReadFile: Read: <path>` | `read_file` | 1 Yes / 2 Yes, and always allow… / 3 No, deny access | `3`, Esc | `4` |
+  | run a command | `Approve Bash: <cmd>` | `run_command` | as on 1.5.5 | `4` | — |
+
+  The hook ran 6–22 ms before the `blocked` frame each time. The waiting step's
+  `requestedInteraction.permission.resource.action` was `write_file` for the edit too, so
+  `GetCascadeTrajectory` does not tell them apart either. A digit's no left the step
+  `CANCELED` or `ERROR`, Esc `CANCELED`; each gave `idle` 21–76 ms after the key.
 - **A plan reject with words goes as one message.** `SendUserCascadeMessage` of
   `[Rejected] implementation_plan.md\nuse pnpm instead` reached the model as
   `<USER_REQUEST>\n[Rejected] implementation_plan.md\nuse pnpm instead\n</USER_REQUEST>`
