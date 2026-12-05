@@ -336,9 +336,11 @@ your Mac
             Its questions come to the room as cards, with a button per option, like your butler's. A
             small line on the card says how to answer in words too, like
             <code>Reply yes or no, or say what to do instead.</code>: while the question waits, a
-            line you write that way in the room answers it. When it asks for your OK, words that are
-            not yes or no, like "use pnpm instead", are a no: nothing runs, and the session gets
-            your words as what to do instead. For a plan the line is
+            line you write that way in the room answers it. When it asks for your OK, only
+            <code>yes</code>, <code>y</code>, <code>ok</code>, <code>okay</code>,
+            <code>approve</code> or <code>1</code> (big or small letters) means yes. Other words
+            that are not a plain no, like "use pnpm instead" or even "sure", are a no too: nothing
+            runs, and the session gets your words as what to do instead. A plan's card usually says
             <code>Reply yes to approve, or say what to change.</code> If Koloft could say no but not
             pass on your words, it tells you so with
             <code>Koloft said no for you, but did not send your words: …</code>. This works for
