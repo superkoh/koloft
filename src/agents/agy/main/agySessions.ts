@@ -377,10 +377,16 @@ const CREATES_OR_READS_RE =
 const READING_TOOLS = new Set(['read_file', 'view_file'])
 
 // AGY§14 AGY§26 AGY§29
-function noKeyFor(blockedMessage: string | undefined, toolFromHook: string | undefined): string {
+function noKeyFor(
+  blockedMessage: string | undefined,
+  toolFromHook: string | undefined,
+  fileFromHook: string | undefined
+): string {
   const named = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1]
-  if (named === NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT)
-    return EDITS_RE.test(toolFromHook ?? '') ? KEYS.noEdit : KEYS.noCreateOrRead
+  if (named === NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT) {
+    const theHookIsThisAsk = !!fileFromHook && blockedMessage!.endsWith(`: ${fileFromHook}`)
+    return theHookIsThisAsk && EDITS_RE.test(toolFromHook ?? '') ? KEYS.noEdit : KEYS.noCreateOrRead
+  }
   const asking = named ?? toolFromHook ?? ''
   if (EDITS_RE.test(asking)) return KEYS.noEdit
   return CREATES_OR_READS_RE.test(asking) ? KEYS.noCreateOrRead : KEYS.noCommand
@@ -3155,7 +3161,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         : undefined
     return {
       fromTool: tool,
-      noKey: noKeyFor(status.msg, tool?.name),
+      noKey: noKeyFor(status.msg, tool?.name, file),
       approval: {
         id,
         command: commandLine ?? file,

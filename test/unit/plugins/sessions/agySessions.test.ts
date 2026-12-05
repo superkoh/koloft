@@ -3204,8 +3204,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     ]
   })
 
-  // AGY§26
-  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook stands behind, 4 on a command or a tool it does not know", async () => {
+  // AGY§14 AGY§26
+  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook on that same file stands behind, 4 on a command or a tool it does not know", async () => {
     const id = await boundTab()
     const OUTSIDE = '/elsewhere/outside.txt'
     const asks: [tool: string, args: Record<string, unknown>, message: string, noKey: string][] = [
@@ -3223,6 +3223,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       ['write_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
       ['edit_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, '2'],
       ['search_web', { query: 'x' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
+      ['edit_file', { Path: '/elsewhere/other.txt' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
       ['run_command', { CommandLine: 'ls' }, 'Approve Bash: ls', '4'],
       ['edit_file', { Path: OUTSIDE }, `Approve WriteFile: Write: ${OUTSIDE}`, ESC],
       ['edit_file', { Path: OUTSIDE }, 'no tool named', '2'],

@@ -1334,10 +1334,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   The hook ran 6–22 ms before the `blocked` frame each time. The waiting step's
   `requestedInteraction.permission.resource.action` was `write_file` for the edit too, so
   `GetCascadeTrajectory` does not tell them apart either. A digit's no left the step
-  `CANCELED` or `ERROR`, Esc `CANCELED`; each gave `idle` 21–76 ms after the key. So for
-  an `Edit` msg Koloft takes the hook's tool: `2` only when that is an edit tool, Esc
-  otherwise (an Esc on an edit box allows nothing; a `2` on an outside create allows for
-  good).
+  `CANCELED` or `ERROR`, Esc `CANCELED`; each gave `idle` 21–76 ms after the key.
 - **A plan reject with words goes as one message.** `SendUserCascadeMessage` of
   `[Rejected] implementation_plan.md\nuse pnpm instead` reached the model as
   `<USER_REQUEST>\n[Rejected] implementation_plan.md\nuse pnpm instead\n</USER_REQUEST>`
