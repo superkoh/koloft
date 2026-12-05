@@ -173,7 +173,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow'>
+  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow' | 'newInTheMirrorSince'>
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -295,7 +295,11 @@ export class ClaudeBackend implements SessionBackend {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
-      onThisMac: (tabId) => !d.tracker.remoteOf(tabId)
+      onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
+      onScreenNoSoonerThan: (tabId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host ? d.machines.newInTheMirrorSince(host) : Date.now()
+      }
     })
   }
 
