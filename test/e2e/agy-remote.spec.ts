@@ -26,6 +26,7 @@ import {
   gitInit,
   gitRepoWithAnIncludedEnv,
   INCLUDED_ENV,
+  koloftSessionCommandFromAClaudeTabReadsAgysScreen,
   killSession,
   newSessionInWith,
   oneStillRunning,
@@ -334,6 +335,30 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         .toContain(`Answer to: ${KEPT_AFTER_COMMAND_BACKSPACE}`)
       expect(agyTranscriptOf(env, id, path.join(machineHome(env), '.gemini'))).not.toContain(
         ERASED_BY_COMMAND_BACKSPACE
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§23
+  test('koloft session command from a session on this Mac hands back the card a remote agy drew for /help, read off its screen soon after the Enter, as in a local tab; a command agy does not know comes back as agy’s own refusal, never reaches the model, and leaves agy’s box empty for the next prompt', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'first turn')
+      const agy = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => machineTranscriptOf(env, agy.id), { timeout: 60_000 })
+        .toContain('Answer to: first turn')
+      await koloftSessionCommandFromAClaudeTabReadsAgysScreen(page, env, agy, () =>
+        machineTranscriptOf(env, agy.id)
       )
     } finally {
       await quitAndClose(app)

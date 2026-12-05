@@ -22,6 +22,7 @@ import {
   menuItemTexts,
   newSessionInWith,
   oneStillRunning,
+  handedFromKoloft,
   openMenu,
   openWorktreeSession,
   processAlive,
@@ -174,17 +175,6 @@ async function liveCodexThreads(page: Page): Promise<string[]> {
     .filter((s) => s.backendId === 'codex' && s.alive && s.nativeSessionId)
     .map((s) => s.nativeSessionId!)
     .sort()
-}
-
-function handedFromKoloft(env: E2EEnv): string[] {
-  const file = path.join(env.home, 'fake-claude-peer.jsonl')
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
-    .filter((m) => m.includes('(From Koloft:) '))
 }
 
 async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {

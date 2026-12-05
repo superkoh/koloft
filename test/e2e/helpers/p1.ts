@@ -53,6 +53,17 @@ export function readCalls(env: E2EEnv): ClaudeCall[] {
   return readAllCalls(env).filter((c) => path.dirname(c.cwd) !== conductors)
 }
 
+export function handedFromKoloft(env: E2EEnv): string[] {
+  const file = path.join(env.home, 'fake-claude-peer.jsonl')
+  if (!fs.existsSync(file)) return []
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
+    .filter((m) => m.includes('(From Koloft:) '))
+}
+
 export function readAllCalls(env: E2EEnv): ClaudeCall[] {
   if (!fs.existsSync(env.claudeCalls)) return []
   return fs
@@ -339,6 +350,43 @@ export async function agyConversationOnceFirstTurnEnded(
     )
     .toBe(true)
   return found!
+}
+
+export async function koloftSessionCommandFromAClaudeTabReadsAgysScreen(
+  page: Page,
+  env: E2EEnv,
+  agy: { tabId: string; id: string },
+  agysTranscript: () => string
+): Promise<void> {
+  await startSessionIn(page, 'ws-a', { method: 'Claude' })
+  const ran = (command: string): RegExp =>
+    new RegExp(`\\(From Koloft:\\) ⌨️ \\*\\*[^*]+\\*\\* ran ${command}:\\n\`\`\`\\n`)
+
+  await runIn(page, centerTerm(page), `/koloft session command ${agy.id} /help`)
+  await expect
+    .poll(() => handedFromKoloft(env), { timeout: 60_000 })
+    .toContainEqual(
+      expect.stringMatching(
+        new RegExp(`${ran('/help').source}[\\s\\S]*Conversation: ${agy.id}\\n[\\s\\S]*\`\`\``)
+      )
+    )
+
+  await runIn(page, centerTerm(page), `/koloft session command ${agy.id} /stauts`)
+  await expect
+    .poll(() => handedFromKoloft(env), { timeout: 60_000 })
+    .toContainEqual(
+      expect.stringMatching(
+        new RegExp(`${ran('/stauts').source}[\\s\\S]*> Unknown command: /stauts\\n[\\s\\S]*\`\`\``)
+      )
+    )
+  expect(handedFromKoloft(env).join('\n')).not.toMatch(/printed nothing|pressed Esc/)
+
+  await page.evaluate(
+    ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+    [agy.tabId, 'after the refusal']
+  )
+  await expect.poll(agysTranscript, { timeout: 30_000 }).toContain('Answer to: after the refusal')
+  expect(agysTranscript()).not.toContain('stauts')
 }
 
 export interface SeedOptions {
