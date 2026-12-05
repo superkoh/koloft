@@ -463,14 +463,14 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
   })
 
   // PLATFORM§10
-  test('T-FX-10: a hand-back held for a word open in a page field goes, once the word is picked, to wherever the caret is by then: with the caret gone to the terminal meanwhile, the terminal gets it and the page field hears nothing', async ({
+  test('T-FX-10: the owner leaving a page field for the terminal, with a word open in the field and a hand-back held for it, ends the word, and the hand-back then goes to the terminal, once, while the page field hears nothing', async ({
     app,
     page
   }) => {
     test.setTimeout(300_000)
     const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
       await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx10')
-    const { openAWord, pickTheWord } = await inputMethodIn(own)
+    const { openAWord } = await inputMethodIn(own)
 
     await line.click({ timeout: 20_000 })
     await own.keyboard.type('abc')
@@ -478,12 +478,9 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await aFieldOfTheOtherPageLosesTheCaret()
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
     const handBacksInTheWindow = await countHandBacksInTheWindow(page)
+    await forgetWhatWasHeard()
     await centerTerm(page).click()
     await expect.poll(() => focusOwner(page)).toBe('tui')
-    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
-    expect(await handBacksInTheWindow()).toBe(0)
-    await forgetWhatWasHeard()
-    await pickTheWord()
     await expect.poll(handBacksInTheWindow).toBe(1)
     await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
     expect(await handBacksInTheWindow()).toBe(1)
