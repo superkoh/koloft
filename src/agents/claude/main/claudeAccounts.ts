@@ -339,7 +339,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function failLogin(tabId: string, why: string, terminalKept = true): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    endLoginWatch(tabId, w)
+    if (terminalKept) {
+      w.done = true
+      clearTimeout(w.giveUp)
+    } else endLoginWatch(tabId, w)
     const tail = plainTerminalTail(w.buf)
     sendLoginProgress(
       {
