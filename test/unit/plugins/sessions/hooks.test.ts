@@ -429,6 +429,26 @@ esac
     expect(fs.existsSync(noticeFile(regDir, 'tabStop'))).toBe(true)
   })
 
+  // CC§34
+  it('a turn the model API ends with an error, which fires StopFailure and no Stop, ends the turn as a Stop would, and leaves a notice Koloft left unread for the next turn', () => {
+    const settings = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabFail'), 'utf8')
+    )
+    const event = settings.hooks.StopFailure[0].hooks[0].command.split(' ').pop()
+    const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
+    fs.writeFileSync(noticeFile(regDir, 'tabFail'), noticeLine(moved))
+
+    const out = fire('tabFail', event, {
+      hook_event_name: 'StopFailure',
+      error: 'rate_limit',
+      last_assistant_message: 'API Error: Request rejected (429)'
+    })
+
+    expect(out).toBe('')
+    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+  })
+
   describe('while the owner is asleep', () => {
     it('the hook tells the agent, word for word, to go on without the owner and leave only what cannot be undone', () => {
       expect(OWNER_ASLEEP_PUSH).toBe(

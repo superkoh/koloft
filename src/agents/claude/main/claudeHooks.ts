@@ -185,8 +185,10 @@ case "$event" in
     wrote="$(shell_wrote "$where" "$key")"
     [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
     ;;
-  prompt|stop|notify)
+  prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
+    # CC§34
+    [ "$event" = "stop-failed" ] && event="stop"
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
@@ -353,6 +355,8 @@ export function hookSettings(
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
       Stop: [{ hooks: [{ type: 'command', command: cmd('stop') }] }],
+      // CC§34
+      StopFailure: [{ hooks: [{ type: 'command', command: cmd('stop-failed') }] }],
       Notification: [
         {
           matcher: NOTIFICATIONS_WAITING_ON_THE_PERSON,
