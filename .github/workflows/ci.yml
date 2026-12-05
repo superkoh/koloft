@@ -47,7 +47,9 @@ jobs:
 
       - run: npm run typecheck
 
-      - run: npm run test:unit
+      # Most unit tests wait on real timers rather than use the CPU, so on this 3-core
+      # runner 4 workers finish far sooner than vitest's default of cores − 1 = 2.
+      - run: npm run test:unit -- --maxWorkers=4
         timeout-minutes: 25
 
       # The e2e layer is deliberately not a gate: it drives a real built app through
