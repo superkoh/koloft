@@ -74,6 +74,7 @@ export const plugin: PluginManifest = {
     ],
     listens: [
       TAB_EXITED.name,
+      TAB_FORGOTTEN.name,
       TURN_STARTED.name,
       TURN_ENDED.name,
       QUESTION_ASKED.name,

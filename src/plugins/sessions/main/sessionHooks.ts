@@ -4,6 +4,7 @@ import {
   SESSION_BOUND,
   STATE_CHANGED,
   TAB_EXITED,
+  TAB_FORGOTTEN,
   TOOL_DONE,
   TURN_ENDED,
   TURN_OVER,
@@ -24,11 +25,18 @@ export function forgetAsksOfEndedTabs(
     slash: { closed(tabId: string): void }
     asks: MadeLater<{ forget(tabId: string): void }>
     instructionAsks: MadeLater<{ forget(tabId: string): void }>
+    replies: { tabGone(tabId: string): void }
   }
 ): void {
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.slash.closed(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))
+  moments.listen(
+    plugin.id,
+    TAB_EXITED,
+    ({ tabId, sessionGoesOn }) => sessionGoesOn || d.replies.tabGone(tabId)
+  )
+  moments.listen(plugin.id, TAB_FORGOTTEN, (tabId) => d.replies.tabGone(tabId))
 }
 
 export interface TurnParts {

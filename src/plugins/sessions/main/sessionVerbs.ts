@@ -984,6 +984,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   messaged(tabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
   tabMoved(oldTabId: string, newTabId: string): void
+  tabGone(tabId: string): void
   sendFrom(sender: string, ref: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   startForReply(
@@ -1556,6 +1557,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     messaged,
     startHelper,
     tabMoved,
+    tabGone: (tabId) => repliesOwed.forget(tabId),
     sendFrom,
     tellFromKoloft,
     startForReply
