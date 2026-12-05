@@ -18,6 +18,7 @@ let lefts: string[]
 let answerWhenQueueEmpty: (() => Promise<RunResult>) | undefined
 let rsyncAnswer: RunResult
 let rsyncGate: Promise<void>
+let hookPullGate: Promise<void>
 let target: RemoteTarget
 let sync: RemoteSync
 interface Bell {
@@ -44,7 +45,8 @@ function make(): RemoteSync {
     rsync: (host, remoteDir, localDir, extra) => {
       rsyncs.push(`${host} ${remoteDir}`)
       rsyncFlags.push(extra)
-      return rsyncGate.then(() => rsyncAnswer)
+      const gate = remoteDir === '.koloft/hook-sessions' ? hookPullGate : rsyncGate
+      return gate.then(() => rsyncAnswer)
     },
     listen: (_host, _cmd, onLine, onEnd) => {
       const bell: Bell = {
@@ -81,6 +83,7 @@ beforeEach(() => {
   answerWhenQueueEmpty = undefined
   rsyncAnswer = ok('')
   rsyncGate = Promise.resolve()
+  hookPullGate = Promise.resolve()
   changes = []
   lefts = []
   bells = []
@@ -283,6 +286,23 @@ it('says what is new in the mirror appeared on the machine after the round befor
   while (asked.length < 3) await tick(100)
   await tick(1)
   expect(runs).toHaveLength(4)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+})
+
+it('says the same while the hook pull that brings the lines in is still running as once it is over', async () => {
+  const asked: number[] = []
+  answerWhenQueueEmpty = () => (asked.push(Date.now()), Promise.resolve(ok('')))
+  let letTheHookPullEnd = (): void => {}
+  sync.start()
+  await tick(1)
+  expect(asked).toHaveLength(1)
+  hookPullGate = new Promise((done) => (letTheHookPullEnd = done))
+  const hookPulls = (): number => rsyncs.filter((r) => r.endsWith('.koloft/hook-sessions')).length
+  while (hookPulls() < 2) await tick(100)
+  expect(asked).toHaveLength(2)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+  letTheHookPullEnd()
+  await tick(1)
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
 })
 

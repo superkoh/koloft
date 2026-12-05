@@ -282,6 +282,7 @@ export class ClaudeBackend implements SessionBackend {
     () => this.d.remoteTargets(),
     (dir, host) => this.watchHookRegistrations(dir, host)
   )
+  private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
@@ -484,7 +485,9 @@ export class ClaudeBackend implements SessionBackend {
     return true
   }
 
-  mirrorPulled(): void {}
+  mirrorPulled(host: string): void {
+    this.drainMirroredStatusLogs.get(host)?.()
+  }
 
   foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
     return [claudeRecordsFolder(landing)]
@@ -810,9 +813,12 @@ export class ClaudeBackend implements SessionBackend {
       machine ? MIRROR_STATUS_LOG_POLL_MS : LOCAL_STATUS_LOG_POLL_MS,
       tabNoteFirst
     )
+    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainAll)
     return () => {
       drops?.close()
-      logs()
+      logs.stop()
+      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainAll)
+        this.drainMirroredStatusLogs.delete(machine)
     }
   }
 
@@ -827,7 +833,7 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): () => void {
+  ): { stop: () => void; drainAll: () => void } {
     const drain = (name: string): void => {
       const full = path.join(dir, name)
       before?.(full)
@@ -841,7 +847,7 @@ export class ClaudeBackend implements SessionBackend {
         drain(name)
       })
     } catch {}
-    const poll = setInterval(() => {
+    const drainAll = (): void => {
       void fs.promises.readdir(dir).then(
         (names) => {
           for (const name of names) {
@@ -850,10 +856,14 @@ export class ClaudeBackend implements SessionBackend {
         },
         () => {}
       )
-    }, pollMs)
-    return () => {
-      watcher?.close()
-      clearInterval(poll)
+    }
+    const poll = setInterval(drainAll, pollMs)
+    return {
+      stop: () => {
+        watcher?.close()
+        clearInterval(poll)
+      },
+      drainAll
     }
   }
 
