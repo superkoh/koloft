@@ -1313,13 +1313,19 @@ async function signInWhoseTokenIsRejected(env: E2EEnv) {
   fs.writeFileSync(env.keychainFile, JSON.stringify({}))
   seedNoClaudeAccountButStillSetUp(env)
   const { app, page } = await launchConfigured(env)
-  await openSettings(page)
-  await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
-  await page.locator('.acct-add input[type="text"]').fill('bravo')
-  await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
-  await expect(page.locator('.acct-login-state.bad')).toContainText('rejected', {
-    timeout: 45_000
-  })
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.locator('.acct-login-state.bad')).toContainText('rejected', {
+      timeout: 45_000
+    })
+  } catch (e) {
+    await app.close().catch(() => {})
+    await mock.close()
+    throw e
+  }
   return { app, page, mock }
 }
 

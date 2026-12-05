@@ -2164,17 +2164,14 @@ function hostPreload(): string {
 const teardownKilledPtys = new Set<string>()
 
 function rendererTeardown(): void {
-  const attachedTerminalsAreKnown = rendererReady
   rendererReady = false
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
   closeAllDirWatchers()
   closeAllFileWatchers()
   remoteSync?.unwatchAll()
-  if (attachedTerminalsAreKnown)
-    for (const id of signInsWithoutATab.whatAReloadLeavesBehind((t) =>
-      terminalOutput.isAttached(t)
-    ))
-      ptyMgr.kill(id)
+  const isShown = (id: string): boolean => terminalOutput.isAttached(id)
+  for (const id of signInsWithoutATab.noteShownBeforeReloadAndListTheLeftBehind(isShown))
+    ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId

@@ -22,8 +22,12 @@ export class SignInsWithoutATab implements OpensSignInsWithoutATab {
     return this.terminals.has(tabId)
   }
 
-  whatAReloadLeavesBehind(isShown: (tabId: string) => boolean): string[] {
-    this.shown = new Set([...this.terminals].filter(isShown))
+  noteShownBeforeReloadAndListTheLeftBehind(isShown: (tabId: string) => boolean): string[] {
+    this.shown = new Set(
+      [...this.terminals].filter(
+        (id) => !this.signingIn.has(id) && (isShown(id) || this.shown.has(id))
+      )
+    )
     return [...this.terminals].filter((id) => !this.signingIn.has(id) && !this.shown.has(id))
   }
 

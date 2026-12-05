@@ -34,18 +34,24 @@ describe('a sign-in terminal an agent opened with no tab', () => {
     expect(signIns.terminalEnded('t1')).toBe(false)
   })
 
-  it('stays out of a reloaded window while it signs in, and after it is done unless a tab showed it before the reload; a done one no tab showed is left behind', () => {
+  it('stays out of a reloaded window while it signs in, and after it is done unless a tab showed it before the reload; a done one no tab showed is left behind, and a second reload before the window attaches its tabs again keeps what the first saw shown', () => {
     const { signIns } = oneOpened()
     signIns.opened('t2', { said: () => {}, endedBeforeItWasDone: () => {} })
     const hidden = (): boolean[] =>
       ['t1', 't2', 'a-plain-shell'].map((id) => signIns.staysHiddenOnReload(id))
 
-    expect(signIns.whatAReloadLeavesBehind(() => true)).toEqual([])
+    const reload = (isShown: (id: string) => boolean): string[] =>
+      signIns.noteShownBeforeReloadAndListTheLeftBehind(isShown)
+
+    expect(reload(() => true)).toEqual([])
     expect(hidden()).toEqual([true, true, false])
 
     signIns.done('t1')
     signIns.done('t2')
-    expect(signIns.whatAReloadLeavesBehind((id) => id === 't2')).toEqual(['t1'])
+    expect(reload((id) => id === 't2')).toEqual(['t1'])
+    expect(hidden()).toEqual([true, false, false])
+
+    expect(reload(() => false)).toEqual(['t1'])
     expect(hidden()).toEqual([true, false, false])
   })
 

@@ -448,6 +448,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
     if (!result.ok && result.error === 'expired') {
+      const kept = ptyMgr.get(tabId)
       sendLoginProgress(
         {
           phase: 'failed',
@@ -455,8 +456,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           tail:
             'The captured token was rejected — usually that means the capture was incomplete. ' +
             'Use “Paste token” instead, or “Show terminal” to see the raw output.',
-          tabId,
-          cwd: ptyMgr.get(tabId)?.cwd
+          ...(kept?.alive && { tabId, cwd: kept.cwd })
         },
         again
       )
