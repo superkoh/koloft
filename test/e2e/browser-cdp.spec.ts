@@ -7,6 +7,7 @@ import {
   openSessionTerminal,
   panelTerm,
   runIn,
+  sendShortcut,
   startSessionIn,
   waitBooted,
   writeTo,
@@ -336,6 +337,49 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         expect(await answering).toBe(true)
         await expect(modal).toHaveCount(0, { timeout: 20_000 })
         await expect(p.locator('#out')).toHaveText('confirm:true', { timeout: 20_000 })
+      } finally {
+        await browser.close().catch(() => {})
+      }
+    })
+  })
+
+  test('⌘W while typing in a page dialog closes that page’s web tab, not another web tab or the session tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await withServer(async (server) => {
+      const url = await drivenSession(page, env)
+      const browser = await connect(page, url)
+      try {
+        const context = browser.contexts()[0]
+        const stays = await context.newPage()
+        await stays.goto(server.page('/stays', '<title>Stays</title><body>stays</body>'))
+        const asks = await context.newPage()
+        await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
+        await openBrowser(page)
+        await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
+        await tabByTitle(page, /Asks/).click()
+
+        void asks.evaluate(() => prompt('your name?')).catch(() => {})
+        const field = page.locator(`${BROWSER.modal} .bmodal-field`)
+        await field.click()
+        await expect(field).toBeFocused()
+        await page.keyboard.type('half typed')
+        await sendShortcut(app, 'shortcut:close-tab')
+
+        await expect.poll(() => asks.isClosed(), { timeout: 20_000 }).toBe(true)
+        expect(stays.isClosed()).toBe(false)
+        await expect(openTabs(page)).toHaveCount(1)
+        await expect(tabByTitle(page, /Stays/)).toHaveCount(1)
+        await expect(page.locator(BROWSER.modal)).toHaveCount(0)
+
+        await runIn(page, centerTerm(page), '/answer still here')
+        await expect(centerTerm(page)).toContainText('answered: still here', { timeout: 30_000 })
+        await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
+        await expect(page.locator('.ws .ws-tab.cold')).toHaveCount(0)
+        await expect(page.locator('.modal-backdrop')).toHaveCount(0)
       } finally {
         await browser.close().catch(() => {})
       }
