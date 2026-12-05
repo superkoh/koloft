@@ -1248,6 +1248,80 @@ test('guided login: a sign-in that times out after setup-token printed its link 
   }
 })
 
+test('guided login: a setup-token that exits without a token reports it at once, showing only what setup-token printed, not the hidden shell’s prompt or PATH line, and Show terminal still opens what it printed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'not-a-token'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toHaveText(
+      [
+        'setup-token exited without printing a token',
+        'Paste this token into your environment:',
+        'not-a-token'
+      ].join('\n'),
+      { timeout: 30_000 }
+    )
+
+    await page
+      .locator('.acct-login-state.bad')
+      .getByRole('button', { name: 'Show terminal' })
+      .click()
+    await expect
+      .poll(async () => {
+        const [tab] = await termIds(page)
+        return tab ? terminalText(page, tab) : ''
+      })
+      .toContain('not-a-token')
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a window reloaded after setup-token exited without a token does not take the kept sign-in terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'not-a-token'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.locator('.acct-login-state.bad .acct-login-tail')).toContainText(
+      'not-a-token',
+      { timeout: 30_000 }
+    )
+
+    await page.reload()
+    await waitBooted(page)
+    const seen: string[] = []
+    const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
+    while (Date.now() < until) {
+      seen.push(...(await termIds(page)))
+      await page.waitForTimeout(250)
+    }
+    expect(seen).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 test('guided login: a window reloaded while the hidden sign-in runs does not take its terminal in as a tab', async ({
   env
 }) => {
