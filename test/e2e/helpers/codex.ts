@@ -77,21 +77,30 @@ export const AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS = 20_000
 
 export function toolApprovalAnswers(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) => {
-    const result = (frame as { result?: { action?: unknown } }).result
-    return direction === 'client' && result?.action ? [result] : []
+    const { id, result } = frame as { id?: unknown; result?: unknown }
+    return direction === 'client' && String(id).startsWith('tool-approval-') ? [result] : []
   })
 }
 
-export async function pickOnItsInboxCard(page: Page, choice: string): Promise<void> {
+export async function pickOnItsInboxCard(
+  page: Page,
+  choice: 'Allow for this session' | 'Always allow'
+): Promise<void> {
   await page.locator('.ibx-entry').click()
   const card = page.locator('.inbox-page .ibx-item', {
-    has: page.locator('.ibx-what', { hasText: 'asks a question' })
+    has: page.locator('.ibx-what', { hasText: /asks a question/ })
   })
-  for (const label of ['Allow for this session', 'Always allow', 'Cancel'])
-    await expect(card.locator('.ibx-choice', { hasText: label })).toBeVisible({
-      timeout: AN_INBOX_CARD_SHOWS_WITHIN_MS
-    })
-  await card.locator('.ibx-choice', { hasText: choice }).click()
+  await expect(card.locator('.ibx-q')).toHaveText(
+    /^Allow the probe MCP server to run tool "ping"\?\s*host: example\.com$/,
+    { timeout: AN_INBOX_CARD_SHOWS_WITHIN_MS }
+  )
+  await expect(card.locator('.ibx-choice')).toHaveText([
+    /^Allow(?! for)/,
+    /^Allow for this session/,
+    /^Always allow/,
+    /^Cancel/
+  ])
+  await card.locator('.ibx-choice', { hasText: new RegExp(`^${choice}`) }).click()
 }
 
 export function codexCalls(env: E2EEnv): CodexCall[] {

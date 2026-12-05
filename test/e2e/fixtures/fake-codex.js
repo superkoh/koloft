@@ -36,6 +36,7 @@ const TOOL_APPROVAL_ROWS = [
     }
   }
 ]
+const TOOL_APPROVAL_CANCEL = TOOL_APPROVAL_ROWS[3]
 
 const argv = process.argv.slice(2)
 const colsAtStart = process.stdout.columns ?? null
@@ -1084,16 +1085,17 @@ async function startTui() {
     if (frame.method === 'item/commandExecution/requestApproval') {
       approval = frame.id
       process.stdout.write('\r\nApprove command? [y/n] ')
-    } else if (frame.method === 'mcpServer/elicitation/request') {
+    } else if (
+      frame.method === 'mcpServer/elicitation/request' &&
+      frame.params._meta?.codex_approval_kind === 'mcp_tool_call'
+    ) {
       // CODEX§26
       const { message, _meta } = frame.params
-      const [allow, , , cancel] = TOOL_APPROVAL_ROWS
-      const rows = _meta.persist ? TOOL_APPROVAL_ROWS : [allow, cancel]
-      toolApproval = { id: frame.id, rows, cancel }
+      toolApproval = frame.id
       const params = _meta.tool_params_display
         .slice(0, 3)
         .map((p) => `${p.display_name}: ${p.value}`)
-      const shown = rows.map((row, i) => `${i + 1}. ${row.label}  ${row.description}`)
+      const shown = TOOL_APPROVAL_ROWS.map((row, i) => `${i + 1}. ${row.label}  ${row.description}`)
       process.stdout.write(
         [
           '',
@@ -1129,6 +1131,7 @@ async function startTui() {
       turnId = frame.params.turn.id
     } else if (frame.method === 'turn/completed') {
       working = false
+      toolApproval = undefined
       if (frame.params.turn.status === 'interrupted')
         process.stdout.write('\r\n■ Conversation interrupted')
       process.stdout.write('\r\nCodex done\r\n> ')
@@ -1190,7 +1193,7 @@ async function startTui() {
       // CODEX§3 CODEX§20 CODEX§25
       const pressEsc = () => {
         if (toolApproval) {
-          ws.send(JSON.stringify({ id: toolApproval.id, result: toolApproval.cancel.result }))
+          ws.send(JSON.stringify({ id: toolApproval, result: TOOL_APPROVAL_CANCEL.result }))
           toolApproval = undefined
         } else if (approval) {
           ws.send(JSON.stringify({ id: approval, result: { decision: 'cancel' } }))
@@ -1206,10 +1209,14 @@ async function startTui() {
         for (const ch of part) {
           // CODEX§26
           if (toolApproval) {
-            const { rows, cancel } = toolApproval
-            const row = ch === '\r' ? rows[0] : ch === '\u0003' ? cancel : rows[Number(ch) - 1]
+            const row =
+              ch === '\r'
+                ? TOOL_APPROVAL_ROWS[0]
+                : ch === '\u0003'
+                  ? TOOL_APPROVAL_CANCEL
+                  : TOOL_APPROVAL_ROWS[Number(ch) - 1]
             if (row) {
-              ws.send(JSON.stringify({ id: toolApproval.id, result: row.result }))
+              ws.send(JSON.stringify({ id: toolApproval, result: row.result }))
               toolApproval = undefined
             }
             continue
