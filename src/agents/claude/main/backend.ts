@@ -813,11 +813,11 @@ export class ClaudeBackend implements SessionBackend {
       machine ? MIRROR_STATUS_LOG_POLL_MS : LOCAL_STATUS_LOG_POLL_MS,
       tabNoteFirst
     )
-    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainChanged)
+    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainFollowedThatGrew)
     return () => {
       drops?.close()
       logs.stop()
-      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainChanged)
+      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainFollowedThatGrew)
         this.drainMirroredStatusLogs.delete(machine)
     }
   }
@@ -833,7 +833,7 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): { stop: () => void; drainChanged: () => void } {
+  ): { stop: () => void; drainFollowedThatGrew: () => void } {
     const drain = (name: string): void => {
       const full = path.join(dir, name)
       before?.(full)
@@ -853,16 +853,18 @@ export class ClaudeBackend implements SessionBackend {
         () => []
       )
     const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
-    const drainChanged = (): void => {
+    const drainFollowedThatGrew = (): void => {
       void logsIn().then((names) =>
         Promise.all(
           names.map(async (name) => {
             const full = path.join(dir, name)
+            const followed = this.statusLogCursors.get(full)
+            if (!followed) return
             const size = await fs.promises.stat(full).then(
               (s) => s.size,
-              () => undefined
+              () => followed.offset
             )
-            if (size !== undefined && size !== this.statusLogCursors.get(full)?.offset) drain(name)
+            if (size !== followed.offset) drain(name)
           })
         )
       )
@@ -872,7 +874,7 @@ export class ClaudeBackend implements SessionBackend {
         watcher?.close()
         clearInterval(poll)
       },
-      drainChanged
+      drainFollowedThatGrew
     }
   }
 
