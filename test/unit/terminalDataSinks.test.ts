@@ -27,6 +27,14 @@ describe('terminal output reaching a tab before its screen listens', () => {
     term.dispose()
   })
 
+  it('a program that ended with nothing printed and no screen leaves nothing kept for a screen', () => {
+    const sinks = new TerminalDataSinks()
+    sinks.programEnded('t1')
+    const seen: string[] = []
+    sinks.listen('t1', (d) => seen.push(d))
+    expect(seen).toEqual([])
+  })
+
   it('output for a tab whose screen has already gone is dropped, not kept for a screen that will not come', () => {
     const sinks = new TerminalDataSinks()
     const first: string[] = []

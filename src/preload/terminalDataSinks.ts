@@ -1,7 +1,6 @@
-type Sink = (data: string) => void
+import { MOUSE_AND_FOCUS_REPORTS_OFF } from '@shared/endedProgramModes'
 
-// CC§12 CODEX§25 AGY§27
-const MOUSE_AND_FOCUS_REPORTS_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l'
+type Sink = (data: string) => void
 
 export class TerminalDataSinks {
   private readonly sinks = new Map<string, Sink>()
@@ -18,7 +17,7 @@ export class TerminalDataSinks {
   }
 
   programEnded(id: string): void {
-    this.deliver(id, MOUSE_AND_FOCUS_REPORTS_OFF)
+    this.heldForAFirstScreen.get(id)?.push(MOUSE_AND_FOCUS_REPORTS_OFF)
   }
 
   listen(id: string, sink: Sink): () => void {
