@@ -215,7 +215,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     overlayReady: () => ipc.send(CHANNELS.overlayReady),
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
     setGuestOwner: (guestId, ownerTabId) => ipc.send(CHANNELS.guestOwner, guestId, ownerTabId),
-    reportComposing: (on) => ipc.send(CHANNELS.hostComposing, on),
+    reportComposing: (on) => ipc.send(CHANNELS.userComposing, on),
     onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
     takeInputMethodBackInPage: (guestId) => ipc.send(CHANNELS.takeInputMethodBackInPage, guestId),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),
