@@ -22,8 +22,10 @@ import {
 } from '../../../main/accounts'
 import { loadSettings } from '../../../main/settings'
 import {
+  MARK_OUTPUT_END,
   MARK_OUTPUT_START,
   afterOutputStart,
+  beforeOutputEnd,
   outputStartCarry,
   plainTerminalTail
 } from '../../../main/signInOutput'
@@ -309,9 +311,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       data = rest
     }
     w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+    const ended = beforeOutputEnd(w.buf)
+    if (ended !== null) w.buf = ended
     const m = TOKEN_RE.exec(w.buf)
     if (!m) {
-      if (!w.sawUrl) {
+      if (ended !== null) failLogin(tabId, ENDED_WITH_NO_TOKEN)
+      else if (!w.sawUrl) {
         const u = AUTH_URL_RE.exec(w.buf)
         if (u) {
           w.sawUrl = true
@@ -380,7 +385,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
             process.env.KOLOFT_TEST_TOOL_INSTALLER
           )
-        : `${MARK_OUTPUT_START}; exec claude setup-token`
+        : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
     })
     loginWatchers.set(handle.id, {
       name,

@@ -1248,7 +1248,7 @@ test('guided login: a sign-in that times out after setup-token printed its link 
   }
 })
 
-test('guided login: a setup-token that exits without a token reports it at once, showing only what setup-token printed, not the hidden shell’s prompt or PATH line', async ({
+test('guided login: a setup-token that exits without a token reports it at once, showing only what setup-token printed, not the hidden shell’s prompt or PATH line, and Show terminal still opens what it printed', async ({
   env
 }) => {
   test.setTimeout(120_000)
@@ -1272,6 +1272,17 @@ test('guided login: a setup-token that exits without a token reports it at once,
       ].join('\n'),
       { timeout: 30_000 }
     )
+
+    await page
+      .locator('.acct-login-state.bad')
+      .getByRole('button', { name: 'Show terminal' })
+      .click()
+    await expect
+      .poll(async () => {
+        const [tab] = await termIds(page)
+        return tab ? terminalText(page, tab) : ''
+      })
+      .toContain('not-a-token')
   } finally {
     await app.close().catch(() => {})
   }
