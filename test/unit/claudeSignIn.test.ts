@@ -44,7 +44,7 @@ function signInsWithFakeTerminals() {
 }
 
 describe('Claude guided sign-in', () => {
-  it('ending the sign-in of one account leaves the sign-in of another account running', async () => {
+  it('ending an account whose sign-in already gave way leaves the sign-in of another account running', async () => {
     vi.useFakeTimers()
     try {
       const { accounts, alive } = signInsWithFakeTerminals()
