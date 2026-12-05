@@ -46,6 +46,7 @@ import {
 } from './helpers/p1'
 import {
   FAKE_GEMINI_PORT,
+  agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
   everyLoginOnTargetGets,
   installCurlOnTarget,
@@ -151,19 +152,6 @@ const commandOutputsOn = (lab: SshLab): string[] =>
     const { ran } = JSON.parse(line) as { ran?: string }
     return ran === undefined ? [] : [ran]
   })
-
-// AGY§5 AGY§8
-function agyTrustsTheProjectAndFindsKoloftsNode(lab: SshLab, user: string): void {
-  runOnTarget(
-    lab,
-    user,
-    [
-      'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
-      `printf '%s' '{"trustedWorkspaces":["/home/${user}/proj"]}' > .gemini/antigravity-cli/settings.json`,
-      'ln -s "$(command -v node)" .koloft/node/bin/node'
-    ].join(' && ')
-  )
-}
 
 function fakeAgyOnTheMachine(lab: SshLab, users: string[]): void {
   installOnTarget(lab, FAKE_AGY, '/usr/local/bin/agy')

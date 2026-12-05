@@ -11,6 +11,8 @@ import {
   type AgyHomePick,
   type AgySessionDeps
 } from '../../../../src/agents/agy/main/agySessions'
+import { AGY_ANSWER_KEYS } from '../../../../src/agents/agy/main/backend'
+import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import {
@@ -128,6 +130,7 @@ let machine: {
   tmuxThere: string | null
 }
 let mirror: string
+let mirrorLookedBefore: number
 
 let server: http.Server
 let apiAnswers: boolean
@@ -203,6 +206,9 @@ function hook(tabId: string, event: string, input: Record<string, unknown> = {})
   })
 }
 
+const snapshotsHere = (): string =>
+  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`
+
 function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
@@ -251,6 +257,7 @@ beforeEach(() => {
   browserEndpoint = ''
   picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
   apiKey = undefined
+  mirrorLookedBefore = 0
   skipPermissions = false
   assist = undefined
   apiAnswers = false
@@ -361,6 +368,7 @@ beforeEach(() => {
       alive: () => machine.alive,
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => mirrorLookedBefore,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -420,6 +428,28 @@ describe('AgySessions launch', () => {
       'hello'
     ])
   })
+
+  // AGY§16
+  it.each([
+    { version: '1.5.10', inEnv: true },
+    { version: '1.5.9', inEnv: false }
+  ])(
+    "hands agy $version its API token in its environment, out of the Mac's process list, only once it is new enough to take it there, and on the command line before",
+    async ({ version, inEnv }) => {
+      mocks.runtime.mockResolvedValue({
+        binary: '/fixture/agy',
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        version,
+        verified: true
+      })
+      await launch()
+      const flag = created[0].argv.find((a) => a.startsWith('--csrf_token='))
+      const env = created[0].setForTab.ANTIGRAVITY_SERVER_CSRF_TOKEN
+      expect(flag === undefined).toBe(inEnv)
+      expect(env === undefined).toBe(!inEnv)
+      expect(env ?? flag?.slice('--csrf_token='.length)).toMatch(/^[0-9a-f]{48}$/)
+    }
+  )
 
   it('a first prompt that starts with / is typed into the tab once agy shows its prompt, not given with -i, so agy sends the skill it names; until then nobody else is told the tab takes typing', async () => {
     const { id } = await launch({ firstPrompt: '/review do X' })
@@ -669,13 +699,13 @@ describe('AgySessions launch', () => {
       ).permissions
     agentTools = true
     await launch()
-    expect(allowHere()).toEqual({ allow: ['command(koloft)'] })
+    expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
     agentTools = false
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
     machine.config = { ...machine.config, ownSettings: there }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
     const after = JSON.parse(machine.launches[1].program.files['pty-r2.settings.json'])
@@ -683,8 +713,25 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26
-  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask on a remote machine, naming the folder by that machine's home since agy takes no ~ there", async () => {
+  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
     agentTools = false
+    const realTemp = path.join(home, 'real-temp')
+    const linkedTemp = path.join(home, 'linked-temp')
+    fs.mkdirSync(realTemp)
+    fs.symlinkSync(realTemp, linkedTemp)
+    const tmpdirBefore = process.env.TMPDIR
+    process.env.TMPDIR = linkedTemp
+    try {
+      await launch()
+    } finally {
+      if (tmpdirBefore === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmpdirBefore
+    }
+    expect(
+      JSON.parse(
+        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions
+    ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
     machine.config = { ...machine.config, home: '/home/someone' }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
@@ -706,11 +753,11 @@ describe('AgySessions launch', () => {
     )
     browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
-    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)'] })
+    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
     expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(browserEndpoint)
     browserEndpoint = ''
     await launch()
-    expect(allowHere()).toBeUndefined()
+    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
   })
 
   // AGY§31
@@ -1787,6 +1834,82 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       }
     })
     await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+  })
+
+  it('a turn whose reply came while a command still ran in the background, which agy then carries on by itself once that command ends with no status frame of its own, shows working again until its done', async () => {
+    apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
+    say(id, state('working'))
+    pushStream(running)
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE' } })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).not.toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', backgroundTasksUpdate: {} }
+    })
+    pushStream(running)
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    say(id, state('done'))
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+
+    const daemon = {
+      totalLength: 1,
+      backgroundTasks: [
+        {
+          taskSnapshot: {
+            taskId: `${A}/task-9`,
+            toolName: 'run_command',
+            description: 'vite dev',
+            isDaemon: true,
+            startTime: Date.now()
+          }
+        }
+      ]
+    }
+    say(id, state('working'))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: daemon
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
+    )
+    say(id, state('done'))
+    say(id, state('working'))
+    const seen: string[] = []
+    runtime.on('status', (e) => e.tabId === id && seen.push(e.next))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: daemon
+      }
+    })
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    expect(seen).toEqual([])
+    expect(runtime.statusOf(id)).toBe('working')
   })
 
   it('a next turn the stream shows running before the terminal has even ended the last one is still ended by its own stream IDLE', async () => {
@@ -3081,8 +3204,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     ]
   })
 
-  // AGY§26
-  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read, 4 on a command or a tool it does not know", async () => {
+  // AGY§14 AGY§26
+  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook on that same file stands behind, 4 on a command or a tool it does not know", async () => {
     const id = await boundTab()
     const OUTSIDE = '/elsewhere/outside.txt'
     const asks: [tool: string, args: Record<string, unknown>, message: string, noKey: string][] = [
@@ -3097,6 +3220,11 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       ['write_to_file', { TargetFile: OUTSIDE }, `Approve WriteToFile: Write: ${OUTSIDE}`, ESC],
       ['read_file', { Path: OUTSIDE }, `Approve ReadFile: Read: ${OUTSIDE}`, ESC],
       ['run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls', '4'],
+      ['write_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
+      ['edit_file', { Path: OUTSIDE }, `Approve Edit: Write: ${OUTSIDE}`, '2'],
+      ['search_web', { query: 'x' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
+      ['edit_file', { Path: '/elsewhere/other.txt' }, `Approve Edit: Write: ${OUTSIDE}`, ESC],
+      ['run_command', { CommandLine: 'ls' }, 'Approve Bash: ls', '4'],
       ['edit_file', { Path: OUTSIDE }, `Approve WriteFile: Write: ${OUTSIDE}`, ESC],
       ['edit_file', { Path: OUTSIDE }, 'no tool named', '2'],
       ['write_to_file', { TargetFile: OUTSIDE }, 'no tool named', ESC],
@@ -3121,7 +3249,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.write.mock.calls).toEqual(asks.map(([, , , noKey]) => [id, noKey]))
   })
 
-  it("presses the key agy's own dialog takes when its API does not answer, and says it went in as keys: 1 runs a command, 4 declines it, Esc declines a file to create", async () => {
+  // AGY§14
+  it("presses the key agy's own dialog takes when its API does not answer, and says it went in as keys: 1 runs a command, 4 declines it, Esc declines a file to create; other words press the same no key and are handed back to be said once the turn is over, never written into the dialog", async () => {
     const id = await boundTab()
     const ask = async (name: string, args: Record<string, unknown>, msg: string): Promise<void> => {
       hook(id, 'PreToolUse', { toolCall: { name, args } })
@@ -3130,7 +3259,6 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     }
     await ask('run_command', { CommandLine: 'rm -rf build' }, 'Approve RunCommand: rm -rf build')
     expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf build' })
-    expect(await sessions.answer(id, 'maybe')).toEqual({ refused: 'needs-yes-or-no' })
     expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     await ask('run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls')
     expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
@@ -3138,10 +3266,16 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     await ask('write_to_file', { TargetFile: file }, `Approve WriteToFile: Write: ${file}`)
     expect(sessions.openApproval(id)).toMatchObject({ command: file })
     expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
+    await ask('run_command', { CommandLine: 'npm i' }, 'Approve RunCommand: npm i')
+    expect(await sessions.answer(id, ' use pnpm instead ')).toEqual({
+      taken: 'no-then-words',
+      wordsToSayOnceTheTurnIsOver: 'use pnpm instead'
+    })
     expect(pty.write.mock.calls).toEqual([
       [id, '4'],
       [id, '1'],
-      [id, ESC]
+      [id, ESC],
+      [id, '4']
     ])
     expect(await sessions.answer(id, 'yes')).toBe(false)
   })
@@ -3272,6 +3406,29 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.write).not.toHaveBeenCalled()
   })
 
+  // AGY§14
+  it("other words to an approval go through agy's API as a no that carries them, taken at once with no key pressed and nothing left to say after", async () => {
+    apiAnswers = true
+    trajectory = waitingStep({
+      permission: { resource: { action: 'command', target: 'npm i' } }
+    })
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm i')}`))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    expect(await sessions.answer(id, 'use pnpm instead')).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          permission: { allow: false, userDenyInstruction: 'use pnpm instead' }
+        }
+      }
+    ])
+    expect(pty.write).not.toHaveBeenCalled()
+  })
+
   it("answers each question of an ask through the API, a picked option by its id and the owner's own words as a write-in", async () => {
     apiAnswers = true
     trajectory = waitingStep({
@@ -3346,7 +3503,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
           takesOwnWords: true,
           picksSeveral: false
         }
-      ]
+      ],
+      shownBy: expect.any(Number)
     }
     expect(sessions.openQuestion(id)).toEqual(open)
     expect(await sessions.answer(id, 'A ripe mango')).toBe(false)
@@ -3461,6 +3619,25 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     fs.writeFileSync(sidecar, JSON.stringify({ requestFeedback: true, updatedAt: 'T2' }))
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
     expect(sessions.openApproval(id)?.id).not.toBe(first?.id)
+  })
+
+  // AGY§14
+  it('other words to a plan reject it in one message, "[Rejected] <plan>" with the words on the next line, and leave nothing to say after', async () => {
+    apiAnswers = true
+    trajectory = waitingStep({})
+    const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
+    fs.mkdirSync(brain, { recursive: true })
+    fs.writeFileSync(
+      path.join(brain, 'implementation_plan.md.metadata.json'),
+      JSON.stringify({ requestFeedback: true })
+    )
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
+    expect(await sessions.answer(id, 'Add a step for the tests')).toEqual({ taken: 'now' })
+    expect(sent('SendUserCascadeMessage')).toMatchObject([
+      { items: [{ text: '[Rejected] implementation_plan.md\nAdd a step for the tests' }] }
+    ])
+    expect(pty.write).not.toHaveBeenCalled()
   })
 
   it("delivers a message Koloft sends to the tab through agy's API, and says so when it could not", async () => {
@@ -3626,6 +3803,114 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { type: 'notify', need: 'approval' },
       { type: 'prompt' },
       { type: 'stop' }
+    ])
+  })
+
+  // AGY§11 AGY§29
+  it('a question agy asks there, whose title line says tool_use with no confirmation pending, waits for an answer; a key the owner pressed since the mirror pull before the one that brought it, up to 2 s before Koloft read it, leaves it to the owner, an earlier key does not', async () => {
+    const asks = storedAgentAsks({
+      openAsk: (tabId) => sessions.openAsk(tabId),
+      keys: AGY_ANSWER_KEYS,
+      answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      askWentUnanswered: () => false
+    })
+    for (const keyBeforeRead of [1500, 2500]) {
+      vi.mocked(sessions['deps'].events).mockClear()
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const readAt = Date.now()
+      mirrorLookedBefore = readAt - 2000
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        {
+          event: 'PreToolUse',
+          input: {
+            conversationId: A,
+            toolCall: {
+              name: 'ask_question',
+              args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
+            }
+          }
+        },
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+      )
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'notify', need: 'input' }])
+      const keyAt = readAt - keyBeforeRead
+      const typed: string[] = []
+      const outcome = await asks.answer(id, undefined, 'Green', {
+        status: () => runtime.statusOf(id),
+        awaitsInput: () => runtime.awaitsInput(id),
+        turnOver: () => runtime.turnOver(id),
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      if (keyBeforeRead <= 2000) {
+        expect(outcome).toEqual({ refused: 'started-in-the-terminal' })
+        expect(typed).toEqual([])
+      } else {
+        expect(outcome).toEqual({ taken: 'watch' })
+        expect(typed).toEqual(['2'])
+      }
+      await sessions.stop(id)
+    }
+  })
+
+  // AGY§11 AGY§13
+  it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const call = (stepIdx: number, name: string, args: Record<string, unknown>) => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: { name, args }
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'PreToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      {
+        event: 'PreToolUse',
+        input: call(2, 'ask_question', { questions: [{ question: 'Which colour?' }] })
+      },
+      { event: 'PostToolUse', input: call(1, 'schedule', { DurationSeconds: 25 }) },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which colour?' }])
+    )
+  })
+
+  // AGY§11 AGY§12
+  it('a tool_use title line there after its question was answered, with no new tool call before it, is no question', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const asked = {
+      event: 'PreToolUse',
+      input: {
+        conversationId: A,
+        toolCall: { name: 'ask_question', args: { questions: [{ question: 'Which colour?' }] } }
+      }
+    }
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      asked,
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    await vi.waitFor(() => expect(sessions.openQuestion(id)).toBeDefined())
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working' },
+      { event: 'PostToolUse', input: { ...asked.input } },
+      { conversation_id: A, agent_state: 'tool_use' }
+    ])
+    expect(sessions.openQuestion(id)).toBeUndefined()
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'notify', need: 'input' },
+      { type: 'prompt' }
     ])
   })
 

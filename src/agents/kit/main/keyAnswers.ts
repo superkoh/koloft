@@ -4,12 +4,14 @@ import {
   answerKeys,
   questionAnswers,
   refusesTheQuestions,
+  takenAfterTheNoKey,
   yesOrNo,
   type AgentAsks,
   type AnswerKeys,
   type AnswerOutcome,
   type AskReadings,
   type AskServices,
+  type NoThenWords,
   type PendingAsk,
   type Question
 } from '@core/agent/ask'
@@ -28,6 +30,7 @@ export interface StoredApproval {
 export interface StoredQuestion {
   id: string | number
   questions: Question[]
+  shownBy: number
 }
 
 export type StoredAsk = StoredApproval | StoredQuestion
@@ -35,7 +38,7 @@ export type StoredAsk = StoredApproval | StoredQuestion
 export function pendingAskOf(a: StoredAsk): PendingAsk {
   const id = String(a.id)
   if ('questions' in a) return { id, what: { kind: 'questions', questions: a.questions } }
-  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason, refusalTakesWords: false } }
+  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason } }
   const what = a.file
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
@@ -48,13 +51,12 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     what: {
       kind: 'approval',
       ...what,
-      ...(a.reason && { reason: a.reason }),
-      refusalTakesWords: false
+      ...(a.reason && { reason: a.reason })
     }
   }
 }
 
-export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }
+export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords
 
 interface KeysTyped {
   at?: number
@@ -106,32 +108,31 @@ export class KeyAnswers {
     const asked = openAsk()
     if (anotherAsk(asked)) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    const startedOn = (q: StoredQuestion): boolean => s.ownerTouchedSince(q.shownBy)
     // AGY§14 AGY§16
-    if (asked && 'questions' in asked && s.ownerTouchedSinceAsked())
+    if (asked && 'questions' in asked && startedOn(asked))
       return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
       s.goingIn()
-      if ('taken' in done) s.answered(reply)
+      s.answered(reply)
       return done
     }
     const ask = openAsk()
     if (anotherAsk(ask)) return { refused: 'not-this-ask' }
     if (ask && !('questions' in ask)) {
-      const said = yesOrNo(reply)
-      if (!said) return { refused: 'needs-yes-or-no' }
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
-      const key = said === 'yes' ? this.keys.yes : this.keys.no
+      const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
       await this.pressOnce(tab, () => this.press(s, [key]))
-      return { taken: 'watch' }
+      return takenAfterTheNoKey(reply)
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)
     const answers = refuses ? [] : questionAnswers(ask.questions, reply)
     if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
     // CODEX§20 AGY§14
-    if (s.ownerTouchedSinceAsked()) return { refused: 'started-in-the-terminal' }
+    if (startedOn(ask)) return { refused: 'started-in-the-terminal' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     // AGY§14
     const ticks = ask.questions.some((q) => q.picksSeveral)
@@ -144,7 +145,7 @@ export class KeyAnswers {
     const keys = refuses
       ? this.keys.refuse(ask.questions)
       : answerKeys(this.keys, ask.questions, answers)
-    const stillWanted = (): boolean => !s.ownerTouchedSinceAsked()
+    const stillWanted = (): boolean => !startedOn(ask)
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }

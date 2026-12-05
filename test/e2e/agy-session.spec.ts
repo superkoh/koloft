@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
+import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -220,10 +221,11 @@ async function onlyThisSessionsFiles(page: Page): Promise<void> {
 
 test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501 status, title script, hooks and local API, with only the CLI faked', () => {
   // AGY§1 AGY§7
-  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token, no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving a red dot and the bell's count though its tab is on screen", async ({
+  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token in its environment (an agy new enough to take it there), no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving a red dot and the bell's count though its tab is on screen", async ({
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
+    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -248,8 +250,8 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const [call] = sessionCalls(env)
       expect(fs.realpathSync(call.cwd)).toBe(env.workspaces.a)
       expect(call.argv[0]).toBe(`--gemini_dir=${accountHome(env)}`)
-      expect(call.argv[1]).toMatch(/^--csrf_token=[0-9a-f]{48}$/)
-      expect(call.argv.slice(2)).toEqual(['--dangerously-skip-permissions', '-i', PROMPT])
+      expect(call.env.ANTIGRAVITY_SERVER_CSRF_TOKEN).toBe(true)
+      expect(call.argv.slice(1)).toEqual(['--dangerously-skip-permissions', '-i', PROMPT])
       expect(call.env.WSL_INTEROP).toBe('koloft')
       expect(call.env.GEMINI_API_KEY).toBe(true)
       expect(call.env.KOLOFT_BROWSER_CDP).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[0-9a-f]{32}$/)
@@ -613,7 +615,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§12 AGY§13 AGY§17
-  test('a command or subagent agy leaves running in the background shows breathing green with ↻, named by its command line or subagent role, until it ends; /compact shows the row working while agy compacts and ends done, not working', async ({
+  test('a command or subagent agy leaves running in the background shows the working lamp with ↻, named by its command line or subagent role, until it ends; /compact shows the row working while agy compacts and ends done, not working', async ({
     env
   }) => {
     installAgy(env)
@@ -632,7 +634,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const row = agyRows(page)
       await runIn(page, centerTerm(page), '/bg sleep 6')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText('command · sleep 6 · working')
       await page.keyboard.press('Escape')
@@ -641,7 +643,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
 
       await runIn(page, centerTerm(page), '/subagent Check auth flow')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText(
         'agent · Check auth flow · working'

@@ -411,6 +411,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       alive: () => alive(),
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => 0,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }

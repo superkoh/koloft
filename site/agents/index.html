@@ -272,8 +272,13 @@
             number, say yes or no, or type your own words if the question lets you. An answer of
             only <code>no</code> or <code>deny</code> (big or small letters, a <code>.</code> or
             <code>!</code> after it is fine) turns the question down, unless it is one question on
-            its own and it has an option by that name. <code>koloft session answer</code> says the
-            question is answered only once the session took the answer; if not, it says
+            its own and it has an option by that name. To an ask for an OK or a plan, words other
+            than yes or no (only <code>yes</code>, <code>y</code>, <code>ok</code>,
+            <code>okay</code>, <code>approve</code> or <code>1</code> mean yes) are a no too, and
+            the session gets those words as what to do instead. If Koloft could not pass them on, it
+            says <code>Koloft said no for you, but did not send your words: …</code>.
+            <code>koloft session answer</code> says the question is answered only once the session
+            took the answer; if not, it says
             <code>Koloft sent your answer, but the session still waits for it.</code>
           </li>
           <li>

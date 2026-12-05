@@ -89,16 +89,16 @@ export class FakeTerminals extends EventEmitter {
   clearResumeIntent = (): void => {}
   resize = (): void => {}
 
-  takes: ((tabId: string) => void) | undefined
+  takes: ((tabId: string, keys: string[]) => void) | undefined
 
   write = (tabId: string, data: string): void => {
     this.reached.push(`written to its terminal: ${JSON.stringify(data)}`)
-    this.takes?.(tabId)
+    this.takes?.(tabId, [data])
   }
 
   type = async (tabId: string, keys: string[]): Promise<boolean> => {
     this.reached.push(`keys pressed: ${keys.map((k) => JSON.stringify(k)).join(' ')}`)
-    this.takes?.(tabId)
+    this.takes?.(tabId, keys)
     return true
   }
 }
@@ -164,7 +164,6 @@ export class AskSurfaces {
       awaitsInput: (tabId) => this.runtime.awaitsInput(tabId),
       turnOver: (tabId) => this.runtime.turnOver(tabId),
       type: (tabId, keys) => this.terminals.type(tabId, keys),
-      touchedSinceAsked: () => this.ownerTouchedTheTerminal,
       ownerTouchedSince: () => this.ownerTouchedTheTerminal,
       agents: this.backends
     })
