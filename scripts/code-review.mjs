@@ -13,8 +13,6 @@ const PARENT_SESSION_VARS = [
   'AI_AGENT'
 ]
 const range = process.argv[2] ?? 'origin/main...HEAD'
-// CC§9
-const KEEP_A_REVIEW_WHEN_AUTO_MODE_SKIPPED_AN_ACTION = 'CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR'
 
 // CC§9
 function freshSessionEnv() {
@@ -22,12 +20,22 @@ function freshSessionEnv() {
   for (const key of Object.keys(env)) {
     if (key.startsWith('CLAUDE_CODE_') || PARENT_SESSION_VARS.includes(key)) delete env[key]
   }
-  env[KEEP_A_REVIEW_WHEN_AUTO_MODE_SKIPPED_AN_ACTION] = '1'
   return env
 }
 
 // CC§20
 const holdsTheFindingsBlock = (text) => text.includes('```json')
+
+// CC§9
+const AUTO_MODE_SKIPPED_AN_ACTION = '[auto_mode_unchecked]'
+
+// CC§9
+function actionsAutoModeSkipped(result) {
+  const errors = result?.is_error && Array.isArray(result.errors) ? result.errors : []
+  return errors.length && errors.every((e) => String(e).includes(AUTO_MODE_SKIPPED_AN_ACTION))
+    ? errors
+    : null
+}
 
 // CC§20
 function review(n) {
@@ -63,8 +71,10 @@ function review(n) {
         result = JSON.parse(stdout.trim().split('\n').at(-1))
       } catch {}
       const answer = typeof result?.result === 'string' ? result.result : ''
-      if (!result?.is_error && holdsTheFindingsBlock(answer)) {
-        console.log(`${head}\n\n${answer}\n`)
+      const skipped = actionsAutoModeSkipped(result)
+      if ((!result?.is_error || skipped) && holdsTheFindingsBlock(answer)) {
+        const note = skipped ? `\n\nSome of its actions did not run:\n${skipped.join('\n')}` : ''
+        console.log(`${head}${note}\n\n${answer}\n`)
         return resolve(true)
       }
       const why = child.killed

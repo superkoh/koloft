@@ -11,13 +11,18 @@ afterEach(() => {
   for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
-function fakeClaudeAnswering(result: string, exitCode = 0, isError = false): string {
+function fakeClaudeAnswering(
+  result: string,
+  exitCode = 0,
+  isError = false,
+  errors?: string[]
+): string {
   const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-codereview-bin-')))
   createdDirs.push(bin)
   const answer = path.join(bin, 'answer.json')
   fs.writeFileSync(
     answer,
-    JSON.stringify({ type: 'result', is_error: isError, num_turns: 0, result })
+    JSON.stringify({ type: 'result', is_error: isError, num_turns: 0, result, errors })
   )
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncat "${answer}"\nexit ${exitCode}\n`, {
     mode: 0o755
@@ -51,21 +56,24 @@ describe('scripts/code-review.mjs', () => {
     expect(r.stdout).toMatch(/\b0 of \d+ reviews finished\./)
   })
 
-  it('keeps a review whose run auto mode could not check one action of, as Claude Code 2.1.337 would end it in error', () => {
-    const bin = fakeClaudeAnswering('```json\n[]\n```')
-    const unchecked = path.join(bin, 'unchecked.json')
-    fs.writeFileSync(
-      unchecked,
-      JSON.stringify({ type: 'result', is_error: true, result: '```json\n[]\n```' })
-    )
-    fs.writeFileSync(
-      path.join(bin, 'claude'),
-      `#!/bin/sh\nif [ "$CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR" = "1" ]; then cat "${bin}/answer.json"; exit 0; fi\ncat "${unchecked}"\nexit 1\n`,
-      { mode: 0o755 }
-    )
-    const r = runScript(bin)
+  it('keeps a finished review when auto mode could not check some of its actions, and says which did not run', () => {
+    const skipped =
+      'Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, try again or use another permission mode. [auto_mode_unchecked]'
+    const r = runScript(fakeClaudeAnswering('```json\n[]\n```', 1, true, [skipped]))
     expect(r.status).toBe(0)
     expect(r.stdout).toMatch(/\b([1-9]\d*) of \1 reviews finished\./)
+    expect(r.stdout).toContain(skipped)
+  })
+
+  it('counts a run as failed when one of its errors is not a skipped action, even with a findings block in it', () => {
+    const r = runScript(
+      fakeClaudeAnswering('```json\n[]\n```', 1, true, [
+        'Auto mode could not check some actions Claude tried, so they did not run: Bash. [auto_mode_unchecked]',
+        'API Error: 529 Overloaded'
+      ])
+    )
+    expect(r.status).toBe(1)
+    expect(r.stdout).toMatch(/\b0 of \d+ reviews finished\./)
   })
 
   it('counts a run whose answer holds the findings block as finished, an empty one too', () => {

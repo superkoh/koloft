@@ -2643,7 +2643,10 @@ other bullets of §9 were not re-measured on this build.
   run per cell. 2.1.337: exit 1, result `subtype: "success"`, `is_error: true`, `result`
   the model's reply, `errors: ["Auto mode could not check some actions Claude tried, so
   they did not run: Bash. … [auto_mode_unchecked]"]`, the denial tagged
-  `auto_mode_unchecked: "no_verdict"`. 2.1.336: exit 0, `is_error: false`.
+  `auto_mode_unchecked: "no_verdict"`. With `--output-format json` (no `--verbose`) and
+  that `--allowedTools` list, stdout was that one result object, `errors` and
+  `permission_denials` in it, every such error ending `[auto_mode_unchecked]`; stderr
+  repeated the error after `Error: `. 2.1.336: exit 0, `is_error: false`.
   `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` gives 2.1.337 exit 0 and `is_error:
   false`. A `-p` with no permission flag and no `defaultMode` started in `default` on
   both. Assist's argv (`--tools ''`, `--setting-sources ''`) cannot reach it: on 2.1.337,
