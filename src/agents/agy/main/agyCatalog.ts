@@ -1,9 +1,19 @@
+import fs from 'fs'
 import path from 'path'
 import type { AgentCatalog, AgentOneShot, OneShotTarget } from '@core/agent/agentsMain'
+import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import { readAgyModels } from './agyAccounts'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
-import { foldersUpToRoot, jsonServers, textOrNull, textsIn } from '../../../main/mcpServers'
+import {
+  asRecord,
+  foldersUpToRoot,
+  jsonServers,
+  parsed,
+  textOrNull,
+  textsIn,
+  turnedOn
+} from '../../../main/mcpServers'
 
 // AGY§20 AGY§21
 const AGY_ONE_SHOT = (task: string, launch: ModelAndEffort): string[] => [
@@ -39,6 +49,56 @@ export const agyOneShot: AgentOneShot = {
 export const AGY_PROJECT_MCP_FILE = '.agents/mcp_config.json'
 
 // AGY§30
+const AGY_PROJECT_PLUGIN_FOLDERS = ['.agents/plugins', '.agent/plugins', '_agents/plugins']
+
+// AGY§30
+const AGY_OWN_PLUGIN_FOLDER = 'config/plugins'
+
+// AGY§30
+const AGY_OWN_PLUGIN_SWITCHES = 'config/config.json'
+
+export interface AgyPlugin {
+  folder: string
+  manifest: string | null
+  mcpConfig: string | null
+}
+
+// AGY§30
+export const agyPluginServerName = (folder: string, server: string): string =>
+  `${folder.replace(/[^A-Za-z0-9_-]/gu, '_')}_${server}`
+
+// AGY§30
+export function agyPluginServers(
+  plugins: AgyPlugin[],
+  switches: string | null,
+  onlyIn?: string
+): McpServer[] {
+  const switchOf = asRecord(parsed(switches).plugins)
+  return plugins
+    .filter((p) => p.manifest !== null && asRecord(switchOf[p.folder]).enabled !== false)
+    .flatMap((p) =>
+      turnedOn(parsed(p.mcpConfig).mcpServers).map(([server]): McpServer => ({
+        name: agyPluginServerName(p.folder, server),
+        backend: 'agy',
+        ...(onlyIn && { onlyIn })
+      }))
+    )
+}
+
+async function pluginsIn(folder: string): Promise<AgyPlugin[]> {
+  const names = await fs.promises.readdir(folder).catch((): string[] => [])
+  return Promise.all(
+    names.map(async (name) => {
+      const [manifest, mcpConfig] = await Promise.all([
+        textOrNull(path.join(folder, name, 'plugin.json')),
+        textOrNull(path.join(folder, name, 'mcp_config.json'))
+      ])
+      return { folder: name, manifest, mcpConfig }
+    })
+  )
+}
+
+// AGY§30
 export async function foldersUpToRepoTop(
   folder: string,
   holdsGit: (folder: string) => Promise<boolean>
@@ -70,10 +130,24 @@ export const agyCatalog = (
         folders: await foldersUpToRepoTop(onlyIn, holdsGit)
       }))
     )
-    const [own, projectFiles] = await Promise.all([
-      textOrNull(path.join(ownersGemini(), 'config', 'mcp_config.json')),
-      textsIn(walks, AGY_PROJECT_MCP_FILE)
+    const gemini = ownersGemini()
+    const [own, projectFiles, ownPlugins, switches, projectPlugins] = await Promise.all([
+      textOrNull(path.join(gemini, 'config', 'mcp_config.json')),
+      textsIn(walks, AGY_PROJECT_MCP_FILE),
+      pluginsIn(path.join(gemini, AGY_OWN_PLUGIN_FOLDER)),
+      textOrNull(path.join(gemini, AGY_OWN_PLUGIN_SWITCHES)),
+      Promise.all(
+        folders.flatMap((onlyIn) =>
+          AGY_PROJECT_PLUGIN_FOLDERS.map(async (plugins) =>
+            agyPluginServers(await pluginsIn(path.join(onlyIn, plugins)), null, onlyIn)
+          )
+        )
+      )
     ])
-    return jsonServers('agy', [{ text: own }, ...projectFiles])
+    return [
+      ...jsonServers('agy', [{ text: own }, ...projectFiles]),
+      ...agyPluginServers(ownPlugins, switches),
+      ...projectPlugins.flat()
+    ]
   }
 })

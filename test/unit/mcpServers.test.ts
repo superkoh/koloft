@@ -6,11 +6,11 @@ import { foldersUpToRoot, jsonServers } from '../../src/main/mcpServers'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { claudePlaywrightServers, claudeServers } from '../../src/agents/claude/main/claudeCatalog'
 import { codexServers } from '../../src/agents/codex/main/codexCatalog'
-import { foldersUpToRepoTop } from '../../src/agents/agy/main/agyCatalog'
+import { agyPluginServers, foldersUpToRepoTop } from '../../src/agents/agy/main/agyCatalog'
 
 describe('the MCP servers koloft todo lists for the workspaces on this Mac', () => {
   // CC§22 AGY§30 CODEX§15
-  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json and every .mcp.json up to /, Codex’s config.toml, Antigravity’s own settings and every .agents/mcp_config.json up to the repository’s top, in that order', async () => {
+  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json and every .mcp.json up to /, Codex’s config.toml, Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins and the workspace’s own plugins, in that order', async () => {
     const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mcp-')))
     const json = (file: string, value: unknown): void => {
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -42,6 +42,19 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     json(path.join(repo, '.agents', 'mcp_config.json'), servers('agyRepo'))
     json(path.join(top, '.agents', 'mcp_config.json'), servers('agyAbove'))
     json(path.join(lone, '.agents', 'mcp_config.json'), servers('agyLone'))
+    const plugin = (folder: string, ...names: string[]): void => {
+      json(path.join(folder, 'plugin.json'), { name: path.basename(folder) })
+      json(path.join(folder, 'mcp_config.json'), servers(...names))
+    }
+    plugin(path.join(top, 'gemini', 'config', 'plugins', 'tracker'), 'srv')
+    plugin(path.join(top, 'gemini', 'config', 'plugins', 'old'), 'srv')
+    json(path.join(top, 'gemini', 'config', 'config.json'), {
+      plugins: { old: { enabled: false } }
+    })
+    json(path.join(top, 'gemini', 'config', 'plugins', 'bare', 'mcp_config.json'), servers('srv'))
+    plugin(path.join(inRepo, '.agents', 'plugins', 'my.tasks'), 'jira')
+    plugin(path.join(repo, '.agents', 'plugins', 'up'), 'srv')
+    plugin(path.join(lone, '_agents', 'plugins', 'notes'), 'srv')
     const homeBefore = process.env.HOME
     process.env.HOME = path.join(top, 'home')
     try {
@@ -61,7 +74,10 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
         { name: 'agyEverywhere', backend: 'agy' },
         { name: 'agyApp', backend: 'agy', onlyIn: inRepo },
         { name: 'agyRepo', backend: 'agy', onlyIn: inRepo },
-        { name: 'agyLone', backend: 'agy', onlyIn: lone }
+        { name: 'agyLone', backend: 'agy', onlyIn: lone },
+        { name: 'tracker_srv', backend: 'agy' },
+        { name: 'my_tasks_jira', backend: 'agy', onlyIn: inRepo },
+        { name: 'notes_srv', backend: 'agy', onlyIn: lone }
       ])
     } finally {
       process.env.HOME = homeBefore
@@ -174,6 +190,32 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
     ).toEqual([
       { name: 'linear', backend: 'agy' },
       { name: 'jira', backend: 'agy', onlyIn: '/work/shop' }
+    ])
+  })
+
+  // AGY§30
+  it('Antigravity: a plugin’s servers are named <plugin folder>_<server> with every character of the folder name other than a letter, digit, - or _ made _, a plugin without plugin.json or switched off in its own config.json is left out, and so is a server turned off', () => {
+    const mcp = (servers: Record<string, unknown>): string =>
+      JSON.stringify({ mcpServers: servers })
+    const manifest = '{"name":"whatever"}'
+    expect(
+      agyPluginServers(
+        [
+          { folder: 'My-Plug.x', manifest, mcpConfig: mcp({ srv: {}, 'q-r s': {} }) },
+          { folder: 'émoji', manifest, mcpConfig: mcp({ srv: {} }) },
+          { folder: 'half', manifest, mcpConfig: mcp({ on: {}, off: { disabled: true } }) },
+          { folder: 'bare', manifest: null, mcpConfig: mcp({ srv: {} }) },
+          { folder: 'paused', manifest, mcpConfig: mcp({ srv: {} }) },
+          { folder: 'broken', manifest, mcpConfig: '{' }
+        ],
+        JSON.stringify({ plugins: { paused: { enabled: false }, half: { enabled: true } } }),
+        '/work/shop'
+      )
+    ).toEqual([
+      { name: 'My-Plug_x_srv', backend: 'agy', onlyIn: '/work/shop' },
+      { name: 'My-Plug_x_q-r s', backend: 'agy', onlyIn: '/work/shop' },
+      { name: '_moji_srv', backend: 'agy', onlyIn: '/work/shop' },
+      { name: 'half_on', backend: 'agy', onlyIn: '/work/shop' }
     ])
   })
 

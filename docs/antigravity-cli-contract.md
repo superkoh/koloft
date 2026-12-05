@@ -2473,7 +2473,30 @@ fake Gemini server with MCP servers that logged their start.
 - **One project:** `<workspace>/.agents/mcp_config.json` (same shape) and
   `<workspace>/.agents/plugins/<p>/mcp_config.json` (named `<p>_<server>`) were loaded in
   folder A and not in folder B; `<A>/.gemini/mcp_config.json`, `<A>/.gemini/settings.json`
-  and `<A>/.mcp.json` were not. In `-p` this held with A out of `trustedWorkspaces`.
+  and `<A>/.mcp.json` were not. In `-p` this held with A out of `trustedWorkspaces`. On
+  1.5.25 a plugin folder needs a `plugin.json` too (next bullet).
+- **Plugins' MCP servers.** 2026-12-05, agy 1.5.25 (the manifest's `linux_arm64.json`,
+  sha512 checked), Docker `--network none`, a non-root user, `--gemini_dir=<gd>`, `agy -p
+  hi` against a stand-in Gemini server, every server a Node script that logged its start
+  and named its one tool after itself; read from the request's `<mcp_servers>` block, 3
+  runs. A plugin is a folder `<p>/` holding `plugin.json` and `mcp_config.json` (same
+  shape as above). Loaded from `<workspace>/.agents/plugins/`, `<workspace>/.agent/plugins/`,
+  `<workspace>/_agents/plugins/` and `<gd>/config/plugins/` (where `agy plugin install
+  <dir>` copies one; `agy plugin list` shows only these). Not loaded: the same folders
+  without `plugin.json` (with `plugin.json.disabled` instead, or with neither), a
+  plugin in `.agents/plugins/` of a folder above the workspace inside its repository,
+  `<gd>/antigravity-cli/plugins/`, `<gd>/plugins/`, `~/.agents/plugins/` and
+  `~/.gemini/{config,antigravity-cli}/plugins/`, `~/.gemini/plugins/` (with `--gemini_dir`
+  elsewhere). Each server is named `<p>_<server>`, `<p>` being the folder's name — not
+  `plugin.json`'s `name` — with every character other than a letter, digit, `-` or `_`
+  made `_` (`My-Plug.x` → `My-Plug_x`, `a b` → `a_b`, `x@y+z` → `x_y_z`, `émoji` →
+  `_moji`); the server's own name is kept as written. A server with `"disabled": true`
+  in a plugin file was still started, and listed with no tools. `agy plugin disable
+  <p>` wrote `{"plugins":{"<p>":{"enabled":false}}}` to `<gd>/config/config.json`, after
+  which `plugin list` said `"enabled": false` and its servers were neither started nor
+  listed (measured where the folder and `plugin.json`'s `name` match); a workspace plugin
+  cannot be disabled so (`plugin "pws" not found or invalid`). Not probed: macOS, an
+  untrusted workspace, symlinked plugin folders.
 - **Which folders' `.agents/mcp_config.json`:** the workspace's and every folder above it
   up to the nearest one holding `.git` (a folder, or the file of a linked worktree), that
   one included; outside any repository only the workspace's own. A linked worktree did not
@@ -2503,7 +2526,8 @@ fake Gemini server with MCP servers that logged their start.
   `/new` (a new presence lock was seen after `/clear`; after `/new` only the db was
   looked at). macOS: not probed.
 
-Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
+Koloft dependents: `koloft todo`'s list of MCP servers, plugins' included
+(`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
 rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag
 `aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected`, `false`
