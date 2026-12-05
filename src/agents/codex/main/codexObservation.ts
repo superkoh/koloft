@@ -74,6 +74,7 @@ export function userThread(value: unknown): CodexThread | null {
 export type CodexEvent =
   | Exclude<SessionEvent, { type: 'bound' }>
   | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | { type: 'turn-failed'; message: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -567,8 +568,12 @@ export class CodexObservation {
           model: this.model
         }
       })
-    } else if (method === 'error') {
-      this.degraded(String(record(p.error).message ?? 'Codex reported an error.'))
+    } else if (method === 'error' && p.willRetry !== true) {
+      // CODEX§39
+      this.emit({
+        type: 'turn-failed',
+        message: String(record(p.error).message ?? 'Codex reported an error.')
+      })
     }
   }
 
@@ -641,6 +646,7 @@ export class CodexObservation {
     this.emit({ type: 'degraded', message })
   }
 
+  // CODEX§39
   private status(raw: unknown): void {
     const s = record(raw),
       flags = Array.isArray(s.activeFlags) ? s.activeFlags : []
@@ -652,11 +658,8 @@ export class CodexObservation {
       this.mainTurn = 'approval'
     else if (this.approvals.size || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
     else if (s.type === 'active') this.mainTurn = 'working'
-    else if (s.type === 'idle' || s.type === 'notLoaded') this.mainTurn = 'ended'
-    else if (s.type === 'systemError') {
-      this.degraded('Codex session state is unavailable.')
-      return
-    }
+    else if (s.type === 'idle' || s.type === 'notLoaded' || s.type === 'systemError')
+      this.mainTurn = 'ended'
     this.publishActivity()
   }
 
@@ -775,7 +778,7 @@ export class CodexObservation {
             ? flags.length
               ? 'unknown'
               : 'working'
-            : status.type === 'idle' || status.type === 'notLoaded'
+            : status.type === 'idle' || status.type === 'notLoaded' || status.type === 'systemError'
               ? 'waiting'
               : 'unknown'
         changed = true
