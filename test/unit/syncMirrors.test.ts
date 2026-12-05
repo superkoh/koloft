@@ -76,6 +76,7 @@ import {
   recordingSsh
 } from './helpers/agentTabs'
 import { lifecycle } from './helpers/sessionBackendStub'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const PINNED = './sync-mirrors'
 const MACHINE = 'box'
@@ -277,6 +278,7 @@ async function rounds(
 ): Promise<Round[]> {
   const done: Round[] = []
   let current: Round | undefined
+  const pieces = everyAgentWithItsOwnToolsAndMachinePackage().heartbeatPieces()
   const sync = new RemoteSync({
     run: async (_host, cmd) => {
       current = { heartbeat: scriptOf(cmd), copies: [] }
@@ -289,6 +291,7 @@ async function rounds(
     },
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => pieces,
     onChange: () => {}
   })
   sync.start()

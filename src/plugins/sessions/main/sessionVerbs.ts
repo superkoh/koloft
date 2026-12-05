@@ -35,6 +35,8 @@ import {
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { textItCannotHold, withoutBlankEdges } from './messageText'
+import { saidNoWithoutTheWords } from './dialog'
+import type { SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
@@ -380,7 +382,12 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
-  answer(tabId: string, reply: string, byTheOverseer: boolean): Promise<string | undefined>
+  answer(
+    tabId: string,
+    reply: string,
+    byTheOverseer: boolean,
+    sayAsItsOwnMessage: SaysWords
+  ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
     callerTab: string,
@@ -1249,29 +1256,45 @@ export function sessionVerb(d: SessionVerbDeps): {
         `Pressed ${text} in ${t.name}. See what it shows now with koloft session screen ${asArgument(ref)}.`
       )
     }
+    const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
+    const say = (words: string): Promise<AgentReply> =>
+      forTheOwner && !t.overseer && !toAnotherHelper
+        ? deliver(sub, t, d.overseer.says(words), caller, true)
+        : deliver(sub, t, sessionSays(caller.session, words), caller, false)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
       const tab = t.tabId
+      const sayAsTheCallersMessage: SaysWords = async (words) => {
+        const sent = await repliesOwed
+          .owing(
+            tab,
+            { owner: caller.session.sessionId },
+            () => say(words),
+            (reply) => reply.exit !== 0
+          )
+          .catch((error: unknown) => refused(errorText(error)))
+        return sent.exit === 0 ? undefined : sent.text
+      }
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () => d.answer(tab, text, d.overseer.is(caller.tabId)),
-        (e) => e !== undefined
+        () => d.answer(tab, text, d.overseer.is(caller.tabId), sayAsTheCallersMessage),
+        (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
-      return error
-        ? refused(`koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`)
-        : answered(`Answered ${t.name}.`)
+      if (!error) return answered(`Answered ${t.name}.`)
+      return refused(
+        saidNoWithoutTheWords(error)
+          ? `koloft session answer: ${t.name}: ${error}`
+          : `koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`
+      )
     }
     if (sub === 'resume' && !text) {
       if (t.tabId) return answered(`${t.name} is already open.`)
       await (opening.get(t.key) ?? t.open())
       return answered(`Resumed ${t.name}.`)
     }
-    const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
-    return forTheOwner && !t.overseer && !toAnotherHelper
-      ? deliver(sub, t, d.overseer.says(text), caller, true)
-      : deliver(sub, t, sessionSays(caller.session, text), caller, false)
+    return say(text)
   }
 
   const verb: AgentVerb = async (args, caller): Promise<AgentReply> => {

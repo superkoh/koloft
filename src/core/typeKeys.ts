@@ -1,5 +1,6 @@
 import type { TabKind } from '@shared/types'
 import { backendIdOf, pasteKeepsItsLastLineFeeds } from '@shared/sessionBackend'
+import { ESC } from '@shared/lineEditKeys'
 import { sleep } from './sleep'
 
 // CC§12 CC§18
@@ -61,6 +62,12 @@ const ONLY_THE_TERMINALS_OWN_ANSWERS =
 
 export function onlyTheTerminalsOwnAnswers(data: string): boolean {
   return ONLY_THE_TERMINALS_OWN_ANSWERS.test(data)
+}
+
+const A_CHARACTER_THAT_SHOWS = /[^\x00-\x1f\x7f]/
+
+export function typesWords(data: string): boolean {
+  return !data.startsWith(ESC) && A_CHARACTER_THAT_SHOWS.test(data)
 }
 
 export function pressesAKey(data: string): boolean {

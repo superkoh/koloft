@@ -157,9 +157,14 @@
             <code>This account has no carbon model, so it runs on gemini-4-neon.</code> An
             Antigravity session set to Carbon or Neon also starts on another model when Koloft
             cannot read which models the account has. A model name that is not in the list is not
-            checked. The same box has a place for rules: how this folder's agents pick the model and
-            thinking of a session they start (see <a href="../agents/">agents</a>). Left empty, they
-            use Koloft's own pick. Every agent gets this, on your Mac and in a
+            checked, except three older Antigravity models (<code>gemini-4-argon</code>,
+            <code>gemini-3.8-flash</code> and <code>gemini-3.1-pro</code>, or a short name for one,
+            such as <code>flash</code>): when the account no longer has one, the session runs on the
+            newest Hydrogen model the account has (today <code>gemini-4-hydrogen</code>), and when
+            Koloft cannot read which models the account has, on <code>gemini-4-hydrogen</code>. A
+            short note says so. The same box has a place for rules: how this folder's agents pick
+            the model and thinking of a session they start (see <a href="../agents/">agents</a>).
+            Left empty, they use Koloft's own pick. Every agent gets this, on your Mac and in a
             <a href="../remote/">remote folder</a>.
           </li>
           <li id="instructions">
@@ -170,9 +175,10 @@
             for every agent, on your Mac and in a remote folder, for sessions an agent starts too,
             but not for your butler, which has
             <a href="../accounts/#butler-instructions">its own</a>. A session you resume may keep
-            the text it started with. Where the project's own <code>AGENTS.md</code> or
-            <code>CLAUDE.md</code> says otherwise, an agent may follow that file instead. The rules
-            and the instructions share one limit of 10,000 bytes; the box shows how much is left.
+            the text it started with. Where the project's own <code>CLAUDE.md</code>,
+            <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code> says
+            otherwise, an agent may follow that file instead. The rules and the instructions share
+            one limit of 10,000 bytes; the box shows how much is left.
           </li>
           <li id="every-workspace">
             For a rule every project should follow, open Settings ▸ Sessions, find
@@ -283,10 +289,10 @@
                 <td>its turn is done</td>
               </tr>
               <tr>
-                <td>green with <code>↻ N</code></td>
+                <td>orange with <code>↻ N</code></td>
                 <td>
-                  its turn is done, but N things it started still run in the background. The light
-                  breathes while they run. Hover the mark to see them.
+                  its turn is done and you can type, but N things it started still run in the
+                  background, so the light stays orange until they end. Hover the mark to see them.
                 </td>
               </tr>
               <tr>
@@ -408,7 +414,10 @@
                   is more); <code>“…” wants to use a tool</code>, with the tool's name and its
                   input; or <code>“…” asks for your approval</code>, with what the agent said, if
                   anything. For a plan: <code>“…” asks you to approve a plan</code>, with
-                  <code>Approve</code> or <code>Reject</code>. All of these are marked High.
+                  <code>Approve</code> or <code>Reject</code>. All of these are marked High. When
+                  Codex asks to run a tool from an MCP server (a box of tools an agent can call),
+                  the card usually asks a question instead, with Codex's own choices, such as
+                  <code>Allow</code> and <code>Cancel</code>.
                 </td>
               </tr>
               <tr>
@@ -904,10 +913,14 @@
         <h2>Right-click a folder</h2>
         <ul class="dash">
           <li>
-            New session <kbd>⌘N</kbd> — or, with more than one agent installed and on in Settings ▸
-            Sessions, one line per agent (New Claude session, New Codex session, …), the default one
-            first with <kbd>⌘N</kbd>. An agent with no account Koloft can use is greyed out there
-            (see <a href="../accounts/#no-account">accounts</a>).
+            New session <kbd>⌘N</kbd> — or, with more than one agent on in Settings ▸ Sessions that
+            is installed or has an account, one line per agent (New Claude session, New Codex
+            session, …), the default one first with <kbd>⌘N</kbd> (or, when the default is greyed
+            out because its program is missing, another agent whose program is there). An agent with
+            no account Koloft can use is greyed out there (see
+            <a href="../accounts/#no-account">accounts</a>). So is an agent you have an account for
+            whose program is not on this Mac; in a remote folder this holds only for Codex, which
+            runs its program on your Mac even then.
           </li>
           <li>New worktree session… <kbd>⇧⌘N</kbd> <span class="why">(in a git folder)</span></li>
           <li>

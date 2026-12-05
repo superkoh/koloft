@@ -116,11 +116,14 @@ export interface WorkbenchBridge {
     answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void
     onJsDialog(cb: (d: BrowserJsDialog) => void): () => void
     answerJsDialog(id: string, answer: BrowserDialogAnswer): void
+    onDialogGone(cb: (id: string) => void): () => void
     onOverlayOpen(cb: (o: BrowserOverlayOpen) => void): () => void
     overlayReady(): void
     setOverlayGuest(guestId: number, on: boolean): void
     setGuestOwner(guestId: number, ownerTabId: string): void
     reportComposing(on: boolean): void
+    onTakeInputMethodBack(cb: () => void): () => void
+    takeInputMethodBackInPage(guestId: number): void
     onMemoryCritical(cb: (inUse: BrowserPagesInUse) => void): () => void
     certProceed(url: string): Promise<void>
     clearData(): Promise<void>
@@ -207,11 +210,14 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     answerAuthChallenge: (id, answer) => ipc.send(CHANNELS.authAnswer, id, answer),
     onJsDialog: (cb) => ipc.listen(CHANNELS.jsDialog, cb),
     answerJsDialog: (id, answer) => ipc.send(CHANNELS.jsDialogAnswer, id, answer),
+    onDialogGone: (cb) => ipc.listen(CHANNELS.dialogGone, cb),
     onOverlayOpen: (cb) => ipc.listen(CHANNELS.overlayOpen, cb),
     overlayReady: () => ipc.send(CHANNELS.overlayReady),
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
     setGuestOwner: (guestId, ownerTabId) => ipc.send(CHANNELS.guestOwner, guestId, ownerTabId),
     reportComposing: (on) => ipc.send(CHANNELS.hostComposing, on),
+    onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
+    takeInputMethodBackInPage: (guestId) => ipc.send(CHANNELS.takeInputMethodBackInPage, guestId),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),
     certProceed: (url) => ipc.invoke(CHANNELS.certProceed, url),
     clearData: () => ipc.invoke(CHANNELS.clearData),

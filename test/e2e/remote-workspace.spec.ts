@@ -999,7 +999,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-43: with no claude on this Mac, a remote workspace’s menu still offers "New Claude session" and starts claude on the machine, while a local workspace’s menu offers only Codex', async ({
+  test('E-RW-43: with no claude on this Mac, a remote workspace’s menu still offers "New Claude session" and starts claude on the machine, while a local workspace’s menu starts Codex first and shows "New Claude session" shut', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -1009,10 +1009,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     try {
       await addRemoteWorkspace(page, env)
 
-      await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      const localMenu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       const localItems = await menuItemTexts(page)
-      expect(localItems.some((t) => t.startsWith('New session'))).toBe(true)
-      expect(localItems.some((t) => t.includes('Claude'))).toBe(false)
+      expect(localItems.filter((t) => t.startsWith('New ') && t.includes(' session'))).toEqual([
+        'New Codex session⌘N',
+        'New Claude session'
+      ])
+      await expect(localMenu.locator('.mi', { hasText: 'New Claude session' })).toHaveClass(
+        /\bdisabled\b/
+      )
       await page.keyboard.press('Escape')
 
       const menu = await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
@@ -1432,7 +1437,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§5
-  test('E-RW-28: a remote turn that ends while its reported background work still runs shows breathing green with ↻ until the work drains', async ({
+  test('E-RW-28: a remote turn that ends while its reported background work still runs shows the working lamp with ↻ until the work drains', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1446,8 +1451,44 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await runIn(page, centerTerm(page), '/bg-reported')
       const running = oneStillRunning(row)
       await expect(running).toBeVisible({ timeout: 60_000 })
-      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(running).toHaveCount(0, { timeout: 90_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CC§8
+  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows the working lamp with ↻ past the silence cap, until the command ends', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const SILENCE_CAP_MS = 4000
+    const COMMAND_OUTLASTING_THE_WAIT_FOR_ITS_MARK_AND_THE_CAP_MS = 75_000
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_WAIT_FOR_ITS_MARK_AND_THE_CAP_MS)
+      )
+      await runIn(page, centerTerm(page), '/bg-shell')
+      const running = oneStillRunning(row)
+      await expect(running).toBeVisible({ timeout: 60_000 })
+      const seenFrom = Date.now()
+      while (Date.now() - seenFrom < SILENCE_CAP_MS * 3) {
+        await expect(running).toBeVisible({ timeout: 1 })
+        await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 1 })
+        await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
+        await page.waitForTimeout(500)
+      }
       await expect(running).toHaveCount(0, { timeout: 90_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/)
       await expect(row).not.toHaveClass(/\bst-bg-run\b/)
@@ -1748,7 +1789,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const unwrapped = async (command: string): Promise<string> =>
         (await run(command)).replace(/\n/g, '')
       expect(await unwrapped('command -v playwright-cli')).toMatch(
-        /\.koloft\/m-[0-9a-f]+\/claude-bin\/playwright-cli/
+        /\.koloft\/m-[0-9a-f]+\/browser-bin\/playwright-cli/
       )
       expect(await unwrapped('command -v claude')).toMatch(/\.koloft\/m-[0-9a-f]+\/bin\/claude/)
       expect(await unwrapped(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)

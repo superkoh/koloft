@@ -148,7 +148,7 @@ export function ShapePill({ groups, now }: { groups: ShownGroup[]; now: number }
             {g.group.fallbackBarLit && (
               <span
                 className="tbu-bar"
-                title="Every subscription is walled — metered fallback active"
+                title="No subscription can be used right now — metered fallback active"
               >
                 <i className="tbu-fill acc" style={{ height: '100%' }} />
               </span>

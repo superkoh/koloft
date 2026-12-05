@@ -24,6 +24,7 @@ const ticksThenEnter = (_q: Question, picks: number[]): string[] => [...picks.ma
 export const AGY_ANSWER_KEYS: AnswerKeys = {
   yes: 'y',
   no: ESC,
+  refuse: (qs) => qs.map(() => ESC),
   ticks: ticksThenEnter,
   words: ownWordsAfterTheLastOption
 }

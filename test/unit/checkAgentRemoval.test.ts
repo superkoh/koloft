@@ -13,6 +13,8 @@ afterEach(() => {
   for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
+const lines = (...l: string[]): string => l.join('\n') + '\n'
+
 const manifest = (id: string, anyCase: string[]): string =>
   `export const agent = { id: '${id}', wordsThatNameMe: { anyCase: ${JSON.stringify(anyCase)}, wholeWord: [], quoted: [] } } as const\n`
 
@@ -42,7 +44,9 @@ const LIST = [
   ''
 ].join('\n')
 
-function fixtureRepo(files: Record<string, string> = {}): string {
+type Allowed = { file: string; text: string; namesAnAgent: boolean; reason: string }[]
+
+function fixtureRepo(files: Record<string, string> = {}, allowed: Allowed = []): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agent-removal-test-'))
   createdDirs.push(dir)
   const all: Record<string, string> = {
@@ -58,6 +62,7 @@ function fixtureRepo(files: Record<string, string> = {}): string {
       'export const FIRST: AgentId = PICKED_ON_FIRST_OPEN.id',
       ''
     ].join('\n'),
+    'scripts/agent-words-allowed.json': JSON.stringify(allowed),
     ...files
   }
   for (const [rel, text] of Object.entries(all)) {
@@ -87,7 +92,7 @@ function check(
 
 describe('check-agent-removal', () => {
   it(
-    'counts a file elsewhere that uses the deleted agent, in the check that reads it, and reports and exits 0 when nothing deleted is clean',
+    'counts a file elsewhere that uses the deleted agent, in the check that reads it, and fails, showing each error, when such an error is on no line allowed by name',
     () => {
       const dir = fixtureRepo({
         'src/main/usesAlpha.ts':
@@ -96,12 +101,58 @@ describe('check-agent-removal', () => {
           "import { agent } from '../agents/beta/agent'\nexport const b = agent.id\n"
       })
       const r = check(dir, '--files')
-      expect(r.code).toBe(0)
+      expect(r.code).toBe(1)
       expect(r.rows['nothing deleted']).toMatchObject({ files: 0, main: 0, window: 0 })
       expect(r.rows.alpha).toMatchObject({ files: 1, main: 1, window: 0 })
       expect(r.rows.beta).toMatchObject({ files: 1, main: 0, window: 1 })
       expect(r.out).toMatch(/^ {4}alpha: src\/main 1$/m)
       expect(r.out).toMatch(/^ {6}src\/renderer\/usesBeta\.ts$/m)
+      expect(r.out).toContain('deleting alpha leaves 1 errors on lines not allowed by name')
+      expect(r.out).toMatch(/^ {2}src\/renderer\/usesBeta\.ts\(1,\d+\): error TS/m)
+    },
+    TSC_RUNS
+  )
+
+  const PICKS = {
+    'src/main/picks.ts': lines(
+      "import { FIRST } from '../core/registry'",
+      "export const isAlpha = FIRST === 'alpha'"
+    ),
+    'src/renderer/picks.ts': lines(
+      "import { FIRST } from '../core/registry'",
+      "export const isBeta = FIRST === 'beta'"
+    )
+  }
+  const allowedAs = (file: string, text: string, namesAnAgent: boolean): Allowed[number] => ({
+    file,
+    text,
+    namesAnAgent,
+    reason: 'waits for #1'
+  })
+
+  it(
+    'lets an error through only on a line allowed by name as one that names an agent, and lists each one let through; a line allowed as a false hit lets none through',
+    () => {
+      const named = check(
+        fixtureRepo(PICKS, [
+          allowedAs('src/main/picks.ts', "export const isAlpha = FIRST === 'alpha'", true),
+          allowedAs('src/renderer/picks.ts', "export const isBeta = FIRST === 'beta'", true)
+        ])
+      )
+      expect(named.code).toBe(0)
+      expect(named.out).toContain('errors let through, each on a line allowed by name')
+      expect(named.out).toContain(
+        "alpha: src/main/picks.ts:2  export const isAlpha = FIRST === 'alpha'"
+      )
+      const falseHit = check(
+        fixtureRepo(PICKS, [
+          allowedAs('src/main/picks.ts', "export const isAlpha = FIRST === 'alpha'", true),
+          allowedAs('src/renderer/picks.ts', "export const isBeta = FIRST === 'beta'", false)
+        ])
+      )
+      expect(falseHit.code).toBe(1)
+      expect(falseHit.out).toContain('deleting beta leaves 1 errors on lines not allowed by name')
+      expect(falseHit.out).not.toContain('deleting alpha')
     },
     TSC_RUNS
   )

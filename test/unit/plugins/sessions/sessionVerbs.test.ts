@@ -40,6 +40,7 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import type { PickFacts } from '../../../../src/shared/sessionPicks'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -102,7 +103,11 @@ interface Conducting {
   ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
   bound?: (tabId: string, ms: number) => boolean
   bypass?: string[]
-  answer?: (tabId: string, reply: string) => string | undefined
+  answer?: (
+    tabId: string,
+    reply: string,
+    sayAsItsOwnMessage: (words: string) => Promise<string | undefined>
+  ) => string | undefined | Promise<string | undefined>
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -261,9 +266,9 @@ function harness(
     stop: (tabId) => {
       stopped.push(tabId)
     },
-    answer: async (tabId, reply, byTheOverseer) => {
+    answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
       answers.push({ tabId, reply, byTheOverseer })
-      return conducting.answer?.(tabId, reply)
+      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
     },
     undelivered: (callerTab, target, why) => {
       undelivered.push({ callerTab, name: target.name, why })
@@ -613,15 +618,15 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
   })
 
-  it('starts a very hard Antigravity task on argon, saying so, when the account lists no carbon, and an xhigh neon task on argon at high', async () => {
+  it('starts a very hard Antigravity task on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
     const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
-    const argon = { id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as const }
+    const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
     const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
     const has = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
         standInForTheVeryHardModel: null,
         listed: [
-          { ...argon, efforts: [...argon.efforts] },
+          { ...hydrogen, efforts: [...hydrogen.efforts] },
           { ...carbon, efforts: [...carbon.efforts] }
         ]
       }
@@ -631,20 +636,22 @@ describe('koloft session new: the starter picks the model and effort', () => {
     const lacks = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
         standInForTheVeryHardModel: null,
-        listed: [{ ...argon, efforts: [...argon.efforts] }]
+        listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }]
       }
     })
     const reply = await lacks.verb(hard, from('me'))
-    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
-    expect(reply.text).toContain('This account has no carbon model, so it runs on gemini-4-argon.')
+    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
+    expect(reply.text).toContain(
+      'This account has no carbon model, so it runs on gemini-4-hydrogen.'
+    )
     const extraHigh = await lacks.verb(
       ['new', '--model', 'neon', '--effort', 'xhigh', '--', 'go'],
       from('me')
     )
     expect(extraHigh.exit).toBe(0)
-    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
+    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
     expect(extraHigh.text).toContain(
-      'This account has no neon model, so it runs on gemini-4-argon at high.'
+      'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
     )
   })
 
@@ -687,11 +694,11 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
     expect(reply.exit).toBe(EXIT_USAGE)
     expect(reply.text).toContain("astra is one of Codex's models")
-    const argon = await verb(
-      ['new', '--model', 'argon', '--effort', 'medium', '--', 'go'],
+    const hydrogen = await verb(
+      ['new', '--model', 'hydrogen', '--effort', 'medium', '--', 'go'],
       from('me')
     )
-    expect(argon.text).toContain("argon is one of Antigravity's models")
+    expect(hydrogen.text).toContain("hydrogen is one of Antigravity's models")
     expect(launched).toEqual([])
   })
 
@@ -1957,6 +1964,52 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       { tabId: 'cx', reply: 'yes', byTheOverseer: true },
       { tabId: 'cx', reply: 'no', byTheOverseer: false }
     ])
+  })
+
+  it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        bypass: ['butler'],
+        answer: (tab, reply, sayAsItsOwnMessage) =>
+          tab === 'fix' ? sayAsItsOwnMessage(reply) : NO_TAKEN_WORDS_NOT_SENT
+      })
+    )
+    expect(
+      (await h.verb(['answer', 'fix-login', '!npm', 'is', 'banned'], from('butler'))).text
+    ).toBe('Answered fix-login.')
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('bypass', ownerSays('!npm is banned'), 'koloft-session-1')
+      }
+    ])
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('butler'))).text).toBe(
+      `koloft session answer: docs-links: ${NO_TAKEN_WORDS_NOT_SENT}`
+    )
+  })
+
+  it('what a session says to the words that followed a no is handed back to the session that answered, though the turn the no cut off ended first', async () => {
+    const h: ReturnType<typeof harness> = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab, reply, sayAsItsOwnMessage) => {
+          h.turnEnded(tab, '')
+          return sayAsItsOwnMessage(reply)
+        }
+      })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {

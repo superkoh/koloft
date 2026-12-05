@@ -1,8 +1,12 @@
 import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
-export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from '@core/agent/ask'
+import { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from '@core/agent/ask'
 
-export const REPLY_YES_OR_NO = 'Reply yes or no.'
+export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS }
+export const THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS = A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+export const A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS =
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
+
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
 const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'
 
@@ -113,8 +117,14 @@ export function cannotAnswer(qs: Question[]): string {
 export function askHow(ask: PendingAsk): string {
   const what = ask.what
   if (what.kind === 'questions') return howToAnswer(what.questions)
-  if (!what.refusalTakesWords) return REPLY_YES_OR_NO
   return what.kind === 'plan' ? REPLY_YES_OR_SAY_WHAT_TO_CHANGE : REPLY_YES_OR_SAY_WHAT_INSTEAD
 }
 
 export const ANSWER_NOT_TAKEN = 'Koloft sent your answer, but the session still waits for it.'
+const SAID_NO_WITHOUT_THE_WORDS = 'Koloft said no for you, but did not send your words'
+export const noTakenWordsNotSent = (why: string): string => `${SAID_NO_WITHOUT_THE_WORDS}: ${why}`
+export const NO_TAKEN_WORDS_NOT_SENT = noTakenWordsNotSent(
+  'the session did not get ready for them. Send them again as a message.'
+)
+export const saidNoWithoutTheWords = (error: string): boolean =>
+  error.startsWith(SAID_NO_WITHOUT_THE_WORDS)

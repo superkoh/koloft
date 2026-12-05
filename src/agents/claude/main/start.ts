@@ -16,6 +16,8 @@ import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
 import { claudeTools } from './claudeShim'
 import { claudeMachinePackage } from './claudeMachinePackage'
+import { claudeHeartbeat, machineTmpFrom } from './machineTmp'
+import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
@@ -89,7 +91,8 @@ export const start: StartAgent = (koloft) => {
     setupLine: koloft.setupLine,
     PLAIN_KOLOFT_SHIM: plainShim,
     installThen,
-    toolInstallPtys: { add: koloft.toolInstalling },
+    installStarted: koloft.installStarted,
+    installTabOf: koloft.installTabOf,
     signInsWithoutATab: koloft.signInsWithoutATab
   })
 
@@ -105,6 +108,7 @@ export const start: StartAgent = (koloft) => {
       catalog: claudeCatalog,
       tools: claudeTools,
       machinePackage: claudeMachinePackage,
+      heartbeat: claudeHeartbeat,
       accounts,
       usage: claudeUsage(() => store),
       search: claudeSearch(
@@ -126,7 +130,8 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: (tabId) => dialogs.forget(tabId),
       hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
-      toolShellsOnMachineSaid: (host, outputs) => tracker.toolShellsOnMachineSaid(host, outputs)
+      heartbeatAnswered: (host, said, at) =>
+        tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
     },
     appReady: (ready) => {
       hookScript = writeClaudeHookScript(ready.hookDir)
@@ -136,7 +141,7 @@ export const start: StartAgent = (koloft) => {
     sessions: (k) => {
       const regDir = k.stored.hookRegDir
       tracker.leftBehind = k.leftBehind
-      tracker.machineTmp = k.machines.tmp
+      tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
       tracker.realFilesOn = k.stored.realFilesOn
       const hookSettings = (
         tabId: string,

@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process'
 import path from 'path'
-import type { ElectronApplication, Locator } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 
 const SCRIPT = path.join(__dirname, 'macInput.jxa.js')
 
@@ -106,6 +106,27 @@ export async function screenPointOf(app: ElectronApplication, target: Locator): 
   const box = await target.boundingBox()
   if (!box) throw new Error('target has no box on screen')
   return { x: content.x + box.x + box.width / 2, y: content.y + box.y + box.height / 2 }
+}
+
+export async function screenPointInGuest(
+  app: ElectronApplication,
+  host: Page,
+  target: Locator
+): Promise<Point> {
+  const content = await contentOrigin(app)
+  const guest = await host.evaluate((url) => {
+    const el = [...document.querySelectorAll('webview')].find(
+      (w) => (w as unknown as { getURL(): string }).getURL() === url
+    )
+    const r = el?.getBoundingClientRect()
+    return r ? { x: r.x, y: r.y } : null
+  }, target.page().url())
+  const box = await target.boundingBox()
+  if (!guest || !box) throw new Error('the target in the page has no place on screen')
+  return {
+    x: content.x + guest.x + box.x + box.width / 2,
+    y: content.y + guest.y + box.y + box.height / 2
+  }
 }
 
 export async function bareScreenPointOf(app: ElectronApplication, target: Locator): Promise<Point> {

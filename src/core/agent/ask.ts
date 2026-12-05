@@ -15,7 +15,7 @@ export interface Question {
 
 export type AskWhat =
   | { kind: 'questions'; questions: Question[] }
-  | { kind: 'plan'; plan?: string; refusalTakesWords: boolean }
+  | { kind: 'plan'; plan?: string }
   | {
       kind: 'approval'
       command?: string
@@ -23,7 +23,6 @@ export type AskWhat =
       tool?: { name: string; nameWithoutItsServer: string }
       input?: string
       reason?: string
-      refusalTakesWords: boolean
     }
 
 export interface PendingAsk {
@@ -31,9 +30,16 @@ export interface PendingAsk {
   what: AskWhat
 }
 
+// CC§14 CODEX§3 AGY§14
+export interface NoThenWords {
+  taken: 'no-then-words'
+  wordsToSayOnceTheTurnIsOver: string
+}
+
 export type AnswerOutcome =
   | { taken: 'now' }
   | { taken: 'watch' }
+  | NoThenWords
   | {
       refused:
         | 'no-ask'
@@ -42,7 +48,6 @@ export type AnswerOutcome =
         | 'on-its-way'
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
-        | 'needs-yes-or-no'
         | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
@@ -53,7 +58,6 @@ export interface AskServices {
   turnOver(): boolean
   type(keys: string[], stillWanted?: () => boolean): Promise<boolean>
   ownerTouchedSince(at: number): boolean
-  ownerTouchedSinceAsked(): boolean
   answered(reply: string): void
   goingIn(): void
 }
@@ -89,7 +93,7 @@ export const A_TAKEN_ANSWER_SHOWS_WITHIN_MS = 15_000
 
 export const YES = /^(y|yes|ok|okay|approve|1)[.!]?$/i
 export const NO = /^(n|no|deny|3)[.!]?$/i
-export const REFUSAL = /^(no|deny)\b/i
+const REFUSAL = /^(no|deny)[.!]?$/i
 
 export const ESC = '\x1b'
 
@@ -98,6 +102,12 @@ export function yesOrNo(reply: string): 'yes' | 'no' | undefined {
   if (YES.test(text)) return 'yes'
   if (NO.test(text)) return 'no'
   return undefined
+}
+
+export function takenAfterTheNoKey(reply: string): { taken: 'watch' } | NoThenWords {
+  return yesOrNo(reply)
+    ? { taken: 'watch' }
+    : { taken: 'no-then-words', wordsToSayOnceTheTurnIsOver: reply.trim() }
 }
 
 export function labelsOf(raw: unknown): Option[] {
@@ -167,9 +177,15 @@ export function questionAnswers(qs: Question[], reply: string): QuestionAnswer[]
   return answers.every((a): a is QuestionAnswer => a !== undefined) ? answers : undefined
 }
 
+export function refusesTheQuestions(qs: Question[], reply: string): boolean {
+  const word = REFUSAL.exec(reply.trim())?.[1]
+  return !!word && !(qs.length === 1 && picksFor(qs[0]!, word))
+}
+
 export interface AnswerKeys {
   yes: string
   no: string
+  refuse(qs: Question[]): string[]
   ticks(q: Question, picks: number[]): string[]
   words(q: Question, text: string): string[]
 }

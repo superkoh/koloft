@@ -30,7 +30,10 @@ const catalogOf = (id: AgentId): AgentCatalog => ({
   oneShot: EVERY_AGENTS_ONE_SHOT[id]
 })
 
-const toolsOf = (id: AgentId): AgentTools => ({ shimScript: () => `the ${id} shim` })
+const toolsOf = (id: AgentId): AgentTools => ({
+  shimScript: () => `the ${id} shim`,
+  filesBesideTheSkills: () => ({})
+})
 
 const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts => ({
   pickForThisStart: async (ask) => ({ account: `${id}'s`, tabId: ask.tabId }),
@@ -232,6 +235,34 @@ describe('the agents registered with their main-process side', () => {
     expect(heard).toEqual([
       `${AGENT_IDS[2]} heard t1 say hello`,
       ...AGENT_IDS.map((id) => `${id} heard t1 end`)
+    ])
+  })
+
+  it("hands every agent only its own lines of a machine's heartbeat, none to one whose piece printed nothing, and to all that the heartbeat failed, with when it was asked", () => {
+    const heard: [string, AgentId, readonly string[] | null, number][] = []
+    const agents = new AgentsMain()
+    for (const id of AGENT_IDS)
+      agents.register({
+        id,
+        oneShotTarget: async () => null,
+        catalog: catalogOf(id),
+        tools: toolsOf(id),
+        accounts: accountsThatAreNeverAsked,
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        heartbeatAnswered: (host, said, at) => heard.push([host, id, said, at])
+      })
+
+    agents.heartbeatAnswered('devbox', new Map([[AGENT_IDS[1], [`${AGENT_IDS[1]}'s line`]]]), 5)
+    agents.heartbeatAnswered('devbox', null, 7)
+
+    expect(heard).toEqual([
+      ...AGENT_IDS.map((id) => [
+        'devbox',
+        id,
+        id === AGENT_IDS[1] ? [`${AGENT_IDS[1]}'s line`] : [],
+        5
+      ]),
+      ...AGENT_IDS.map((id) => ['devbox', id, null, 7])
     ])
   })
 

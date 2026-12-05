@@ -46,7 +46,7 @@ describe('butlerStart (which agent the butler starts on, or why it cannot)', () 
     })
   })
 
-  it('checks the switch in Settings ▸ Sessions before the install, the install before the account, and never calls Claude not installed', () => {
+  it('checks the switch in Settings ▸ Sessions before the install, and the install before the account, for every agent', () => {
     const none = { enabled: { ...ALL_ON, codex: false }, installed: installedOnly(), accounts: [] }
     const start = butlerStart(backendsFrom('codex'), none, 'Alfred')
     expect('error' in start && start.preferred).toEqual({
@@ -54,7 +54,7 @@ describe('butlerStart (which agent the butler starts on, or why it cannot)', () 
       fixedIn: 'sessions'
     })
     expect('error' in start && start.inFull).toContain(
-      'No Claude account yet — add one in Settings ▸ Accounts. Antigravity is not installed'
+      'Claude is not installed — add it in Settings ▸ Accounts. Antigravity is not installed'
     )
   })
 })

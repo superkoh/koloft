@@ -49,6 +49,7 @@ export const start: StartAgent = (koloft) => {
       catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
       tools: agyTools,
       machinePackage: agyMachinePackage,
+      heartbeat: null,
       accounts: accounts.accounts,
       usage: agyUsage(
         () => sessions,
@@ -60,7 +61,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {
@@ -89,6 +90,7 @@ export const start: StartAgent = (koloft) => {
         assistOf: k.assistOf,
         browserEndpoint: k.browserEndpoint,
         playwrightBin: k.playwrightBin,
+        startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         agent: k.agentTools,

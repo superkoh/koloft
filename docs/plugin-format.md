@@ -430,9 +430,7 @@ to a yes-or-no flag, in the order of the list: `agentsThatSay(flag)` in
 `src/core/agent/registry.ts` gives their ids, and `kindsOf`, `productList` and `whenAny` in
 `src/shared/sessionBackend.ts` turn them into "Codex or Antigravity", and into nothing at
 all when no agent answers so. A flag states the agent's own fact, with a measured basis in
-its contract ledger. A sentence about something Koloft itself does differently for some
-agents reads the table that Koloft's code reads for it, until that table moves into the
-agents' folders.
+its contract ledger.
 
 These are two of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
 longer one about `koloft todo` itself, and exports the notice an old butler conversation gets,
@@ -1005,12 +1003,13 @@ export const start: PluginStart<
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls. Sessions core's gives back `tookTheTurn`, which the butler's and the Inbox's deps read
-  when a turn ends. It gives back two parts it builds first, as the app loads: the `SessionRuntime` (the run state of every agent's tabs) and the
-  `SessionBackends`.
-  The deps hand in the backends' `backendLifecycle`, and the functions set on the run
-  state (`runtime`) and on
-  the backends (`backendHooks`), which the start sets right after it builds each part, in
-  the order the app wrote them. It gives back `subscribeTabSubsystems`, which the app calls
+  when a turn ends. It gives back two parts it builds first, as the app loads, because
+  they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
+  `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions
+  set on the run state (`runtime`) and on the backends (`backendHooks`), which the start
+  sets right after it builds each part. It registers no agent's backend: each agent's own
+  start, in `src/agents/starts.ts`, registers its own. It gives back
+  `subscribeTabSubsystems`, which the app calls
   once Electron is ready to sign up the `TabLifecycle`'s listeners. It also gives back six
   parts it builds as the app loads, which the app's
   own code calls from then on: `StartedSessions`, `NewsJudge`, `SlashCommands`,
@@ -1022,8 +1021,8 @@ export const start: PluginStart<
   `turnTakenElsewhere`, once Electron is ready, from Discord's `turnTakenOnDiscord`), which
   the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`
   and `buildWorkspaces`,
-  which build its `SessionAsks`, `InstructionAsks`, `HandOver` and `WorkspaceManager`
-  once Electron is ready. It builds the `koloft session` command's part from the
+  which build its `SessionAsks`, `InstructionAsks`, `HandOver` and `WorkspaceManager` once
+  Electron is ready. It builds the `koloft session` command's part from the
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts

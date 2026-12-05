@@ -39,6 +39,7 @@ export const start: StartAgent = (koloft) => {
       catalog: codexCatalog(sharedConfig, accounts.listedModels),
       tools: codexTools,
       machinePackage: codexMachinePackage,
+      heartbeat: null,
       accounts: accounts.accounts,
       usage: codexUsage(
         () => sessions,
@@ -50,7 +51,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)
@@ -79,6 +80,7 @@ export const start: StartAgent = (koloft) => {
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),
         playwrightBin: k.playwrightBin,
+        startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         docsSkillsFolder: k.docsSkillsFolder,

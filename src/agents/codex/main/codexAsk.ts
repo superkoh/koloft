@@ -117,6 +117,7 @@ const noteUnderNoneOfTheAbove = (q: Question, text: string): string[] => [
 export const CODEX_ANSWER_KEYS: AnswerKeys = {
   yes: 'y',
   no: ESC,
+  refuse: () => [ESC],
   ticks: codexAsksNoQuestionTakingSeveralPicks,
   words: noteUnderNoneOfTheAbove
 }

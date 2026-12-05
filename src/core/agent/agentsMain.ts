@@ -41,8 +41,15 @@ export interface AgentCatalog {
   oneShot: AgentOneShot
 }
 
+export interface SkillPackage {
+  name: string
+  description: string
+  koloftPromptFor: ((agent: AgentId) => string) | null
+}
+
 export interface AgentTools {
   shimScript(): string
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string>
 }
 
 export interface AgentShimScript {
@@ -60,6 +67,18 @@ export interface EnsureOnTheMachine {
 export interface AgentMachinePackage {
   filesForTheMachinePackage(): Record<string, string>
   ensureOnTheMachine: EnsureOnTheMachine | null
+}
+
+export const STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS = 'st'
+
+export interface AgentHeartbeat {
+  shell: string
+  shellAfterTheShellTabs: string
+  linesStartWith: readonly string[]
+}
+
+export interface HeartbeatPiece extends AgentHeartbeat {
+  id: AgentId
 }
 
 export const NO_SUCH_ACTION = 'noSuchAction'
@@ -95,6 +114,7 @@ export interface AgentMain {
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
+  heartbeat: AgentHeartbeat | null
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
@@ -102,7 +122,7 @@ export interface AgentMain {
   terminalEnded(tabId: string): void
   hookSettingsInAnyTab(tabId: string): string | undefined
   machineChanged(host: string): void
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void
+  heartbeatAnswered(host: string, said: readonly string[] | null, at: number): void
 }
 
 export class AgentsMain {
@@ -136,8 +156,13 @@ export class AgentsMain {
     for (const agent of this.inListOrder()) agent.machineChanged(host)
   }
 
-  toolShellsOnMachineSaid(host: string, outputs: string[]): void {
-    for (const agent of this.inListOrder()) agent.toolShellsOnMachineSaid(host, outputs)
+  heartbeatAnswered(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void {
+    for (const agent of this.inListOrder())
+      agent.heartbeatAnswered(host, saidByAgent && (saidByAgent.get(agent.id) ?? []), at)
   }
 
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined {
@@ -170,9 +195,22 @@ export class AgentsMain {
     }))
   }
 
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string> {
+    return Object.assign(
+      {},
+      ...this.inListOrder().map((agent) => agent.tools.filesBesideTheSkills(pkg))
+    )
+  }
+
   filesForTheMachinePackage(): [string, string][] {
     return this.inListOrder().flatMap((agent) =>
       Object.entries(agent.machinePackage.filesForTheMachinePackage())
+    )
+  }
+
+  heartbeatPieces(): HeartbeatPiece[] {
+    return this.inListOrder().flatMap((agent) =>
+      agent.heartbeat ? [{ id: agent.id, ...agent.heartbeat }] : []
     )
   }
 

@@ -11,6 +11,7 @@ import {
   type ArtifactView,
   type AttentionEvent,
   type BaseChoice,
+  type BrowserAuthChallenge,
   type BrowserJsDialog,
   type SessionWorkbenchState,
   type AccountKind,
@@ -156,7 +157,7 @@ interface AppState {
   overlay: { url: string; unread: boolean; open: boolean } | null
   cdpAttached: Record<string, string[]>
   followsAgentBrowser: Record<string, true>
-  overlayDialog: BrowserJsDialog | null
+  overlayDialog: BrowserJsDialog | BrowserAuthChallenge | null
   termFocus: { ptyId: string; n: number }
   partsShown: Readonly<Record<string, boolean>>
   lastWsPath: string | null
@@ -263,7 +264,7 @@ interface AppState {
   landOverlay: (url: string, presentation: 'now' | 'background') => void
   showOverlay: () => void
   closeOverlay: () => void
-  setOverlayDialog: (d: BrowserJsDialog | null) => void
+  setOverlayDialog: (d: BrowserJsDialog | BrowserAuthChallenge | null) => void
   setCdpAttached: (sessionId: string, targetIds: string[]) => void
   openCdpTab: (tabId: string, url: string) => Promise<string | null>
   followAgentBrowser: (tabId: string) => void
@@ -1106,7 +1107,8 @@ export const useStore = create<AppState>((set, get) => ({
     })),
   openSignInTab: ({ tabId, cwd }, title) => {
     get().showSignInTab(tabId)
-    get().addTab({ id: tabId, kind: 'shell', title, cwd, alive: true })
+    if (get().tabs.some((t) => t.id === tabId)) get().activateTab(tabId)
+    else get().addTab({ id: tabId, kind: 'shell', title, cwd, alive: true })
   },
   beginLogin: (kind, reauthName) => set({ accountLogin: { kind, reauthName, progress: null } }),
   setLoginProgress: (progress) =>
