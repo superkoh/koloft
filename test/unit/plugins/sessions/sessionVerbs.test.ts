@@ -1991,6 +1991,27 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
+  it('what a session says to the words that followed a no is handed back to the session that answered, though the turn the no cut off ended first', async () => {
+    const h: ReturnType<typeof harness> = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab, reply, sayAsItsOwnMessage) => {
+          h.turnEnded(tab, '')
+          return sayAsItsOwnMessage(reply)
+        }
+      })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(

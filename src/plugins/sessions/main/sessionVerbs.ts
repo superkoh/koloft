@@ -1266,7 +1266,14 @@ export function sessionVerb(d: SessionVerbDeps): {
         return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
       const tab = t.tabId
       const sayAsTheCallersMessage: SaysWords = async (words) => {
-        const sent = await say(words)
+        const sent = await repliesOwed
+          .owing(
+            tab,
+            { owner: caller.session.sessionId },
+            () => say(words),
+            (reply) => reply.exit !== 0
+          )
+          .catch((error: unknown) => refused(errorText(error)))
         return sent.exit === 0 ? undefined : sent.text
       }
       const error = await repliesOwed.owing(

@@ -6,10 +6,12 @@ import { sleep } from '@core/sleep'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
+  askHow,
   cannotAnswer,
   howToAnswer,
   NO_TAKEN_WORDS_NOT_SENT,
-  noTakenWordsNotSent
+  noTakenWordsNotSent,
+  THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
 } from './dialog'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
@@ -209,7 +211,7 @@ export class SessionAsks {
     const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
     const takesAMessage = (): boolean =>
       !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
-    const giveUpAt = Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
     if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
@@ -231,6 +233,8 @@ export class SessionAsks {
   ): Promise<SentAnswer> {
     const agent = this.agentOf(tab)
     const s = this.services(tab)
+    const open = agent?.askNow(tab)
+    if (open && open.what.kind !== 'questions' && !reply.trim()) return { error: askHow(open) }
     const outcome: AnswerOutcome = agent
       ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id, reply, s)
       : {

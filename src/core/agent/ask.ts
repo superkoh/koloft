@@ -105,10 +105,9 @@ export function yesOrNo(reply: string): 'yes' | 'no' | undefined {
 }
 
 export function takenAfterTheNoKey(reply: string): { taken: 'watch' } | NoThenWords {
-  const words = reply.trim()
-  return yesOrNo(words) || !words
+  return yesOrNo(reply)
     ? { taken: 'watch' }
-    : { taken: 'no-then-words', wordsToSayOnceTheTurnIsOver: words }
+    : { taken: 'no-then-words', wordsToSayOnceTheTurnIsOver: reply.trim() }
 }
 
 export function labelsOf(raw: unknown): Option[] {

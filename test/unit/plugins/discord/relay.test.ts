@@ -659,7 +659,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
   })
 
   // CODEX§3 CODEX§23
-  it('other words in Discord to an approval whose turn ends with the no reach the session as a [Discord] message of their own, never as keys, and are marked delivered', async () => {
+  it('other words in Discord to an approval whose turn ends with the no reach the session as a [Discord] message of their own, never as keys, and are marked delivered; a message the owner sends before that turn is over reaches it after them', async () => {
     let approval: { id: number } | undefined = { id: 7 }
     let status: SessionStatus = 'approval'
     const queued: string[] = []
@@ -673,12 +673,31 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     await vi.advanceTimersByTimeAsync(0)
     expect(queued).toEqual([])
     approval = undefined
-    status = 'waiting'
+    status = 'working'
     asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(0)
+    relay.onMessage(message('605', OWNER, 'and run the tests after'))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(queued.map((text) => text.split('\n').at(-1))).toEqual(['[Discord] !npm is banned'])
+    expect(queued).toEqual([])
+    status = 'waiting'
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued.map((text) => text.split('\n').at(-1))).toEqual([
+      '[Discord] !npm is banned',
+      '[Discord] and run the tests after'
+    ])
     expect(writes.map((w) => w.data)).toEqual(['\x1b'])
     expect(reactions).toContain('604 +✅')
+  })
+
+  it('a Discord message with no text to an open approval is answered how to reply, and no key is pressed', async () => {
+    const { relay, posts, writes } = codexAsking({}, { id: 7 })
+    relay.onMessage(message('606', OWNER, ''))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts.at(-1)).toEqual({
+      text: 'Reply yes or no, or say what to do instead.',
+      replyTo: '606'
+    })
+    expect(writes).toEqual([])
   })
 })
 

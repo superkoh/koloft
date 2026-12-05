@@ -792,16 +792,22 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     expect(await answering).toBe(noTakenWordsNotSent('Fix login closed before it was ready.'))
   })
 
-  for (const reply of ['no', ' '])
-    it(`${JSON.stringify(reply)} hands over nothing after its no key`, async () => {
-      const { theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
-      const answering = answer(reply)
-      await vi.advanceTimersByTimeAsync(0)
-      theNoIsTaken('waiting')
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(await answering).toBeUndefined()
-      expect(saidAsAMessage).toEqual([])
-      expect(typed()).toEqual([ESC])
+  it('a plain no hands over nothing after its key', async () => {
+    const { theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
+    const answering = answer('no')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('waiting')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBeUndefined()
+    expect(saidAsAMessage).toEqual([])
+    expect(typed()).toEqual([ESC])
+  })
+
+  for (const backend of ['claude', 'codex', 'agy'] as const)
+    it(`${backend}: a reply with no text is not an answer: no key is pressed`, async () => {
+      const { answer, typed } = approvalOf(backend)
+      expect(await answer(' ')).toBe('Reply yes or no, or say what to do instead.')
+      expect(typed()).toEqual([])
     })
 })
 
