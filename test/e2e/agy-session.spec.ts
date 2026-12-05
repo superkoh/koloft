@@ -615,7 +615,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§12 AGY§13 AGY§17
-  test('a command or subagent agy leaves running in the background shows breathing green with ↻, named by its command line or subagent role, until it ends; /compact shows the row working while agy compacts and ends done, not working', async ({
+  test('a command or subagent agy leaves running in the background shows the working lamp with ↻, named by its command line or subagent role, until it ends; /compact shows the row working while agy compacts and ends done, not working', async ({
     env
   }) => {
     installAgy(env)
@@ -634,7 +634,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const row = agyRows(page)
       await runIn(page, centerTerm(page), '/bg sleep 6')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText('command · sleep 6 · working')
       await page.keyboard.press('Escape')
@@ -643,7 +643,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
 
       await runIn(page, centerTerm(page), '/subagent Check auth flow')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText(
         'agent · Check auth flow · working'

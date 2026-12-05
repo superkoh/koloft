@@ -106,6 +106,33 @@ describe('WorkspaceSidebar (C2): a row redraws only when what it shows changes',
   })
 })
 
+describe('WorkspaceSidebar (C2): every row names its agent', () => {
+  it('a workspace whose sessions are all one agent still draws that agent’s mark on each row, live or not', () => {
+    useStore.setState({
+      workspaceRows: [
+        {
+          workspace: { path: '/solo', missing: false, isGit: false, hasHistory: false },
+          rows: [row('claude-row', 'claude', true), row('claude-old', 'claude', false)]
+        }
+      ],
+      sessions: [claudeOn('working')],
+      tabs: [],
+      attention: []
+    })
+    const before = drawn.claude ?? 0
+    render(
+      <WorkspaceSidebar
+        onNewSession={() => {}}
+        launchable={onlyClaude}
+        onNewWorktreeSession={() => {}}
+        onRestoreSession={() => {}}
+        onSessionDefaults={() => {}}
+      />
+    )
+    expect((drawn.claude ?? 0) - before).toBe(2)
+  })
+})
+
 const roomy: MachineState = { critical: false, slowed: [], memory: {} }
 
 const workspace = (path: string, rows: SessionRow[]): WorkspaceRows => ({
