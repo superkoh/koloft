@@ -243,8 +243,14 @@ case "$event" in
     wrote="$(shell_wrote "$where" "$key")"
     [ -n "$wrote" ] && printf '{"tabId":"%s","event":"shell-wrote","sessionId":"%s","tmux":"%s"%s}\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
     ;;
-  prompt|stop|notify)
+  prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
+    # CC§34
+    if [ "$event" = "stop-failed" ]; then
+      case "$input" in *'"agent_id"'*) exit 0 ;; esac
+      rm -f "$notice.asleep"
+      event="stop"
+    fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '"\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8

@@ -3,6 +3,7 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
+  ASLEEP_PUSHED_SUFFIX,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -185,8 +186,14 @@ case "$event" in
     wrote="$(shell_wrote "$where" "$key")"
     [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
     ;;
-  prompt|stop|notify)
+  prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
+    # CC§34
+    if [ "$event" = "stop-failed" ]; then
+      case "$input" in *'"agent_id"'*) exit 0 ;; esac
+      rm -f "$notice${ASLEEP_PUSHED_SUFFIX}"
+      event="stop"
+    fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
@@ -353,6 +360,8 @@ export function hookSettings(
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
       Stop: [{ hooks: [{ type: 'command', command: cmd('stop') }] }],
+      // CC§34
+      StopFailure: [{ hooks: [{ type: 'command', command: cmd('stop-failed') }] }],
       Notification: [
         {
           matcher: NOTIFICATIONS_WAITING_ON_THE_PERSON,
