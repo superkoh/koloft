@@ -25,6 +25,7 @@ import {
   ANSWER_NOT_TAKEN,
   askHow,
   dialogView,
+  NO_TAKEN_WORDS_NOT_SENT,
   type DialogView
 } from '@plugins/sessions/main/dialog'
 import type { SessionAsks } from '@plugins/sessions/main/sessionAsks'
@@ -42,6 +43,10 @@ const filesAreNoAnswer = (name: string): string =>
 const QUEUED = '⏳'
 const DELIVERED = '✅'
 const PAGE = 100
+const THE_TURN_IT_ANSWERED_GOES_ON: ReadonlySet<string> = new Set([
+  ANSWER_NOT_TAKEN,
+  NO_TAKEN_WORDS_NOT_SENT
+])
 export const HELD_ASKS_CHECKED_EVERY_MS = 30_000
 
 export interface Destination extends Recipient {
@@ -116,6 +121,7 @@ export class DiscordRelay {
   private quietTurns = new Set<string>()
   private answering = new Map<string, DiscordAnswer>()
   private held = new Set<string>()
+  private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sending = new Map<string, Promise<void>>()
@@ -233,15 +239,21 @@ export class DiscordRelay {
       dest.seen(m.id)
       return
     }
-    const answering =
-      command === undefined && tab ? this.answerDialog(tab, m, dest.name) : undefined
+    const answering = command === undefined && tab ? this.answerDialog(tab, m, dest) : undefined
     if (tab && answering) {
-      void answering.catch(errorText).then((error) => {
-        if (!error || error === ANSWER_NOT_TAKEN) this.answersDiscord(tab, 'turn')
+      const settled = answering.catch(errorText).then((error) => {
+        if (this.answerGoingIn.get(tab) === settled) this.answerGoingIn.delete(tab)
+        if (!error || THE_TURN_IT_ANSWERED_GOES_ON.has(error)) this.answersDiscord(tab, 'turn')
         if (error) return this.say(m.channelId, error, m.id)
         this.react(m, DELIVERED, true)
       })
+      this.answerGoingIn.set(tab, settled)
       dest.seen(m.id)
+      return
+    }
+    const answerBeforeIt = tab ? this.answerGoingIn.get(tab) : undefined
+    if (answerBeforeIt) {
+      void answerBeforeIt.then(() => this.take(dest, m))
       return
     }
     const takes =
@@ -451,7 +463,7 @@ export class DiscordRelay {
   private answerDialog(
     tab: string,
     m: DiscordMessage,
-    name: string
+    dest: Destination
   ): Promise<string | undefined> | undefined {
     const posted = this.posted.get(tab)
     const open = this.d.asks.askNow(tab)
@@ -460,9 +472,24 @@ export class DiscordRelay {
     if (m.attachments.length) {
       this.answersDiscord(tab, 'turn')
       this.postOpenAsk(tab)
-      return Promise.resolve(filesAreNoAnswer(name))
+      return Promise.resolve(filesAreNoAnswer(dest.name))
     }
-    return this.d.asks.answerSession(tab, m.content, { toItsCard: open?.id === posted })
+    return this.d.asks.answerSession(tab, m.content, {
+      toItsCard: open?.id === posted,
+      sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
+    })
+  }
+
+  private handedAsAMessage(dest: Destination, m: DiscordMessage): Promise<string | undefined> {
+    return new Promise((resolve) =>
+      this.d.handOver.hand(dest, {
+        clientId: `koloft-discord-${m.id}`,
+        text: () => this.textOf(m),
+        handing: (t) => this.answersDiscord(t, 'message'),
+        notHanded: (t) => void this.answering.delete(t),
+        settle: resolve
+      })
+    )
   }
 
   forget(tab: string): void {

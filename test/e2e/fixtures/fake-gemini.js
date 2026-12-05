@@ -17,6 +17,11 @@ function lastUserText(request) {
 
 const partsOf = (request) => (request.contents ?? []).flatMap((c) => c.parts ?? [])
 
+const everyUserText = (request) =>
+  (request.contents ?? [])
+    .filter((c) => c.role === 'user')
+    .flatMap((c) => (c.parts ?? []).flatMap((p) => p.text ?? []))
+
 function commandOutput(request) {
   const answered = partsOf(request).filter((p) => p.functionResponse)
   const last = answered[answered.length - 1]
@@ -78,6 +83,7 @@ http
           key: req.headers['x-goog-api-key'],
           tools,
           asked: lastUserText(request),
+          everyUserText: everyUserText(request),
           ...(ran !== undefined && { ran })
         }) + '\n'
       )
