@@ -1693,7 +1693,8 @@ const sessionDeps: SessionVerbDeps = {
   bound: tabBound,
   asking: asksTheOwner,
   stop: killTabFromMain,
-  answer: answerSession,
+  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
+    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1786,18 +1787,15 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
   watching: () => attention.watching()
 }
 
-function askEnded(tabId: string): void {
-  questionSeen.delete(tabId)
-}
-
 async function answerSession(
   tabId: string,
   reply: string,
   byTheOverseer = false,
-  askId?: string
+  askId?: string,
+  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
 ): Promise<string | undefined> {
   return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId })
+    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
     : STILL_STARTING
 }
 
@@ -2532,7 +2530,7 @@ app.whenReady().then(() => {
     keyPressedAt.delete(e.id)
     enterPressedAt.delete(e.id)
     wordsTypedAt.delete(e.id)
-    questionSeen.delete(e.id)
+    promptSentAt.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
@@ -2579,7 +2577,6 @@ app.whenReady().then(() => {
     if (workspace) freshness?.fetchSoon(workspace)
   })
   runtime.on('status', (t: StateChanged) => {
-    if (t.prev === 'approval') askEnded(t.tabId)
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
   })
@@ -2619,6 +2616,7 @@ app.whenReady().then(() => {
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
+      newInTheMirrorSince: (host) => remoteSync?.newInTheMirrorSince(host) ?? 0,
       pokeNow: (host) => {
         remoteSync?.pokeNow(host)
       },
@@ -2672,7 +2670,6 @@ app.whenReady().then(() => {
       const endsTheAsk = sessionBackends
         .everyAgent()
         .reduce((ends, agent) => agent.toolRan(tabId, call) || ends, false)
-      if (endsTheAsk) askEnded(tabId)
       announceNow(TOOL_DONE, { tabId, call, endsTheAsk })
     },
     commandOutput: (tabId, output) => slash.output(tabId, output)
@@ -2842,10 +2839,6 @@ app.whenReady().then(() => {
     ...tabState,
     turnOver: (tabId) => runtime.turnOver(tabId),
     showsPromptBeforeBind,
-    touchedSinceAsked: (tabId) => {
-      const asked = questionSeenAt(tabId)
-      return asked !== undefined && ownerTouchedSince(tabId, asked)
-    },
     ownerTouchedSince,
     agents: sessionBackends
   })
@@ -4218,18 +4211,6 @@ const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
 const wordsTypedAt = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
-const questionSeen = new Map<string, { askId: string; at: number }>()
-
-function questionSeenAt(tabId: string): number | undefined {
-  if (runtime.statusOf(tabId) !== 'approval' && !runtime.awaitsInput(tabId)) return undefined
-  const open = sessionAsks?.askNow(tabId)
-  if (open?.what.kind !== 'questions') return undefined
-  const seen = questionSeen.get(tabId)
-  if (seen?.askId === open.id) return seen.at
-  const at = Date.now()
-  questionSeen.set(tabId, { askId: open.id, at })
-  return at
-}
 
 // CC§14
 function touchesADialog(tabId: string, data: string): boolean {
@@ -4240,13 +4221,19 @@ function touchesADialog(tabId: string, data: string): boolean {
   )
 }
 
-function ownerTouchedTheScreen(tabId: string): void {
-  questionSeenAt(tabId)
-  ownerTouchedAt.set(tabId, Date.now())
+const promptSentAt = new Map<string, number>()
+
+function enterPressed(tabId: string, at: number): void {
+  enterPressedAt.set(tabId, at)
+  const status = runtime.statusOf(tabId)
+  const answersAnAsk =
+    status === 'approval' || runtime.awaitsInput(tabId) || !!sessionAsks?.askNow(tabId)
+  if (status !== 'working' && !answersAnAsk) promptSentAt.set(tabId, at)
 }
 
 function ownerTouchedSince(tabId: string, at: number): boolean {
-  return (ownerTouchedAt.get(tabId) ?? 0) >= at
+  const touched = ownerTouchedAt.get(tabId)
+  return touched !== undefined && touched >= at && touched > (promptSentAt.get(tabId) ?? 0)
 }
 const TOUCHED_BEFORE_LEAVING_WITHIN_MS = 30 * 60_000
 
@@ -4532,10 +4519,10 @@ function registerIpc(): void {
     if (ownerTyped(data)) void guard?.free(live)
     if (ownerTyped(data) && data.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, now)
+      enterPressed(live, now)
     }
     if (ownerTyped(data)) ownerTouched(live)
-    if (touchesADialog(id, data)) ownerTouchedTheScreen(live)
+    if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
     if (typesWords(data)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
@@ -4551,10 +4538,10 @@ function registerIpc(): void {
     void guard?.free(live)
     if (typedAfter?.includes('\r')) {
       ownerCameBack()
-      enterPressedAt.set(live, now)
+      enterPressed(live, now)
     }
     ownerTouched(live)
-    ownerTouchedTheScreen(live)
+    ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
     wordsTypedAt.set(live, now)
     if (sleepers.heldPaste(id, text, typedAfter)) return
@@ -5376,10 +5363,7 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     installStarted,
     installTabOf,
     signInsWithoutATab,
-    dialogClosed: (tabId) => {
-      askEnded(tabId)
-      announceNow(DIALOG_CLOSED, tabId)
-    }
+    dialogClosed: (tabId) => announceNow(DIALOG_CLOSED, tabId)
   })
 )
 for (const agent of startedAgents) agentsMain.register(agent.main)

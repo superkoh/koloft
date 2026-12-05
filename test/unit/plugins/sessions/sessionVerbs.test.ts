@@ -40,6 +40,7 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import type { PickFacts } from '../../../../src/shared/sessionPicks'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
 import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
@@ -103,7 +104,11 @@ interface Conducting {
   ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
   bound?: (tabId: string, ms: number) => boolean
   bypass?: string[]
-  answer?: (tabId: string, reply: string) => string | undefined
+  answer?: (
+    tabId: string,
+    reply: string,
+    sayAsItsOwnMessage: (words: string) => Promise<string | undefined>
+  ) => string | undefined | Promise<string | undefined>
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -262,9 +267,9 @@ function harness(
     stop: (tabId) => {
       stopped.push(tabId)
     },
-    answer: async (tabId, reply, byTheOverseer) => {
+    answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
       answers.push({ tabId, reply, byTheOverseer })
-      return conducting.answer?.(tabId, reply)
+      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
     },
     undelivered: (callerTab, target, why) => {
       undelivered.push({ callerTab, name: target.name, why })
@@ -1985,6 +1990,52 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       { tabId: 'cx', reply: 'yes', byTheOverseer: true },
       { tabId: 'cx', reply: 'no', byTheOverseer: false }
     ])
+  })
+
+  it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        bypass: ['butler'],
+        answer: (tab, reply, sayAsItsOwnMessage) =>
+          tab === 'fix' ? sayAsItsOwnMessage(reply) : NO_TAKEN_WORDS_NOT_SENT
+      })
+    )
+    expect(
+      (await h.verb(['answer', 'fix-login', '!npm', 'is', 'banned'], from('butler'))).text
+    ).toBe('Answered fix-login.')
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('bypass', ownerSays('!npm is banned'), 'koloft-session-1')
+      }
+    ])
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('butler'))).text).toBe(
+      `koloft session answer: docs-links: ${NO_TAKEN_WORDS_NOT_SENT}`
+    )
+  })
+
+  it('what a session says to the words that followed a no is handed back to the session that answered, though the turn the no cut off ended first', async () => {
+    const h: ReturnType<typeof harness> = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab, reply, sayAsItsOwnMessage) => {
+          h.turnEnded(tab, '')
+          return sayAsItsOwnMessage(reply)
+        }
+      })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {

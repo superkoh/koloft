@@ -4,7 +4,7 @@ import { whatOf } from '../../src/agents/claude/main/claudeAsks'
 import { pendingAskOf, type StoredAsk } from '../../src/agents/kit/main/keyAnswers'
 import type { AskPayload } from '../../src/shared/sessionEvent'
 
-const claudeAskLine = (p: AskPayload): string => askLine({ id: '1', what: whatOf(p, false) })
+const claudeAskLine = (p: AskPayload): string => askLine({ id: '1', what: whatOf(p) })
 const storedAskLine = (a: StoredAsk): string => askLine(pendingAskOf(a))
 import { claudeToolDid } from '../../src/agents/claude/main/claudeToolDid'
 import {
