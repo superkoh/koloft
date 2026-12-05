@@ -1,6 +1,7 @@
 === everything the process gets ===
 ANTHROPIC_API_KEY=the-users-own-anthropic-key
 ANTHROPIC_AUTH_TOKEN=the-users-own-anthropic-token
+ANTIGRAVITY_SERVER_CSRF_TOKEN=<token>
 ANT_ACCOUNT=work
 CODEX_API_KEY=the-users-own-codex-key
 COLORTERM=truecolor

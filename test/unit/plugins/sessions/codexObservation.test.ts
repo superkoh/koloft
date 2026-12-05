@@ -29,6 +29,7 @@ function fixture() {
   const observer = new CodexObservation((event) => {
     events.push(event)
     if (event.type === 'bound') return runtime.forget(TAB)
+    if (event.type === 'turn-failed') return
     const turn = turnOf(event)
     if (turn) runtime.recordTurn(TAB, turn)
     else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
@@ -326,7 +327,8 @@ describe('CodexObservation', () => {
     )
     expect(f.observer.openQuestion()).toEqual({
       id: 0,
-      questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }]
+      questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }],
+      shownBy: expect.any(Number)
     })
     f.observer.receive('client', { id: 0, result: { answers: { colour: { answers: ['Green'] } } } })
     expect(f.observer.openQuestion()).toBeUndefined()
@@ -349,7 +351,8 @@ describe('CodexObservation', () => {
           takesOwnWords: false,
           picksSeveral: false
         }
-      ]
+      ],
+      shownBy: expect.any(Number)
     })
     f.observer.receive('client', {
       id: 1,
@@ -371,7 +374,8 @@ describe('CodexObservation', () => {
       questions: [
         { question: 'A?', options: colours, takesOwnWords: true, picksSeveral: false },
         { question: 'B?', options: colours, takesOwnWords: false, picksSeveral: false }
-      ]
+      ],
+      shownBy: expect.any(Number)
     })
     f.observer.receive('client', {
       id: 2,
@@ -713,6 +717,49 @@ describe('CodexObservation', () => {
     f.bind(A, 3, 'thread/resume')
     expect(f.background()).toEqual([expect.objectContaining({ state: 'waiting' })])
     expect(f.turnDone()).toBe(0)
+  })
+
+  // CODEX§39
+  it('keeps the run-state through a model error: a turn Codex retries is still working, a failed turn ends and the next one works, a child whose turn failed waits, none marks the status unavailable, and only the failed main turn is told', () => {
+    const f = fixture()
+    const degraded = () => f.events.filter((e) => e.type === 'degraded')
+    const told = () => f.events.flatMap((e) => (e.type === 'turn-failed' ? [e.message] : []))
+    const error = (turnId: string, willRetry: boolean) =>
+      f.server('error', {
+        error: { message: willRetry ? 'Reconnecting... 1/2' : 'quota used up' },
+        willRetry,
+        turnId
+      })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'retried' } })
+    error('retried', true)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'retried', status: 'completed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    error('failed', false)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'failed', status: 'failed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('thread/status/changed', { status: { type: 'active', activeFlags: [] } })
+    f.server('turn/started', { turn: { id: 'next' } })
+    expect(f.status()).toBe('working')
+    f.server('item/completed', {
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'spawn',
+        tool: 'spawnAgent',
+        status: 'completed',
+        senderThreadId: A,
+        receiverThreadIds: [B],
+        agentsStates: { [B]: { status: 'running' } }
+      }
+    })
+    f.server('thread/status/changed', { threadId: B, status: { type: 'systemError' } })
+    expect(f.background()).toEqual([expect.objectContaining({ kind: 'agent', state: 'waiting' })])
+    expect(degraded()).toEqual([])
+    expect(told()).toEqual(['quota used up'])
   })
 
   it('does not misreport a snapshot waiting for user input as work in progress', () => {

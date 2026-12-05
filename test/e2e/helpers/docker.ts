@@ -445,6 +445,19 @@ export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string)
   )
 }
 
+// AGY§5 AGY§8
+export function agyTrustsTheProjectAndFindsKoloftsNode(lab: SshLab, user: string): void {
+  runOnTarget(
+    lab,
+    user,
+    [
+      'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
+      `printf '%s' '{"trustedWorkspaces":["/home/${user}/proj"]}' > .gemini/antigravity-cli/settings.json`,
+      'ln -s "$(command -v node)" .koloft/node/bin/node'
+    ].join(' && ')
+  )
+}
+
 export function servePageOnTarget(lab: SshLab, port: number, html: string): void {
   const server = `require('http').createServer((q, s) => s.end(${JSON.stringify(html)})).listen(${port}, '127.0.0.1')`
   dk(labExec(lab.target, ['node', '-e', server], ['-d', '-u', 'kuser']))
