@@ -110,4 +110,4 @@ const ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF = true
 const RELAYED = `${DISCORD_PREFIX} `
 
 export const withoutTheRelayTag = (said: string): string =>
-  said === DISCORD_PREFIX ? '' : said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said
+  said.trim() === DISCORD_PREFIX ? '' : said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said

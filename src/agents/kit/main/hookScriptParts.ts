@@ -148,15 +148,16 @@ const openingsCutFromTheOwnersWords = (): string[] =>
     .filter((r) => r.countsAs === 'the-owners-words-after-the-opening')
     .map(textOf)
 
-const cutTheOpening = (opening: string): string[] => [
-  `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}//'`,
-  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`
+const cutTheOpening = (opening: string, end = ''): string[] => [
+  `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}${end}//'`,
+  `-e 's/^${inASingleQuotedSedProgram(opening)}${end}//'`
 ]
 
 const QUOTE_PROMPT_SED = [
   `-e '${CUT_AN_ENGLISH_HANDOVER}'`,
-  ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening),
-  `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`
+  ...openingsCutFromTheOwnersWords().flatMap((o) => cutTheOpening(o)),
+  `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`,
+  ...openingsCutFromTheOwnersWords().flatMap((o) => cutTheOpening(o.trimEnd(), '$'))
 ].join(' \\\n      ')
 
 export interface ArmBodies {
@@ -197,6 +198,7 @@ quote_prompt() {
 }
 save_quote() {
   q="$(quote_prompt)"
+  [ -n "$q" ] || return 0
   if [ ! -s "$said" ] || shows_language "$q"; then printf '%s\\n' "$q" > "$said"; fi
 }`
 

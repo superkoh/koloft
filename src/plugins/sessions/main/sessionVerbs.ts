@@ -961,8 +961,8 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
         !KOLOFT_ENVELOPES.some((e) => l.text.startsWith(e)) &&
         !d.overseer.wrote(l.text)
     )
-    .map((l) => d.ownersWords(l.text))
-    .findLast((w) => w.trim())
+    .map((l) => d.ownersWords(l.text).trim())
+    .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
 }
 
