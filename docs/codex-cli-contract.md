@@ -2174,8 +2174,9 @@ afterwards) and kept app-server A running while it asked:
 
 **Assist's one-shot with a model and a thinking level.** 2026-11-11, codex-cli 0.166.0,
 real account, Assist's argv (`exec --skip-git-repo-check --ephemeral --ignore-user-config
---ignore-rules -s read-only -m <model> -c model_reasoning_effort="<level>" -C <tmp> -`),
-`--json` added to read `turn.completed.usage`.
+--ignore-rules -s read-only -m <model> -c model_reasoning_effort="<level>" -C <tmp> -`, as
+it was then; it carries `-c approval_policy="never"` after `read-only` since 0.174.0,
+below), `--json` added to read `turn.completed.usage`.
 
 - The level lands under `--ignore-user-config`: one prompt on `gpt-6.1-sol` gave 12 and
   13 `reasoning_output_tokens` at `low`, 30 and 52 at `high`, 124 at `max`.
@@ -2199,6 +2200,22 @@ real account, Assist's argv (`exec --skip-git-repo-check --ephemeral --ignore-us
   refusal and, when the model came from Koloft's own table, runs once more on
   `gpt-6-luna` inside the same wait. That a plan without `gpt-6.1-sol` words its
   refusal the same way is **not probed yet** (section 14).
+- **From 0.174.0 the one-shot runs `on-request` unless `approval_policy` is given**
+  (openai/codex#63515, "`codex exec` honors configured approvals for new chats").
+  2026-12-04, Assist's argv without the `approval_policy` `-c` and with
+  `-m gpt-6-luna -c model_reasoning_effort="low"`, a throwaway `CODEX_HOME` holding a
+  copied login with a dummy refresh token, one real run per build with an empty
+  `config.toml` and one naming `on-request` (`--ignore-user-config` ignores both): 0.173.0
+  printed `approval: never`; 0.174.0 printed `approval: on-request` and, first on stderr,
+  `WARNING: This thread is configured to ask a human for approval. \`codex exec\` runs
+  non-interactively and immediately rejects approval requests it receives.` plus three
+  hint lines. Stdout (`ROUTED`) and exit code 0 were the same; 0.174.0 used 3,145 tokens
+  against 2,409. With `-c approval_policy="never"` added, 0.174.0 printed `approval:
+  never`, no warning, and used 2,410 tokens, so Assist's argv now gives it. With that
+  `-c` and an empty `config.toml`, 0.173.0 printed `approval: never` and used 2,409
+  tokens, and the minimum, 0.161.0, `approval: never` and 2,052, each with `ROUTED` and
+  exit code 0 (one real run each). An account whose managed settings do not allow
+  `never` was **not probed yet**.
 
 **A ChatGPT login refreshes only within 5 minutes of its access token's expiry, and a
 refresh token works once.** Read 2026-11-19 from the 0.169.0 source
@@ -2887,9 +2904,19 @@ Codex's own full-screen screen from one that prints and exits.
 - **Top-level options that take a value** (so the word after them is not a
   subcommand): `-c/--config`, `--enable`, `--disable`, `--remote`,
   `--remote-auth-token-env`, `-i/--image`, `-m/--model`, `--local-provider`,
-  `-p/--profile`, `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-a/--ask-for-approval`.
+  `-p/--profile`, `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-a/--ask-for-approval`,
+  and from 0.174.0 `--env <ENV_ID>`.
   `-i/--image` takes one or more files; only the first is skipped, so
   `codex -i a.png b.png` reads as a prompt, which opens the TUI anyway.
+- **0.174.0 adds `--cloud` and `--env <ENV_ID>`** to `codex`, `resume`, `fork` and
+  `agents`, the only change to `codex --help` (2026-12-04, `--help` of 0.173.0 and
+  0.174.0). `--cloud` takes no value ("Open the session on Codex Cloud"); a session it
+  opens was not run, but before `exec` it is refused by Codex itself: `codex --cloud exec
+  "say hi"` exited 1 with `Error: --cloud supports interactive sessions, agents, and
+  resume`, and `codex --cloud exec --help` printed `exec`'s help (2026-12-04, a throwaway
+  home with no login). `--env` takes one ("Use this saved Cloud environment when starting
+  a thread with --cloud"), so before it was on the list above `codex --env <id> exec …`
+  read as a line that opens the TUI and `codex --env exec` as `exec`.
 - That `login` opens no full-screen screen is read off its help text ("Manage login"),
   not checked by running it.
 - **Text in the terminal before the TUI starts is gone once it draws.** 2026-10-16,
