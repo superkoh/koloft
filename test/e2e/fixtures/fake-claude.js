@@ -775,6 +775,7 @@ function registerPeer() {
     .toString()
     .trim()
   const name = argVal('--name')
+  const tmux = tmuxPane()
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
     peerEntry,
@@ -783,9 +784,34 @@ function registerPeer() {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
+      ...(tmux ? { tmux } : {}),
       ...(name ? { name } : {})
     })
   )
+}
+// CC§11
+function tmuxPane() {
+  if (!process.env.TMUX || !process.env.TMUX_PANE) return undefined
+  try {
+    return (
+      cp
+        .execFileSync(
+          'tmux',
+          [
+            'display-message',
+            '-p',
+            '-t',
+            process.env.TMUX_PANE,
+            '#{session_name}:#{window_id}.#{pane_id}'
+          ],
+          { timeout: 1000 }
+        )
+        .toString()
+        .trim() || undefined
+    )
+  } catch {
+    return undefined
+  }
 }
 // CC§17
 function hookContext(output) {

@@ -112,6 +112,8 @@ import {
   claudePeerNames,
   claudePidsHolding,
   claudeShowsAPanelInTab,
+  heldOnMachineOutsideKoloft,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -548,9 +550,20 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   async runningElsewhere(key: string): Promise<boolean> {
+    const home = this.homeOf(key)
+    if (home) return this.runsOnItsMachineOutsideKoloft(home, key)
     const closed = this.closedClaudes.get(key)
     const pid = await runningClaudePidBesides(key, closed?.pids ?? new Set(), closed?.until ?? 0)
     return pid !== null
+  }
+
+  // CC§11
+  private async runsOnItsMachineOutsideKoloft(home: string, sessionId: string): Promise<boolean> {
+    const machine = this.d.hosts.machineOf(home)
+    if (!machine || !this.d.machines.connected(machine.name)) return false
+    if (this.d.machines.alive(machine.name).has(sessionId)) return false
+    const listing = await machine.runScript(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
+    return listing !== null && heldOnMachineOutsideKoloft(listing, sessionId)
   }
 
   workStillRunning(tabId: string): Promise<boolean> {
@@ -1312,14 +1325,10 @@ export class ClaudeBackend implements SessionBackend {
       : where.split(`/${SESSION_WORKTREES_FOLDER}/`)[0]
   }
 
-  resumePlan(key: string): Promise<ResumePlan> {
+  async resumePlan(key: string): Promise<ResumePlan> {
+    if (await this.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
     const home = this.homeOf(key)
-    return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localResumePlan(key)
-  }
-
-  private async localResumePlan(sessionId: string): Promise<ResumePlan> {
-    if (await this.runningElsewhere(sessionId)) return { action: 'unavailable', reason: 'running' }
-    return this.localWorktreePlan(sessionId)
+    return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localWorktreePlan(key)
   }
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
