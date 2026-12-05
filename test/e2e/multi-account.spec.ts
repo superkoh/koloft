@@ -1252,7 +1252,6 @@ test('guided login: a window reloaded while the hidden sign-in runs does not tak
   env
 }) => {
   test.setTimeout(120_000)
-  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
   env.launchEnv.KOLOFT_FAKE_SETUP_URL = 'https://example.invalid/oauth/authorize?state=reload'
   env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'none'
   fs.writeFileSync(env.keychainFile, JSON.stringify({}))
@@ -1269,15 +1268,7 @@ test('guided login: a window reloaded while the hidden sign-in runs does not tak
     })
     expect(await termIds(page)).toEqual([])
 
-    await page.reload()
-    await waitBooted(page)
-    const seen: string[] = []
-    const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
-    while (Date.now() < until) {
-      seen.push(...(await termIds(page)))
-      await page.waitForTimeout(250)
-    }
-    expect(seen).toEqual([])
+    expect(await tabsTakenInAfterReload(page)).toEqual([])
   } finally {
     await app.close().catch(() => {})
   }
@@ -1312,8 +1303,9 @@ test('guided login: with Claude Code missing, an install that fails before the s
   }
 })
 
+const REJECTED_TOKEN = 'sk-ant-oat01-rejected-login-fixture-abcdef0123456789'
+
 async function signInWhoseTokenIsRejected(env: E2EEnv) {
-  const REJECTED_TOKEN = 'sk-ant-oat01-rejected-reload-fixture-abcdef0123456789'
   const mock = await startProbeMock()
   mock.script.set(REJECTED_TOKEN, { status: 401 })
   env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
@@ -1333,13 +1325,14 @@ async function signInWhoseTokenIsRejected(env: E2EEnv) {
 
 async function tabsTakenInAfterReload(page: Page): Promise<string[]> {
   const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  const SAMPLED_OFTEN_ENOUGH_TO_SEE_A_TAB_THAT_FLASHES_MS = 250
   await page.reload()
   await waitBooted(page)
   const seen = new Set<string>()
   const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
   while (Date.now() < until) {
     for (const id of await termIds(page)) seen.add(id)
-    await page.waitForTimeout(250)
+    await page.waitForTimeout(SAMPLED_OFTEN_ENOUGH_TO_SEE_A_TAB_THAT_FLASHES_MS)
   }
   return [...seen]
 }
@@ -1350,6 +1343,9 @@ test('guided login: a window reloaded after a sign-in failed does not take its k
   test.setTimeout(120_000)
   const { app, page, mock } = await signInWhoseTokenIsRejected(env)
   try {
+    await expect(
+      page.locator('.acct-login-state.bad').getByRole('button', { name: 'Show terminal' })
+    ).toBeEnabled()
     expect(await tabsTakenInAfterReload(page)).toEqual([])
   } finally {
     await app.close().catch(() => {})
@@ -1380,24 +1376,8 @@ test('guided login: a captured token the probe rejects as expired reports failur
   env
 }) => {
   test.setTimeout(120_000)
-  const REJECTED_TOKEN = 'sk-ant-oat01-rejected-login-fixture-abcdef0123456789'
-  const mock = await startProbeMock()
-  mock.script.set(REJECTED_TOKEN, { status: 401 })
-  env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
-  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = REJECTED_TOKEN
-  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
-  seedNoClaudeAccountButStillSetUp(env)
-
-  const { app, page } = await launchConfigured(env)
+  const { app, page, mock } = await signInWhoseTokenIsRejected(env)
   try {
-    await openSettings(page)
-    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
-    await page.locator('.acct-add input[type="text"]').fill('bravo')
-    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
-
-    await expect(page.locator('.acct-login-state.bad')).toContainText('rejected', {
-      timeout: 45_000
-    })
     expect(mock.requests).toContain(REJECTED_TOKEN)
     expect(await claudeAccountList(page)).toEqual([])
     expect(fs.readFileSync(env.keychainFile, 'utf8')).not.toContain(REJECTED_TOKEN)
