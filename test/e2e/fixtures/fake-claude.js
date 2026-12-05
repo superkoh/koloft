@@ -775,7 +775,6 @@ function registerPeer() {
     .toString()
     .trim()
   const name = argVal('--name')
-  const tmux = tmuxPane()
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
     peerEntry,
@@ -784,7 +783,7 @@ function registerPeer() {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
-      ...(tmux ? { tmux } : {}),
+      tmux: tmuxPane(),
       ...(name ? { name } : {})
     })
   )

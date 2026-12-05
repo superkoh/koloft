@@ -196,13 +196,10 @@ export function whenMessagingSocket(
 export const LIVE_REGISTRY_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; kill -0 "\${p%.json}" 2>/dev/null && cat "$f" && printf '\\0'; done; :`
 
 // CC§11
-export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; if [ -r "/proc/$p/stat" ]; then s=$(cat "/proc/$p/stat" 2>/dev/null); s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; e=$(cat "$f" 2>/dev/null) || continue; printf '%s\\0%s\\0' "$e" "$t"; done; :`
+export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; kill -0 "$p" 2>/dev/null || continue; if [ -r "/proc/$p/stat" ]; then read -r s < "/proc/$p/stat" || continue; s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; cat "$f" 2>/dev/null; printf '\\0%s\\0' "$t"; done; :`
 
-function inKoloftsTmuxForTheSession(pane: unknown, sessionId: string): boolean {
-  if (typeof pane !== 'string') return false
-  const colon = pane.lastIndexOf(':')
-  return (colon < 0 ? pane : pane.slice(0, colon)) === tmuxSessionName(sessionId)
-}
+const inKoloftsTmuxForTheSession = (pane: unknown, sessionId: string): boolean =>
+  typeof pane === 'string' && pane.startsWith(`${tmuxSessionName(sessionId)}:`)
 
 // CC§5 CC§11
 export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): boolean {

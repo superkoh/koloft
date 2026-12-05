@@ -217,7 +217,8 @@ if (verb === 'new-session') {
 } else if (verb === 'display-message' || verb === 'display') {
   const io = process.env.KOLOFT_FAKE_TMUX_IO
   const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false)) ?? ''
-  const format = rest[rest.length - 1] ?? '#S'
+  const last = rest[rest.length - 1]
+  const format = last && !last.startsWith('-') ? last : '#S'
   const shown = format
     .replace(/#S|#\{session_name\}/g, me)
     .replace(/#\{window_id\}/g, '@0')

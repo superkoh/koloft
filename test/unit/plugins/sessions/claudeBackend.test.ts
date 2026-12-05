@@ -380,7 +380,7 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
   const startedOutsideKoloft = `${JSON.stringify({ sessionId: SID, procStart: '157478034' })}\u0000157478034\u0000`
 
   function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
-    const listed: string[] = []
+    const asked = vi.fn(async () => ({ code: 0, stdout: Buffer.from(startedOutsideKoloft) }))
     const backend = new ClaudeBackend({
       tracker: { list: () => [], remoteOf: () => undefined },
       store: () => ({
@@ -389,20 +389,14 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
-        machineOf: () => ({
-          name: 'lab',
-          sh: async (script: string) => {
-            listed.push(script)
-            return { code: 0, stdout: Buffer.from(startedOutsideKoloft) }
-          }
-        })
+        machineOf: () => ({ name: 'lab', sh: asked })
       },
       machines: {
         connected: () => machine.connected,
         alive: () => new Set(machine.koloftsTmuxLives ? [SID] : [])
       }
     } as unknown as ClaudeBackendDeps)
-    return { plan: backend.resumePlan(SID), listed }
+    return { plan: backend.resumePlan(SID), asked }
   }
 
   it('is refused as still running, as on this Mac', async () => {
@@ -413,15 +407,15 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
   })
 
   it('resumes into Koloft’s own tmux for it when that still runs there, without asking the machine', async () => {
-    const { plan, listed } = planWith({ connected: true, koloftsTmuxLives: true })
+    const { plan, asked } = planWith({ connected: true, koloftsTmuxLives: true })
     await expect(plan).resolves.toMatchObject({ action: 'direct' })
-    expect(listed).toEqual([])
+    expect(asked).not.toHaveBeenCalled()
   })
 
   it('does not wait on a machine Koloft is not connected to, whose resume fails on its own', async () => {
-    const { plan, listed } = planWith({ connected: false, koloftsTmuxLives: false })
+    const { plan, asked } = planWith({ connected: false, koloftsTmuxLives: false })
     await expect(plan).resolves.toMatchObject({ action: 'direct' })
-    expect(listed).toEqual([])
+    expect(asked).not.toHaveBeenCalled()
   })
 })
 

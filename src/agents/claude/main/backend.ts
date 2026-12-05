@@ -562,7 +562,7 @@ export class ClaudeBackend implements SessionBackend {
   private async runsOnItsMachineOutsideKoloft(home: string, sessionId: string): Promise<boolean> {
     const machine = this.d.hosts.machineOf(home)
     if (!machine || !this.d.machines.connected(machine.name)) return false
-    if (this.d.machines.alive(machine.name).has(sessionId)) return false
+    if (!this.goneFromTheMachine(machine.name, sessionId)) return false
     const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
       timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
     })
