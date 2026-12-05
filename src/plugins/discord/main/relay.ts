@@ -149,6 +149,20 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
+  private answerMarks(answer: DiscordAnswer): HandingMarks {
+    let before: DiscordAnswer | undefined
+    return {
+      handing: (tab) => {
+        before = this.answering.get(tab)
+        this.answersDiscord(tab, answer)
+      },
+      notHanded: (tab) => {
+        if (before) this.answering.set(tab, before)
+        else this.answering.delete(tab)
+      }
+    }
+  }
+
   private holds(tab: string): boolean {
     if (this.reaches(tab)) {
       this.held.delete(tab)
@@ -266,8 +280,7 @@ export class DiscordRelay {
       clientId,
       text: command === undefined ? () => this.textOf(m) : async () => command,
       ...(command !== undefined && { typeAsCommand: (t, c) => dest.typeCommand(t, c) }),
-      handing: (t) => this.answersDiscord(t, answer),
-      notHanded: (t) => void this.answering.delete(t),
+      ...this.answerMarks(answer),
       settle: (failed) => {
         if (waits) this.react(m, QUEUED, false)
         if (failed)
@@ -485,8 +498,7 @@ export class DiscordRelay {
       this.d.handOver.hand(dest, {
         clientId: `koloft-discord-${m.id}`,
         text: () => this.textOf(m),
-        handing: (t) => this.answersDiscord(t, 'message'),
-        notHanded: (t) => void this.answering.delete(t),
+        ...this.answerMarks('message'),
         settle: resolve
       })
     )

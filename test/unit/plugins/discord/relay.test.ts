@@ -1354,6 +1354,21 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(relay.reaches(TAB)).toBe(false)
   })
 
+  it('a Discord message that could not be delivered keeps the mark of an earlier one whose turn still runs, so that turn’s reply still answers in Discord', async () => {
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: async (_tab: string, line: string) => {
+        if (line.includes('second')) throw new Error('The socket closed.')
+      }
+    })
+    relay.onMessage(message('604', OWNER, 'first'))
+    relay.onMessage(message('605', OWNER, 'second'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('605'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Done with the first.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Done with the first.')
+  })
+
   it('a Claude question held at the Mac is posted from what is still open when the owner leaves', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
