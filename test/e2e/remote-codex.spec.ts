@@ -951,7 +951,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-15: ⌘W on a remote Codex tab with ssh down closes the tab and says Codex is still running on the machine, where its app-server stays up', async ({
+  test('E-RC-15: ⌘W on a remote Codex tab with ssh down closes the tab and says, naming the session by its title, that it is still running on the machine, where its app-server stays up', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -965,7 +965,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect(page.locator('.toast .toast-msg')).toHaveText(
-        'Could not stop Codex on devbox: ssh exited with 255. It is still running there.'
+        'Could not stop “Codex fixture session” on devbox: ssh exited with 255. It is still running there.'
       )
       await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
       expect(serverAlive(env, server.tabId!)).toBe(true)

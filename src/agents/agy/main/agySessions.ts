@@ -1207,6 +1207,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (!run.remote) return
     const { host, tmuxName } = run.remote
     const machine = this.deps.remote.machine(host)
+    const title = this.shownTitleOf(run.info)
     try {
       fs.rmSync(machine.tabFiles(run.tabId).dir, { recursive: true, force: true })
     } catch (error) {
@@ -1216,12 +1217,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
       // ADR-0044
       if (noConversationSeenYet && this.deps.remote.connected(host))
-        await this.endTmuxThere(host, tmuxName)
+        await this.endTmuxThere(host, tmuxName, title)
       return
     }
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
-    await this.endTmuxThere(host, named?.trim() || tmuxName, run.tabId)
+    await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId)
   }
 
   private tick(): void {
@@ -1640,7 +1641,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   endOnTheMachine(host: string, key: string): void {
     const id = identityOf(key)?.nativeSessionId
     if (!id) return
-    void this.endTmuxThere(host, tmuxSessionName(id)).catch((error) =>
+    void this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) =>
       this.deps.error(String(error))
     )
   }
@@ -1654,12 +1655,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return this.deps.remote.connected(host) && !this.deps.remote.alive(host).has(id)
   }
 
-  private async endTmuxThere(host: string, name: string, tabId?: string): Promise<void> {
+  private async endTmuxThere(
+    host: string,
+    name: string,
+    title: string | undefined,
+    tabId?: string
+  ): Promise<void> {
     const problem = await this.deps.remote.machine(host).tmux.end(name, tabId)
-    if (problem)
-      this.deps.error(
-        `Could not stop Antigravity on ${host}: ${problem}. It is still running there.`
-      )
+    if (problem) this.stillRunningOn(host, problem, title)
   }
 
   // AGY§11 AGY§12

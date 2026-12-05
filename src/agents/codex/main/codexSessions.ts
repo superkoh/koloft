@@ -1243,12 +1243,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machineCwd: () => barePath(cwdNow()),
       stopServer: async () => {
         if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
+        const title = this.shownTitleOf(this.runs.get(tabId)?.info)
         const r = await there.run(stopCodexServerCmd(instance, tabId))
         const sessionStartedThere = !!this.runs.get(tabId)?.info
         if (sshLinkBroke(r) && sessionStartedThere && !this.shuttingDown)
-          this.deps.error(
-            `Could not stop Codex on ${machine}: ${problemOf(r)}. It is still running there.`
-          )
+          this.stillRunningOn(machine, problemOf(r), title)
       },
       maxFrameBytes: DEFAULT_MAX_FRAME,
       report: (error) => this.deps.error(String(error))
