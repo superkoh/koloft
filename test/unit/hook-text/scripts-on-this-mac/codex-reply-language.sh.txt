@@ -127,9 +127,8 @@ quote_prompt() {
     LC_ALL=C sed -E -e 's/^Koloft started you because .*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n//' \
       -e 's/^<cross-session-message from-mode=\\"[a-z]+\\">\\n\[Discord\] //' \
       -e 's/^\[Discord\] //' \
-      -e 's/\\n\(Koloft message [A-Za-z0-9-]+\)\\n<\/cross-session-message>$//' \
-      -e 's/^<cross-session-message from-mode=\\"[a-z]+\\">\\n\[Discord\]$//' \
-      -e 's/^\[Discord\]$//' |
+      -e 's/^\[Discord\]$//' \
+      -e 's/\\n\(Koloft message [A-Za-z0-9-]+\)\\n<\/cross-session-message>$//' |
     head -c 300 | whole_chars
 }
 save_quote() {

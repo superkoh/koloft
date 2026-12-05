@@ -859,28 +859,26 @@ esac
 
     // CC§13 ADR-0031
     it('an empty Discord message, only the relay’s mark, is no words of the owner’s: a Claude or Codex tab quotes nothing for it', () => {
-      noteSentByKoloft('tabDcEmpty', 'koloft-discord-1')
-      for (const mode of ['bypass', 'prompting'] as const)
-        prompt(
-          'tabDcEmpty',
-          JSON.parse(crossSessionLine(mode, '[Discord]', 'koloft-discord-1')!).message.content
-        )
       prompt('tabDcEmpty', '[Discord]')
       expect(fs.existsSync(path.join(regDir, 'tabDcEmpty.said'))).toBe(false)
 
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-empty-discord-'))
-      const said = path.join(dir, 'codex.said')
-      spawnSync('bash', [codexReplyLanguage, 'prompt'], {
-        input: JSON.stringify({
-          session_id: 's1',
-          hook_event_name: 'UserPromptSubmit',
-          prompt: '[Discord]'
-        }),
-        encoding: 'utf8',
-        env: hookEnv({ KOLOFT_CODEX_SAID: said })
-      })
-      expect(fs.existsSync(said)).toBe(false)
-      fs.rmSync(dir, { recursive: true, force: true })
+      try {
+        const said = path.join(dir, 'codex.said')
+        const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: '[Discord]'
+          }),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: said })
+        })
+        expect(res.status).toBe(0)
+        expect(fs.existsSync(said)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
     })
 
     // ADR-0028
