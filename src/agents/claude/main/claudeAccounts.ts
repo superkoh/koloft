@@ -49,7 +49,8 @@ interface LoginWatch {
   sawUrl: boolean
   done: boolean
   giveUp: NodeJS.Timeout
-  installing?: { carry: string }
+  installing: boolean
+  beforeOutput?: { carry: string }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -287,18 +288,23 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function feedLoginWatcher(tabId: string, data: string): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    if (w.installing) {
-      const seen = w.installing.carry + data
+    if (w.beforeOutput) {
+      const seen = w.beforeOutput.carry + data
       const rest = afterOutputStart(seen)
       if (rest === null) {
-        w.installing.carry = outputStartCarry(seen)
-        w.giveUp.refresh()
-        w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+        w.beforeOutput.carry = outputStartCarry(seen)
+        if (w.installing) {
+          w.giveUp.refresh()
+          w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+        }
         return
       }
-      clearTimeout(w.giveUp)
-      w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
-      w.installing = undefined
+      if (w.installing) {
+        clearTimeout(w.giveUp)
+        w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
+        w.installing = false
+      }
+      w.beforeOutput = undefined
       w.buf = ''
       data = rest
     }
@@ -374,7 +380,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
             process.env.KOLOFT_TEST_TOOL_INSTALLER
           )
-        : 'claude setup-token'
+        : `${MARK_OUTPUT_START}; exec claude setup-token`
     })
     loginWatchers.set(handle.id, {
       name,
@@ -392,7 +398,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             INSTALL_STALLED
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
-      ...(installFirst && { installing: { carry: '' } })
+      installing: installFirst,
+      beforeOutput: { carry: '' }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),
