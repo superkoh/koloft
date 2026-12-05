@@ -487,6 +487,51 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   })
 
   // PLATFORM§10
+  test('with macOS Pinyin, a word half typed in a field of a Workbench page — a one-line field, a field inside a frame — survives another session’s agent clicking into a field of its own page; the click lands once the word is picked', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(server.page('/form', '<body><input id="name"><input id="other"></body>'))
+      const url = server.page(
+        '/own',
+        '<body><input id="line"><br><iframe id="framed" srcdoc="&lt;input&gt;"></iframe></body>'
+      )
+      await newWebTab(page)
+      await typeInAddressBar(page, url)
+      const own = await guestByUrl(app, url)
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      for (const [field, agentsField] of [
+        [own.locator('#line'), 'name'],
+        [own.frameLocator('#framed').locator('input'), 'other']
+      ] as const) {
+        realClick(await screenPointInGuest(app, page, field))
+        await expect(field).toBeFocused()
+        typeNihao()
+        const clicked = driven.click(`#${agentsField}`)
+        await page.waitForTimeout(1_000)
+        realKey(KEY_SPACE)
+        await expect.poll(() => textIn(field)).toBe('你好')
+        await clicked
+        expect(await driven.evaluate(() => document.activeElement?.id)).toBe(agentsField)
+      }
+      screenshot(testInfo.outputPath('pinyin-kept-in-page.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
   test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field — to a button, to nowhere, out of a shadow root or a frame, by sending the form, or disabling the field as it leaves — comes out as the picked word', async ({
     shown: { app, page },
     env

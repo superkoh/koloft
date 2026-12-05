@@ -462,4 +462,40 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await aFieldOfTheOtherPageLosesTheCaret()
     await expectNoToastAtAnyMomentOfAWindow(page)
   })
+
+  // PLATFORM§10
+  test('T-FX-10: a hand-back held for a word open in a page field goes, once the word is picked, to wherever the caret is by then: with the caret gone to the terminal meanwhile, the terminal gets it and the page field hears nothing', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    type Watched = Window & { __handBacks: number }
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx10')
+    const composition = (type: string): Promise<void> =>
+      line.evaluate((el, t) => {
+        el.dispatchEvent(new CompositionEvent(t, { bubbles: true }))
+      }, type)
+
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await composition('compositionstart')
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await forgetWhatWasHeard()
+    await page.evaluate(() => {
+      const w = window as unknown as Watched
+      w.__handBacks = 0
+      new MutationObserver((changes) => {
+        for (const change of changes)
+          for (const added of change.addedNodes) if (added.nodeName === 'TEXTAREA') w.__handBacks++
+      }).observe(document.body, { childList: true })
+    })
+    await composition('compositionend')
+    await expect.poll(() => page.evaluate(() => (window as unknown as Watched).__handBacks)).toBe(1)
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+  })
 })

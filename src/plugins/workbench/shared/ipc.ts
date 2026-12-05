@@ -53,7 +53,7 @@ export const CHANNELS = {
   overlayOpen: 'browser:overlay-open',
   overlayGuest: 'browser:overlay-guest',
   guestOwner: 'browser:guest-owner',
-  hostComposing: 'browser:host-composing',
+  userComposing: 'browser:user-composing',
   pageFieldLeft: 'browser:page-field-left',
   takeInputMethodBack: 'browser:take-input-method-back',
   takeInputMethodBackInPage: 'browser:take-input-method-back-in-page',

@@ -745,7 +745,17 @@ promise nobody handled to the same log, with no toast.
   day and setup: with "nihao" open in a page's `<input>`, another session's hidden
   guest getting a Playwright `click` on a field, or a `focus()` from a field to a
   button or back, left raw "ni hao" in the field and the Space typed a space; with no
-  focus move in the other guest the word was picked, 3 of 3.
+  focus move in the other guest the word was picked, 3 of 3. Holding the other guest's
+  focus move until the word is picked keeps it (measured 2026-12-05, the same image and
+  Electron): a session preload script hears `compositionstart`, a `compositionupdate`
+  per key and `compositionend`, all with `isTrusted` true, for a word typed in an
+  `<input>` of the top frame and of a `srcdoc` iframe; with the Playwright `click` on
+  the other guest's field held from the first of them to the last, Space picked 你好
+  and the click then landed, 4 of 4, where the same case without the hold left
+  "ni hao ". An event the page's own script dispatches (`new CompositionEvent`) reaches
+  that listener with `isTrusted` false, and one made by CDP's
+  `Input.imeSetComposition` with true, ended by `Input.insertText` (hidden e2e window,
+  the same day).
 
 ## §11 `<webview>` guests: permissions
 

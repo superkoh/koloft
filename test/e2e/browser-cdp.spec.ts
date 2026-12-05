@@ -22,10 +22,13 @@ import {
   closeBrowser,
   connectCdp,
   globeIcon,
+  guestByUrl,
+  newWebTab,
   openBrowser,
   openTabs,
   pinnedTab,
-  tabByTitle
+  tabByTitle,
+  typeInAddressBar
 } from './helpers/browser'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { CH } from '../../src/shared/ipcChannels'
@@ -34,6 +37,7 @@ import { CH } from '../../src/shared/ipcChannels'
 const FOCUS_REPORTS_ON = '\x1b[?1004h'
 const REPORT_FOCUS_LOST = '\x1b[O'
 const REPORT_FOCUS_GOT = '\x1b[I'
+const TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS = 3_000
 
 test.describe('CDP relay driven by a real Playwright client over the endpoint Koloft injects into the launch env', () => {
   async function drivenSession(page: Page, env: E2EEnv): Promise<string> {
@@ -294,6 +298,52 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const sent = await sentToTheProgram()
         expect(sent).not.toContain(REPORT_FOCUS_LOST)
         expect(sent).not.toContain(REPORT_FOCUS_GOT)
+      } finally {
+        await browser.close()
+      }
+    })
+  })
+
+  // PLATFORM§10
+  test('a word the user has open in a field of their own Workbench page holds another session’s client until the word is picked; a composition event the page made up itself holds nothing', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await withServer(async (server) => {
+      const browser = await connect(page, await drivenSession(page, env))
+      try {
+        const driven = await browser.contexts()[0].newPage()
+        await driven.goto(server.page('/driven', '<title>Driven</title><body>driven</body>'))
+        await startSessionIn(page, 'ws-b')
+        await newWebTab(page)
+        await typeInAddressBar(page, server.page('/own', '<title>Own</title><input id="line">'))
+        const own = await guestByUrl(app, '/own')
+        const line = own.locator('#line')
+        await line.click({ timeout: 20_000 })
+
+        await line.evaluate((el) => {
+          el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        })
+        await app.evaluate(() => 'main has heard whatever the page sent')
+        const asked = Date.now()
+        await driven.evaluate(() => 'ran')
+        expect(Date.now() - asked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+
+        const ime = await own.context().newCDPSession(own)
+        await ime.send('Input.imeSetComposition', {
+          text: 'ni',
+          selectionStart: 2,
+          selectionEnd: 2
+        })
+        let ran = false
+        const held = driven.evaluate(() => 'ran').then(() => (ran = true))
+        await page.waitForTimeout(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        expect(ran).toBe(false)
+        await ime.send('Input.insertText', { text: '你' })
+        await held
+        await expect(line).toHaveValue('你')
       } finally {
         await browser.close()
       }

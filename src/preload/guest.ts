@@ -63,6 +63,7 @@ interface PageField {
 }
 
 interface PageEvent {
+  isTrusted: boolean
   composedPath(): PageField[]
   stopImmediatePropagation(): void
 }
@@ -136,33 +137,36 @@ for (const whatAFieldHearsWhenTheCaretMoves of ['blur', 'focusout', 'focus', 'fo
     },
     true
   )
-page.addEventListener(
-  'compositionstart',
-  (e) => {
-    fieldWithAWordOpen = e.composedPath()[0] ?? null
-  },
-  true
-)
+const tellMainWhetherTheUsersWordIsOpen = (e: PageEvent, open: boolean): void => {
+  if (e.isTrusted) ipcRenderer.send('browser:user-composing', open)
+}
+const askTheWindowToHandItBack = (): void => ipcRenderer.send('browser:page-field-left')
+const aWordIsOpen = (e: PageEvent): void => {
+  fieldWithAWordOpen = e.composedPath()[0] ?? null
+  tellMainWhetherTheUsersWordIsOpen(e, true)
+}
+page.addEventListener('compositionstart', aWordIsOpen, true)
+page.addEventListener('compositionupdate', aWordIsOpen, true)
 page.addEventListener(
   'compositionend',
-  () => {
+  (e) => {
     fieldWithAWordOpen = null
+    tellMainWhetherTheUsersWordIsOpen(e, false)
     if (!owedOnceTheWordIsPicked) return
     owedOnceTheWordIsPicked = false
-    page.setTimeout(handTheInputMethodBack, 0)
+    askTheWindowToHandItBack()
   },
   true
 )
 ipcRenderer.on('browser:take-input-method-back', handTheInputMethodBack)
 
-const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
 // PLATFORM§10
 page.addEventListener(
   'focusout',
   (e) => {
     if (!isATextField(e.composedPath()[0] ?? null)) return
     page.setTimeout(() => {
-      if (!page.document.hasFocus() || !takesTyping(caretHolder())) fieldLeft()
+      if (!page.document.hasFocus() || !takesTyping(caretHolder())) askTheWindowToHandItBack()
     }, 0)
   },
   true
@@ -170,7 +174,7 @@ page.addEventListener(
 page.addEventListener(
   'pagehide',
   () => {
-    if (takesTyping(caretHolder())) fieldLeft()
+    if (takesTyping(caretHolder())) askTheWindowToHandItBack()
   },
   true
 )
