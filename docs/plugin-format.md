@@ -1026,7 +1026,7 @@ export const start: PluginStart<
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
-  and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
+  and files (`setupHooks`, …), the dialog readers
   (`dialogView`), the steps of closing a session (`closingTree`,
   `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
