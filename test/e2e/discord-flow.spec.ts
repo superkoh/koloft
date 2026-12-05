@@ -48,6 +48,7 @@ import {
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
+  machineClaudeTranscript,
   machineCodexLog,
   machineHome,
   remoteDir,
@@ -86,6 +87,8 @@ const RESUMED_SESSION_BINDS_AFTER_MS = 12_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const DIALOG_ON_SCREEN = '[fake-claude] dialog on screen'
+const WORDS_INSTEAD_OF_A_YES = 'use pnpm instead'
+const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const AWAY_DIGEST_GATHERS_MS = 500
@@ -1032,7 +1035,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => said(fake))
         .toContain(
-          '❓ **Alfred** is waiting for you.\nCodex asks to run: echo approved\n-# Reply yes or no.'
+          '❓ **Alfred** is waiting for you.\nCodex asks to run: echo approved\n-# Reply yes or no, or say what to do instead.'
         )
       fake.say(OWNER, 'yes')
       await expect
@@ -1161,7 +1164,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // CC§12
-  test('a koloft session answer whose key the Claude session drops tells the butler the session still waits, past the koloft command’s usual wait; sent again, it is taken and the command runs', async ({
+  test('a koloft session answer whose key the Claude session drops tells the butler the session still waits, past the koloft command’s usual wait; sent again, it is taken and the command runs; other words to the next approval press Esc alone, and are typed as the session’s next prompt once that turn is over, so the command never runs', async ({
     env
   }) => {
     env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
@@ -1192,13 +1195,28 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         .poll(() => terminalText(page, managedTab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Ran: make test')
       await expect.poll(() => terminalText(page, butlerTab)).toContain('koloft exit=0')
+
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
+      await page.evaluate((id) => window.api.terminal.write(id, '/bash make lint\r'), managedTab)
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-approval\b/)
+      fake.say(OWNER, `/koloft session answer ${managed} "${WORDS_INSTEAD_OF_A_YES}"`)
+      await expect
+        .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        .toContain(WORDS_INSTEAD_OF_A_YES)
+      const transcript = transcriptText(env, managed)
+      expect(transcript.indexOf(CLAUDE_TURN_ENDED_BY_ESC)).toBeGreaterThan(0)
+      expect(transcript.indexOf(CLAUDE_TURN_ENDED_BY_ESC)).toBeLessThan(
+        transcript.indexOf(WORDS_INSTEAD_OF_A_YES)
+      )
+      expect(await terminalText(page, managedTab)).not.toContain('Ran: make lint')
     } finally {
       await quitAndClose(app)
       await fake.close()
     }
   })
 
-  test('the butler answers a Codex session’s approval with koloft session answer yes, and its one-question list once with koloft session answer, once with koloft session keys and once in the butler’s own words, which reach it as a note; each presses its keys; once the owner pressed a key in a question, koloft session answer leaves it to the owner and presses nothing', async ({
+  // CODEX§3
+  test('the butler answers a Codex session’s approval with koloft session answer yes; other words to the next approval press Esc alone, which cancels it, and are typed as the session’s next prompt once that turn is over, never into the open approval, where a letter of them would accept it; and its one-question list once with koloft session answer, once with koloft session keys and once in the butler’s own words, which reach it as a note; each presses its keys; once the owner pressed a key in a question, koloft session answer leaves it to the owner and presses nothing', async ({
     env
   }) => {
     installCodex(env)
@@ -1215,21 +1233,23 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codexTab)
       await expect.poll(() => codexAsked(env, 'item/commandExecution/requestApproval')).toBe(1)
       fake.say(OWNER, `/koloft session answer ${codexId} yes`)
+      const decisions = (): unknown[] =>
+        codexWire(env)
+          .filter((w) => w.direction === 'client')
+          .map((w) => (w.frame.result as { decision?: string } | undefined)?.decision)
+          .filter(Boolean)
+      await expect.poll(decisions, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toEqual(['accept'])
+
+      await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
+      await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codexTab)
+      await expect.poll(() => codexAsked(env, 'item/commandExecution/requestApproval')).toBe(2)
+      fake.say(OWNER, `/koloft session answer ${codexId} "${WORDS_INSTEAD_OF_A_YES}"`)
       await expect
-        .poll(
-          () =>
-            codexWire(env).filter(
-              (w) =>
-                w.direction === 'client' &&
-                (w.frame.result as { decision?: string } | undefined)?.decision
-            ),
-          { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
-        )
-        .toEqual([
-          expect.objectContaining({
-            frame: expect.objectContaining({ result: { decision: 'accept' } })
-          })
-        ])
+        .poll(() => codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toContain(`Codex fixture answered: ${WORDS_INSTEAD_OF_A_YES}`)
+      expect(decisions()).toEqual(['accept', 'cancel'])
 
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
       await page.evaluate((id) => window.api.terminal.write(id, 'please ask me\r'), codexTab)
@@ -1290,7 +1310,44 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('the butler answers a remote Codex session’s approval with koloft session answer yes, and the key reaches the app-server on the machine, which finishes the turn; its one-question list is answered by an option’s name and then in the butler’s own words, which reach it as a note', async ({
+  // CC§14
+  test('other words from the butler to a remote Claude session’s approval press Esc alone in the dialog on the machine, and are typed there as the session’s next prompt once that turn is over, so the command never runs', async ({
+    env
+  }) => {
+    test.setTimeout(REMOTE_ANSWER_CASE_MS)
+    await withTheButlerAndARemoteWorkspace(
+      env,
+      () => undefined,
+      async (page, fake) => {
+        await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+        const row = wsRows(page, REMOTE_WS_NAME)
+        await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        const claude = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.alive && !s.overseer
+        )!
+        const transcript = (): string => fileText(machineClaudeTranscript(env, claude.sessionId))
+        await page.evaluate(
+          (id) => window.api.terminal.write(id, '/bash make lint\r'),
+          claude.tabId
+        )
+        await expect(row).toHaveClass(/\bst-approval\b/, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        fake.say(OWNER, `/koloft session answer ${claude.sessionId} "${WORDS_INSTEAD_OF_A_YES}"`)
+        await expect
+          .poll(transcript, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toContain(WORDS_INSTEAD_OF_A_YES)
+        expect(transcript().indexOf(CLAUDE_TURN_ENDED_BY_ESC)).toBeGreaterThan(0)
+        expect(transcript().indexOf(CLAUDE_TURN_ENDED_BY_ESC)).toBeLessThan(
+          transcript().indexOf(WORDS_INSTEAD_OF_A_YES)
+        )
+        expect(await terminalText(page, claude.tabId)).not.toContain('Ran: make lint')
+      }
+    )
+  })
+
+  // CODEX§3
+  test('the butler answers a remote Codex session’s approval with koloft session answer yes, and the key reaches the app-server on the machine, which finishes the turn; other words to the next approval cancel it with Esc alone and are typed there as the next prompt once that turn is over; its one-question list is answered by an option’s name and then in the butler’s own words, which reach it as a note', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1320,19 +1377,24 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
       fake.say(OWNER, `/koloft session answer ${codex.id} yes`)
-      await expect
-        .poll(
-          () =>
-            wire()
-              .filter((w) => w.direction === 'client')
-              .map((w) => (w.frame as { result?: { decision?: string } }).result?.decision)
-              .filter(Boolean),
-          { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
-        )
-        .toEqual(['accept'])
+      const decisions = (): unknown[] =>
+        wire()
+          .filter((w) => w.direction === 'client')
+          .map((w) => (w.frame as { result?: { decision?: string } }).result?.decision)
+          .filter(Boolean)
+      await expect.poll(decisions, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toEqual(['accept'])
       await expect
         .poll(() => codexAnswers(wire()), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Codex fixture answered: please approve')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+
+      await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codex.tabId)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+      fake.say(OWNER, `/koloft session answer ${codex.id} "${WORDS_INSTEAD_OF_A_YES}"`)
+      await expect
+        .poll(() => codexAnswers(wire()), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        .toContain(`Codex fixture answered: ${WORDS_INSTEAD_OF_A_YES}`)
+      expect(decisions()).toEqual(['accept', 'cancel'])
       await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
       const answers = (): unknown[] =>
@@ -1361,7 +1423,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // AGY§14
-  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
+  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; other words to a command it asks to run next press its no key alone, and are typed there as the next prompt once that turn is over, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1389,6 +1451,17 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         .toBe('written by fake agy\n')
       await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
+      await page.evaluate((t) => window.api.terminal.write(t, '/bash echo declined\r'), agy.tabId)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+      fake.say(OWNER, `/koloft session answer ${agy.id} "${WORDS_INSTEAD_OF_A_YES}"`)
+      await expect
+        .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        .toContain(`Answer to: ${WORDS_INSTEAD_OF_A_YES}`)
+      const afterTheNo = await terminalText(page, agy.tabId)
+      expect(afterTheNo).toContain('User declined the tool call')
+      expect(afterTheNo).not.toContain('Ran: echo declined')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+
       await page.evaluate(
         (t) => window.api.terminal.write(t, '/ask +Which fruits?|Apple|Banana|Cherry\r'),
         agy.tabId
@@ -1413,7 +1486,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // AGY§14
-  test('the butler answers a local Antigravity session’s one-question list by an option’s name and a question that takes several picks by naming them, with koloft session answer', async ({
+  test('the butler answers a local Antigravity session’s one-question list by an option’s name and a question that takes several picks by naming them, with koloft session answer; other words to a command it asks to run reach agy through its API as a no that carries them, in the same turn', async ({
     env
   }) => {
     installAgy(env)
@@ -1430,7 +1503,12 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const row = wsRows(page, 'ws-a')
       for (const [line, reply, picked] of [
         ['/ask Which colour?|Red|Green', 'Green', 'Picked: Green'],
-        ['/ask +Which fruits?|Apple|Banana|Cherry', 'cherry, 1', 'Picked: Apple, Cherry']
+        ['/ask +Which fruits?|Apple|Banana|Cherry', 'cherry, 1', 'Picked: Apple, Cherry'],
+        [
+          '/bash echo declined',
+          `"${WORDS_INSTEAD_OF_A_YES}"`,
+          `Denied: echo declined. The user said to do this instead: ${WORDS_INSTEAD_OF_A_YES}`
+        ]
       ] as const) {
         await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         await page.evaluate(([t, l]) => window.api.terminal.write(t, l + '\r'), [tabId, line])

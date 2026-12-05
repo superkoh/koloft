@@ -2,7 +2,6 @@ import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
 export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from '@core/agent/ask'
 
-export const REPLY_YES_OR_NO = 'Reply yes or no.'
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
 const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'
 
@@ -113,8 +112,9 @@ export function cannotAnswer(qs: Question[]): string {
 export function askHow(ask: PendingAsk): string {
   const what = ask.what
   if (what.kind === 'questions') return howToAnswer(what.questions)
-  if (!what.refusalTakesWords) return REPLY_YES_OR_NO
   return what.kind === 'plan' ? REPLY_YES_OR_SAY_WHAT_TO_CHANGE : REPLY_YES_OR_SAY_WHAT_INSTEAD
 }
 
 export const ANSWER_NOT_TAKEN = 'Koloft sent your answer, but the session still waits for it.'
+export const NO_TAKEN_WORDS_NOT_SENT =
+  'Koloft said no for you, but did not send your words: the session did not get ready for them. Send them again as a message.'

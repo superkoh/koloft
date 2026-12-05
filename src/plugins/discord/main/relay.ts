@@ -25,6 +25,7 @@ import {
   ANSWER_NOT_TAKEN,
   askHow,
   dialogView,
+  NO_TAKEN_WORDS_NOT_SENT,
   type DialogView
 } from '@plugins/sessions/main/dialog'
 import type { SessionAsks } from '@plugins/sessions/main/sessionAsks'
@@ -237,7 +238,8 @@ export class DiscordRelay {
       command === undefined && tab ? this.answerDialog(tab, m, dest.name) : undefined
     if (tab && answering) {
       void answering.catch(errorText).then((error) => {
-        if (!error || error === ANSWER_NOT_TAKEN) this.answersDiscord(tab, 'turn')
+        if (!error || error === ANSWER_NOT_TAKEN || error === NO_TAKEN_WORDS_NOT_SENT)
+          this.answersDiscord(tab, 'turn')
         if (error) return this.say(m.channelId, error, m.id)
         this.react(m, DELIVERED, true)
       })

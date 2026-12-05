@@ -132,6 +132,7 @@ import {
   labelsOf,
   questionAnswers,
   refusesTheQuestions,
+  takenAfterTheNoKey,
   yesOrNo,
   type Question
 } from '@core/agent/ask'
@@ -3230,22 +3231,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     if (!ask.approval) return false
     const said = yesOrNo(reply)
-    if (!said) return { refused: 'needs-yes-or-no' }
     const yes = said === 'yes'
+    const insteadOfIt = said ? undefined : reply.trim()
     run.waiting = undefined
     if (ask.plan) {
-      await this.deliverText(run, `[${yes ? 'Approved' : 'Rejected'}] ${ask.plan}`)
+      const verdict = `[${yes ? 'Approved' : 'Rejected'}] ${ask.plan}`
+      await this.deliverText(run, insteadOfIt ? `${verdict}\n${insteadOfIt}` : verdict)
       return { taken: 'now' }
     }
     const viaApi = ask.pending
-      ? await run.api?.allow(id, ask.pending, yes).then(
+      ? await run.api?.allow(id, ask.pending, yes, insteadOfIt).then(
           () => true,
           () => false
         )
       : false
     if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
-    return { taken: 'watch' }
+    return takenAfterTheNoKey(reply)
   }
 
   // AGY§15 AGY§16

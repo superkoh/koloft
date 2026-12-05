@@ -10,6 +10,7 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   NO_OWN_WORDS,
+  NO_TAKEN_WORDS_NOT_SENT,
   ONE_LINE_PER_QUESTION,
   PICK_OR_OWN_WORDS,
   dialogView
@@ -635,6 +636,26 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     relay.onMessage(message('602', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(0)
     expect(reactions).toContain('602 +✅')
+  })
+
+  // CODEX§3
+  it('other words in Discord to an approval whose turn goes on past the no are answered that the no went in without them, and what that turn says next still answers in Discord', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const { relay, asks, posts, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status
+    })
+    relay.onMessage(message('603', OWNER, 'use pnpm instead'))
+    await vi.advanceTimersByTimeAsync(0)
+    approval = undefined
+    status = 'working'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(posts.at(-1)).toEqual({ text: NO_TAKEN_WORDS_NOT_SENT, replyTo: '603' })
+    expect(reactions).not.toContain('603 +✅')
+    expect(relay.answeringDiscord(TAB)).toBe(true)
   })
 })
 

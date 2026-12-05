@@ -1,13 +1,21 @@
 import type { BackendId, SessionStatus } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
+import {
+  replyLines,
+  type AgentAsks,
+  type AnswerOutcome,
+  type AskServices,
+  type PendingAsk
+} from '@core/agent/ask'
+import { sleep } from '@core/sleep'
+import { typedPieces } from '@core/typeKeys'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   cannotAnswer,
   howToAnswer,
-  REPLY_YES_OR_NO
+  NO_TAKEN_WORDS_NOT_SENT
 } from './dialog'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
@@ -63,7 +71,10 @@ export interface AnswerReader {
 interface SentAnswer {
   error?: string
   watch?: boolean
+  thenSay?: string
 }
+
+const THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS = 50
 
 export class SessionAsks {
   private awaitingTaken = new Map<string, Set<(taken: boolean) => void>>()
@@ -181,7 +192,22 @@ export class SessionAsks {
       return sent.error
     }
     if (waiting.has(settle)) timer = setTimeout(() => settle(false), A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
-    return (await took) ? undefined : ANSWER_NOT_TAKEN
+    if (!(await took)) return ANSWER_NOT_TAKEN
+    return sent.thenSay === undefined ? undefined : this.sayOnceTheTurnIsOver(tab, sent.thenSay)
+  }
+
+  // CC§14 CODEX§3 AGY§14
+  private async sayOnceTheTurnIsOver(tab: string, words: string): Promise<string | undefined> {
+    const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
+    const takesAPrompt = (): boolean =>
+      !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
+    const giveUpAt = Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    while (!asksAgain() && !takesAPrompt() && Date.now() < giveUpAt)
+      await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
+    if (!takesAPrompt()) return NO_TAKEN_WORDS_NOT_SENT
+    const onOneLine = replyLines(words).join(' ')
+    const typed = await this.d.type(tab, [...typedPieces(onOneLine), '\r'], takesAPrompt)
+    return typed ? undefined : NO_TAKEN_WORDS_NOT_SENT
   }
 
   whoAsks(tab: string): string {
@@ -203,7 +229,12 @@ export class SessionAsks {
       : {
           refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
         }
-    if ('taken' in outcome) return outcome.taken === 'watch' ? { watch: true } : {}
+    if ('taken' in outcome) {
+      if (outcome.taken === 'now') return {}
+      return outcome.taken === 'watch'
+        ? { watch: true }
+        : { watch: true, thenSay: outcome.wordsToSayOnceTheTurnIsOver }
+    }
     switch (outcome.refused) {
       case 'no-ask':
         return { error: SHOWS_NO_DIALOG }
@@ -217,8 +248,6 @@ export class SessionAsks {
         return { error: STARTED_IN_THE_TERMINAL }
       case 'picks-may-still-be-ticked':
         return { error: PICKS_MAY_STILL_BE_TICKED }
-      case 'needs-yes-or-no':
-        return { error: REPLY_YES_OR_NO }
       case 'not-this-ask':
         return { error: NO_LONGER_OPEN }
       case 'does-not-fit-the-questions':

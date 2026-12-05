@@ -586,6 +586,9 @@ export function useAskTable(): void {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+const isOneKeyOf = (keys: string[], these: string[]): boolean =>
+  keys.length === 1 && these.includes(keys[0])
+
 interface Raised {
   tab: string
   raw: string
@@ -615,7 +618,9 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   surfaces = surfacesFor(kind, SID)
   surfaces.liveTab = tab
   surfaces.terminals.open(tab, 'claude')
-  surfaces.terminals.takes = () => surfaces.runtime.recordTurn(tab, 'working')
+  // CC§14
+  surfaces.terminals.takes = (_tab, keys) =>
+    surfaces.runtime.recordTurn(tab, isOneKeyOf(keys, [ESC]) ? 'ended' : 'working')
   const backend = claudeBackendIn(world, surfaces.terminals, {
     machine: { run: async () => ({ code: 0, stdout: Buffer.from(''), stderr: '' }) },
     tracker: { infoOf: () => ({ sessionId: SID }) as never, list: () => [] },
@@ -737,7 +742,15 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
     const open = sessions.openAsk(tab)
     if (open) send('client', { id: open.id, result: {} })
   }
-  surfaces.terminals.takes = answerTheOpenRequest
+  // CODEX§3
+  surfaces.terminals.takes = (_tab, keys) => {
+    answerTheOpenRequest()
+    if (isOneKeyOf(keys, [ESC]))
+      send('server', {
+        method: 'turn/completed',
+        params: { threadId: THREAD, turn: { id: 't1', status: 'interrupted' } }
+      })
+  }
   const rawFrames = frames.map((f) => `app-server frame: ${JSON.stringify(f)}`)
   return {
     tab,
@@ -875,7 +888,10 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
       () => expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true),
       { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
     )
-  surfaces.terminals.takes = () => say(agyState('working'))
+  // AGY§26
+  const declines = (keys: string[]): boolean =>
+    ask.status.kind === 'permission' && isOneKeyOf(keys, ['2', '4', ESC])
+  surfaces.terminals.takes = (_tab, keys) => say(agyState(declines(keys) ? 'idle' : 'working'))
   return {
     tab,
     raw: raw.join('\n'),

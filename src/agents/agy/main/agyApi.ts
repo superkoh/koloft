@@ -273,14 +273,19 @@ export class AgyApi {
     })
   }
 
-  // AGY§16
-  async allow(conversationId: string, pending: PendingInteraction, allow: boolean): Promise<void> {
+  // AGY§14 AGY§16
+  async allow(
+    conversationId: string,
+    pending: PendingInteraction,
+    allow: boolean,
+    userDenyInstruction: string | undefined
+  ): Promise<void> {
     await this.call('HandleCascadeUserInteraction', {
       cascadeId: conversationId,
       interaction: {
         trajectoryId: pending.trajectoryId,
         stepIndex: pending.stepIndex,
-        permission: { allow }
+        permission: { allow, ...(userDenyInstruction && { userDenyInstruction }) }
       }
     })
   }

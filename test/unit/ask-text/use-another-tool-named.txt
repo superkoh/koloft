@@ -47,7 +47,7 @@ the session row's small line: Wants to use: ping
 Discord card: body:
     Claude asks to use mcp__probe__ping:
     {"host":"example.com"}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: mcp__probe__ping: {"host":"example.com"}
@@ -75,12 +75,16 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 the sample: the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta
@@ -139,7 +143,7 @@ the raw ask:
     7501 status: state=blocked, kind=permission, msg="Approve Schedule"
 the session row's small line: Asks: Approve Schedule
 Discord card: body: Antigravity asks for your approval: Approve Schedule
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” asks for your approval
 Inbox card: quote: It said: Approve Schedule
@@ -167,12 +171,16 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    written to its terminal: "4"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    written to its terminal: "4"
+    keys pressed: "maybe" "\r"
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 the sample: the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger
@@ -181,7 +189,7 @@ the raw ask:
     7501 status: state=blocked, kind=permission, msg="Approve Schedule"
 the session row's small line: Asks: Approve Schedule
 Discord card: body: Antigravity asks for your approval: Approve Schedule
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” asks for your approval
 Inbox card: quote: It said: Approve Schedule
@@ -209,9 +217,13 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    written to its terminal: "4"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    written to its terminal: "4"
+    keys pressed: "maybe" "\r"

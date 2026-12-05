@@ -49,7 +49,7 @@ the session row's small line: Wants to edit: notes.md
 Discord card: body:
     Claude asks to edit: /home/me/proj/src/notes.md
     {"file_path":"/home/me/proj/src/notes.md","old_string":"teh","new_string":"the"}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file
 Inbox card: quote:
@@ -79,12 +79,16 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 the raw ask:
@@ -92,7 +96,7 @@ the raw ask:
     app-server frame: {"id":7,"method":"item/fileChange/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"patch","reason":"outside"}}
 the session row's small line: Wants to edit: notes.md
 Discord card: body: Codex asks to edit: /home/me/proj/src/notes.md (outside)
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file
 Inbox card: quote: File: /home/me/proj/src/notes.md
@@ -120,12 +124,16 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 
 ## Antigravity, read through its API (a tab on this Mac)
 the raw ask:
@@ -134,7 +142,7 @@ the raw ask:
     its API's trajectory: {"trajectoryId":"t9","steps":[{"userInput":{"userConfig":{"plannerConfig":{"planModel":"M36"}}}},{"status":"CORTEX_STEP_STATUS_DONE"},{"status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"write_file","target":"/home/me/proj/src/notes.md"}}}}]}
 the session row's small line: Wants to edit: notes.md
 Discord card: body: Antigravity asks to edit: /home/me/proj/src/notes.md
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file
 Inbox card: quote: File: /home/me/proj/src/notes.md
@@ -162,12 +170,12 @@ what reached the agent: through its API, HandleCascadeUserInteraction: {"cascade
 Koloft said: (taken, no refusal)
 what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false}}}
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: through its API, HandleCascadeUserInteraction: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","interaction":{"trajectoryId":"t9","stepIndex":2,"permission":{"allow":false,"userDenyInstruction":"maybe"}}}
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 the raw ask:
@@ -175,7 +183,7 @@ the raw ask:
     7501 status: state=blocked, kind=permission, msg="Approve WriteToFile: Write: /home/me/proj/src/notes.md"
 the session row's small line: Wants to edit: notes.md
 Discord card: body: Antigravity asks to edit: /home/me/proj/src/notes.md
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file
 Inbox card: quote: File: /home/me/proj/src/notes.md
@@ -203,9 +211,13 @@ what reached the agent: written to its terminal: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    written to its terminal: "\u001b"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    written to its terminal: "\u001b"
+    keys pressed: "maybe" "\r"

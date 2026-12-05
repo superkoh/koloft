@@ -56,7 +56,7 @@ Discord card: body:
     # Plan
     1. Read the docs
     2. Fix the links
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
 Inbox card: title: “Fix the docs” asks you to approve a plan
 Inbox card: quote:
@@ -87,12 +87,16 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "Add a step for the tests" "\r"
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "Add a step for the tests" "\r"
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 never asks this: Codex never asks this through its app-server: “Implement this plan?” is a menu of its own screen (CODEX§19)
@@ -109,7 +113,7 @@ Discord card: body:
     # Plan
     1. Read the docs
     2. Fix the links
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
 Inbox card: title: “Fix the docs” asks you to approve a plan
 Inbox card: quote:
@@ -140,12 +144,12 @@ what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3
 Koloft said: (taken, no refusal)
 what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Rejected] plan.md"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Rejected] plan.md\nAdd a step for the tests"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Rejected] plan.md\nAdd a step for the tests"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 the raw ask:
@@ -158,7 +162,7 @@ Discord card: body:
     # Plan
     1. Read the docs
     2. Fix the links
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
 Inbox card: title: “Fix the docs” asks you to approve a plan
 Inbox card: quote:
@@ -189,9 +193,9 @@ what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\u001b[201~\r"
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\nAdd a step for the tests\u001b[201~\r"
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\nAdd a step for the tests\u001b[201~\r"

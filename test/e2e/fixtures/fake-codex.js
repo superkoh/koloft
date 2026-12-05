@@ -1125,7 +1125,7 @@ async function startTui() {
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
           // CODEX§3
-          if (approval && ['y', '1'].includes(ch)) {
+          if (approval && ['y', '1', 'p'].includes(ch)) {
             ws.send(JSON.stringify({ id: approval, result: { decision: 'accept' } }))
             approval = undefined
             continue

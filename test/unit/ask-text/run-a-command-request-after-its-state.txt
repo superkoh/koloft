@@ -14,7 +14,7 @@ the raw ask:
     app-server frame: {"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_2","command":"npm test","cwd":"/home/me/proj"}}
 the session row's small line: Wants to run: npm test
 Discord card: body: Codex asks to run: npm test
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to run a command
 Inbox card: quote: Command: npm test
@@ -35,12 +35,16 @@ what reached the agent: keys pressed: "y"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "y"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent:
+    keys pressed: "\u001b"
+    keys pressed: "maybe" "\r"
 
 ## Antigravity, read through its API (a tab on this Mac)
 never asks this: Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10); its later API read is pinned in the other files
