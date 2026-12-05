@@ -123,10 +123,11 @@ shell.
   transcripts are mirrored back with `rsync` so the sidebar reads the same as a local
   one. Koloft installs what the machine is missing (Node, `claude`) over the same
   connection. The Workbench works there too — its files, changes, edits and shell are
-  the machine's — with a few gaps for now: images and PDFs from the machine do not
-  preview, an agent's `open <url>` does not reach the Workbench, only a Claude Code
-  session drives its browser, never to the Mac's own files or local servers, and the
-  session cannot be renamed from Koloft.
+  the machine's, its images and PDFs preview, and an agent's `open <url>` reaches it. A
+  Claude Code, Codex or Antigravity session there drives its web tabs with a
+  `playwright-cli` Koloft puts on the machine, never to the Mac's own files or a server
+  at the Mac's own address. One gap for now: a session row's menu offers Copy path
+  instead of Reveal in Finder.
 - **Stays current** — `Koloft ▸ Check for Updates…` downloads and swaps the app bundle
   in place; a banner in the sidebar says when a newer one is out.
 - **Smaller things** — a first-run walkthrough and a handful of tips that appear the
@@ -192,12 +193,18 @@ src/
 
 Browser tools normally launch a Chromium of their own — a second browser, with its own
 empty cookie jar, that you cannot see. Koloft offers its own instead: every local Claude
-and Codex session is started with a Chrome debugging endpoint pointing at that session's
-web tabs. Sessions in a remote workspace do not get one yet.
+Code, Codex and Antigravity session is started with a Chrome debugging endpoint pointing
+at that session's web tabs.
 
-Both variables below are set for the session's Claude or Codex, so the agent — and
-anything the agent runs — sees them. A terminal tab in the Workbench is not that environment and has
+Both variables below are set for the session's agent, so the agent — and anything the
+agent runs — sees them. A terminal tab in the Workbench is not that environment and has
 neither.
+
+A session in a remote workspace gets neither variable, and drives its web tabs too: the
+`playwright-cli` Koloft puts on the machine finds the endpoint by itself each time it
+runs, through Koloft's own `ssh` link. There it works only through `playwright-cli`, not
+Playwright MCP tools, and it can never open a file of the Mac, upload one, or open a
+server at the Mac's own address.
 
 - **playwright-mcp and the Playwright CLI — nothing to configure.** Both read
   `PLAYWRIGHT_MCP_CDP_ENDPOINT`, which is already in the session's env: `browser_navigate`
@@ -305,10 +312,12 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
+- **Plugins** — what each plugin adds, a switch for each optional one, and a page for
+  each; the agent-drives-the-Browser switch is on
+  `Settings ▸ Plugins ▸ Browser control` (**Let agents drive this Browser**).
 - **Notifications** — which events notify (turn complete, needs approval, a session that
   exited unexpectedly), the approval sound, the Dock badge.
-- **Extensions** — the agent-drives-the-Browser switch and Chrome extensions for the
-  in-app browser.
+- **Extensions** — Chrome extensions for the in-app browser.
 - **About** — the version, the update check, release notes, and a reset to defaults.
 
 ## Notes / limitations
