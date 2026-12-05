@@ -64,8 +64,20 @@ export interface AgyPlugin {
 }
 
 // AGY§30
-export const agyPluginServerName = (folder: string, server: string): string =>
+const agyPluginServerName = (folder: string, server: string): string =>
   `${folder.replace(/[^A-Za-z0-9_-]/gu, '_')}_${server}`
+
+const isPlugin = (p: AgyPlugin): boolean => p.manifest !== null
+
+// AGY§30
+export function workspacePluginsNotShadowed(own: AgyPlugin[], workspace: AgyPlugin[]): AgyPlugin[] {
+  const taken = new Set(own.filter(isPlugin).map((p) => p.folder))
+  return workspace.filter((p) => {
+    if (!isPlugin(p) || taken.has(p.folder)) return false
+    taken.add(p.folder)
+    return true
+  })
+}
 
 // AGY§30
 export function agyPluginServers(
@@ -75,7 +87,7 @@ export function agyPluginServers(
 ): McpServer[] {
   const switchOf = asRecord(parsed(switches).plugins)
   return plugins
-    .filter((p) => p.manifest !== null && asRecord(switchOf[p.folder]).enabled !== false)
+    .filter((p) => isPlugin(p) && asRecord(switchOf[p.folder]).enabled !== false)
     .flatMap((p) =>
       turnedOn(parsed(p.mcpConfig).mcpServers).map(([server]): McpServer => ({
         name: agyPluginServerName(p.folder, server),
@@ -137,17 +149,22 @@ export const agyCatalog = (
       pluginsIn(path.join(gemini, AGY_OWN_PLUGIN_FOLDER)),
       textOrNull(path.join(gemini, AGY_OWN_PLUGIN_SWITCHES)),
       Promise.all(
-        folders.flatMap((onlyIn) =>
-          AGY_PROJECT_PLUGIN_FOLDERS.map(async (plugins) =>
-            agyPluginServers(await pluginsIn(path.join(onlyIn, plugins)), null, onlyIn)
-          )
-        )
+        folders.map(async (onlyIn) => ({
+          onlyIn,
+          plugins: (
+            await Promise.all(
+              AGY_PROJECT_PLUGIN_FOLDERS.map((plugins) => pluginsIn(path.join(onlyIn, plugins)))
+            )
+          ).flat()
+        }))
       )
     ])
     return [
       ...jsonServers('agy', [{ text: own }, ...projectFiles]),
       ...agyPluginServers(ownPlugins, switches),
-      ...projectPlugins.flat()
+      ...projectPlugins.flatMap(({ onlyIn, plugins }) =>
+        agyPluginServers(workspacePluginsNotShadowed(ownPlugins, plugins), null, onlyIn)
+      )
     ]
   }
 })

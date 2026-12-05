@@ -6,7 +6,12 @@ import { foldersUpToRoot, jsonServers } from '../../src/main/mcpServers'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { claudePlaywrightServers, claudeServers } from '../../src/agents/claude/main/claudeCatalog'
 import { codexServers } from '../../src/agents/codex/main/codexCatalog'
-import { agyPluginServers, foldersUpToRepoTop } from '../../src/agents/agy/main/agyCatalog'
+import {
+  agyPluginServers,
+  foldersUpToRepoTop,
+  workspacePluginsNotShadowed,
+  type AgyPlugin
+} from '../../src/agents/agy/main/agyCatalog'
 
 describe('the MCP servers koloft todo lists for the workspaces on this Mac', () => {
   // CC§22 AGY§30 CODEX§15
@@ -53,6 +58,8 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     })
     json(path.join(top, 'gemini', 'config', 'plugins', 'bare', 'mcp_config.json'), servers('srv'))
     plugin(path.join(inRepo, '.agents', 'plugins', 'my.tasks'), 'jira')
+    plugin(path.join(inRepo, '_agents', 'plugins', 'my.tasks'), 'jira', 'linear')
+    plugin(path.join(inRepo, '.agent', 'plugins', 'old'), 'srv')
     plugin(path.join(repo, '.agents', 'plugins', 'up'), 'srv')
     plugin(path.join(lone, '_agents', 'plugins', 'notes'), 'srv')
     const homeBefore = process.env.HOME
@@ -217,6 +224,27 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
       { name: '_moji_srv', backend: 'agy', onlyIn: '/work/shop' },
       { name: 'half_on', backend: 'agy', onlyIn: '/work/shop' }
     ])
+  })
+
+  // AGY§30
+  it('Antigravity: a plugin name loads once — its own plugin of that folder name, even switched off, wins over a workspace’s, and the first of the workspace’s plugin folders over the later ones', () => {
+    const p = (folder: string, mcpConfig: string, manifest: string | null = '{}'): AgyPlugin => ({
+      folder,
+      manifest,
+      mcpConfig
+    })
+    expect(
+      workspacePluginsNotShadowed(
+        [p('tasks', 'own'), p('loose', 'own', null)],
+        [
+          p('tasks', 'workspace'),
+          p('dup', 'first'),
+          p('loose', 'workspace'),
+          p('dup', 'second'),
+          p('bare', 'workspace', null)
+        ]
+      )
+    ).toEqual([p('dup', 'first'), p('loose', 'workspace')])
   })
 
   // CC§22 AGY§30

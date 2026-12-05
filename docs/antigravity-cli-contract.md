@@ -2478,7 +2478,7 @@ fake Gemini server with MCP servers that logged their start.
 - **Plugins' MCP servers.** 2026-12-05, agy 1.5.25 (the manifest's `linux_arm64.json`,
   sha512 checked), Docker `--network none`, a non-root user, `--gemini_dir=<gd>`, `agy -p
   hi` against a stand-in Gemini server, every server a Node script that logged its start
-  and named its one tool after itself; read from the request's `<mcp_servers>` block, 3
+  and named its one tool after itself; read from the request's `<mcp_servers>` block, 5
   runs. A plugin is a folder `<p>/` holding `plugin.json` and `mcp_config.json` (same
   shape as above). Loaded from `<workspace>/.agents/plugins/`, `<workspace>/.agent/plugins/`,
   `<workspace>/_agents/plugins/` and `<gd>/config/plugins/` (where `agy plugin install
@@ -2490,13 +2490,21 @@ fake Gemini server with MCP servers that logged their start.
   elsewhere). Each server is named `<p>_<server>`, `<p>` being the folder's name — not
   `plugin.json`'s `name` — with every character other than a letter, digit, `-` or `_`
   made `_` (`My-Plug.x` → `My-Plug_x`, `a b` → `a_b`, `x@y+z` → `x_y_z`, `émoji` →
-  `_moji`); the server's own name is kept as written. A server with `"disabled": true`
-  in a plugin file was still started, and listed with no tools. `agy plugin disable
-  <p>` wrote `{"plugins":{"<p>":{"enabled":false}}}` to `<gd>/config/config.json`, after
-  which `plugin list` said `"enabled": false` and its servers were neither started nor
-  listed (measured where the folder and `plugin.json`'s `name` match); a workspace plugin
-  cannot be disabled so (`plugin "pws" not found or invalid`). Not probed: macOS, an
-  untrusted workspace, symlinked plugin folders.
+  `_moji`); the server's own name is kept as written. Plugins in all three workspace
+  folders and `<gd>/config/plugins/` load together. A server with `"disabled": true` in
+  a plugin file was still started, but listed with no tools, so the model has nothing of
+  it to call. `agy plugin list` names an own plugin by its folder too (folder
+  `tracker-v2`, `plugin.json` `name` `tracker`: listed as `tracker-v2`, and `agy plugin
+  disable tracker` answered `plugin "tracker" not found or invalid`). `agy plugin disable
+  <folder>` wrote `{"plugins":{"<folder>":{"enabled":false}}}` to
+  `<gd>/config/config.json` (adding `"enabled": true` for every other plugin, a built-in
+  `swarm` among them), after which `plugin list` said `"enabled": false` and its servers
+  were neither started nor listed; a workspace plugin cannot be disabled so (`plugin
+  "pws" not found or invalid`). **One folder name loads once:** an own plugin beat a
+  workspace one of the same folder name — and still hid it once switched off, so
+  neither started — and in the workspace `.agents/plugins/` beat `_agents/plugins/`
+  (`.agents` against `.agent`: not probed). Not probed: macOS, an untrusted workspace,
+  symlinked plugin folders.
 - **Which folders' `.agents/mcp_config.json`:** the workspace's and every folder above it
   up to the nearest one holding `.git` (a folder, or the file of a linked worktree), that
   one included; outside any repository only the workspace's own. A linked worktree did not
