@@ -151,12 +151,15 @@ export class DiscordRelay {
 
   private answerMarks(answer: DiscordAnswer): HandingMarks {
     let before: DiscordAnswer | undefined
+    let set: DiscordAnswer | undefined
     return {
       handing: (tab) => {
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
+        set = this.answering.get(tab)
       },
       notHanded: (tab) => {
+        if (this.answering.get(tab) !== set) return
         if (before) this.answering.set(tab, before)
         else this.answering.delete(tab)
       }
