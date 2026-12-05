@@ -698,6 +698,54 @@ promise nobody handled to the same log, with no toast.
   stays there; a mouse drag that is selecting text goes on selecting; and a field whose
   text changed since it got the caret fires `change` at the swap, after which the real
   blur fires none.
+- **The same break reaches a word typed inside another guest, and only that guest's own
+  page gives it back.** Measured 2026-12-04, Electron 43.8.7, macOS 27 Pinyin (the same
+  tart image) through real keys: with the caret in a field of a visible `<webview>` page
+  — an `<input>`, a `<textarea>`, a `contenteditable` block — another session's hidden
+  guest moving its caret from a field to a button made the next "nihao" come out as
+  "n i好" in that field, every time (10 of 10). The host's active element is then the
+  `<webview>`, so the host's swap has no field to work on. What gave the word back, 3
+  of 3 each, run inside the page that holds the caret: `blur()` then `focus()` of the
+  field in one go (in the host that does nothing) or a `setTimeout(0)` apart, and
+  focusing a hidden `<textarea>` then the field again, in one go or a frame apart. What
+  did not: main's `webContents.focus()` on that guest; and the host focusing a hidden
+  `<textarea>` and then the `<webview>` again, which also moved the caret inside the
+  page. A session preload script (`type: 'frame'`) runs in the guest's `srcdoc` iframe
+  too, and `frame.send` to each of `mainFrame.framesInSubtree` reaches its
+  `ipcRenderer.on`: with the preload doing `blur(); focus()` in whichever frame has
+  `document.hasFocus()` and a text field as its active element, the next word came out
+  whole in all three kinds of field and in an `<input>` inside the iframe. A guest the
+  caret has left for the host terminal still answers `document.hasFocus()` true, keeps
+  its field as active element and hears no `blur`, so only the host's active element —
+  that `<webview>` or not — says which page holds the caret (such a page swapped anyway
+  fired `change`; the word typed in the terminal still came out whole, 3 of 3). Inside
+  one guest the frames do tell: a cross-site iframe (its own process) the caret has left
+  for a field of the top frame answers `hasFocus()` false with `<body>` active, and the
+  swap works in a field inside such an iframe too (hidden e2e window, the same day). A
+  `<webview>` whose page crashed while it held the caret stays the host's active
+  element, and sending to its frames (`mainFrame.framesInSubtree`, then `frame.send`)
+  throws "Render frame was disposed before WebFrameMain could be accessed". A
+  cross-site iframe whose own process was killed while its page lives on is another
+  matter: it stays in `framesInSubtree`, `detached` and `isDestroyed()` both true, and
+  `send` to it does nothing and throws nothing (reading its `url` or `osProcessId`
+  throws that error; hidden e2e window, the same day). With the
+  app in the background (Finder in front) the guest that held the caret hears no `blur`
+  either and still answers `hasFocus()` true; the swap done then gave the word back
+  once the app was in front again, 3 of 3, as the host's swap did for the terminal. The
+  preload's isolated world can keep the swap from the page:
+  `stopImmediatePropagation` in its own capture-phase `window` listeners for `blur`,
+  `focusout`, `focus` and `focusin` stops the page's listeners for them, on the field
+  and on `document` in the capture phase (hidden e2e window, the same day). The page
+  then hears only `change`, when the field's text changed since it got the caret; a
+  selected range in an `<input>` and the caret in the middle of a `contenteditable`
+  stay where they were, and no `selectionchange` fires (the hidden-`<textarea>` swap
+  fires one). A mouse drag that is selecting text in the field when the swap runs goes
+  on to its end (CDP mouse, hidden e2e window, 2 of 2).
+- **A word half typed inside a guest ends when any other guest moves its focus.** Same
+  day and setup: with "nihao" open in a page's `<input>`, another session's hidden
+  guest getting a Playwright `click` on a field, or a `focus()` from a field to a
+  button or back, left raw "ni hao" in the field and the Space typed a space; with no
+  focus move in the other guest the word was picked, 3 of 3.
 
 ## §11 `<webview>` guests: permissions
 

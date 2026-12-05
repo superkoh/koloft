@@ -5,6 +5,7 @@ import { cleanup, render } from '@testing-library/react'
 let aPageFieldLosesTheCaret = (): void => {}
 const caretMoves: string[] = []
 const mainHeardAWordIsOpen: boolean[] = []
+const pagesToldToTakeItBack: number[] = []
 const A_WHOLE_HAND_BACK = [
   'focusout INPUT',
   'focusin TEXTAREA',
@@ -27,7 +28,8 @@ beforeAll(async () => {
       onTakeInputMethodBack: (cb: () => void) => {
         aPageFieldLosesTheCaret = cb
       },
-      reportComposing: (on: boolean) => mainHeardAWordIsOpen.push(on)
+      reportComposing: (on: boolean) => mainHeardAWordIsOpen.push(on),
+      takeInputMethodBackInPage: (guestId: number) => pagesToldToTakeItBack.push(guestId)
     }
   }
   const { watchTheHostInputMethod } = await import('../../src/renderer/src/hostInputMethod')
@@ -38,6 +40,7 @@ afterEach(() => {
   cleanup()
   caretMoves.length = 0
   mainHeardAWordIsOpen.length = 0
+  pagesToldToTakeItBack.length = 0
 })
 
 function fieldTheOwnerTypesIn(): { field: HTMLInputElement; heard: ReturnType<typeof vi.fn> } {
@@ -86,6 +89,21 @@ describe('handing the input method back when a Workbench page’s field loses th
     await nextFrame()
     expect(caretMoves).toEqual(A_WHOLE_HAND_BACK)
     expect(document.activeElement).toBe(field)
+  })
+
+  it('with the caret inside a Workbench page, asks main to hand it back in that page and moves no caret in the window', async () => {
+    const pageWithTheCaret = Object.assign(document.createElement('webview'), {
+      tabIndex: 0,
+      getWebContentsId: () => 7
+    })
+    document.body.appendChild(pageWithTheCaret)
+    pageWithTheCaret.focus()
+    caretMoves.length = 0
+    aPageFieldLosesTheCaret()
+    await nextFrame()
+    pageWithTheCaret.remove()
+    expect(pagesToldToTakeItBack).toEqual([7])
+    expect(caretMoves).toEqual([])
   })
 
   it('leaves the caret alone in a date field, where no words are typed', async () => {
