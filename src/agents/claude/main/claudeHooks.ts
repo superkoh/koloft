@@ -3,6 +3,7 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
+  ASLEEP_PUSHED_SUFFIX,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -188,7 +189,11 @@ case "$event" in
   prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
     # CC§34
-    [ "$event" = "stop-failed" ] && event="stop"
+    if [ "$event" = "stop-failed" ]; then
+      case "$input" in *'"agent_id"'*) exit 0 ;; esac
+      rm -f "$notice${ASLEEP_PUSHED_SUFFIX}"
+      event="stop"
+    fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8

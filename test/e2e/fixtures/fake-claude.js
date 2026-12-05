@@ -1918,6 +1918,8 @@ function handleLine(line) {
         }
       ])
       fireHook('stopFailure', {
+        transcript_path: transcript,
+        cwd,
         hook_event_name: 'StopFailure',
         error: 'rate_limit',
         last_assistant_message: line
