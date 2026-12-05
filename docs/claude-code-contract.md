@@ -250,13 +250,20 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   none gone; the one new flag, `--start-dir <owner>/<repo>=<folder>`, is parsed only
   beside the self-hosted runner's own flags such as `--confine-repo-settings`, not by a
   session's argv scanner), and on 2.1.337, darwin-arm64 (`strings` beside 2.1.336,
-  2026-12-05: the same 35 names in the same order, from `PreToolUse` to
-  `PreSkillShellCommand`, the same SessionEnd reasons and SessionStart sources; no
-  `ANTHROPIC_*` name new or gone; 13 new `CLAUDE_CODE_*` names and 2 other `CLAUDE_*`
-  names, of which only `CLAUDE_CODE_STARTER_SAVES_NOTHING` (§9) and
-  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` (§9) are in this ledger and none in
-  `src/`; `CLAUDE_CODE_ARTIFACT_PREVIEW`, `…_PREVIEW_EMULATOR` and `…_ARTIFACT_ROOM`
-  gone, none of them used by Koloft).
+  2026-12-05: the same 35 names in the same order on both — `PreToolUse, PostToolUse,
+  PostToolUseFailure, PostToolBatch, Notification, UserPromptSubmit, UserPromptExpansion,
+  SessionStart, SessionEnd, Stop, StopFailure, Interrupt, SubagentStart, SubagentStop,
+  PreCompact, PostCompact, PreModelSwitch, PostModelSwitch, PermissionRequest,
+  PermissionDenied, Setup, TeammateIdle, TaskCreated, TaskCompleted, Elicitation,
+  ElicitationResult, ConfigChange, WorktreeCreate, WorktreeRemove, InstructionsLoaded,
+  CwdChanged, FileChanged, DirectoryAdded, MessageDisplay, PreSkillShellCommand`; which
+  two came after 2.1.330's 33 was not checked — and the same SessionEnd reasons and
+  SessionStart sources; no `ANTHROPIC_*` name new or gone; 13 new `CLAUDE_CODE_*` names
+  and `CLAUDE_PROJECT_RUNTIME_GLOBS` and `CLAUDE_RUNNER_REPORT_READY_IDLE`, none in
+  `src/`; of them `CLAUDE_CODE_STARTER_SAVES_NOTHING` is in §9, and
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` turns off the new exit 1 of a `-p` run
+  auto mode could not check an action of (the changelog); `CLAUDE_CODE_ARTIFACT_PREVIEW`,
+  `…_PREVIEW_EMULATOR` and `…_ARTIFACT_ROOM` gone, none of them used by Koloft).
 - **Since 2.1.304 the hooks a skill declares in its `SKILL.md` front matter register
   only while the skills of one source stay within 1,024 hooks and 16,384 matcher
   characters per session**; past that, none of that skill's hooks register and its
@@ -1306,8 +1313,10 @@ the removal if Koloft quits first.
   That a Mac tab is refused only when a running daemon answers "not held" is read from
   `strings`, not run; the refusal against Anthropic's real address is inferred, not
   checked. Koloft injects `CLAUDE_CODE_OAUTH_TOKEN` for a subscription account on this Mac
-  and on a remote machine (§7), so a remote tab on an account of another organization than
-  the machine's saved login meets this refusal; Koloft itself never sends `/background`.
+  and on a remote machine (§7), so by the rule above a tab on a Linux machine whose saved
+  login (with a `refreshToken`) is of another organization than the tab's account is
+  refused, as in the lab, and a Mac tab only when a running daemon answers "not held"
+  (inferred, not checked); Koloft itself never sends `/background`.
 - **A fork's transcript repeats the parent's usage lines word for word** (2026-10-24,
   CC 2.1.310, `claude -p --resume <id> --fork-session` on a two-request session): the
   new file starts with every parent line, same `uuid`, `timestamp`, `message.id`,
@@ -2684,9 +2693,13 @@ other bullets of §9 were not re-measured on this build.
   `CLAUDE_CODE_STARTER_SAVES_NOTHING=1` is set too (measured), or when the server flag
   `tengu_cosmic_cerf` is off (`strings`); `CLAUDECODE=1` alone kept the transcript on
   2.1.336 (measured). `strings`: 2.1.337 marks such a transcript `nestedSession` and
-  leaves it out of `/resume` ("started by another session"). Koloft's tabs never carry
+  leaves it out of `/resume` ("started by another session"). Koloft's own tabs never carry
   these names: `ptyManager` drops every `CLAUDE_CODE_*` and `CLAUDECODE` before a tab
-  starts.
+  starts. An interactive claude that an agent starts from its Bash tool inside a tab does
+  carry them, so on 2.1.337 its transcript lands under `~/.claude/projects` with the
+  `nestedSession` mark; Koloft's session list does not look at that mark, so such a
+  session would show as a row in that folder's workspace (inferred from the `strings`
+  above and Koloft's code, not run).
 - **A claude cleans up its own background shells, but not a program that detaches
   itself.** Measured 2026-09-23 on CC 2.1.281 in tmux. A `run_in_background` `sleep
   900` ran in its own process group under claude, and SIGHUP to claude took the shell
