@@ -49,7 +49,11 @@ export const agyOneShot: AgentOneShot = {
 export const AGY_PROJECT_MCP_FILE = '.agents/mcp_config.json'
 
 // AGY§30
-const AGY_PROJECT_PLUGIN_FOLDERS = ['.agents/plugins', '.agent/plugins', '_agents/plugins']
+const AGY_PROJECT_PLUGIN_FOLDERS_FIRST_WINS = [
+  '.agent/plugins',
+  '.agents/plugins',
+  '_agents/plugins'
+]
 
 // AGY§30
 const AGY_OWN_PLUGIN_FOLDER = 'config/plugins'
@@ -64,17 +68,16 @@ export interface AgyPlugin {
 }
 
 // AGY§30
-const agyPluginServerName = (folder: string, server: string): string =>
-  `${folder.replace(/[^A-Za-z0-9_-]/gu, '_')}_${server}`
+const agyPluginName = (folder: string): string => folder.replace(/[^A-Za-z0-9_-]/gu, '_')
 
 const isPlugin = (p: AgyPlugin): boolean => p.manifest !== null
 
 // AGY§30
 export function workspacePluginsNotShadowed(own: AgyPlugin[], workspace: AgyPlugin[]): AgyPlugin[] {
-  const taken = new Set(own.filter(isPlugin).map((p) => p.folder))
+  const taken = new Set(own.filter(isPlugin).map((p) => agyPluginName(p.folder)))
   return workspace.filter((p) => {
-    if (!isPlugin(p) || taken.has(p.folder)) return false
-    taken.add(p.folder)
+    if (!isPlugin(p) || taken.has(agyPluginName(p.folder))) return false
+    taken.add(agyPluginName(p.folder))
     return true
   })
 }
@@ -90,15 +93,22 @@ export function agyPluginServers(
     .filter((p) => isPlugin(p) && asRecord(switchOf[p.folder]).enabled !== false)
     .flatMap((p) =>
       turnedOn(parsed(p.mcpConfig).mcpServers).map(([server]): McpServer => ({
-        name: agyPluginServerName(p.folder, server),
+        name: `${agyPluginName(p.folder)}_${server}`,
         backend: 'agy',
         ...(onlyIn && { onlyIn })
       }))
     )
 }
 
+// AGY§30
 async function pluginsIn(folder: string): Promise<AgyPlugin[]> {
-  const names = await fs.promises.readdir(folder).catch((): string[] => [])
+  const entries = await fs.promises
+    .readdir(folder, { withFileTypes: true })
+    .catch((): fs.Dirent[] => [])
+  const names = entries
+    .filter((e) => !e.isSymbolicLink())
+    .map((e) => e.name)
+    .sort()
   return Promise.all(
     names.map(async (name) => {
       const [manifest, mcpConfig] = await Promise.all([
@@ -153,7 +163,9 @@ export const agyCatalog = (
           onlyIn,
           plugins: (
             await Promise.all(
-              AGY_PROJECT_PLUGIN_FOLDERS.map((plugins) => pluginsIn(path.join(onlyIn, plugins)))
+              AGY_PROJECT_PLUGIN_FOLDERS_FIRST_WINS.map((plugins) =>
+                pluginsIn(path.join(onlyIn, plugins))
+              )
             )
           ).flat()
         }))

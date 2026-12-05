@@ -2478,7 +2478,7 @@ fake Gemini server with MCP servers that logged their start.
 - **Plugins' MCP servers.** 2026-12-05, agy 1.5.25 (the manifest's `linux_arm64.json`,
   sha512 checked), Docker `--network none`, a non-root user, `--gemini_dir=<gd>`, `agy -p
   hi` against a stand-in Gemini server, every server a Node script that logged its start
-  and named its one tool after itself; read from the request's `<mcp_servers>` block, 5
+  and named its one tool after itself; read from the request's `<mcp_servers>` block, 6
   runs. A plugin is a folder `<p>/` holding `plugin.json` and `mcp_config.json` (same
   shape as above). Loaded from `<workspace>/.agents/plugins/`, `<workspace>/.agent/plugins/`,
   `<workspace>/_agents/plugins/` and `<gd>/config/plugins/` (where `agy plugin install
@@ -2500,11 +2500,19 @@ fake Gemini server with MCP servers that logged their start.
   `<gd>/config/config.json` (adding `"enabled": true` for every other plugin, a built-in
   `swarm` among them), after which `plugin list` said `"enabled": false` and its servers
   were neither started nor listed; a workspace plugin cannot be disabled so (`plugin
-  "pws" not found or invalid`). **One folder name loads once:** an own plugin beat a
-  workspace one of the same folder name — and still hid it once switched off, so
-  neither started — and in the workspace `.agents/plugins/` beat `_agents/plugins/`
-  (`.agents` against `.agent`: not probed). Not probed: macOS, an untrusted workspace,
-  symlinked plugin folders.
+  "pws" not found or invalid`). **One plugin name loads once**, the name made from the
+  folder as above: an own plugin beat a workspace one of the same name — own `my_tasks`
+  beat workspace `my.tasks` too — and still hid it once switched off, so neither
+  started; in the workspace `.agent/plugins/` beat `.agents/plugins/` and
+  `_agents/plugins/`, and `.agents/plugins/` beat `_agents/plugins/`. An own folder
+  without `plugin.json` hid nothing. `🔧tools` became `_tools` (one `_` for the emoji).
+  A workspace plugin folder that is a link to a folder outside the workspace was not
+  loaded. With `--gemini_dir` an account folder whose `config/plugins` and
+  `config/config.json` link to another `<gd>`'s (as Koloft sets one up, §4), the linked
+  plugins loaded, and `agy plugin disable` replaced the `config.json` link with a plain
+  file holding the switch, leaving the linked-to file as it was. Not probed: macOS, an
+  untrusted workspace, a linked plugin folder inside `<gd>/config/plugins/` or one
+  linking inside the workspace.
 - **Which folders' `.agents/mcp_config.json`:** the workspace's and every folder above it
   up to the nearest one holding `.git` (a folder, or the file of a linked worktree), that
   one included; outside any repository only the workspace's own. A linked worktree did not

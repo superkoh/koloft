@@ -15,7 +15,7 @@ import {
 
 describe('the MCP servers koloft todo lists for the workspaces on this Mac', () => {
   // CC§22 AGY§30 CODEX§15
-  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json and every .mcp.json up to /, Codex’s config.toml, Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins and the workspace’s own plugins, in that order', async () => {
+  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json and every .mcp.json up to /, Codex’s config.toml, Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins and the workspace’s own plugins not linked from elsewhere, in that order', async () => {
     const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mcp-')))
     const json = (file: string, value: unknown): void => {
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -57,9 +57,14 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
       plugins: { old: { enabled: false } }
     })
     json(path.join(top, 'gemini', 'config', 'plugins', 'bare', 'mcp_config.json'), servers('srv'))
-    plugin(path.join(inRepo, '.agents', 'plugins', 'my.tasks'), 'jira')
-    plugin(path.join(inRepo, '_agents', 'plugins', 'my.tasks'), 'jira', 'linear')
-    plugin(path.join(inRepo, '.agent', 'plugins', 'old'), 'srv')
+    plugin(path.join(inRepo, '.agent', 'plugins', 'my.tasks'), 'jira')
+    plugin(path.join(inRepo, '.agents', 'plugins', 'my.tasks'), 'jira', 'linear')
+    plugin(path.join(inRepo, '.agents', 'plugins', 'old'), 'srv')
+    plugin(path.join(top, 'elsewhere', 'linked'), 'srv')
+    fs.symlinkSync(
+      path.join(top, 'elsewhere', 'linked'),
+      path.join(inRepo, '.agents', 'plugins', 'linked')
+    )
     plugin(path.join(repo, '.agents', 'plugins', 'up'), 'srv')
     plugin(path.join(lone, '_agents', 'plugins', 'notes'), 'srv')
     const homeBefore = process.env.HOME
@@ -210,6 +215,7 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
         [
           { folder: 'My-Plug.x', manifest, mcpConfig: mcp({ srv: {}, 'q-r s': {} }) },
           { folder: 'émoji', manifest, mcpConfig: mcp({ srv: {} }) },
+          { folder: '\u{1F527}tools', manifest, mcpConfig: mcp({ srv: {} }) },
           { folder: 'half', manifest, mcpConfig: mcp({ on: {}, off: { disabled: true } }) },
           { folder: 'bare', manifest: null, mcpConfig: mcp({ srv: {} }) },
           { folder: 'paused', manifest, mcpConfig: mcp({ srv: {} }) },
@@ -222,12 +228,13 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
       { name: 'My-Plug_x_srv', backend: 'agy', onlyIn: '/work/shop' },
       { name: 'My-Plug_x_q-r s', backend: 'agy', onlyIn: '/work/shop' },
       { name: '_moji_srv', backend: 'agy', onlyIn: '/work/shop' },
+      { name: '_tools_srv', backend: 'agy', onlyIn: '/work/shop' },
       { name: 'half_on', backend: 'agy', onlyIn: '/work/shop' }
     ])
   })
 
   // AGY§30
-  it('Antigravity: a plugin name loads once — its own plugin of that folder name, even switched off, wins over a workspace’s, and the first of the workspace’s plugin folders over the later ones', () => {
+  it('Antigravity: a plugin name, as agy makes it from the folder name, loads once — its own plugin of that name, even switched off, wins over a workspace’s, and the first of the workspace’s plugin folders over the later ones', () => {
     const p = (folder: string, mcpConfig: string, manifest: string | null = '{}'): AgyPlugin => ({
       folder,
       manifest,
@@ -235,9 +242,10 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
     })
     expect(
       workspacePluginsNotShadowed(
-        [p('tasks', 'own'), p('loose', 'own', null)],
+        [p('tasks', 'own'), p('loose', 'own', null), p('my_list', 'own')],
         [
           p('tasks', 'workspace'),
+          p('my.list', 'workspace'),
           p('dup', 'first'),
           p('loose', 'workspace'),
           p('dup', 'second'),
