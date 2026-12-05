@@ -4507,8 +4507,8 @@ installer in the tab's shell and needs its end mark to print however the install
   shell pays it again; node started there pays it too (0.36–0.68 s against 0.03 s); a
   `cd /` before the start does not.
 - **Under load it grows to seconds.** The Antigravity statusline wrapper run from a removed
-  folder in that `$TMPDIR` (a `/bin/sh` that starts `/bin/bash`, whose first line runs
-  `pwd -P`) took 1.0–1.6 s idle, 8.8 s on the first run of a cold cache, and 1.7–6.0 s
+  folder in that `$TMPDIR` (a `/bin/sh` that starts `/bin/bash`, which runs
+  `pwd -P` before it starts node) took 1.0–1.6 s idle, 8.8 s on the first run of a cold cache, and 1.7–6.0 s
   next to a full `vitest run` and six `yes` processes; the same run from a removed folder in
   a fresh parent took 0.13–0.18 s under that load, like a run from a folder still there.
   The Claude Code wrapper measured the same (1.3–3.8 s against 0.14–0.17 s).
