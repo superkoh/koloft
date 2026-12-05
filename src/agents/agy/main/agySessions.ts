@@ -369,15 +369,19 @@ const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
 // AGY§14 AGY§26
 const KEYS = { yes: '1', noCommand: '4', noEdit: '2', noCreateOrRead: '\x1b' } as const
 const TOOL_IN_BLOCKED_MESSAGE_RE = /^Approve (\w+):/
+const NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT = 'Edit'
 const EDITS_RE = /^(EditFile|ReplaceFileContent|edit_file|replace_file_content)$/
 const CREATES_OR_READS_RE =
   /^(WriteFile|WriteToFile|ReadFile|ViewFile|write_file|write_to_file|read_file|view_file)$/
 // AGY§13
 const READING_TOOLS = new Set(['read_file', 'view_file'])
 
-// AGY§26 AGY§29
+// AGY§14 AGY§26 AGY§29
 function noKeyFor(blockedMessage: string | undefined, toolFromHook: string | undefined): string {
-  const asking = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1] ?? toolFromHook ?? ''
+  const named = TOOL_IN_BLOCKED_MESSAGE_RE.exec(blockedMessage ?? '')?.[1]
+  if (named === NAMED_ALIKE_FOR_A_FILE_TO_CREATE_OR_EDIT)
+    return EDITS_RE.test(toolFromHook ?? '') ? KEYS.noEdit : KEYS.noCreateOrRead
+  const asking = named ?? toolFromHook ?? ''
   if (EDITS_RE.test(asking)) return KEYS.noEdit
   return CREATES_OR_READS_RE.test(asking) ? KEYS.noCreateOrRead : KEYS.noCommand
 }
