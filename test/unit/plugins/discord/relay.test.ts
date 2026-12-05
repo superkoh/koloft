@@ -10,6 +10,7 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   NO_OWN_WORDS,
+  NO_TAKEN_WORDS_NOT_SENT,
   ONE_LINE_PER_QUESTION,
   PICK_OR_OWN_WORDS,
   dialogView
@@ -168,7 +169,6 @@ function setup(
       if (typed && session.takesKeys) asks.dialogGone(t, false)
       return typed
     },
-    touchedSinceAsked: () => false,
     ownerTouchedSince: () => false,
     send: everyAgentsMessages({
       sendLine: async (tab, line) =>
@@ -636,6 +636,68 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     relay.onMessage(message('602', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(0)
     expect(reactions).toContain('602 +✅')
+  })
+
+  // CODEX§3
+  it('other words in Discord to an approval whose turn goes on past the no are answered that the no went in without them, and what that turn says next still answers in Discord', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const { relay, asks, posts, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status
+    })
+    relay.onMessage(message('603', OWNER, 'use pnpm instead'))
+    await vi.advanceTimersByTimeAsync(0)
+    approval = undefined
+    status = 'working'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(posts.at(-1)).toEqual({ text: NO_TAKEN_WORDS_NOT_SENT, replyTo: '603' })
+    expect(reactions).not.toContain('603 +✅')
+    expect(relay.answeringDiscord(TAB)).toBe(true)
+  })
+
+  // CODEX§3 CODEX§23
+  it('other words in Discord to an approval whose turn ends with the no reach the session as a [Discord] message of their own, never as keys, and are marked delivered; a message the owner sends before that turn is over reaches it after them', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const queued: string[] = []
+    const { relay, asks, writes, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status,
+      queue: async (_tab, text) => void queued.push(text)
+    })
+    relay.onMessage(message('604', OWNER, '!npm is banned'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(queued).toEqual([])
+    approval = undefined
+    status = 'working'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(0)
+    relay.onMessage(message('605', OWNER, 'and run the tests after'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued).toEqual([])
+    status = 'waiting'
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued.map((text) => text.split('\n').at(-1))).toEqual([
+      '[Discord] !npm is banned',
+      '[Discord] and run the tests after'
+    ])
+    expect(writes.map((w) => w.data)).toEqual(['\x1b'])
+    expect(reactions).toContain('604 +✅')
+  })
+
+  it('a Discord message with no text to an open approval is answered how to reply, and no key is pressed', async () => {
+    const { relay, posts, writes } = codexAsking({}, { id: 7 })
+    relay.onMessage(message('606', OWNER, ''))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts.at(-1)).toEqual({
+      text: 'Reply yes or no, or say what to do instead.',
+      replyTo: '606'
+    })
+    expect(writes).toEqual([])
   })
 })
 

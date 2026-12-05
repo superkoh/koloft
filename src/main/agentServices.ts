@@ -132,6 +132,7 @@ export interface KoloftMachines {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  newInTheMirrorSince(host: string): number
   pokeNow(host: string): void
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined

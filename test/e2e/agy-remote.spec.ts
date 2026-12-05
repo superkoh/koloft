@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process'
+import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
@@ -511,7 +512,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§11 AGY§13
-  test('a command or subagent agy leaves running in the background on the machine shows on its row breathing green with ↻, named by its command line or subagent role, until it ends', async ({
+  test('a command or subagent agy leaves running in the background on the machine shows on its row the working lamp with ↻, named by its command line or subagent role, until it ends', async ({
     env
   }) => {
     setUp(env)
@@ -532,6 +533,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       )
       const row = wsRows(page, REMOTE_WS_NAME)
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-working\b/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText(
         `command · sleep ${BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S} · working`
@@ -542,6 +544,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
 
       await runIn(page, centerTerm(page), '/subagent Check remote auth')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-working\b/)
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText(
         'agent · Check remote auth · working'
@@ -1100,10 +1103,11 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§16 AGY§29
-  test("koloft session send from a session on this Mac reaches a remote Antigravity tab through agy's own API on that machine, not typed into its screen", async ({
+  test("koloft session send from a session on this Mac reaches a remote Antigravity tab through agy's own API on that machine, not typed into its screen, with the API token an agy new enough takes from its environment read back there", async ({
     env
   }) => {
     setUp(env)
+    fs.writeFileSync(path.join(machineHome(env), 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -1116,6 +1120,9 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         { timeout: 60_000 }
       )
       const agy = await boundRemoteSession(page, 'agy')
+      const [launched] = machineAgyCalls(env)
+      expect(launched.env.ANTIGRAVITY_SERVER_CSRF_TOKEN).toBe(true)
+      expect(launched.argv.filter((a) => a.startsWith('--csrf_token='))).toEqual([])
 
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
       let sender = ''

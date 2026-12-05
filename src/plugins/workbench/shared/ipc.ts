@@ -56,6 +56,7 @@ export const CHANNELS = {
   hostComposing: 'browser:host-composing',
   pageFieldLeft: 'browser:page-field-left',
   takeInputMethodBack: 'browser:take-input-method-back',
+  takeInputMethodBackInPage: 'browser:take-input-method-back-in-page',
   memoryCritical: 'browser:memory-critical',
   certProceed: 'browser:cert-proceed',
   clearData: 'browser:clear-data',

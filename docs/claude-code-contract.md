@@ -3898,6 +3898,43 @@ below was one run.
     Claude's plan"), the turn ended and the session stayed in plan mode.
   - a `Bash` dialog (`--permission-mode default`) offers `1. Yes`, `2. Yes, and always
     allow …`, `3. No`; `1` ran it, `3` and Esc refused it (2026-10-02 round, same version).
+- **Refusing a permission dialog with your own words.** 2026-12-04, CC 2.1.336 (the native
+  binary), a python pty 120×40 drawn through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`,
+  `--permission-mode default`, no hook, a local fake Messages API that asked for one `Bash`
+  `touch x.txt` or one `Write` of a new file and logged every request; keys 0.3 s apart, text
+  in one write and CR 0.5 s later; one run per line.
+  - The `Bash` dialog lists `1. Yes`, `2. Yes, and always allow access to <dir> from this
+    project`, `3. Yes, and switch to auto mode …`, `4. No`; the `Write` dialog `1. Yes`,
+    `2. Yes, and switch to accept edits … (shift+tab)`, `3. No`. Both end in `Esc to cancel ·
+    Tab to amend`. The No row is the last one, so its digit differs by dialog; `4` on the
+    Bash dialog declined it like Esc.
+  - Esc: OSC 7501 `state=idle` 63–71 ms later (4 runs), the input box empty and ready, the
+    tool line `Interrupted · What should Claude do instead?` (Bash) or `Rejected write to
+    newfile.txt` (Write). Text typed 0.3 s or 2 s later, then CR, sent a request 13 ms after
+    the CR whose last user message held the `tool_result` (`is_error: true`, "The user
+    doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a
+    file edit, the new_string was NOT written to the file). STOP what you are doing and wait
+    for the user to tell you how to proceed."), then a text `[Request interrupted by user for
+    tool use]`, then the typed words as a text block; a title request went out too.
+  - Tab on the No row (Up once wraps there from row 1) turns it into `No, and tell Claude
+    what to do differently`; typed text shows in the row (`❯ 4. No, use pnpm instead`) and
+    CR sends it at once, with no `idle` frame: `working` 14 ms later, the turn goes on, and
+    the model gets one `tool_result` (`is_error: true`) ending "To tell you how to proceed,
+    the user said:\nuse pnpm instead" and no interrupt record. Digits and Chinese in that
+    field stay text. Tab then an empty CR declines like Esc. Tab on row 1 gives `Yes, and
+    tell Claude what to do next`.
+  - Text typed into the open dialog: letters (`y`, `n`, "use pnpm") do nothing and are not
+    shown, but the CR after them picks the highlighted row — `1. Yes` — and the command ran
+    (1 run). So words go in only after the dialog is gone, or inside the Tab field.
+  - The same Esc and words inside tmux. 2026-12-04, CC 2.1.337 (linux-arm64, from the npm
+    package) in the e2e SSH lab image, Docker `--network none`, a non-root user, claude as
+    the command of a tmux 3.3a session started with Koloft's tmux.conf (`escape-time 0`),
+    keys written as bytes to the pty of the attached tmux client, the same fake Messages API
+    and `Bash` `touch x.txt`; 2 runs. A lone `\x1b` closed the dialog and the transcript held
+    `[Request interrupted by user for tool use]` 215–216 ms later, with no model request.
+    "use pnpm instead" written right after that line (1 run) or 2 s later (1 run), CR 0.3 s
+    after the text, sent one request whose last user message was the same three blocks as
+    above, the words last; `x.txt` was never made.
 - **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
   read from the tool's definition as the model of a live interactive session is given it (a
   Koloft worktree session): each entry of a question's `options` is `{label, description,
