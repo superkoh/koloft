@@ -36,7 +36,7 @@ export const stored = (q: CodexQuestion): StoredQuestion => ({
   shownBy: q.shownBy ?? 0
 })
 
-type SentInPlace = { error?: string; watch?: boolean }
+type SentInPlace = { watch?: boolean }
 
 export interface AgentSide {
   pendingApproval(tabId: string): StoredApproval | undefined
@@ -45,10 +45,9 @@ export interface AgentSide {
   showsDialogsClosing(tabId: string): boolean
 }
 
-const takenInPlace = (sent: SentInPlace): AnsweredInPlace =>
-  sent.error !== undefined
-    ? { refused: 'needs-yes-or-no' }
-    : { taken: sent.watch ? 'watch' : 'now' }
+const takenInPlace = (sent: SentInPlace): AnsweredInPlace => ({
+  taken: sent.watch ? 'watch' : 'now'
+})
 
 export function agentsAsking(
   regDir: string,

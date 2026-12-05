@@ -1286,7 +1286,13 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   attempt to circumvent this denial…" line (3 runs), and for a file to create `…user
   denied permission for write_file(<path>). The following instruction was provided by the
   user as an alternative: use pnpm instead` (2 runs). Nothing ran or was written; the turn
-  went on to the model's answer and one `done`. The field is in the binary as
+  went on to the model's answer and one `done`. A read outside the workspace (`read_file`,
+  ask `Approve ReadFile: Read: <path>`) and an edit inside it (`edit_file`, ask `Approve
+  Edit: Write: <path>`) ended the same way, the denial for `read_file(<path>)` or
+  `write_file(<path>)` followed by the same sentence, `working` 4–7 ms and `done` 24–25 ms
+  after the call, the file not read to the model and not changed (1 run each, same setup,
+  the fake server calling `read_file {Path}` or `edit_file {Path, Target, Replacement}`).
+  The field is in the binary as
   `user_deny_instruction,json=userDenyInstruction` on `PermissionInteraction`, beside
   `editedTarget` (not probed).
 - **A plain API no (`allow: false`) does not end the turn; a key or a cancel does.** Same
