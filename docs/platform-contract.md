@@ -749,8 +749,12 @@ promise nobody handled to the same log, with no toast.
   focus move until the word is picked keeps it (measured 2026-12-05, the same image and
   Electron): with the Playwright `click` on the other guest's field held from the
   word's `compositionstart` to its `compositionend`, as a session preload script hears
-  them in an `<input>` of the top frame and of a `srcdoc` iframe, Space picked 你好 and
-  the click then landed, 4 of 4, where the same case without the hold left "ni hao ".
+  them in an `<input>` of the top frame and of an iframe on another site, Space picked
+  你好 and the click then landed, 30 of 30, where the same case without the hold left
+  "ni hao ". With a `srcdoc` iframe in that place 9 of 30 left "ni hao " in it: main
+  heard no word from the frame, though a listener in the frame's own page heard its
+  `compositionstart` (the preload missing from the frame as in §14, with Playwright
+  attached to the guest as the early reader: inferred, not checked).
   For that Pinyin word a listener in the page hears `compositionstart` and a
   `compositionupdate` per key (and one more at Space) with `isTrusted` true, then
   `compositionend` with `isTrusted` false, 2 of 2; a word made by CDP's
@@ -914,6 +918,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   names were identical to flag-off, and `require`/`process`/`Buffer`/`electron` stayed
   undefined. Before the fix, Discord's developer portal kept refusing its hCaptcha in the
   guest (owner report); after it, the captcha passed by hand.
+- **Even with that flag, the preload never runs in a same-origin iframe whose window a
+  script of the parent touched before the frame's document loaded, nor in one a script
+  filled with `document.write`.** Measured 2026-12-05, Electron 43.8.7, hidden e2e
+  window, 6 of 6 loads of a page served from `127.0.0.1`: an `<iframe src>` to the same
+  origin whose `contentWindow.document` the parent read while still parsing, and an
+  `<iframe>` with no `src` filled by `contentWindow.document.open()`, `write()`,
+  `close()`. In both, no `ipcRenderer.send` from the frame reached main (the probe
+  build's preload sent one on its first line), a `frame.send` from main to it got no
+  answer though `framesInSubtree` listed it, and `chrome.loadTimes`, which the preload
+  sets in the page's world, was `undefined` there. The preload did run in a `srcdoc`
+  iframe (untouched, or read first and then given its `srcdoc`), in an untouched
+  same-origin `<iframe src>`, and in an `<iframe src>` to another site (`localhost`)
+  whether or not the parent read it early. A CDP client attached to the guest can be
+  that early reader: see §10 for a `srcdoc` iframe under Playwright.
 - **Real Chrome's built-ins read as native**: `Function.prototype.toString` of `alert`,
   `confirm`, `prompt` gives `function alert() { [native code] }` (name = the key,
   length 0, no `prototype`); `getHighEntropyValues` length 1; the `brands` and

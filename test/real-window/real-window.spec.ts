@@ -489,7 +489,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   })
 
   // PLATFORM§10
-  test('with macOS Pinyin, a word half typed in a field of a Workbench page — a one-line field, a field inside a frame — survives another session’s agent clicking into a field of its own page; the click lands once the word is picked', async ({
+  test('with macOS Pinyin, a word half typed in a field of a Workbench page — a one-line field, a field inside another site’s frame — survives another session’s agent clicking into a field of its own page; the click lands once the word is picked', async ({
     shown: { app, page },
     env
   }, testInfo) => {
@@ -500,9 +500,11 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(server.page('/form', '<body><input id="name"><input id="other"></body>'))
+      server.page('/another-sites-field', '<input>')
       const url = server.page(
         '/own',
-        '<body><input id="line"><br><iframe id="framed" srcdoc="&lt;input&gt;"></iframe></body>'
+        '<body><input id="line"><br>' +
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
       )
       await newWebTab(page)
       await typeInAddressBar(page, url)
