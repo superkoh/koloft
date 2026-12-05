@@ -51,6 +51,23 @@ describe('scripts/code-review.mjs', () => {
     expect(r.stdout).toMatch(/\b0 of \d+ reviews finished\./)
   })
 
+  it('keeps a review whose run auto mode could not check one action of, as Claude Code 2.1.337 would end it in error', () => {
+    const bin = fakeClaudeAnswering('```json\n[]\n```')
+    const unchecked = path.join(bin, 'unchecked.json')
+    fs.writeFileSync(
+      unchecked,
+      JSON.stringify({ type: 'result', is_error: true, result: '```json\n[]\n```' })
+    )
+    fs.writeFileSync(
+      path.join(bin, 'claude'),
+      `#!/bin/sh\nif [ "$CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR" = "1" ]; then cat "${bin}/answer.json"; exit 0; fi\ncat "${unchecked}"\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    const r = runScript(bin)
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/\b([1-9]\d*) of \1 reviews finished\./)
+  })
+
   it('counts a run whose answer holds the findings block as finished, an empty one too', () => {
     const r = runScript(fakeClaudeAnswering('```json\n[]\n```'))
     expect(r.status).toBe(0)

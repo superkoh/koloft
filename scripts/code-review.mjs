@@ -13,6 +13,8 @@ const PARENT_SESSION_VARS = [
   'AI_AGENT'
 ]
 const range = process.argv[2] ?? 'origin/main...HEAD'
+// CC§9
+const KEEP_A_REVIEW_WHEN_AUTO_MODE_SKIPPED_AN_ACTION = 'CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR'
 
 // CC§9
 function freshSessionEnv() {
@@ -20,6 +22,7 @@ function freshSessionEnv() {
   for (const key of Object.keys(env)) {
     if (key.startsWith('CLAUDE_CODE_') || PARENT_SESSION_VARS.includes(key)) delete env[key]
   }
+  env[KEEP_A_REVIEW_WHEN_AUTO_MODE_SKIPPED_AN_ACTION] = '1'
   return env
 }
 
