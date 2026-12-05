@@ -3,7 +3,7 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import { setTimeout as sleep } from 'timers/promises'
-import { sessionIdOfTmux } from '../../../main/remote/launch'
+import { tmuxSessionName } from '../../../main/remote/launch'
 
 const REGISTRY_DIR = path.join(os.homedir(), '.claude', 'sessions')
 const REGISTRY_IS_READ_AGAIN_AFTER_MS = 500
@@ -198,23 +198,25 @@ export const LIVE_REGISTRY_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/
 // CC§11
 export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; if [ -r "/proc/$p/stat" ]; then s=$(cat "/proc/$p/stat" 2>/dev/null); s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; e=$(cat "$f" 2>/dev/null) || continue; printf '%s\\0%s\\0' "$e" "$t"; done; :`
 
-const inKoloftsOwnTmux = (pane: string): boolean =>
-  sessionIdOfTmux(pane.slice(0, pane.lastIndexOf(':'))) !== null
+function inKoloftsTmuxForTheSession(pane: unknown, sessionId: string): boolean {
+  if (typeof pane !== 'string') return false
+  const colon = pane.lastIndexOf(':')
+  return (colon < 0 ? pane : pane.slice(0, colon)) === tmuxSessionName(sessionId)
+}
 
-// CC§11
+// CC§5 CC§11
 export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): boolean {
   const parts = listing.split('\0')
   for (let i = 0; i + 1 < parts.length; i += 2) {
-    let entry: { sessionId?: unknown; procStart?: unknown; tmux?: unknown }
+    let entry: { sessionId?: unknown; procStart?: unknown; kind?: unknown; tmux?: unknown }
     try {
       entry = JSON.parse(parts[i])
     } catch {
       continue
     }
     if (entry.sessionId !== sessionId || typeof entry.procStart !== 'string') continue
-    if (!sameStart(parts[i + 1], entry.procStart)) continue
-    if (typeof entry.tmux === 'string' && inKoloftsOwnTmux(entry.tmux)) continue
-    return true
+    if (entry.kind === 'bg' || inKoloftsTmuxForTheSession(entry.tmux, sessionId)) continue
+    if (sameStart(parts[i + 1], entry.procStart)) return true
   }
   return false
 }

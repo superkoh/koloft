@@ -353,7 +353,7 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
           dirExists: async () => true,
           keyed: (p: string) => `ssh://lab${p}`
         }),
-        machineOf: () => ({ name: 'lab', runScript: async () => '' })
+        machineOf: () => ({ name: 'lab', sh: async () => ({ code: 0, stdout: Buffer.from('') }) })
       },
       machines: { connected: () => true, alive: () => new Set() }
     } as unknown as ClaudeBackendDeps)
@@ -391,9 +391,9 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
         machineOf: () => ({
           name: 'lab',
-          runScript: async (script: string) => {
+          sh: async (script: string) => {
             listed.push(script)
-            return startedOutsideKoloft
+            return { code: 0, stdout: Buffer.from(startedOutsideKoloft) }
           }
         })
       },

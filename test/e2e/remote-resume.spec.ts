@@ -10,9 +10,11 @@ import {
   machineHome,
   REMOTE_HOST,
   REMOTE_WS_NAME,
+  remoteCommandText,
   remoteDir,
   remoteKey,
   seedRemoteWorkspace,
+  sshCalls,
   sshCommands
 } from './helpers/remote'
 import {
@@ -30,6 +32,14 @@ import { NO_USABLE_ACCOUNT } from '../../src/shared/accountUsage'
 test.afterEach(({ env }) => killFakeRemote(env))
 
 const NOTHING_LISTENS = 'http://127.0.0.1:1'
+
+const machineAnsweredAHeartbeat = (env: E2EEnv): boolean =>
+  sshCalls(env).some(
+    (call) =>
+      call.phase === 'end' &&
+      call.exit === 0 &&
+      remoteCommandText(call.argv).includes('tmux -L koloft ls -F')
+  )
 
 const oauthToken = (name: string): string => `sk-ant-oat01-fixture-${name}`
 
@@ -110,7 +120,7 @@ test.describe('resuming a cold remote row from the mirror, never as a local path
     installFakeRemote(env)
     seedRemoteWorkspace(env)
     const id = seedJsonl(env, remoteDir(env), {
-      root: path.join(machineHome(env), '.claude', 'projects'),
+      root: path.join(env.userData, 'remote', REMOTE_HOST, 'projects'),
       cwd: remoteDir(env),
       summary: 'Still open in a plain ssh terminal'
     })
@@ -123,6 +133,7 @@ test.describe('resuming a cold remote row from the mirror, never as a local path
       await waitBooted(page)
       const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'Still open in a plain ssh' })
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+      await expect.poll(() => machineAnsweredAHeartbeat(env), { timeout: 60_000 }).toBe(true)
 
       await row.click()
       await expect(page.locator('.toast-msg')).toContainText(/still running in another/, {

@@ -208,6 +208,7 @@ const SESSION_END_SETTLE_MS = 800
 const EVICTING_END_REASONS = new Set(['prompt_input_exit', 'logout'])
 const REMOTE_EXIT_SLACK_MS = 30_000
 const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
+const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 
@@ -562,8 +563,12 @@ export class ClaudeBackend implements SessionBackend {
     const machine = this.d.hosts.machineOf(home)
     if (!machine || !this.d.machines.connected(machine.name)) return false
     if (this.d.machines.alive(machine.name).has(sessionId)) return false
-    const listing = await machine.runScript(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
-    return listing !== null && heldOnMachineOutsideKoloft(listing, sessionId)
+    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+    })
+    return (
+      listed.code === 0 && heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
+    )
   }
 
   workStillRunning(tabId: string): Promise<boolean> {

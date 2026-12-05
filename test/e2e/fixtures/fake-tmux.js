@@ -218,12 +218,11 @@ if (verb === 'new-session') {
   const io = process.env.KOLOFT_FAKE_TMUX_IO
   const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false)) ?? ''
   const format = rest[rest.length - 1] ?? '#S'
-  process.stdout.write(
-    format
-      .replace(/#S|#\{session_name\}/g, me)
-      .replace(/#\{window_id\}/g, '@0')
-      .replace(/#\{pane_id\}/g, '%0') + '\n'
-  )
+  const shown = format
+    .replace(/#S|#\{session_name\}/g, me)
+    .replace(/#\{window_id\}/g, '@0')
+    .replace(/#\{pane_id\}/g, '%0')
+  process.stdout.write((me ? shown : '') + '\n')
   process.exit(0)
 } else if (verb === 'rename-session') {
   const to = rest[rest.length - 1]

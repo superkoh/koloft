@@ -222,12 +222,20 @@ describe('the registry of a claude on another machine, read through ssh', () => 
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), 'another-session')).toBe(false)
     })
 
-    it('one in the tmux of a Koloft tab is Koloft’s own, while one in the owner’s own tmux holds it', () => {
+    it('one in the tmux of the Koloft tab for that session is Koloft’s own, while one in the owner’s own tmux or in a window opened inside another session’s Koloft tmux holds it', () => {
       const procStart = startAsTheMachineReportsIt(process.pid)
       write(process.pid, { procStart, tmux: `k-${SID}:@0.%0` })
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
       write(process.pid, { procStart, tmux: 'work:@1.%3' })
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
+      write(process.pid, { procStart, tmux: 'k-424b6fd0-a45c-489b-a221-8346f11d37ed:@1.%1' })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
+    })
+
+    it('a live /fork or /background copy does not hold it, as claude --resume joins that copy', () => {
+      const procStart = startAsTheMachineReportsIt(process.pid)
+      write(process.pid, { procStart, kind: 'bg' })
+      expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
     })
 
     it('finds nothing on a machine where claude never ran', () => {
