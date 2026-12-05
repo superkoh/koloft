@@ -363,12 +363,14 @@ describe('mightNotTakeAMessageWhileItsTurnRuns (the flag that picks the names th
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
       agy: agyBackend(
         sessionsOf<AgySessions>('agy'),
         NO_RESUME_IS_PLANNED_HERE,
-        () => NO_RESUME_IS_PLANNED_HERE
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
       )
     }
     const theTurnRuns = async () => false

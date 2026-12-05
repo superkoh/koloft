@@ -1103,7 +1103,7 @@ describe('CodexSessions', () => {
     bind(0, A, worktree)
     await sessions.stop(launched.id, undefined, true)
     fs.rmSync(worktree, { recursive: true })
-    const backend = storedBackend(sessions, {} as never, {} as never)
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
     const key = codexSessionKey(A)
 
     await expect(
@@ -1343,6 +1343,7 @@ describe('CodexSessions', () => {
         sessions,
         probes,
         { runningElsewhere: async () => false } as never,
+        () => false,
         () => probes
       )
 
@@ -1374,7 +1375,8 @@ describe('CodexSessions', () => {
     const backend = storedBackend(
       sessions,
       { dirExists: dirExistsSync, occupantOf: () => null, ...gitProbes(localGitOut) },
-      { runningElsewhere: async () => false } as never
+      { runningElsewhere: async () => false } as never,
+      () => false
     )
     const key = codexSessionKey(A)
 
