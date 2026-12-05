@@ -641,6 +641,18 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   that turn sends no `idle`. (agy 1.5.10, Linux arm64, Docker with no network, a python
   pty answering the terminal's queries, `AGY_CLI_OSC7501=on`, fake Gemini server,
   2026-11-20, 1 run.)
+- **Two commands the model calls in one reply are asked one after the other, and with no
+  hook the second `blocked` follows the first with nothing between.** 2026-12-05, agy
+  1.5.25 (Linux arm64 from the manifest, sha512 checked), Docker `--network none`, tmux
+  160×50, a fresh `--gemini_dir` with onboarding and trust seeded, `AGY_CLI_OSC7501=on`, a
+  fake Gemini server whose first reply held two `run_command` calls (`touch a.txt`,
+  `touch b.txt`), `1` pressed on each ask, the frames read through `tmux pipe-pane`. With
+  no hooks (2 runs): `blocked` "Approve Bash: touch a.txt", then, once that was answered,
+  `blocked` "Approve Bash: touch b.txt" with no frame between, then `working`, `done`.
+  With `PreInvocation`, `PreToolUse`, `PostToolUse` and `Stop` hooks set (3 runs): agy ran
+  the two calls in turn, each with its own `PreToolUse` just before its ask and
+  `PostToolUse` after it ran, and sent `working` 19–51 ms before the second `blocked`
+  (just before the first call's `PostToolUse`). macOS: not probed.
 - **A reply given while a command still runs in the background ends no turn on 7501, and
   agy carrying on once that command ends starts none.** The model ran `sleep 8` with
   `WaitMsBeforeAsync: 500` (it went to the background), then answered with text: the

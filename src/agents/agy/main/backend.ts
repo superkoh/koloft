@@ -52,7 +52,9 @@ export function agyBackend(
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: AGY_ANSWER_KEYS,
         answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-        askWentUnanswered: () => false
+        askWentUnanswered: () => false,
+        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
+        asksStill: () => false
       }),
       ...agyMessages((tabId, text) => sessions.deliver(tabId, text))
     },

@@ -143,6 +143,7 @@ export class SessionAsks {
   watchAsks(): () => void {
     const stops = this.d.agents.everyAgent().map((a) =>
       a.listenToAsks({
+        gone: (tab) => this.dialogGone(tab, false),
         changed: (tab) => this.emit('asksChanged', tab),
         asked: (tab, ask) => this.emit('asked', tab, ask)
       })

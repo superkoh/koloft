@@ -65,6 +65,7 @@ export interface AskServices {
 export type AskReadings = Pick<AskServices, 'status' | 'awaitsInput'>
 
 export interface AskEvents {
+  gone(tabId: string): void
   changed(tabId: string): void
   asked(tabId: string, ask: PendingAsk): void
 }

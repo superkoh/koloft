@@ -238,6 +238,26 @@ the relay; 33 runs.
   showing "Added note.txt" though the file was not written. Not probed yet: a TUI inside
   tmux or over SSH.
 
+- **Two commands the model calls in one reply are asked together, and answering the first
+  changes no status.** 2026-12-05, codex-cli 0.169.0, macOS, a throwaway `HOME` and
+  `CODEX_HOME` with no login, `model_provider` a fake Responses server on localhost
+  (`wire_api = "responses"`) whose first reply held two `exec_command` calls (`touch
+  a.txt`, `touch b.txt`); every request it got carried `parallel_tool_calls: true`. A
+  Node client on a stdio `app-server` (`thread/start` with `approvalPolicy: "untrusted"`,
+  `sandbox: "read-only"`, 2 runs; and `"on-request"`, `"workspace-write"` with both calls
+  asking `sandbox_permissions: "require_escalated"`, 2 runs) answered each approval 2.5 s
+  after the one before. Both `item/commandExecution/requestApproval` (ids 0 and 1) came
+  in the same millisecond, after one `thread/status/changed` to `waitingOnApproval`;
+  which call came first varied (`a` twice, `b` twice). Accepting id 0 brought
+  `serverRequest/resolved` and nothing else: the status left `waitingOnApproval` only
+  after id 1 was answered. The control, one call per reply (`touch a.txt`, then `touch
+  b.txt` after its output), went `waitingOnApproval` → `activeFlags: []` for 80 ms →
+  `waitingOnApproval` (1 run). The real TUI (`codex --remote ws://…` through a logging
+  WebSocket relay to `app-server --listen ws://…`, a python pty 120×40, `-a on-request -s
+  workspace-write`, 3 runs) drew the first request on the wire first ("$ touch a.txt"),
+  and its `y` answered that id; after it, the dialog showed the other command at once.
+  Its own OSC 7501 went `blocked` once and stayed there until both were answered.
+
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
 
