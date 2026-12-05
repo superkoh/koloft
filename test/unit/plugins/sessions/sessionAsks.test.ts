@@ -487,6 +487,32 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     }
   )
 
+  // CODEX§3 AGY§10
+  it('an approval shown ahead of a Codex question still open leaves the answer to that question waiting, and a second answer still on its way', async () => {
+    let approval: { id: string; command: string } | undefined
+    let question: CodexQuestion | undefined
+    const { asks, session, writes, askMayHaveChanged } = setup({
+      backendOf: () => 'codex',
+      status: () => 'approval',
+      pendingApproval: () => approval,
+      pendingQuestion: () => question
+    })
+    question = {
+      id: 'q',
+      questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
+    }
+    askMayHaveChanged(MANAGED)
+    session.takesKeys = false
+    let settled = false
+    void asks.answerSession(MANAGED, '2', { askId: 'q' }).then(() => (settled = true))
+    await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['2']))
+    approval = { id: 'a', command: 'rm -rf build' }
+    askMayHaveChanged(MANAGED)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(settled).toBe(false)
+    expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+  })
+
   // CODEX§20
   it('a Codex dialog of several questions takes one line per question, each pressed as its digit or as a note under "None of the above"; a reply of any other line count is refused and presses nothing', async () => {
     const colours = [{ label: 'Red' }, { label: 'Green' }]

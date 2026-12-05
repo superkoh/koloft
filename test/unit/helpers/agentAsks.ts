@@ -80,6 +80,8 @@ export function agentsAsking(
         watchers.add(watch)
         return () => void watchers.delete(watch)
       },
+      asksStill: (t, askId) =>
+        [side.pendingApproval(t), side.pendingQuestion(t)].some((a) => a && String(a.id) === askId),
       openAsk: (t) => {
         const question = side.pendingQuestion(t)
         return side.pendingApproval(t) ?? (question && stored(question))

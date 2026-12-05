@@ -922,7 +922,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   observe(tabId: string, event: SessionEvent): void {
-    for (const watch of this.askWatchers) watch(tabId)
+    if (this.askWatchers.size)
+      queueMicrotask(() => this.askWatchers.forEach((watch) => watch(tabId)))
     const run = this.runs.get(tabId)
     if (event.type === 'degraded') {
       this.markDegraded(run)

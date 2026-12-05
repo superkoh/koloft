@@ -2,7 +2,6 @@ import type { AttentionEvent, BackendId } from '@shared/types'
 import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
-  OPEN_STATES,
   type InboxAction,
   type InboxAnswers,
   type InboxBlock,
@@ -519,7 +518,7 @@ export class KoloftInbox {
     } catch {}
   }
 
-  private async post(m: AttentionEvent, retry: boolean): Promise<void> {
+  private async post(m: AttentionEvent, retry: boolean, askedAnew = false): Promise<void> {
     const key = signalKey(m)
     if (this.building.has(key)) return void this.postAgain.add(key)
     this.building.add(key)
@@ -529,7 +528,9 @@ export class KoloftInbox {
       const ask = m.kind === 'approval' ? await this.d.askOf(m.tabId) : undefined
       if (!this.d.marks().some((x) => signalKey(x) === key)) return
       const existing = this.d.inbox.find(KOLOFT, key)
-      if (existing?.state === 'closed') return
+      const anotherAsk = !!ask && this.askIdOfCard.get(key) !== ask.id
+      if (existing?.state === 'closed' && !(askedAnew && anotherAsk)) return
+      if (existing?.press?.step === 'working' && anotherAsk) return
       const keepsItsAnswerByMessage = !ask && existing && answeredByMessage(existing)
       if (keepsItsAnswerByMessage) {
         if (retry) setTimeout(() => void this.post(m, false), DETAILS_RETRY_MS)
@@ -556,17 +557,15 @@ export class KoloftInbox {
   }
 
   private rememberAskOf(key: string, askId: string | undefined): void {
-    for (const k of this.askIdOfCard.keys()) {
-      const state = this.d.inbox.find(KOLOFT, k)?.state
-      if (!state || !OPEN_STATES.includes(state)) this.askIdOfCard.delete(k)
-    }
+    for (const k of this.askIdOfCard.keys())
+      if (!this.d.inbox.find(KOLOFT, k)) this.askIdOfCard.delete(k)
     if (askId === undefined) this.askIdOfCard.delete(key)
     else this.askIdOfCard.set(key, askId)
   }
 
   asked(tabId: string): void {
     for (const m of this.d.marks())
-      if (m.tabId === tabId && m.kind === 'approval') void this.post(m, false)
+      if (m.tabId === tabId && m.kind === 'approval') void this.post(m, false, true)
   }
 
   sessionGone(sessionId: string, why: string): void {
@@ -605,6 +604,7 @@ export class KoloftInbox {
       if (reply === undefined) return { ok: false, why: 'Some question has no answer yet' }
     }
     const error = await this.d.answer(live.tabId, reply, askId)
+    setTimeout(() => this.asked(live.tabId))
     if (error === SHOWS_NO_DIALOG || error === NO_LONGER_OPEN) return ANSWERED_ELSEWHERE
     if (error === ANSWER_NOT_TAKEN)
       return { ok: false, why: ANSWER_NOT_TAKEN_ON_A_CARD, retryHelps: false }

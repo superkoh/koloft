@@ -177,13 +177,14 @@ export interface StoredAskDeps {
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
   askWentUnanswered(tabId: string): boolean
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void
+  asksStill(tabId: string, askId: string): boolean
 }
 
 // CODEX§3 AGY§10
-function askSwaps(openAsk: StoredAskDeps['openAsk']): {
+function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
   listen(events: AskEvents): () => boolean
   check(tabId: string): void
-  forget(tabId: string): void
+  forget(tabId?: string): void
 } {
   const listeners = new Set<AskEvents>()
   const shown = new Map<string, string>()
@@ -193,23 +194,24 @@ function askSwaps(openAsk: StoredAskDeps['openAsk']): {
       return () => listeners.delete(events) && !listeners.size
     },
     check: (tabId) => {
-      const ask = openAsk(tabId)
+      const ask = d.openAsk(tabId)
       const id = ask && String(ask.id)
       const before = shown.get(tabId)
       if (id === before) return
       if (id === undefined) shown.delete(tabId)
       else shown.set(tabId, id)
-      if (before !== undefined) for (const l of listeners) l.gone(tabId)
+      if (before !== undefined && !d.asksStill(tabId, before))
+        for (const l of listeners) l.gone(tabId)
       for (const l of listeners) l.changed(tabId)
       if (ask) for (const l of listeners) l.asked(tabId, pendingAskOf(ask))
     },
-    forget: (tabId) => void shown.delete(tabId)
+    forget: (tabId) => (tabId === undefined ? shown.clear() : void shown.delete(tabId))
   }
 }
 
 export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
   const keys = new KeyAnswers(d.keys)
-  const swaps = askSwaps(d.openAsk)
+  const swaps = askSwaps(d)
   let stopWatching: (() => void) | undefined
   const now = (tabId: string): PendingAsk | undefined => {
     const ask = d.openAsk(tabId)
@@ -248,6 +250,7 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
         if (!leave()) return
         stopWatching?.()
         stopWatching = undefined
+        swaps.forget()
       }
     }
   }

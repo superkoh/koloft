@@ -448,9 +448,9 @@ test('two commands a Codex session asks for at once: Allow on the card of the fi
     await expect
       .poll(() => codexAnswers(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
       .toEqual([{ decision: 'accept' }])
-    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-approval/)
     const second = inboxCard(page, 'wants to run a command')
     await expect(second).toContainText('echo second')
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/st-approval/)
     await second.locator('.ibx-btn', { hasText: 'Allow' }).click()
     await expect
       .poll(() => codexAnswers(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })

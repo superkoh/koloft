@@ -859,6 +859,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
+  asksStill(tabId: string, askId: string): boolean {
+    return !!this.runs.get(tabId)?.observer.asksStill(askId)
+  }
+
   questionWentUnanswered(tabId: string): boolean {
     return !!this.runs.get(tabId)?.observer.questionWentUnanswered()
   }
