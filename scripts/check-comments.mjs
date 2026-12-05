@@ -146,6 +146,7 @@ function checkHookedFile() {
     encoding: 'utf8'
   }).trim()
   if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) return []
+  if (!repoFiles(rel).includes(rel)) return []
   let found
   try {
     found = scan(rel, read(rel))

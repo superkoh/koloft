@@ -155,6 +155,18 @@ describe('check-comments', () => {
     expect(hook(dir, path.join(nested, 'b.ts')).code).toBe(0)
   })
 
+  it('the hook, like the full check, passes a comment in a git-ignored file but not in a tracked one', () => {
+    const dir = fixtureRepo({ '.gitignore': lines('node_modules', 'out') })
+    write(dir, { 'out/probe.mjs': lines('// prose', 'export {}') })
+    expect(check(dir).code).toBe(0)
+    expect(hook(dir, path.join(dir, 'out/probe.mjs')).code).toBe(0)
+
+    write(dir, { 'out/kept.mjs': lines('// prose', 'export {}') })
+    execFileSync('git', ['-C', dir, 'add', '-f', 'out/kept.mjs'], { env: GIT_ENV })
+    expect(check(dir).code).toBe(1)
+    expect(hook(dir, path.join(dir, 'out/kept.mjs')).code).toBe(2)
+  })
+
   it('the hook blocks a comment in a file it is handed through a symlinked path', () => {
     const dir = fixtureRepo({ 'a.ts': lines('// added prose', 'export const a = 1') })
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-link-')))
