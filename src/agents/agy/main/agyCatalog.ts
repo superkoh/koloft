@@ -5,14 +5,15 @@ import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import { readAgyModels } from './agyAccounts'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import {
   asRecord,
   foldersUpToRoot,
   jsonServers,
+  listed,
   parsed,
   textOrNull,
-  textsIn,
-  turnedOn
+  textsIn
 } from '../../../main/mcpServers'
 
 // AGY§20 AGY§21
@@ -63,21 +64,19 @@ const AGY_OWN_PLUGIN_SWITCHES = 'config/config.json'
 
 export interface AgyPlugin {
   folder: string
-  manifest: string | null
   mcpConfig: string | null
 }
 
 // AGY§30
 const agyPluginName = (folder: string): string => folder.replace(/[^A-Za-z0-9_-]/gu, '_')
 
-const isPlugin = (p: AgyPlugin): boolean => p.manifest !== null
-
 // AGY§30
 export function workspacePluginsNotShadowed(own: AgyPlugin[], workspace: AgyPlugin[]): AgyPlugin[] {
-  const taken = new Set(own.filter(isPlugin).map((p) => agyPluginName(p.folder)))
+  const taken = new Set(own.map((p) => agyPluginName(p.folder)))
   return workspace.filter((p) => {
-    if (!isPlugin(p) || taken.has(agyPluginName(p.folder))) return false
-    taken.add(agyPluginName(p.folder))
+    const name = agyPluginName(p.folder)
+    if (taken.has(name)) return false
+    taken.add(name)
     return true
   })
 }
@@ -90,34 +89,44 @@ export function agyPluginServers(
 ): McpServer[] {
   const switchOf = asRecord(parsed(switches).plugins)
   return plugins
-    .filter((p) => isPlugin(p) && asRecord(switchOf[p.folder]).enabled !== false)
+    .filter((p) => asRecord(switchOf[p.folder]).enabled !== false)
     .flatMap((p) =>
-      turnedOn(parsed(p.mcpConfig).mcpServers).map(([server]): McpServer => ({
-        name: `${agyPluginName(p.folder)}_${server}`,
-        backend: 'agy',
-        ...(onlyIn && { onlyIn })
+      listed('agy', parsed(p.mcpConfig).mcpServers, onlyIn).map((s) => ({
+        ...s,
+        name: `${agyPluginName(p.folder)}_${s.name}`
       }))
     )
 }
 
+const realPath = (p: string): Promise<string> => fs.promises.realpath(p).catch(() => p)
+
 // AGY§30
-async function pluginsIn(folder: string): Promise<AgyPlugin[]> {
-  const entries = await fs.promises
-    .readdir(folder, { withFileTypes: true })
-    .catch((): fs.Dirent[] => [])
-  const names = entries
-    .filter((e) => !e.isSymbolicLink())
-    .map((e) => e.name)
-    .sort()
-  return Promise.all(
+async function pluginsIn(folder: string, onlyUnder?: string): Promise<AgyPlugin[]> {
+  const names = (await fs.promises.readdir(folder).catch((): string[] => [])).sort()
+  const found = await Promise.all(
     names.map(async (name) => {
-      const [manifest, mcpConfig] = await Promise.all([
-        textOrNull(path.join(folder, name, 'plugin.json')),
-        textOrNull(path.join(folder, name, 'mcp_config.json'))
+      const dir = path.join(folder, name)
+      const [manifest, mcpConfig, real] = await Promise.all([
+        textOrNull(path.join(dir, 'plugin.json')),
+        textOrNull(path.join(dir, 'mcp_config.json')),
+        onlyUnder ? realPath(dir) : dir
       ])
-      return { folder: name, manifest, mcpConfig }
+      const loads = manifest !== null && (!onlyUnder || isUnderAnyRoot(real, [onlyUnder]))
+      return loads ? [{ folder: name, mcpConfig }] : []
     })
   )
+  return found.flat()
+}
+
+// AGY§30
+async function workspacePlugins(workspace: string): Promise<AgyPlugin[]> {
+  const root = await realPath(workspace)
+  const each = await Promise.all(
+    AGY_PROJECT_PLUGIN_FOLDERS_FIRST_WINS.map((plugins) =>
+      pluginsIn(path.join(workspace, plugins), root)
+    )
+  )
+  return each.flat()
 }
 
 // AGY§30
@@ -159,16 +168,7 @@ export const agyCatalog = (
       pluginsIn(path.join(gemini, AGY_OWN_PLUGIN_FOLDER)),
       textOrNull(path.join(gemini, AGY_OWN_PLUGIN_SWITCHES)),
       Promise.all(
-        folders.map(async (onlyIn) => ({
-          onlyIn,
-          plugins: (
-            await Promise.all(
-              AGY_PROJECT_PLUGIN_FOLDERS_FIRST_WINS.map((plugins) =>
-                pluginsIn(path.join(onlyIn, plugins))
-              )
-            )
-          ).flat()
-        }))
+        folders.map(async (onlyIn) => ({ onlyIn, plugins: await workspacePlugins(onlyIn) }))
       )
     ])
     return [
