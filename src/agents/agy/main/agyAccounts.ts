@@ -295,8 +295,13 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
     const buckets = Array.isArray(group.buckets) ? group.buckets : []
     return buckets.flatMap((b) => {
       const bucket = record(b)
-      const left = bucket.remaining_fraction
-      if (typeof left !== 'number') return []
+      const left =
+        typeof bucket.remaining_fraction === 'number'
+          ? bucket.remaining_fraction
+          : bucket.remaining_amount === 0
+            ? 0
+            : undefined
+      if (left === undefined) return []
       const reset =
         typeof bucket.reset_time === 'string'
           ? Math.floor(Date.parse(bucket.reset_time) / 1000)
