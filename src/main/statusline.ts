@@ -16,6 +16,14 @@ export {
   type StatuslinePaths
 } from './statuslineParts'
 
+// CC§6 PLATFORM§36
+const PROMPT_CACHE_SEGMENT_COMMAND = String.raw`p=$(sed -n 's/.*"prompt_cache":{\([^}]*\).*/\1/p')
+case $p in ''|*'"caching_observed":false'*) exit 0 ;; *'"warm":false'*) echo 'cache cold'; exit 0 ;; esac
+e=$(expr "$p" : '.*"expires_at":\([0-9][0-9]*\)')
+[ -n "$e" ] || exit 0
+s=$((e - $(date +%s)))
+if [ "$s" -gt 0 ]; then echo "cache $(((s + 59) / 60))m"; else echo 'cache cold'; fi`
+
 // CC§6
 export const DEFAULT_THEME = {
   version: 3,
@@ -44,6 +52,11 @@ export const DEFAULT_THEME = {
       { id: 'c2bac7fd-4ed4-4c7b-a07b-42de719cb731', type: 'version' },
       { id: 'caf386ef-9bb2-4a6b-84f1-f02ff9292b43', type: 'model' },
       { id: '5a7c1e02-3b6d-4f8e-9c21-7d0e4b9a6f13', type: 'thinking-effort' },
+      {
+        id: 'ec3f5b06-7289-41e6-a252-0d5b3674a952',
+        type: 'custom-command',
+        commandPath: PROMPT_CACHE_SEGMENT_COMMAND
+      },
       { id: '2d3200c7-33ee-40c8-9910-76db5eb917c9', type: 'session-cost' },
       {
         id: 'c789245c-7aca-443c-9606-047a87f4f5d6',

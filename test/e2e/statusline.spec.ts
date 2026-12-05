@@ -4,8 +4,10 @@ import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { agySessionCalls, installAgy, installCodex, seedSettings, trustInAgy } from './helpers/env'
 import {
+  centerTerm,
   chooseBackend,
   gitCommitAll,
+  runIn,
   gitInit,
   openWorktreeSession,
   startSessionIn,
@@ -16,6 +18,10 @@ import { fakeCodexLog, startCodex } from './helpers/codex'
 import { agyReady } from './helpers/remote'
 import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
+  CACHE_SEGMENT,
+  FAKE_CLAUDES_EFFORT,
+  promptCacheAfterAReply,
+  statusLineDrawnInto,
   claudeSettingsNameAnotherEffort,
   claudeStatusLineDrawnAgainAfterItsFolderIsRemoved
 } from './helpers/statusline'
@@ -23,6 +29,7 @@ import { CODEX_ASKS_AND_WAITS } from '../../src/agents/codex/main/codexLaunchCon
 
 const COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS = 30_000
 const LAUNCH_WORKTREE_AND_TWO_COLD_RENDERS_MS = 180_000
+const WARM_SECONDS_LEFT = 52 * 60 + 30
 
 async function worktreeSessionIn(
   page: Page,
@@ -80,6 +87,35 @@ test.describe('built-in statusline', () => {
     const rendered = fs.readFileSync(out, 'utf8')
     expect(rendered).toContain('[')
     expect(rendered).toContain('xhigh')
+  })
+
+  // CC§6 PLATFORM§36
+  test('a Claude tab’s status line shows its prompt cache: nothing before the first reply, the minutes left while warm, cold once expired', async ({
+    env,
+    page
+  }) => {
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const out = path.join(env.home, 'fake-claude-statusline.out')
+    const drawn = (): string => statusLineDrawnInto(out)
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toContain(FAKE_CLAUDES_EFFORT)
+    expect(drawn()).not.toMatch(CACHE_SEGMENT)
+
+    const now = (): number => Math.floor(Date.now() / 1000)
+
+    promptCacheAfterAReply(env.home, now() + WARM_SECONDS_LEFT)
+    await runIn(page, centerTerm(page), 'a reply that warms the cache')
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toMatch(/\bcache\s5[23]m\b/)
+
+    promptCacheAfterAReply(env.home, now() - 60)
+    await runIn(page, centerTerm(page), 'a reply after the cache expired')
+    await expect
+      .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
+      .toMatch(/\bcache\scold\b/)
   })
 
   test('an existing install’s theme is replaced by the current default on start', async ({
