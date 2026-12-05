@@ -316,7 +316,7 @@ test.describe('Discord slash commands: the owner runs /clear, /compact and any s
       await page.evaluate((id) => window.api.terminal.write(id, 'spawn child\r'), tab)
       const row = wsRows(page, 'ws-a')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
       fake.say(OWNER, `/koloft session command ${child} /compact`)

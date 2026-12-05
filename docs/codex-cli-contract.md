@@ -203,6 +203,40 @@ the relay; 33 runs.
   was taken within 2 ms (12 of 12). From 22 ms on (and `2` once at 13 ms), every key was
   taken within 1 ms (17 runs). So a key from a person seconds later is taken at once; a
   dropped one never answers late.
+- **Refusing with words: Esc alone, wait for the turn's end, then send the words.**
+  2026-12-04, codex-cli 0.169.0, `gpt-6.2-astra` at `low`, the same relay and pty, a
+  throwaway `CODEX_HOME` holding a copy of a signed-in login with its refresh token blanked
+  (deleted afterwards), the screen read through `pyte` every 5 ms; 13 runs. Esc (or `3`,
+  or `n`) on a `touch approved.txt` approval sent `{decision: "cancel"}` 0.2–0.9 ms after
+  the key; `turn/completed` `status: "interrupted"` followed 4.6–9.3 ms after the key. The
+  empty composer is drawn about 3 ms after the key, while the turn is still live, so the
+  turn's end is the signal, not the screen. Text written 1.3 ms, 7.5 ms, 20 ms, 0.3 s and
+  2 s after the Esc, then CR written on its own after `turn/completed`, sent one
+  `turn/start` whose `input` was exactly that text (7 runs, a file-change approval among
+  them). In the rollout the model then sees the refused call's `custom_tool_call_output`
+  `"aborted by user after 2.1s"` and a developer message `<turn_aborted>…interrupted on
+  purpose…</turn_aborted>` before the new user message, and it acted on both ("I'll run
+  `pnpm exec touch approved.txt`"). No decision carries text: the schema offers `accept`,
+  `acceptForSession`, `acceptWithExecpolicyAmendment`, `applyNetworkPolicyAmendment`,
+  `decline` (turn goes on) and `cancel` (turn ends); this approval listed only `accept`,
+  the amendment and `cancel`, and no TUI key sends `decline`. A `decline` sent from the
+  relay closed the dialog and the turn went on to `completed`, with the call's output
+  `Rejected("rejected by user")` (1 run). Row 3, "No, and tell Codex what to do
+  differently", is the same as Esc: no text box opens.
+- **Never write words while an approval is open, and never in the same write as the
+  Esc.** Same setup. On a command approval `y` and Enter accept, `p` accepts and saves a
+  `prefix_rule(… decision="allow")` to `CODEX_HOME/rules/default.rules`, `n`/`3`/Esc
+  cancel, and `j`/`k` move the highlight (which changes what Enter does); other lowercase
+  letters, `0`, `4`–`9`, space, all capitals and `. , - /` did nothing (2 sweeps; `1` and
+  `2` not swept). A file-change approval also offers `a` ("don't ask again for these
+  files"). `use pnpm` written into the open dialog answered with
+  `acceptWithExecpolicyAmendment` at the `p`, ran the command, saved the rule, and left
+  `npm` in the composer (1 run). Esc and `use pnpm instead` in one burst (under 0.01 ms
+  apart) did the same: the Esc was taken together with the `u`, `p` accepted, and the rest,
+  sent with Enter while that turn was still running, went out as `turn/steer` (2 runs).
+  After a file-change cancel no `item/completed` came for the change, and the TUI kept
+  showing "Added note.txt" though the file was not written. Not probed yet: a TUI inside
+  tmux or over SSH.
 
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
@@ -3784,6 +3818,19 @@ rule and runs inside the sandbox (a `touch` of `~/.koloft` in the same command f
 its socket, and the screenshot's png appeared under `~/.koloft/playwright-output/<tab>/`,
 written by the daemon outside the sandbox.
 
+**With the network and the Playwright cache folder open to the sandbox, `playwright-cli
+open`, `snapshot` and `click` on a page at 127.0.0.1 ran with no ask.** 2026-12-04, Codex
+CLI 0.169.0 (macOS arm64, the Homebrew build installed on that Mac), a real ChatGPT
+login, in the hand-test sandbox (`npm run handtest`), skipping permission prompts off.
+The app-server ran with `-c sandbox_workspace_write.network_access=true` and
+`~/Library/Caches/ms-playwright` in `sandbox_workspace_write.writable_roots`, and no
+`prefix_rule` for `playwright-cli`; the thread's approval policy and sandbox mode were not
+read back. Three fresh tabs, each given three one-line prompts in turn ("Run exactly this
+one Bash command and nothing else: `playwright-cli open http://127.0.0.1:<port>/`", then
+`snapshot`, then `click <ref>` of a button on that page): 9 of 9 commands ran, none
+showed an approval box, and each printed its result (the page title, the snapshot,
+"Clicked"). Not probed: a remote machine's tab, an outside page.
+
 **`view_image` reads a picture outside the project with no ask.** 2026-12-03, Codex CLI
 0.174.0 (linux-arm64 from `npm pack @openai/codex@0.174.0-linux-arm64`), Docker
 `--network none`, a plain user, a throwaway `CODEX_HOME` with a made-up API key and
@@ -4854,3 +4901,29 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-server in
 `src/agents/codex/main/codexSessions.ts`.
+
+## 39. A model error inside a turn: the `error` notification and `systemError`
+
+- **`error` is about one turn, never about the connection.** Its params are `{error,
+  willRetry, threadId, turnId}`, all four required (`ErrorNotification` in `app-server
+  generate-json-schema`).
+- **A reply stream cut short is retried inside the same turn, with an `error` per try.**
+  The fake provider sent `response.created` and closed the connection, twice: each time
+  the app-server sent `error` with `willRetry: true`, `message: "Reconnecting... 1/2"`
+  (then `2/2`), `codexErrorInfo: {responseStreamDisconnected: …}`, while the thread stayed
+  `active`; the third try answered and the turn ended `completed` with `idle`, as a turn
+  with no error does.
+- **An HTTP 500 that a retry fixes sends no `error` at all**: two 500s, then a reply — the
+  turn ran on and ended `completed` with no notification between.
+- **A turn that fails for good sends `thread/status/changed` `systemError`, then `error`
+  with `willRetry: false`, then `turn/completed` with `status: "failed"`** (an HTTP 400
+  answer). No `idle` follows; the thread stays `systemError` until the next `turn/start`,
+  which goes `active`, then `idle` and `completed` as usual.
+- Measured 2026-12-04: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), a Node client on a
+  stdio `app-server` in a throwaway `CODEX_HOME` with a fake Responses provider
+  (`env_key`, `supports_websockets = false`, `request_max_retries = 2`,
+  `stream_max_retries = 2`), one run of each case.
+
+Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
+reads `systemError` as a turn that ended and tells the owner only an `error` that does not
+say `willRetry: true`.

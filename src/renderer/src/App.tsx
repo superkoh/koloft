@@ -77,7 +77,6 @@ import {
   DOCK_GUTTER_PX,
   everyWorkspaceRows,
   liveTabOf,
-  mixesBackends,
   notesHeightFromDrag,
   paneWidthFromDrag,
   PREVIEW_CARD_WIDTH_PX,
@@ -531,19 +530,6 @@ export default function App(): JSX.Element {
       window.removeEventListener('blur', recheck)
       window.removeEventListener('focus', recheck)
       offWindowFocus()
-    }
-  }, [])
-  // PLATFORM§10
-  useEffect(() => {
-    const composing = (): void => window.api.browser.reportComposing(true)
-    const done = (): void => window.api.browser.reportComposing(false)
-    document.addEventListener('compositionstart', composing, true)
-    document.addEventListener('compositionupdate', composing, true)
-    document.addEventListener('compositionend', done, true)
-    return () => {
-      document.removeEventListener('compositionstart', composing, true)
-      document.removeEventListener('compositionupdate', composing, true)
-      document.removeEventListener('compositionend', done, true)
     }
   }, [])
   useEffect(() => {
@@ -1852,9 +1838,7 @@ export default function App(): JSX.Element {
                                 <span className="ws-tab-title">{r.title}</span>
                               </div>
                               <div className="ws-tab-sub">
-                                {mixesBackends(welcomeWs.rows) && (
-                                  <SessionBackendIcon backend={r.backendId} />
-                                )}
+                                <SessionBackendIcon backend={r.backendId} />
                                 <span>{r.worktree}</span>
                               </div>
                             </div>

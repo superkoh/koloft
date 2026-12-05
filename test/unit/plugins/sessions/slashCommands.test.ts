@@ -47,6 +47,7 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     nextMirrorPull: () => undefined,
     ownerPressedAKeySince: () => false,
     ownerPressedEnterSince: () => false,
+    timesKoloftReached: () => 0,
     ownerTypedWordsSince: () => false,
     ownerHasUnsentWords: () => false,
     ready: async (_t, ready) => ready(),
@@ -491,11 +492,12 @@ describe('a slash command typed into a session', () => {
   const CODEX_REFUSED_STAUTS =
     '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
 
-  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied', async () => {
+  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied, though Koloft sent the tab a message meanwhile', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
       typeNow: recordInto(typed),
+      timesKoloftReached: () => (typed.length ? 1 : 0),
       screen: async () =>
         !typed.length
           ? SCREEN_BEFORE_TYPING
@@ -681,6 +683,22 @@ describe('a slash command typed into a session', () => {
       expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
     }
   )
+
+  it('the Esc that closes a command’s panel is not pressed on what shows after Koloft typed or sent something else into the tab, like a message from Discord', async () => {
+    let timesKoloftReached = 3
+    let panel = false
+    const { slash, typed } = setup({
+      panelOpen: async () => panel,
+      timesKoloftReached: () => timesKoloftReached
+    })
+    await slash.typeWhenIdle(child, '/config', CALLER)
+    panel = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+    timesKoloftReached++
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+  })
 
   it('no Esc at all when Claude says nothing is open, since a second Esc at an empty prompt opens the rewind menu', async () => {
     const { slash, typed, posts } = setup({ panelOpen: async () => false })

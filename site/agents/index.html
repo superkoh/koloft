@@ -269,7 +269,14 @@
             <code>koloft session screen</code>, <code>koloft session keys</code> and
             <code>koloft session answer</code> — see what an open session's terminal shows, press
             keys in it as you would at the Mac, or answer the question it is showing: pick an option
-            number, say yes or no, or type your own words if the question lets you.
+            number, say yes or no, or type your own words if the question lets you. An answer of
+            only <code>no</code> or <code>deny</code> (big or small letters, a <code>.</code> or
+            <code>!</code> after it is fine) turns the question down, unless it is one question on
+            its own and it has an option by that name. To an ask for an OK or a plan, words other
+            than yes or no (only <code>yes</code>, <code>y</code>, <code>ok</code>,
+            <code>okay</code>, <code>approve</code> or <code>1</code> mean yes) are a no too, and
+            the session gets those words as what to do instead. If Koloft could not pass them on, it
+            says <code>Koloft said no for you, but did not send your words: …</code>.
             <code>koloft session answer</code> says the question is answered only once the session
             took the answer; if not, it says
             <code>Koloft sent your answer, but the session still waits for it.</code>
@@ -277,7 +284,9 @@
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)
             in a session, or in itself, once that session is idle; what it printed comes back as a
-            message from Koloft
+            message from Koloft. If the session's box holds words you typed there and have not sent,
+            the command is not typed, so the two do not get mixed up: Koloft says why and does not
+            try again later, so run it again once the box is empty
           </li>
           <li><code>koloft workspace list</code> — list the folders in the sidebar</li>
           <li>
