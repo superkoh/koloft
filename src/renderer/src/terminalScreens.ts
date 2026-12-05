@@ -8,7 +8,7 @@ interface Shown {
 const shown = new Map<string, Shown>()
 const screensOfEndedPrograms = new Set<string>()
 
-function wheelWouldTypeArrowKeysForAnEndedProgram(id: string, term: Terminal): boolean {
+export function wheelWouldTypeArrowKeysForAnEndedProgram(id: string, term: Terminal): boolean {
   return screensOfEndedPrograms.has(id) && term.buffer.active.type === 'alternate'
 }
 const awaitingAScreen = new Map<string, ((term: Terminal) => void)[]>()
@@ -59,7 +59,6 @@ function answerScreenRequests(): void {
 export function registerScreen(id: string, term: Terminal): () => void {
   answerScreenRequests()
   shown.set(id, { term, sizedToPane: false })
-  term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
   for (const resolve of awaitingAScreen.get(id) ?? []) resolve(term)
   awaitingAScreen.delete(id)
   return () => {
