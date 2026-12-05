@@ -1,21 +1,15 @@
 import type { BackendId, SessionStatus } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import {
-  replyLines,
-  type AgentAsks,
-  type AnswerOutcome,
-  type AskServices,
-  type PendingAsk
-} from '@core/agent/ask'
+import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
 import { sleep } from '@core/sleep'
-import { typedPieces } from '@core/typeKeys'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   cannotAnswer,
   howToAnswer,
-  NO_TAKEN_WORDS_NOT_SENT
+  NO_TAKEN_WORDS_NOT_SENT,
+  noTakenWordsNotSent
 } from './dialog'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
@@ -66,7 +60,10 @@ export interface AnswerReader {
   toItsCard?: boolean
   byTheOverseer?: boolean
   askId?: string
+  sayAsItsOwnMessage?: SaysWords
 }
+
+export type SaysWords = (words: string) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
@@ -162,15 +159,20 @@ export class SessionAsks {
   answerSession(
     tab: string,
     reply: string,
-    { toItsCard = false, byTheOverseer = false, askId }: AnswerReader = {}
+    { toItsCard = false, byTheOverseer = false, askId, sayAsItsOwnMessage }: AnswerReader = {}
   ): Promise<string | undefined> {
-    return this.answerTaken(tab, () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId))
+    return this.answerTaken(
+      tab,
+      () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId),
+      sayAsItsOwnMessage
+    )
   }
 
   // CC§14 CODEX§3 AGY§14
   private async answerTaken(
     tab: string,
-    send: () => Promise<SentAnswer>
+    send: () => Promise<SentAnswer>,
+    say: SaysWords | undefined
   ): Promise<string | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let resolve!: (taken: boolean) => void
@@ -193,21 +195,26 @@ export class SessionAsks {
     }
     if (waiting.has(settle)) timer = setTimeout(() => settle(false), A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
     if (!(await took)) return ANSWER_NOT_TAKEN
-    return sent.thenSay === undefined ? undefined : this.sayOnceTheTurnIsOver(tab, sent.thenSay)
+    return sent.thenSay === undefined
+      ? undefined
+      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say)
   }
 
   // CC§14 CODEX§3 AGY§14
-  private async sayOnceTheTurnIsOver(tab: string, words: string): Promise<string | undefined> {
+  private async sayOnceTheTurnIsOver(
+    tab: string,
+    words: string,
+    say: SaysWords | undefined
+  ): Promise<string | undefined> {
     const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
-    const takesAPrompt = (): boolean =>
+    const takesAMessage = (): boolean =>
       !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
     const giveUpAt = Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
-    while (!asksAgain() && !takesAPrompt() && Date.now() < giveUpAt)
+    while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
-    if (!takesAPrompt()) return NO_TAKEN_WORDS_NOT_SENT
-    const onOneLine = replyLines(words).join(' ')
-    const typed = await this.d.type(tab, [...typedPieces(onOneLine), '\r'], takesAPrompt)
-    return typed ? undefined : NO_TAKEN_WORDS_NOT_SENT
+    if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
+    const notSent = await say(words)
+    return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 
   whoAsks(tab: string): string {

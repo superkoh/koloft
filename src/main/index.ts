@@ -1693,7 +1693,8 @@ const sessionDeps: SessionVerbDeps = {
   bound: tabBound,
   asking: asksTheOwner,
   stop: killTabFromMain,
-  answer: answerSession,
+  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
+    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1790,10 +1791,11 @@ async function answerSession(
   tabId: string,
   reply: string,
   byTheOverseer = false,
-  askId?: string
+  askId?: string,
+  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
 ): Promise<string | undefined> {
   return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId })
+    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
     : STILL_STARTING
 }
 

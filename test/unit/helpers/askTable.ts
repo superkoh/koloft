@@ -1103,12 +1103,23 @@ const DELIVERED = 'reacted ✅'
 
 async function bySessionAnswer(raised: Raised, reply: string): Promise<string> {
   const reachedBefore = (await raised.reached()).length
-  const refused = await surfaces.asks.answerSession(raised.tab, reply)
+  const saidAsTheCallersMessage: string[] = []
+  const refused = await surfaces.asks.answerSession(raised.tab, reply, {
+    sayAsItsOwnMessage: async (words) => void saidAsTheCallersMessage.push(words)
+  })
   const reached = (await raised.reached()).slice(reachedBefore)
   return [
     `--- answered ${JSON.stringify(reply)} with koloft session answer ---`,
     field('Koloft said', refused ?? '(taken, no refusal)'),
-    field('what reached the agent', reached.join('\n'))
+    field('what reached the agent', reached.join('\n')),
+    ...(saidAsTheCallersMessage.length
+      ? [
+          field(
+            'then sent to the session as the caller’s message',
+            saidAsTheCallersMessage.join('\n')
+          )
+        ]
+      : [])
   ].join('\n')
 }
 

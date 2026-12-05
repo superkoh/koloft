@@ -63,16 +63,13 @@ what reached the agent: keys pressed: "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[Z"
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "Add a step for the tests" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] Add a step for the tests
+what reached the agent: keys pressed: "\u001b"
 --- answered "Add a step for the tests" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "Add a step for the tests" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: Add a step for the tests
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 never asks this: Codex never asks this through its app-server: “Implement this plan?” is a menu of its own screen (CODEX§19)

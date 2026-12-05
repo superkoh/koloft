@@ -71,16 +71,13 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 the raw ask: app-server frame: {"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_2","command":"touch approved.txt","cwd":"/home/me/proj","reason":"Write the probe file outside the sandbox"}}
@@ -114,16 +111,13 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read through its API (a tab on this Mac)
 never asks this: Antigravity gives no reason with a command (its 7501 msg table, AGY§10)

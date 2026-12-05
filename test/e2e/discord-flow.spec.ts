@@ -88,6 +88,10 @@ const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const DIALOG_ON_SCREEN = '[fake-claude] dialog on screen'
 const WORDS_INSTEAD_OF_A_YES = 'use pnpm instead'
+const CODEX_ANSWERED_THE_BUTLERS_WORDS = new RegExp(
+  `^Codex fixture answered: \\(From the butler.*\\) ${WORDS_INSTEAD_OF_A_YES}$`
+)
+const withoutLineWraps = (screen: string): string => screen.replace(/\s/g, '')
 const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
@@ -1164,7 +1168,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // CC§12
-  test('a koloft session answer whose key the Claude session drops tells the butler the session still waits, past the koloft command’s usual wait; sent again, it is taken and the command runs; other words to the next approval press Esc alone, and are typed as the session’s next prompt once that turn is over, so the command never runs', async ({
+  test('a koloft session answer whose key the Claude session drops tells the butler the session still waits, past the koloft command’s usual wait; sent again, it is taken and the command runs; other words to the next approval press Esc alone, and reach the session as the butler’s message once that turn is over, so the command never runs', async ({
     env
   }) => {
     env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
@@ -1216,7 +1220,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // CODEX§3
-  test('the butler answers a Codex session’s approval with koloft session answer yes; other words to the next approval press Esc alone, which cancels it, and are typed as the session’s next prompt once that turn is over, never into the open approval, where a letter of them would accept it; and its one-question list once with koloft session answer, once with koloft session keys and once in the butler’s own words, which reach it as a note; each presses its keys; once the owner pressed a key in a question, koloft session answer leaves it to the owner and presses nothing', async ({
+  test('the butler answers a Codex session’s approval with koloft session answer yes; other words to the next approval press Esc alone, which cancels it, and reach the session as the butler’s message once that turn is over, never as keys, a letter of which would accept an open approval; and its one-question list once with koloft session answer, once with koloft session keys and once in the butler’s own words, which reach it as a note; each presses its keys; once the owner pressed a key in a question, koloft session answer leaves it to the owner and presses nothing', async ({
     env
   }) => {
     installCodex(env)
@@ -1248,7 +1252,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         .poll(() => codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        .toContain(`Codex fixture answered: ${WORDS_INSTEAD_OF_A_YES}`)
+        .toContainEqual(expect.stringMatching(CODEX_ANSWERED_THE_BUTLERS_WORDS))
       expect(decisions()).toEqual(['accept', 'cancel'])
 
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
@@ -1311,7 +1315,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // CC§14
-  test('other words from the butler to a remote Claude session’s approval press Esc alone in the dialog on the machine, and are typed there as the session’s next prompt once that turn is over, so the command never runs', async ({
+  test('other words from the butler to a remote Claude session’s approval press Esc alone in the dialog on the machine, and reach the session there as the butler’s message once that turn is over, so the command never runs', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1347,7 +1351,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // CODEX§3
-  test('the butler answers a remote Codex session’s approval with koloft session answer yes, and the key reaches the app-server on the machine, which finishes the turn; other words to the next approval cancel it with Esc alone and are typed there as the next prompt once that turn is over; its one-question list is answered by an option’s name and then in the butler’s own words, which reach it as a note', async ({
+  test('the butler answers a remote Codex session’s approval with koloft session answer yes, and the key reaches the app-server on the machine, which finishes the turn; other words to the next approval cancel it with Esc alone and reach it as the butler’s message once that turn is over; its one-question list is answered by an option’s name and then in the butler’s own words, which reach it as a note', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1393,7 +1397,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       fake.say(OWNER, `/koloft session answer ${codex.id} "${WORDS_INSTEAD_OF_A_YES}"`)
       await expect
         .poll(() => codexAnswers(wire()), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain(`Codex fixture answered: ${WORDS_INSTEAD_OF_A_YES}`)
+        .toContainEqual(expect.stringMatching(CODEX_ANSWERED_THE_BUTLERS_WORDS))
       expect(decisions()).toEqual(['accept', 'cancel'])
       await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
@@ -1423,7 +1427,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // AGY§14
-  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; other words to a command it asks to run next press its no key alone, and are typed there as the next prompt once that turn is over, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
+  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; other words to a command it asks to run next press its no key alone, and reach it as the butler’s message once that turn is over, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1455,8 +1459,12 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
       fake.say(OWNER, `/koloft session answer ${agy.id} "${WORDS_INSTEAD_OF_A_YES}"`)
       await expect
-        .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain(`Answer to: ${WORDS_INSTEAD_OF_A_YES}`)
+        .poll(async () => withoutLineWraps(await terminalText(page, agy.tabId)), {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toMatch(
+          new RegExp(`Answerto:\\(Fromthebutler.*\\)${withoutLineWraps(WORDS_INSTEAD_OF_A_YES)}`)
+        )
       const afterTheNo = await terminalText(page, agy.tabId)
       expect(afterTheNo).toContain('User declined the tool call')
       expect(afterTheNo).not.toContain('Ran: echo declined')

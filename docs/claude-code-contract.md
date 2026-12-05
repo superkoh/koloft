@@ -3905,6 +3905,15 @@ below was one run.
   - Text typed into the open dialog: letters (`y`, `n`, "use pnpm") do nothing and are not
     shown, but the CR after them picks the highlighted row — `1. Yes` — and the command ran
     (1 run). So words go in only after the dialog is gone, or inside the Tab field.
+  - The same Esc and words inside tmux. 2026-12-04, CC 2.1.337 (linux-arm64, from the npm
+    package) in the e2e SSH lab image, Docker `--network none`, a non-root user, claude as
+    the command of a tmux 3.3a session started with Koloft's tmux.conf (`escape-time 0`),
+    keys written as bytes to the pty of the attached tmux client, the same fake Messages API
+    and `Bash` `touch x.txt`; 2 runs. A lone `\x1b` closed the dialog and the transcript held
+    `[Request interrupted by user for tool use]` 215–216 ms later, with no model request.
+    "use pnpm instead" written right after that line (1 run) or 2 s later (1 run), CR 0.3 s
+    after the text, sent one request whose last user message was the same three blocks as
+    above, the words last; `x.txt` was never made.
 - **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
   read from the tool's definition as the model of a live interactive session is given it (a
   Koloft worktree session): each entry of a question's `options` is `{label, description,

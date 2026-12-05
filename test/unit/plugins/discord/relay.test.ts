@@ -657,6 +657,29 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     expect(reactions).not.toContain('603 +✅')
     expect(relay.answeringDiscord(TAB)).toBe(true)
   })
+
+  // CODEX§3 CODEX§23
+  it('other words in Discord to an approval whose turn ends with the no reach the session as a [Discord] message of their own, never as keys, and are marked delivered', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const queued: string[] = []
+    const { relay, asks, writes, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status,
+      queue: async (_tab, text) => void queued.push(text)
+    })
+    relay.onMessage(message('604', OWNER, '!npm is banned'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(queued).toEqual([])
+    approval = undefined
+    status = 'waiting'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued.map((text) => text.split('\n').at(-1))).toEqual(['[Discord] !npm is banned'])
+    expect(writes.map((w) => w.data)).toEqual(['\x1b'])
+    expect(reactions).toContain('604 +✅')
+  })
 })
 
 describe('DiscordRelay: a Codex conductor’s own question', () => {

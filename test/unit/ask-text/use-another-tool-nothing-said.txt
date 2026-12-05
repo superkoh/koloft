@@ -39,16 +39,13 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read through its API (a tab on this Mac)
 the sample: a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured
@@ -83,16 +80,13 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    written to its terminal: "4"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: written to its terminal: "4"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    written to its terminal: "4"
-    keys pressed: "maybe" "\r"
+what reached the agent: written to its terminal: "4"
+then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 the sample: a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured
@@ -127,13 +121,10 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    written to its terminal: "4"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: written to its terminal: "4"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    written to its terminal: "4"
-    keys pressed: "maybe" "\r"
+what reached the agent: written to its terminal: "4"
+then sent to the session as the caller’s message: maybe

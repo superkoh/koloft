@@ -35,16 +35,13 @@ what reached the agent: keys pressed: "y"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "y"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read through its API (a tab on this Mac)
 never asks this: Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10); its later API read is pinned in the other files

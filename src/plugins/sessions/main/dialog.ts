@@ -116,5 +116,10 @@ export function askHow(ask: PendingAsk): string {
 }
 
 export const ANSWER_NOT_TAKEN = 'Koloft sent your answer, but the session still waits for it.'
-export const NO_TAKEN_WORDS_NOT_SENT =
-  'Koloft said no for you, but did not send your words: the session did not get ready for them. Send them again as a message.'
+const SAID_NO_WITHOUT_THE_WORDS = 'Koloft said no for you, but did not send your words'
+export const noTakenWordsNotSent = (why: string): string => `${SAID_NO_WITHOUT_THE_WORDS}: ${why}`
+export const NO_TAKEN_WORDS_NOT_SENT = noTakenWordsNotSent(
+  'the session did not get ready for them. Send them again as a message.'
+)
+export const saidNoWithoutTheWords = (error: string): boolean =>
+  error.startsWith(SAID_NO_WITHOUT_THE_WORDS)

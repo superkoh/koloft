@@ -71,16 +71,13 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    keys pressed: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 never asks this: Codex never asks to read a file: Koloft never marks one of its asks a read
@@ -161,13 +158,10 @@ what reached the agent: written to its terminal: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: reacted ✅
-handed to the session as a message: (nothing)
-what reached the agent:
-    written to its terminal: "\u001b"
-    keys pressed: "maybe" "\r"
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: written to its terminal: "\u001b"
 --- answered "maybe" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent:
-    written to its terminal: "\u001b"
-    keys pressed: "maybe" "\r"
+what reached the agent: written to its terminal: "\u001b"
+then sent to the session as the caller’s message: maybe
