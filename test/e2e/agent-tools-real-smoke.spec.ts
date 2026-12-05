@@ -1270,6 +1270,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
         .poll(() => terminalText(page, tabId), { timeout: A_REAL_MODEL_TURN_MS })
         .toContain('BG-STARTED')
       await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
       expect(await runInCodex('/status')).toMatch(/ran \/status:[\s\S]*Model:/)
