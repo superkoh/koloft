@@ -3243,7 +3243,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.write.mock.calls).toEqual(asks.map(([, , , noKey]) => [id, noKey]))
   })
 
-  it("presses the key agy's own dialog takes when its API does not answer, and says it went in as keys: 1 runs a command, 4 declines it, Esc declines a file to create", async () => {
+  // AGY§14
+  it("presses the key agy's own dialog takes when its API does not answer, and says it went in as keys: 1 runs a command, 4 declines it, Esc declines a file to create; other words press the same no key and are handed back to be said once the turn is over, never written into the dialog", async () => {
     const id = await boundTab()
     const ask = async (name: string, args: Record<string, unknown>, msg: string): Promise<void> => {
       hook(id, 'PreToolUse', { toolCall: { name, args } })
@@ -3252,7 +3253,6 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     }
     await ask('run_command', { CommandLine: 'rm -rf build' }, 'Approve RunCommand: rm -rf build')
     expect(sessions.openApproval(id)).toMatchObject({ command: 'rm -rf build' })
-    expect(await sessions.answer(id, 'maybe')).toEqual({ refused: 'needs-yes-or-no' })
     expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     await ask('run_command', { CommandLine: 'ls' }, 'Approve RunCommand: ls')
     expect(await sessions.answer(id, 'yes')).toEqual({ taken: 'watch' })
@@ -3260,10 +3260,16 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     await ask('write_to_file', { TargetFile: file }, `Approve WriteToFile: Write: ${file}`)
     expect(sessions.openApproval(id)).toMatchObject({ command: file })
     expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
+    await ask('run_command', { CommandLine: 'npm i' }, 'Approve RunCommand: npm i')
+    expect(await sessions.answer(id, ' use pnpm instead ')).toEqual({
+      taken: 'no-then-words',
+      wordsToSayOnceTheTurnIsOver: 'use pnpm instead'
+    })
     expect(pty.write.mock.calls).toEqual([
       [id, '4'],
       [id, '1'],
-      [id, ESC]
+      [id, ESC],
+      [id, '4']
     ])
     expect(await sessions.answer(id, 'yes')).toBe(false)
   })
@@ -3360,6 +3366,29 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       {
         cascadeId: A,
         interaction: { trajectoryId: 't9', stepIndex: 2, permission: { allow: true } }
+      }
+    ])
+    expect(pty.write).not.toHaveBeenCalled()
+  })
+
+  // AGY§14
+  it("other words to an approval go through agy's API as a no that carries them, taken at once with no key pressed and nothing left to say after", async () => {
+    apiAnswers = true
+    trajectory = waitingStep({
+      permission: { resource: { action: 'command', target: 'npm i' } }
+    })
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm i')}`))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    expect(await sessions.answer(id, 'use pnpm instead')).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          permission: { allow: false, userDenyInstruction: 'use pnpm instead' }
+        }
       }
     ])
     expect(pty.write).not.toHaveBeenCalled()
@@ -3555,6 +3584,25 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     fs.writeFileSync(sidecar, JSON.stringify({ requestFeedback: true, updatedAt: 'T2' }))
     say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
     expect(sessions.openApproval(id)?.id).not.toBe(first?.id)
+  })
+
+  // AGY§14
+  it('other words to a plan reject it in one message, "[Rejected] <plan>" with the words on the next line, and leave nothing to say after', async () => {
+    apiAnswers = true
+    trajectory = waitingStep({})
+    const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
+    fs.mkdirSync(brain, { recursive: true })
+    fs.writeFileSync(
+      path.join(brain, 'implementation_plan.md.metadata.json'),
+      JSON.stringify({ requestFeedback: true })
+    )
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve plan')}`))
+    expect(await sessions.answer(id, 'Add a step for the tests')).toEqual({ taken: 'now' })
+    expect(sent('SendUserCascadeMessage')).toMatchObject([
+      { items: [{ text: '[Rejected] implementation_plan.md\nAdd a step for the tests' }] }
+    ])
+    expect(pty.write).not.toHaveBeenCalled()
   })
 
   it("delivers a message Koloft sends to the tab through agy's API, and says so when it could not", async () => {

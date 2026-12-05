@@ -1201,7 +1201,7 @@ async function useTool(turn, tool) {
           error: tool.ask.deniedError,
           content: stamped('')
         })
-        return { apiDenied: true }
+        return { apiDenied: true, insteadOfIt: answer.insteadOfIt }
       }
       if (answer.via === 'confirm-only') return { notRun: true }
       if (answer.via === 'key' && tool.ask.deniedError)
@@ -1234,7 +1234,14 @@ async function useTool(turn, tool) {
 }
 async function endToolTurn(turn, result, success, failure) {
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
-  if (result.apiDenied) return finishTurn(turn, `Denied: ${failure}`)
+  // AGY§14
+  if (result.apiDenied)
+    return finishTurn(
+      turn,
+      result.insteadOfIt
+        ? `Denied: ${failure}. The user said to do this instead: ${result.insteadOfIt}`
+        : `Denied: ${failure}`
+    )
   if (result.notRun) return finishTurn(turn, `Not run: ${failure}`)
   if (result.declined)
     return declineTurn(turn, result.declined === 'key' ? 'User declined the tool call' : '')
@@ -1284,11 +1291,12 @@ function fileAsk(turn, file, kind) {
     fromApi: permissionFromApi
   }
 }
+// AGY§14
 function permissionFromApi(interaction) {
   if (!interaction.permission) return undefined
   return interaction.permission.allow
     ? { allow: true, fromApi: true }
-    : { allow: false, via: 'api' }
+    : { allow: false, via: 'api', insteadOfIt: interaction.permission.userDenyInstruction }
 }
 // AGY§26
 function readAsk(file) {
@@ -1338,14 +1346,9 @@ function commandAsk(cmd) {
       if (key === ESC) return { allow: false, via: 'esc' }
       return undefined
     },
-    fromApi: (interaction) => {
-      if (interaction.permission)
-        return interaction.permission.allow
-          ? { allow: true, fromApi: true }
-          : { allow: false, via: 'api' }
-      if (interaction.runCommand) return { allow: false, via: 'confirm-only' }
-      return undefined
-    }
+    fromApi: (interaction) =>
+      permissionFromApi(interaction) ??
+      (interaction.runCommand ? { allow: false, via: 'confirm-only' } : undefined)
   }
 }
 const modelShell = () =>

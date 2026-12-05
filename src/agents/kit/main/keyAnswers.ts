@@ -4,12 +4,14 @@ import {
   answerKeys,
   questionAnswers,
   refusesTheQuestions,
+  takenAfterTheNoKey,
   yesOrNo,
   type AgentAsks,
   type AnswerKeys,
   type AnswerOutcome,
   type AskReadings,
   type AskServices,
+  type NoThenWords,
   type PendingAsk,
   type Question
 } from '@core/agent/ask'
@@ -34,7 +36,7 @@ export type StoredAsk = StoredApproval | StoredQuestion
 export function pendingAskOf(a: StoredAsk): PendingAsk {
   const id = String(a.id)
   if ('questions' in a) return { id, what: { kind: 'questions', questions: a.questions } }
-  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason, refusalTakesWords: false } }
+  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason } }
   const what = a.file
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
@@ -45,13 +47,12 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     what: {
       kind: 'approval',
       ...what,
-      ...(a.reason && { reason: a.reason }),
-      refusalTakesWords: false
+      ...(a.reason && { reason: a.reason })
     }
   }
 }
 
-export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }
+export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords
 
 interface KeysTyped {
   at?: number
@@ -110,19 +111,17 @@ export class KeyAnswers {
     const done = await inPlace()
     if (done !== false) {
       s.goingIn()
-      if ('taken' in done) s.answered(reply)
+      s.answered(reply)
       return done
     }
     const ask = openAsk()
     if (anotherAsk(ask)) return { refused: 'not-this-ask' }
     if (ask && !('questions' in ask)) {
-      const said = yesOrNo(reply)
-      if (!said) return { refused: 'needs-yes-or-no' }
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
-      const key = said === 'yes' ? this.keys.yes : this.keys.no
+      const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
       await this.pressOnce(tab, () => this.press(s, [key]))
-      return { taken: 'watch' }
+      return takenAfterTheNoKey(reply)
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)

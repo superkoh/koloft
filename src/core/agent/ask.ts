@@ -15,7 +15,7 @@ export interface Question {
 
 export type AskWhat =
   | { kind: 'questions'; questions: Question[] }
-  | { kind: 'plan'; plan?: string; refusalTakesWords: boolean }
+  | { kind: 'plan'; plan?: string }
   | {
       kind: 'approval'
       command?: string
@@ -23,7 +23,6 @@ export type AskWhat =
       tool?: { name: string; nameWithoutItsServer: string }
       input?: string
       reason?: string
-      refusalTakesWords: boolean
     }
 
 export interface PendingAsk {
@@ -31,9 +30,16 @@ export interface PendingAsk {
   what: AskWhat
 }
 
+// CC§14 CODEX§3 AGY§14
+export interface NoThenWords {
+  taken: 'no-then-words'
+  wordsToSayOnceTheTurnIsOver: string
+}
+
 export type AnswerOutcome =
   | { taken: 'now' }
   | { taken: 'watch' }
+  | NoThenWords
   | {
       refused:
         | 'no-ask'
@@ -42,7 +48,6 @@ export type AnswerOutcome =
         | 'on-its-way'
         | 'started-in-the-terminal'
         | 'picks-may-still-be-ticked'
-        | 'needs-yes-or-no'
         | 'not-this-ask'
     }
   | { refused: 'does-not-fit-the-questions'; questions: Question[] }
@@ -97,6 +102,12 @@ export function yesOrNo(reply: string): 'yes' | 'no' | undefined {
   if (YES.test(text)) return 'yes'
   if (NO.test(text)) return 'no'
   return undefined
+}
+
+export function takenAfterTheNoKey(reply: string): { taken: 'watch' } | NoThenWords {
+  return yesOrNo(reply)
+    ? { taken: 'watch' }
+    : { taken: 'no-then-words', wordsToSayOnceTheTurnIsOver: reply.trim() }
 }
 
 export function labelsOf(raw: unknown): Option[] {

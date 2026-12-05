@@ -8,6 +8,8 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   dialogView,
+  NO_TAKEN_WORDS_NOT_SENT,
+  noTakenWordsNotSent,
   ONE_LINE_PER_QUESTION
 } from '../../../../src/plugins/sessions/main/dialog'
 import { pendingAskOf } from '../../../../src/agents/kit/main/keyAnswers'
@@ -206,7 +208,6 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     status = 'working'
 
     onAsk(asks, MANAGED, BASH)
-    expect(await asks.answerSession(MANAGED, 'maybe later')).toBe('Reply yes or no.')
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(await asks.answerSession(MANAGED, 'yes')).toBe(SHOWS_NO_DIALOG)
   })
@@ -424,7 +425,6 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(await asks.answerSession(MANAGED, '2')).toBeUndefined()
     expect(await asks.answerSession(MANAGED, ' green ')).toBeUndefined()
     approval = { id: 7 }
-    expect(await asks.answerSession(MANAGED, '2')).toContain('yes or no')
     expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
     expect(await asks.answerSession(MANAGED, 'no')).toBeUndefined()
     expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', '\x1b'])
@@ -678,6 +678,137 @@ describe('SessionAsks: an answer typed as keys counts only once the session show
     expect(await answered).toBeUndefined()
     expect(writes.length).toBeGreaterThan(1)
   })
+})
+
+// CC§14 CODEX§3 AGY§14
+describe('SessionAsks: words that are not yes or no, to an approval answered by keys, are a no with a reason', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const BASH = { tool_name: 'Bash', tool_input: { command: 'npm i' } }
+  const ESC = '\x1b'
+
+  function approvalOf(backend: 'claude' | 'codex' | 'agy') {
+    const tab = {
+      status: 'approval' as SessionStatus,
+      approval: { id: 7 } as { id: number } | undefined
+    }
+    const s = setup({
+      backendOf: () => backend,
+      status: () => tab.status,
+      pendingApproval: () => tab.approval,
+      showsDialogsClosing: () => true
+    })
+    s.session.takesKeys = false
+    if (backend === 'claude') onAsk(s.asks, TAB, BASH)
+    const theNoIsTaken = (next: SessionStatus): void => {
+      tab.status = next
+      tab.approval = undefined
+      s.asks.dialogGone(TAB, false)
+    }
+    const saidAsAMessage: string[] = []
+    const answer = (reply: string, messageNotSent?: string): Promise<string | undefined> =>
+      s.asks.answerSession(TAB, reply, {
+        sayAsItsOwnMessage: async (words) => {
+          saidAsAMessage.push(words)
+          return messageNotSent
+        }
+      })
+    const typed = (): string[] => s.writes.map((w) => w.data)
+    return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, typed }
+  }
+
+  for (const backend of ['claude', 'codex', 'agy'] as const)
+    it(`${backend}: the no key alone is typed, and the words are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
+      const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf(backend)
+      const answering = answer('no, use pnpm\ninstead')
+      await vi.advanceTimersByTimeAsync(5000)
+      theNoIsTaken('working')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(saidAsAMessage).toEqual([])
+      tab.status = 'waiting'
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await answering).toBeUndefined()
+      expect(saidAsAMessage).toEqual(['no, use pnpm\ninstead'])
+      expect(typed()).toEqual([ESC])
+    })
+
+  it('a tab whose status still reads approval a moment after its ask went gets the words once it reads waiting, and never while it reads approval', async () => {
+    const lags = approvalOf('claude')
+    const answering = lags.answer('use pnpm instead')
+    await vi.advanceTimersByTimeAsync(0)
+    lags.theNoIsTaken('approval')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(lags.saidAsAMessage).toEqual([])
+    lags.tab.status = 'waiting'
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBeUndefined()
+    expect(lags.saidAsAMessage).toEqual(['use pnpm instead'])
+
+    const stays = approvalOf('claude')
+    const again = stays.answer('use pnpm instead')
+    await vi.advanceTimersByTimeAsync(0)
+    stays.theNoIsTaken('approval')
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(await again).toBe(NO_TAKEN_WORDS_NOT_SENT)
+    expect(stays.saidAsAMessage).toEqual([])
+  })
+
+  it('the words are not handed over, and the owner is told the no went in without them, when another approval opens before the turn is over', async () => {
+    const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
+    const answering = answer('use pnpm instead')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('working')
+    tab.approval = { id: 8 }
+    tab.status = 'approval'
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(await answering).toBe(NO_TAKEN_WORDS_NOT_SENT)
+    expect(saidAsAMessage).toEqual([])
+    expect(typed()).toEqual([ESC])
+  })
+
+  it('the words are not handed over when the session never takes the no, or takes it and its turn does not end in time', async () => {
+    const ignored = approvalOf('codex')
+    const answering = ignored.answer('use pnpm instead')
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(await answering).toBe(ANSWER_NOT_TAKEN)
+    expect(ignored.saidAsAMessage).toEqual([])
+
+    const goesOn = approvalOf('agy')
+    const again = goesOn.answer('use pnpm instead')
+    await vi.advanceTimersByTimeAsync(0)
+    goesOn.theNoIsTaken('working')
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(await again).toBe(NO_TAKEN_WORDS_NOT_SENT)
+    expect(goesOn.saidAsAMessage).toEqual([])
+  })
+
+  it('words whose message could not be delivered are reported with the reason, after the no that did go in', async () => {
+    const { theNoIsTaken, answer } = approvalOf('codex')
+    const answering = answer('use pnpm instead', 'Fix login closed before it was ready.')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('waiting')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBe(noTakenWordsNotSent('Fix login closed before it was ready.'))
+  })
+
+  it('a plain no hands over nothing after its key', async () => {
+    const { theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
+    const answering = answer('no')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('waiting')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await answering).toBeUndefined()
+    expect(saidAsAMessage).toEqual([])
+    expect(typed()).toEqual([ESC])
+  })
+
+  for (const backend of ['claude', 'codex', 'agy'] as const)
+    it(`${backend}: a reply with no text is not an answer: no key is pressed`, async () => {
+      const { answer, typed } = approvalOf(backend)
+      expect(await answer(' ')).toBe('Reply yes or no, or say what to do instead.')
+      expect(typed()).toEqual([])
+    })
 })
 
 // CC§14
