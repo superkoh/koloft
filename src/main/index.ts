@@ -3665,7 +3665,10 @@ function killTabFromMain(tabId: string): void {
 }
 
 function killTabPty(tabId: string, restarting = false): Promise<boolean> {
-  if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+  if (!restarting) {
+    cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+    sessionCommand.tabClosed(tabId)
+  }
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
     forgetSleeper(tabId)

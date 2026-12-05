@@ -26,8 +26,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
   forgetAsksOfEndedTabs(moments, {
     slash: { closed: say('slash.closed') },
     asks: () => ({ forget: say('asks.forget') }),
-    instructionAsks: () => ({ forget: say('instructionAsks.forget') }),
-    replies: { tabGone: say('replies.tabGone') }
+    instructionAsks: () => ({ forget: say('instructionAsks.forget') })
   })
   butlerLetsGoOfEndedTabs(moments, {
     butler: () => ({ onPtyExit: say('butler.onPtyExit') }),
@@ -68,14 +67,13 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
 })
 
 describe('what each plugin lets go of when a tab ends', () => {
-  it('an exit makes what the session was asking, its ask to change the instructions, the replies it owes, the butler digest, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
+  it('an exit makes what the session was asking, its ask to change the instructions, the butler digest, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
     const { moments, calls } = wired()
     void moments.announce(TAB_EXITED, exitOf())
     expect(calls).toEqual([
       'slash.closed t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
-      'replies.tabGone t1',
       'digest.forget t1',
       'typing.forget t1',
       'relay.forget t1',
@@ -137,16 +135,9 @@ describe('what each plugin lets go of when a tab ends', () => {
     ])
   })
 
-  it('a tab whose session goes on (asleep, restarting or Koloft quitting) keeps the replies it owes, which a woken sleeper carries to its new tab', () => {
-    const { moments, calls } = wired()
-    void moments.announce(TAB_EXITED, exitOf({ sessionGoesOn: true, asleep: true }))
-    expect(calls).toContain('instructionAsks.forget t1')
-    expect(calls).not.toContain('replies.tabGone t1')
-  })
-
-  it('a sleeping tab closed for good forgets the replies it owes and is told to the butler', () => {
+  it('a sleeping tab closed for good is told to the butler', () => {
     const { moments, calls } = wired()
     void moments.announce(TAB_FORGOTTEN, 't1')
-    expect(calls).toEqual(['replies.tabGone t1', 'butler.onPtyExit t1'])
+    expect(calls).toEqual(['butler.onPtyExit t1'])
   })
 })

@@ -113,8 +113,7 @@ export const start: PluginStart<
   forgetAsksOfEndedTabs(moments, {
     slash,
     asks: asksBuilt,
-    instructionAsks: instructionAsksBuilt,
-    replies: sessionCommand
+    instructionAsks: instructionAsksBuilt
   })
   followEachState(moments, { ...d.eachState, slash, asks: asksBuilt })
   registerChannels(ipc, {
