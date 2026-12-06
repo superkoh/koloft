@@ -446,13 +446,18 @@ export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string)
 }
 
 // AGY§5 AGY§8
-export function agyTrustsTheProjectAndFindsKoloftsNode(lab: SshLab, user: string): void {
+export function agyTrustsTheProjectAndFindsKoloftsNode(
+  lab: SshLab,
+  user: string,
+  ownersOtherSettings: Record<string, unknown> = {}
+): void {
+  const settings = { trustedWorkspaces: [`/home/${user}/proj`], ...ownersOtherSettings }
   runOnTarget(
     lab,
     user,
     [
       'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
-      `printf '%s' '{"trustedWorkspaces":["/home/${user}/proj"]}' > .gemini/antigravity-cli/settings.json`,
+      `printf '%s' '${JSON.stringify(settings)}' > .gemini/antigravity-cli/settings.json`,
       'ln -s "$(command -v node)" .koloft/node/bin/node'
     ].join(' && ')
   )

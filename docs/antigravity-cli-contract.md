@@ -2192,6 +2192,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `WSL_INTEROP`) did the same: asked with no rule; with the rule, `koloft open x` and
   `koloft session send abc "hello there"` ran with no ask, while `pwd` and `koloft
   open x; touch …` asked.
+- **Saving an always-allow rule keeps the file's other keys, one agy does not know too**
+  (1.5.25, Linux arm64 as Koloft's installer fetched it, Docker, tmux, the fake Gemini
+  server's `run_command: touch plum-first`, default mode with Koloft's skip-asks setting
+  off, a remote tab whose `--gemini_dir` settings Koloft had just written with
+  `"koloftProbeUnknownKey": true` beside `permissions.allow`, 2026-12-06, one run). `3`
+  ("… (Persist to settings.json)") ran the command and appended `"command(touch)"` to
+  `permissions.allow`; the unknown key, `title`, `statusLine`, `trustedWorkspaces` and the
+  rules already there stayed, the keys no longer sorted. With the setting on (Koloft's
+  default, `--dangerously-skip-permissions`), `echo …` and `touch …` ran with no ask.
 - **MCP tool calls** (1.4.12 and 1.5.0, the manifest's Linux arm64 builds, sha512
   checked, Docker, tmux, fake Gemini server, `--gemini_dir`, 2026-11-04; two stdio MCP
   servers `playwright` and `probe` in

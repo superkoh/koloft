@@ -108,6 +108,7 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home))).toEqual({
       altScreenMode: 'always',
       colorScheme: 'dark',
+      koloftPermissionsNotTheUsers: {},
       title: { type: 'command', command: '/bin/sh "/k/koloft-agy-title"' },
       statusLine: { type: 'command', command: '/k/status', stack_with_default: true },
       trustedWorkspaces: ['/w/own', '/w/owner', '/w/new']
@@ -142,21 +143,65 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home)).permissions).toBeUndefined()
   })
 
-  it("keeps the owner's own permissions whole on top, a koloft rule the owner wrote included", () => {
+  it("keeps the owner's own permissions on top, a koloft rule the owner wrote included, and the account folder's own rules beside them", () => {
     writeJson(settingsOf(owners), {
       permissions: { allow: ['command(gh pr list)', 'command(koloft)'], deny: ['command(curl)'] }
     })
     writeJson(settingsOf(home), { permissions: { allow: ['command(ls)'] } })
     mergeAgySettings(home, owners, koloft)
     expect(readJson(settingsOf(home)).permissions).toEqual({
-      allow: ['command(gh pr list)', 'command(koloft)'],
+      allow: ['command(gh pr list)', 'command(koloft)', 'command(ls)'],
       deny: ['command(curl)']
     })
     mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
     expect(readJson(settingsOf(home)).permissions).toEqual({
-      allow: ['command(gh pr list)', 'command(koloft)'],
+      allow: ['command(gh pr list)', 'command(koloft)', 'command(ls)'],
       deny: ['command(curl)']
     })
+  })
+
+  const agySaves = (list: string, rule: string): void => {
+    const settings = readJson(settingsOf(home))
+    const permissions = (settings.permissions ?? {}) as Record<string, string[]>
+    writeJson(settingsOf(home), {
+      ...settings,
+      permissions: { ...permissions, [list]: [...(permissions[list] ?? []), rule] }
+    })
+  }
+
+  // AGY§26
+  it('keeps a rule agy saved in the account folder from an always-allow pick at every later launch, while a rule the owner takes out of ~/.gemini goes from it', () => {
+    writeJson(settingsOf(owners), {
+      permissions: { allow: ['command(gh pr list)'], deny: ['command(curl)'] }
+    })
+    mergeAgySettings(home, owners, koloft)
+    agySaves('allow', 'command(npm test)')
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({
+      allow: ['command(gh pr list)', 'command(npm test)'],
+      deny: ['command(curl)']
+    })
+    writeJson(settingsOf(owners), { permissions: { allow: ['command(git status)'] } })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({
+      allow: ['command(git status)', 'command(npm test)']
+    })
+    writeJson(settingsOf(owners), {})
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({ allow: ['command(npm test)'] })
+  })
+
+  // AGY§26
+  it('keeps a koloft rule the user saved while the koloft tools were off, and takes back the one Koloft added once they are off', () => {
+    mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toBeUndefined()
+    agySaves('allow', 'command(koloft)')
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({ allow: ['command(koloft)'] })
   })
 
   // ADR-0048 AGY§26
