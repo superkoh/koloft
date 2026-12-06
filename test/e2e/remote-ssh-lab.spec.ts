@@ -526,7 +526,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
           (s) => s.alive
         )!
-        expect(await terminalText(page, tabId)).toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
+        await expect
+          .poll(() => terminalText(page, tabId))
+          .toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
         const normalBuffer = await page.evaluate((id) => {
           const b = (
             window as unknown as {
