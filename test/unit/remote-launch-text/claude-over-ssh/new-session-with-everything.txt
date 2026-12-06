@@ -54,6 +54,7 @@ if [ "$1" = run ]; then
   trap : INT QUIT
   trap 'rm -f "$HOME/.koloft/tabs/pty-t1.prompt.$$.md"; exit 129' HUP
   (
+  printf '%s\n' 'koloft: account work'
   koloft_owner_text=$(cat "$HOME/.koloft/tabs/pty-t1.owner.md"); rm -f "$HOME/.koloft/tabs/pty-t1.owner.md"
   mv -f "$HOME/.koloft/tabs/pty-t1.prompt.md" "$HOME/.koloft/tabs/pty-t1.prompt.$$.md"
   set -- claude --settings "$HOME/.koloft/tabs/pty-t1.json" --plugin-dir "$M/docs-plugin/" --plugin-dir "$M/agent-plugin/" --append-system-prompt-file "$HOME/.koloft/tabs/pty-t1.prompt.$$.md" --append-system-prompt "$koloft_owner_text" '--session-id' '<session id>' '-w' 'pinned-wt' '--model' 'pinned-model' '--effort' 'xhigh' '--permission-mode' 'acceptEdits' '--name' 'PinnedName' '--' 'FIRST PROMPT'
@@ -92,7 +93,6 @@ exited() {
 unset account_env; account_env=$(cat "$HOME/.koloft/tabs/pty-t1.env" 2>/dev/null); rm -f "$HOME/.koloft/tabs/pty-t1.env"
 sh "$M/ensure.sh" || exit $?
 cd '/home/me/proj' || exit 3
-echo 'koloft: account work'
 rm -f "$HOME/.koloft/hook-sessions/pty-t1.json" "$HOME/.koloft/hook-sessions/pty-t1.status.jsonl" "$HOME/.koloft/tabs/pty-t1.exit" "$HOME/.koloft/tabs/pty-t1.screen" "$HOME/.koloft/tabs/pty-t1.tmux" "$HOME/.koloft/tabs/pty-t1.started-by"
 ( cd '/home/me/proj' 2>/dev/null && node -e 'const fs=require("fs"),path=require("path");const [f,d]=process.argv.slice(1);let top=null;for(let x=d;;x=path.dirname(x)){let s;try{s=fs.lstatSync(path.join(x,".git"))}catch(e){}if(s&&(s.isDirectory()||s.isFile())){top=x;if(s.isFile())try{const l=fs.readFileSync(path.join(x,".git"),"utf8").split("\n").find((l)=>l.startsWith("gitdir:"));const g=path.resolve(x,l.slice(7).trim());top=path.dirname(path.resolve(g,fs.readFileSync(path.join(g,"commondir"),"utf8").trim()));try{top=fs.realpathSync(top)}catch(e){}}catch(e){top=x}break}if(path.dirname(x)===x)break}const trusted=(p)=>{const ok=(x)=>p[x]&&p[x].hasTrustDialogAccepted===true;if(top!==null&&d!==top&&!d.startsWith(top.endsWith("/")?top:top+"/"))return ok(d);for(let x=d;;x=path.dirname(x)){if(ok(x))return true;if(x===top||path.dirname(x)===x)return false}};let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){if(e.code!=="ENOENT")process.exit(0)}const p=(j.projects=j.projects||{});if(trusted(p))process.exit(0);p[d]=Object.assign({},p[d],{hasTrustDialogAccepted:true});fs.writeFileSync(f+".koloft",JSON.stringify(j,null,2),{mode:0o600});fs.renameSync(f+".koloft",f)' "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1
 mkdir -p "$HOME/.koloft/hook-sessions" && mv -f "$HOME/.koloft/tabs/pty-t1".said* "$HOME/.koloft/hook-sessions/"

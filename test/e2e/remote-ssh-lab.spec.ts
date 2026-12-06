@@ -6,6 +6,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
+  E2E_CLAUDE_ACCOUNT,
   E2E_CLAUDE_ACCOUNT_KEY,
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
@@ -512,7 +513,7 @@ async function typeAndSubmit(page: Page, session: RealSession, text: string): Pr
 
 test.describe('remote workspaces against real sshd machines behind a company jump host (Docker)', () => {
   // PLATFORM§3
-  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent", async ({
+  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent and showing the account it runs under while it runs in tmux", async ({
     env
   }) => {
     await withLab(env, async ({ page }) => {
@@ -540,8 +541,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           '\n'
         )
       }, tabId)
-      expect(beforeTmux).toContain('koloft:')
       expect(beforeTmux).not.toContain('tar: ')
+      expect(await terminalText(page, tabId)).toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
     })
   })
 

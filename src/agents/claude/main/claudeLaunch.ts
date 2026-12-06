@@ -266,6 +266,7 @@ export function machineClaudeArgs(
 
 export interface ClaudeTab {
   settings: Record<string, unknown>
+  accountLine?: string
   agentPlugin?: boolean
   docsPlugin?: boolean
   projectPrompt?: string
@@ -316,7 +317,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
     ? projectPromptOfThisRun(tabId)
     : `"$M/${AGENT_PLUGIN_DIR}${AGENT_PROMPT_FILE}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -384,7 +385,6 @@ export async function launchClaudeOnMachine(
       opened.launchCommand(tabId, {
         cwd,
         fallbackCwd: wsRoot !== cwd ? wsRoot : undefined,
-        banner: account?.banner ?? '',
         env: account?.env,
         portOffset: worktree ? portOffset(worktree) : undefined,
         ownerWords: spec.ownerWords,
@@ -399,6 +399,7 @@ export async function launchClaudeOnMachine(
           },
           {
             settings: d.hookSettings(tabId, machineDir, agentTools),
+            accountLine: account?.banner,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
             projectPrompt,
