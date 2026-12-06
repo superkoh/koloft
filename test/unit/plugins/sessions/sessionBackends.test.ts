@@ -532,6 +532,7 @@ describe('an agent whose sessions could not load at startup', () => {
     })
     expect(registry.aliveTabFor(key)).toBeUndefined()
     expect(registry.noAccountToResume(key)).toBeNull()
+    expect(registry.noUsableAccount(unloaded)).toBe(`Session backend is unavailable: ${unloaded}`)
     let started: Promise<unknown> | undefined
     expect(() => {
       started = registry.create({ kind: unloaded, cwd: '/repo' })

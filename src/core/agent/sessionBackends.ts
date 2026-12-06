@@ -141,6 +141,8 @@ export interface SessionLifecycle {
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 
+const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
+
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
@@ -207,7 +209,7 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(`Session backend is unavailable: ${id}`)
+    if (!backend) throw new Error(unavailable(id))
     return backend
   }
 
@@ -509,18 +511,17 @@ export class SessionBackends {
     ) {
       return Promise.resolve({ ok: false, code: 'invalid-args' })
     }
-    const backend = this.adapters.get(options.kind)
-    if (!backend)
-      return Promise.reject(new Error(`Session backend is unavailable: ${options.kind}`))
     const refused =
       (!options.resumeSessionId && this.turnedOff(options.kind)) ||
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
-    return backend.create(options)
+    return this.get(options.kind).create(options)
   }
 
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
-    return this.get(kind).accountUsable() ? null : this.noAccountMessage(kind)
+    const backend = this.adapters.get(kind)
+    if (!backend) return unavailable(kind)
+    return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }
