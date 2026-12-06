@@ -165,18 +165,26 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       deps.instructionAsks().answer(id, agreed)
   })
   ipc.handle(CHANNELS.worktrees, async (p: string) => {
-    const trees = await deps.worktrees(p).catch((): WorktreeInfo[] => [])
+    const trees = await deps.worktrees(p)
     const recorded = backends.worktreeRecords.of(p)
     const there = await Promise.all(
       recorded.map(
         ({ record }) =>
-          record.state === 'ready' && deps.dirExistsOrThrow(record.worktreePath).catch(() => true)
+          record.state === 'ready' &&
+          deps.dirExistsOrThrow(record.worktreePath).catch(() => undefined)
       )
     )
     for (const [i, { backendId, record }] of recorded.entries()) {
       if (there[i]) continue
       const existing = trees.find((t) => t.dir === record.worktreePath)
-      if (existing) {
+      if (there[i] === undefined) {
+        if (!existing)
+          trees.push({
+            name: record.worktreeName,
+            dir: record.worktreePath,
+            branch: record.worktreeBranch ?? undefined
+          })
+      } else if (existing) {
         existing.recoveryResourceId = record.id
         existing.recoveryBackend = backendId
       } else

@@ -128,7 +128,7 @@ function gitRepo(): string {
 
 function worktreeList(
   registry: SessionBackends,
-  listedByGit: WorktreeInfo[] | Error,
+  listedByGit: WorktreeInfo[],
   onDisk: string[],
   unreachable: string[] = []
 ): (workspace: string) => Promise<WorktreeInfo[]> {
@@ -141,10 +141,7 @@ function worktreeList(
   }
   registerChannels(ipc, {
     backends: registry,
-    worktrees: async () => {
-      if (listedByGit instanceof Error) throw listedByGit
-      return listedByGit
-    },
+    worktrees: async () => listedByGit,
     dirExistsOrThrow: async (dir: string) => {
       if (unreachable.includes(dir)) throw new Error('ssh: the link to the machine is down')
       return onDisk.includes(dir)
@@ -299,19 +296,24 @@ describe('the records agents keep of the worktrees they made', () => {
     ])
   })
 
-  it('a recorded worktree whose folder cannot be looked at, as the link to its machine is down, is not offered for rebuilding, and a listing that fails still gives the rows the records give', async () => {
+  it('a recorded worktree whose folder cannot be looked at, as the link to its machine is down, is listed but not offered for rebuilding, while one known gone still is', async () => {
     const { registry, store } = everyAgent()
     const unreachable = recordOf('unreachable')
+    const unreachableListed = recordOf('unreachable-listed')
     const gone = recordOf('gone')
     store(FIRST_KEEPER).putResource(unreachable)
+    store(FIRST_KEEPER).putResource(unreachableListed)
     store(FIRST_KEEPER).putResource(gone)
+    const listed = { name: 'unreachable-listed', dir: treeNamed('unreachable-listed') }
     const list = worktreeList(
       registry,
-      new Error('ssh: the link to the machine is down'),
+      [listed],
       [],
-      [treeNamed('unreachable')]
+      [treeNamed('unreachable'), treeNamed('unreachable-listed')]
     )
     expect(await list(REPO)).toEqual([
+      listed,
+      { name: 'unreachable', dir: treeNamed('unreachable'), branch: 'worktree-unreachable' },
       {
         name: 'gone',
         dir: treeNamed('gone'),
