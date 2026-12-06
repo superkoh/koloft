@@ -507,10 +507,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     if (apiKey) usageViews.set(key, { apiKey: true })
     else if (signedIn) {
       const quota = await agyUsage(home)
-      if (!quota) agyProbedAt.set(name, Date.now())
+      if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
       usageViews.set(
         key,
-        quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
+        Array.isArray(quota)
+          ? { quota, quotaAt: Date.now() }
+          : { ...usageViews.get(key), probeError: quota }
       )
     } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
     pushHomeAccount(name, 'agy-home')
@@ -521,11 +523,14 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
   }
 
-  async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
+  async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
     const agySessions = deps.agySessions()
     const binary = await agyBinary()
-    if (!binary) return undefined
-    return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
+    if (!binary) return 'program-missing'
+    return (
+      (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
+      'network'
+    )
   }
 
   let agyProbeRound: Promise<void> | null = null

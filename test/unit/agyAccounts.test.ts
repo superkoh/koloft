@@ -4,6 +4,7 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   agyHomeAccounts,
+  agyHomeOf,
   agySignedIn,
   agyTokenFile,
   agyTrustsFolder,
@@ -477,6 +478,47 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     fs.rmSync(blocker)
     await probeAgyAccounts()
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
+  })
+
+  it('a Google sign-in on a Mac with no agy to read its quota is marked as missing the program, not as a network failure', async () => {
+    const acct: AccountMeta = {
+      name: 'work',
+      kind: 'agy-home',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 0
+    }
+    const userData = path.join(root, 'userData')
+    const signedInHome = agyHomeOf(userData, 'work')
+    writeJson(path.join(signedInHome, 'antigravity-cli', 'cache', 'onboarding.json'), {
+      onboardingComplete: true
+    })
+    fs.writeFileSync(agyTokenFile(signedInHome), '{}')
+    const usageViews = new Map<string, Partial<AccountView>>()
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => userData },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead: async () => null,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeAgyAccounts()
+    expect(usageViews.get('agy-home:work')?.probeError).toBe('program-missing')
   })
 })
 
