@@ -496,6 +496,13 @@ describe('autoProbeDue', () => {
     const failed = view({ name: 'a', usage: snap({ at: NOW_MS - 1_000 }), probeError: 'network' })
     expect(autoProbeDue([failed], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([failed], NOW_MS - M, NOW_MS)).toBe(false)
+    const failedKey = view({
+      name: 'k',
+      kind: 'codex-home',
+      apiKey: true,
+      probeError: 'network'
+    })
+    expect(autoProbeDue([aged('alpha', 1_000), failedKey], null, NOW_MS)).toBe(true)
   })
   it('rows that can never carry a number are not a reason to probe', () => {
     const rows = [
