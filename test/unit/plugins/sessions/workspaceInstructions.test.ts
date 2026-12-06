@@ -103,7 +103,7 @@ describe('a workspace’s instructions, saved from the Session defaults dialog w
     ).toEqual({ picks: { claude: { model: 'opus' } }, rules: longRules })
   })
 
-  it('beside rules already over the limit, can still be cleared or shortened, but neither they nor the rules may grow, and a refusal says how far over the limit the save would be', () => {
+  it('beside rules already over the limit, can still be cleared or shortened, but may not grow, and the rules may not grow even when the instructions shrink; a refusal says how far over the limit the save would be', () => {
     const longRules = 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES)
     const kept = 'Keep it short.'
     const saved = {
@@ -120,6 +120,7 @@ describe('a workspace’s instructions, saved from the Session defaults dialog w
       `The rules and instructions together are ${workspaceTextBytes(longer, kept) - WORKSPACE_TEXT_MAX_BYTES} over the limit.`
     )
     expect(() => save(longRules, `${kept}!`)).toThrow('over the limit')
+    expect(() => save(longer, '')).toThrow('over the limit')
   })
 
   it('changed by an agent while the dialog was open are kept when the owner saves without touching the box, and kept with the owner told when the owner typed; a second Save then puts the owner’s text in', () => {

@@ -9,10 +9,10 @@ import { isValidModelName } from '@shared/cronNames'
 import { ownPickOf, tiersOf } from '@shared/sessionPicks'
 import { ownPickModels } from '@shared/sessionDefaults'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
-import { bytesLeft, cleanInstructions, textInUse } from '@core/ownerInstructions'
+import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@core/ownerInstructions'
 import {
   WORKSPACE_TEXT_MAX_BYTES,
-  bytesAlreadyOver,
+  roomForInstructionsBeside,
   workspaceTextBytes
 } from '@plugins/sessions/shared/workspaceInstructions'
 import { modelValue } from '../modelPick'
@@ -143,7 +143,9 @@ export function SessionDefaultsDialog({
 
   const left =
     WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules.trim(), cleanInstructions(instructions))
-  const tooLong = left < -bytesAlreadyOver(saved.rules, saved.instructions)
+  const tooLong =
+    instructionsBytes(cleanInstructions(instructions)) >
+    roomForInstructionsBeside(rules.trim(), saved)
 
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {

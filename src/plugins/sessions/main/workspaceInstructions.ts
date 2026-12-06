@@ -13,9 +13,10 @@ import { isRecord } from '@shared/workbenchState'
 import type { InstructionsBlock } from './instructionsVerb'
 import { basename } from '@shared/preview'
 import {
-  bytesAlreadyOver,
-  roomForInstructions,
-  rulesAndInstructionsOver
+  WORKSPACE_TEXT_MAX_BYTES,
+  roomForInstructionsBeside,
+  rulesAndInstructionsOver,
+  workspaceTextBytes
 } from '../shared/workspaceInstructions'
 
 export const workspaceInstructionsPart = (text: string): string =>
@@ -28,14 +29,19 @@ function versionsWith(
   by: string,
   at: number
 ): InstructionsVersion[] | undefined {
-  const grace = bytesAlreadyOver(saved?.rules ?? '', textInUse(saved?.instructions))
   const result = savedVersions(
     saved?.instructions,
     text,
     by,
     at,
-    roomForInstructions(rules) + grace,
-    (over) => rulesAndInstructionsOver(over + grace)
+    roomForInstructionsBeside(rules, {
+      rules: saved?.rules ?? '',
+      instructions: textInUse(saved?.instructions)
+    }),
+    () =>
+      rulesAndInstructionsOver(
+        workspaceTextBytes(rules, cleanInstructions(text)) - WORKSPACE_TEXT_MAX_BYTES
+      )
   )
   if (!result.ok) throw new Error(result.error)
   return result.versions
