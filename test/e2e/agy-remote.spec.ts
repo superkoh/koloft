@@ -1082,7 +1082,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§11
-  test('an Antigravity tab on a remote machine keeps running there while Koloft is closed, and the restarted Koloft attaches to it, reads waiting from the turn that already ended, and follows its turns', async ({
+  test('an Antigravity tab on a remote machine keeps running there while Koloft is closed, and the restarted Koloft attaches to it, reads waiting from the turn that already ended, and follows its turns, the cost on its status line included', async ({
     env
   }) => {
     setUp(env)
@@ -1116,6 +1116,8 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await runIn(page, centerTerm(page), 'after the restart')
       await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
     } finally {
       await quitAndClose(app)
     }

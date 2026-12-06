@@ -23,6 +23,7 @@ import {
   REMOTE_COMPILE_CACHE,
   REMOTE_HOOK_DIR,
   REMOTE_HOME,
+  REMOTE_TABS_DIR,
   remoteMachineDir,
   STATUS_LINE_DIR
 } from '../../../main/remote/paths'
@@ -61,8 +62,14 @@ export function remoteAgyHome(account: string): string {
   return `"${REMOTE_HOME}/agy"/${shq(account)}`
 }
 
+const AGY_LOG_SUFFIX = '.agy.jsonl'
+
 export function agyLogName(tabId: string): string {
-  return `${tabId}.agy.jsonl`
+  return `${tabId}${AGY_LOG_SUFFIX}`
+}
+
+export function tabThatWroteAgyLog(logName: string): string {
+  return logName.endsWith(AGY_LOG_SUFFIX) ? logName.slice(0, -AGY_LOG_SUFFIX.length) : logName
 }
 
 export function agyCostName(tabId: string): string {
@@ -70,7 +77,7 @@ export function agyCostName(tabId: string): string {
 }
 
 // AGY§11
-export const AGY_KEEP_COST_SH = `cat > "${REMOTE_HOOK_DIR}/$1"`
+export const AGY_KEEP_COST_SH = `f="${REMOTE_TABS_DIR}/$1"; cat > "$f.$$" && mv -f "$f.$$" "$f"`
 
 // AGY§11
 export function agyLogPointer(conversationId: string): string {
@@ -147,7 +154,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', { docs: s.docsSkill, koloft: s.koloftSkill }),
     `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
-    `${AGY_COST_ENV}="${REMOTE_HOOK_DIR}/${agyCostName(s.tabId)}"`,
+    `${AGY_COST_ENV}="${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
     `${AGY_STATUS_FRAMES_ENV}=off`,

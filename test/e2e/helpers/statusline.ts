@@ -47,7 +47,7 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
 
 const INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS = '1000000'
 
-const A_COST_IN_DOLLARS = /\$\d+\.\d\d/
+const A_COST_OF_A_DOLLAR_OR_MORE = /\$[1-9]\d*\.\d\d/
 
 export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
   page: Page,
@@ -74,7 +74,7 @@ export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
       },
       { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
     )
-    .toMatch(A_COST_IN_DOLLARS)
+    .toMatch(A_COST_OF_A_DOLLAR_OR_MORE)
 }
 
 export async function agyStatusLineDrawnAgainAfterItsFolderIsRemoved(
