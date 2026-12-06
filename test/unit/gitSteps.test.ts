@@ -143,6 +143,11 @@ describe('what the Workbench git menu asks git when it opens', () => {
     expect(await readReadiness(run)).toMatchObject({ commitable: true })
   })
 
+  it('reads a checkout whose only new folder is a Koloft session worktree as nothing to commit, as Commit… leaves it out', async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    expect(await readReadiness(run)).toMatchObject({ commitable: false })
+  })
+
   it('reads a repo whose only remote is not named origin as nowhere to push', async () => {
     git(repo, 'remote', 'rename', 'origin', 'upstream')
     expect(await readReadiness(run)).toMatchObject({ hasPushRemote: false })
