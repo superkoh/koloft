@@ -271,6 +271,7 @@ export function GitAccountsSection(): JSX.Element {
                 key={a.id}
                 account={a}
                 where={where}
+                onMachine={machine !== undefined}
                 removal={removal?.id === a.id ? removal : null}
                 onAskRemove={() => setRemoval((cur) => unlessBusy(cur) ?? { id: a.id })}
                 onCancelRemove={() => setRemoval(null)}
@@ -397,6 +398,7 @@ function GitHostBox({
 function GitAccountRow({
   account: a,
   where,
+  onMachine,
   removal,
   onAskRemove,
   onCancelRemove,
@@ -406,6 +408,7 @@ function GitAccountRow({
 }: {
   account: GitAccountView
   where: string
+  onMachine: boolean
   removal: Removal | null
   onAskRemove(): void
   onCancelRemove(): void
@@ -446,7 +449,21 @@ function GitAccountRow({
           <IconClose size={12} />
         </button>
       </div>
-      {removal?.problem && (
+      {removal?.problem && !onMachine && (
+        <div className="acct-confirm">
+          <span>
+            Koloft could not remove <b>{a.login}</b>: {removal.problem}, so it is still here. Unlock
+            the Keychain if macOS asks, then try again.
+          </span>
+          <button className="mini" onClick={() => onRemove(false)}>
+            Try again
+          </button>
+          <button className="mini" onClick={onCancelRemove}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {removal?.problem && onMachine && (
         <div className="acct-confirm">
           <span>
             Koloft could not reach {where} ({removal.problem}), so <b>{a.login}</b> is still there.
