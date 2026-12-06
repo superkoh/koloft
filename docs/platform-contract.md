@@ -2771,7 +2771,10 @@ command by hand:
   mksh R59 does the same, with `~/.mkshrc` as its default rc and `@(#)MIRBSD KSH R59` in
   `KSH_VERSION` (ksh93's holds `93u+m`). An `ENV` written in single quotes in `.profile`
   (`ENV='$HOME/.shrc'`) has to be expanded before it names a file (POSIX; seen in BusyBox
-  below; the dash lab user's `.profile` is written that way). Started that way the
+  below; the dash lab user's `.profile` is written that way). A line dash cannot parse in a
+  file read with `.` (`function f { echo hi; }` in `.profile`) stops the whole `$ENV` file
+  there; read with `command .`, dash goes on after the error, as ksh93, mksh and bash do
+  with either. Started that way the
   shell is interactive but not a login shell (`$0` has no `-`). ksh93's `sleep` is a
   builtin, so `sleep 60` there leaves `ksh` as the foreground program; `/bin/sleep 60`
   shows `sleep`. (2026-12-06: the e2e sshd image, `node:22-bookworm-slim` with Debian's
@@ -2779,7 +2782,8 @@ command by hand:
   `/bin/mksh`.) BusyBox ash (`alpine:3`, where `adduser` gives `/bin/sh`) and macOS 27's
   `/bin/sh` (bash 3.2) also read `$ENV` when started with `-i`, and BusyBox expands
   `$HOME` in it (2026-12-06, `docker run alpine:3`, and this Mac). OpenBSD's pdksh reads
-  no rc when `ENV` is unset — inferred, not checked.
+  no rc when `ENV` is unset, and ksh 2020.0.0 (`KSH_VERSION` without `93`) reads
+  `~/.kshrc` — inferred, not checked.
 - **A shell's foreground program and folder, asked from outside it.** `ps -o tpgid= -p <shell pid>`
   gives the group that owns the shell's terminal, and `ps -o comm= -p <that group>` its name:
   `bash`, `tcsh`, `fish` at the prompt, `sleep` while `sleep 60` runs. On Linux that name is

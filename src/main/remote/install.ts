@@ -472,17 +472,17 @@ export const UTIL_SH_LOGIN = `koloft_m=\${ENV%/*}
 ENV=$KOLOFT_LOGIN_ENV
 unset KOLOFT_LOGIN_ENV
 [ -n "$ENV" ] || unset ENV
-[ -r /etc/profile ] && . /etc/profile
-[ -r "$HOME/.profile" ] && . "$HOME/.profile"
-if [ -n "\${ENV-}" ]; then eval "koloft_rc=\\"$ENV\\""
+[ -r /etc/profile ] && command . /etc/profile
+[ -r "$HOME/.profile" ] && command . "$HOME/.profile"
+if [ -n "\${ENV+set}" ]; then eval "koloft_rc=\\"$ENV\\""
 else
   case "\${KSH_VERSION-}" in
   *MIRBSD*) koloft_rc=$HOME/.mkshrc ;;
-  *93*) koloft_rc=$HOME/.kshrc ;;
-  *) koloft_rc= ;;
+  *"PD KSH"*|'') koloft_rc= ;;
+  *) koloft_rc=$HOME/.kshrc ;;
   esac
 fi
-[ -r "$koloft_rc" ] && . "$koloft_rc"
+[ -r "$koloft_rc" ] && command . "$koloft_rc"
 unset koloft_rc
 ${REMOTE_ENV_LINES}
 ${utilShellPath('$koloft_m')}
