@@ -128,8 +128,9 @@ function gitRepo(): string {
 
 function worktreeList(
   registry: SessionBackends,
-  listedByGit: WorktreeInfo[],
-  onDisk: string[]
+  listedByGit: WorktreeInfo[] | Error,
+  onDisk: string[],
+  unreachable: string[] = []
 ): (workspace: string) => Promise<WorktreeInfo[]> {
   const handlers = new Map<string, (...args: never[]) => unknown>()
   const ipc: MainIpc = {
@@ -140,8 +141,14 @@ function worktreeList(
   }
   registerChannels(ipc, {
     backends: registry,
-    worktrees: async () => listedByGit,
-    dirExists: async (dir: string) => onDisk.includes(dir)
+    worktrees: async () => {
+      if (listedByGit instanceof Error) throw listedByGit
+      return listedByGit
+    },
+    dirExistsOrThrow: async (dir: string) => {
+      if (unreachable.includes(dir)) throw new Error('ssh: the link to the machine is down')
+      return onDisk.includes(dir)
+    }
   } as unknown as Parameters<typeof registerChannels>[1])
   const list = handlers.get(CHANNELS.worktrees) as (workspace: string) => Promise<WorktreeInfo[]>
   return (workspace) => list(workspace)
@@ -288,6 +295,29 @@ describe('the records agents keep of the worktrees they made', () => {
         branch: 'worktree-gone-too',
         recoveryResourceId: goneOfTheLaterAgent.id,
         recoveryBackend: SECOND_KEEPER
+      }
+    ])
+  })
+
+  it('a recorded worktree whose folder cannot be looked at, as the link to its machine is down, is not offered for rebuilding, and a listing that fails still gives the rows the records give', async () => {
+    const { registry, store } = everyAgent()
+    const unreachable = recordOf('unreachable')
+    const gone = recordOf('gone')
+    store(FIRST_KEEPER).putResource(unreachable)
+    store(FIRST_KEEPER).putResource(gone)
+    const list = worktreeList(
+      registry,
+      new Error('ssh: the link to the machine is down'),
+      [],
+      [treeNamed('unreachable')]
+    )
+    expect(await list(REPO)).toEqual([
+      {
+        name: 'gone',
+        dir: treeNamed('gone'),
+        branch: 'worktree-gone',
+        recoveryResourceId: gone.id,
+        recoveryBackend: FIRST_KEEPER
       }
     ])
   })

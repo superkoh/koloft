@@ -56,7 +56,7 @@ export interface ChannelDeps {
   saveEveryWorkspace(text: string, opened: string): InstructionsSaveResult
   instructionAsks(): Pick<InstructionAsks, 'views' | 'answer'>
   worktrees(workspacePath: string): Promise<WorktreeInfo[]>
-  dirExists(dir: string): Promise<boolean>
+  dirExistsOrThrow(dir: string): Promise<boolean>
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
@@ -165,10 +165,13 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       deps.instructionAsks().answer(id, agreed)
   })
   ipc.handle(CHANNELS.worktrees, async (p: string) => {
-    const trees = await deps.worktrees(p)
+    const trees = await deps.worktrees(p).catch((): WorktreeInfo[] => [])
     const recorded = backends.worktreeRecords.of(p)
     const there = await Promise.all(
-      recorded.map(({ record }) => record.state === 'ready' && deps.dirExists(record.worktreePath))
+      recorded.map(
+        ({ record }) =>
+          record.state === 'ready' && deps.dirExistsOrThrow(record.worktreePath).catch(() => true)
+      )
     )
     for (const [i, { backendId, record }] of recorded.entries()) {
       if (there[i]) continue
