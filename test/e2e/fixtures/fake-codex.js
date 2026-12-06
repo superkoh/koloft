@@ -334,6 +334,46 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       event('turn/completed', { threadId: thread.id, turn })
       queued.shift()?.()
     }
+    // CODEX§39
+    const dropStreamUntilTurnFails = (thread, turn) => {
+      const held = Number(read('fake-codex-busy-ms', '15000'))
+      const streamCut =
+        'stream disconnected before completion: Transport error: network error: error decoding response body'
+      const notice = (error, willRetry) =>
+        event('error', { error, willRetry, threadId: thread.id, turnId: turn.id })
+      for (const attempt of [1, 2])
+        setTimeout(
+          () =>
+            turn.status === 'inProgress' &&
+            notice(
+              {
+                message: `Reconnecting... ${attempt}/2`,
+                codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                additionalDetails: streamCut,
+                misalignment: null
+              },
+              true
+            ),
+          (held * attempt) / 3
+        )
+      setTimeout(() => {
+        if (turn.status !== 'inProgress') return
+        const error = {
+          message: streamCut,
+          codexErrorInfo: 'other',
+          additionalDetails: null,
+          misalignment: null
+        }
+        turn.status = 'failed'
+        turn.error = error
+        threadsWorkingHere.delete(thread.id)
+        thread.turns.push(turn)
+        status(thread, { type: 'systemError' })
+        notice(error, false)
+        event('turn/completed', { threadId: thread.id, turn })
+        queued.shift()?.()
+      }, held)
+    }
     const queued = []
     const startTurn = (thread, text, clientId, started) => {
       persistTurn(thread, text)
@@ -534,6 +574,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         )
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
+      else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
       else if (!text.includes('hold')) setTimeout(() => complete(thread, turn), 120)
     }
     return (line) => {
