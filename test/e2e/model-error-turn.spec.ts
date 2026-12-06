@@ -34,7 +34,9 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 
-const A_TURN_OUTLASTS_A_NO_TOAST_WINDOW_MS = 6_000
+const CODEX_RETRIES_BEFORE_IT_FAILS = 2
+const A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS = 12_000
+const A_LOCAL_TURN_SHOWS_WORKING_BEFORE_IT_ENDS_MS = 3_000
 const A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 12_000
 const CODEX_STREAM_CUT =
   'stream disconnected before completion: Transport error: network error: error decoding response body'
@@ -92,18 +94,22 @@ for (const remote of [false, true]) {
       const tabId = (await row.getAttribute('data-tab-id'))!
       fs.writeFileSync(
         path.join(agentHome(env, remote), 'fake-codex-busy-ms'),
-        String(remote ? A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS : A_TURN_OUTLASTS_A_NO_TOAST_WINDOW_MS)
+        String(A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS)
       )
 
       await runIn(page, centerTerm(page), '/stream-drops')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await expect.poll(() => attentionOn(page, tabId)).toBe(false)
-      await expect.poll(() => retriedStreamDrops(env, remote), { timeout }).toBeGreaterThan(0)
-      await expectNoToastAtAnyMomentOfAWindow(page)
-      await expect(row).toHaveClass(/\bst-working\b/)
-      await expect(
-        row.getByRole('button', { name: 'Status unavailable', exact: true })
-      ).toHaveCount(0)
+      for (let retry = 1; retry <= CODEX_RETRIES_BEFORE_IT_FAILS; retry++) {
+        await expect
+          .poll(() => retriedStreamDrops(env, remote), { timeout })
+          .toBeGreaterThanOrEqual(retry)
+        await expectNoToastAtAnyMomentOfAWindow(page)
+        await expect(row).toHaveClass(/\bst-working\b/)
+        await expect(
+          row.getByRole('button', { name: 'Status unavailable', exact: true })
+        ).toHaveCount(0)
+      }
 
       await expect(page.locator('.toast', { hasText: CODEX_STREAM_CUT })).toBeVisible({ timeout })
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
@@ -111,7 +117,7 @@ for (const remote of [false, true]) {
 
       await runIn(page, centerTerm(page), '/busy')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 2 * timeout })
     } finally {
       await quitAndClose(app)
     }
@@ -137,7 +143,7 @@ for (const remote of [false, true]) {
   const timeout = remote ? 60_000 : 15_000
 
   // AGY§22
-  test(`${remote ? 'a remote' : 'an'} Antigravity turn that a model server error ends takes its row from working to waiting with its attention mark`, async ({
+  test(`${remote ? 'a remote' : 'an'} Antigravity turn that a model server error ends takes its row from working to waiting with its attention mark, and the next turn works as usual`, async ({
     env
   }) => {
     if (remote) installFakeRemote(env)
@@ -150,10 +156,11 @@ for (const remote of [false, true]) {
       await waitBooted(page)
       const row = await startAgyTab(page, env, remote)
       const tabId = (await row.getAttribute('data-tab-id'))!
-      fs.writeFileSync(
-        path.join(agentHome(env, remote), 'fake-agy-delay'),
-        String(remote ? A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS : A_TURN_OUTLASTS_A_NO_TOAST_WINDOW_MS)
+      const held = String(
+        remote ? A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS : A_LOCAL_TURN_SHOWS_WORKING_BEFORE_IT_ENDS_MS
       )
+      fs.writeFileSync(path.join(agentHome(env, remote), 'fake-agy-delay'), held)
+      fs.writeFileSync(path.join(agentHome(env, remote), 'fake-agy-busy-ms'), held)
 
       await runIn(page, centerTerm(page), '/fail')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
@@ -161,6 +168,10 @@ for (const remote of [false, true]) {
       await expect.poll(() => terminalText(page, tabId), { timeout }).toContain(AGY_EXECUTOR_ERROR)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
       await expect.poll(() => attentionOn(page, tabId), { timeout }).toBe(true)
+
+      await runIn(page, centerTerm(page), '/busy')
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 2 * timeout })
     } finally {
       await quitAndClose(app)
     }

@@ -4897,7 +4897,9 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
   then `systemError`, `error` with `willRetry: false`, `codexErrorInfo: "other"` and the
   `additionalDetails` of the retries as its `message` ("stream disconnected before
   completion: …"), then `turn/completed` `failed` carrying that same `error`. Measured
-  2026-12-06, the same setup as below, one run.
+  2026-12-06: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), the client, `CODEX_HOME` and
+  provider settings below, the fake provider sending `response.created` and closing the
+  connection on every request; one run.
 - Measured 2026-12-04: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), a Node client on a
   stdio `app-server` in a throwaway `CODEX_HOME` with a fake Responses provider
   (`env_key`, `supports_websockets = false`, `request_max_retries = 2`,

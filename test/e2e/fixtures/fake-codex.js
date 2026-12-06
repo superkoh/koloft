@@ -354,7 +354,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               },
               true
             ),
-          (held * attempt) / 3
+          (held * attempt) / 4
         )
       setTimeout(() => {
         if (turn.status !== 'inProgress') return
@@ -371,7 +371,6 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         status(thread, { type: 'systemError' })
         notice(error, false)
         event('turn/completed', { threadId: thread.id, turn })
-        queued.shift()?.()
       }, held)
     }
     const queued = []
