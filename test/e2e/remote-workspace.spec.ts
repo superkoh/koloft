@@ -95,8 +95,10 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
   layoutState,
+  mentionPlanThenAsk,
   workbenchIcon,
   writePlan,
   sendFailingChecks,
@@ -775,6 +777,34 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const note = 'E-RW-28b make it 5 tries'
       await commentOnPlan(page, note)
       await expectOnePromptFromThePassage(() => claudePrompts(transcript), note)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a remote Browse row’s @ Inject into terminal reaches claude on the machine as @ and the path inside the workspace, and the words typed after it go with it as one message', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      writePlan(dir)
+      await addRemoteWorkspace(page, env)
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await row.click()
+      const tabId = await row.getAttribute('data-tab-id')
+      await expect.poll(() => boundSessionId(page, tabId), { timeout: 60_000 }).toBeTruthy()
+      const transcript = transcriptFile(
+        machineHome(env),
+        dir,
+        (await boundSessionId(page, tabId)) ?? ''
+      )
+
+      const words = 'claude on the machine summarize this file'
+      await mentionPlanThenAsk(page, `${remoteKey(env)}/${PLAN_REL}`, words)
+      await expectOnePromptFromTheMention(() => claudePrompts(transcript), words)
     } finally {
       await quitAndClose(app)
     }

@@ -851,6 +851,7 @@ function FilesContextMenu({
   if (!menu.isDir) {
     items.push([bookmarked ? 'Remove bookmark' : 'Add bookmark', onBookmark])
     if (sessionTabId) {
+      // AGY§15 CODEX§36
       items.push([
         '@ Inject into terminal',
         () => {

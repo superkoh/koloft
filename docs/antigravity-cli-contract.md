@@ -1376,6 +1376,27 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   What the box showed, not what a send carried. (agy 1.3.6, Linux arm64, Docker
   `--network none`, inside tmux 3.3a, each write sent with `tmux send-keys -H` and the
   box read with `capture-pane`, 2026-11-11; 1 run each. Not run on 1.5.3.)
+- **`@<path> ` written in one go stays plain text: agy reads it as words, not as a
+  mentioned file.** `@docs/plan.md ` in one write, then `summarize this file` and a CR,
+  each its own write: the input box showed the line with no popup, one CR sent it, and
+  the turn held `<USER_REQUEST>\n@docs/plan.md summarize this file\n</USER_REQUEST>` with
+  nothing more. The file's text was in no request (a codeword in it never reached the
+  fake server). agy has its own mention: a lone `@` opens a list ("conversation:",
+  then files and folders of the workspace, "enter Select · tab Complete"), typing
+  filters it, and a space closes it, keeping what was typed. Only a row taken with Enter
+  becomes a mention: `@docs/pl`, Enter, then the words and a CR sent `@[docs/plan.md]
+  summarize this file`, with `The user has mentioned some items in the form @[ITEM]. …
+  @[docs/plan.md] is a [File]:\n/home/u/proj/docs/plan.md` added to
+  `<ADDITIONAL_METADATA>` — the full path, still not the file's text. Typing
+  `@[docs/plan.md] ` by hand sent it as plain text with no such lines. Tab on `@docs/pl`
+  only completed the box to `@docs/plan.md`, with no space after it, and that too went
+  as plain text. `@docs/plan.md` and CR in one write sent `@docs/plan.md` alone at once,
+  as plain text, so an Enter meant to take the list's row sends the half-written
+  message when the list is not up. `@nosuch/file.md ` showed no list. 2026-12-06, agy
+  1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
+  checked), Docker `--network none`, tmux 3.3a, keys sent with `send-keys`, the API-key
+  route against a fake Gemini server logging every request body; 1 run each. macOS: not
+  probed.
 - During a turn, paste plus Enter queues it ("▸ queued msg", footer "Press up to edit
   queued messages"); it runs right after the turn (`done`, then `working`).
 - A bare line feed (`\n`, Ctrl+J) is a new line in the input box, not an Enter:

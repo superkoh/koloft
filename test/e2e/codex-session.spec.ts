@@ -43,7 +43,9 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
+  mentionPlanThenAsk,
   openInBrowse,
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
@@ -2452,6 +2454,27 @@ test.describe('Codex sessions through the real method chooser, process transport
       const note = 'Codex make it 5 tries'
       await commentOnPlan(page, note)
       await expectOnePromptFromThePassage(() => codexPrompts(env), note)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§36
+  test('a Browse row’s @ Inject into terminal puts @ and its path in the Codex composer, and the words typed after it go with it as one message', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const plan = writePlan(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+
+      const words = 'Codex summarize this file'
+      await mentionPlanThenAsk(page, plan, words)
+      await expectOnePromptFromTheMention(() => codexPrompts(env), words)
     } finally {
       await quitAndClose(app)
     }
