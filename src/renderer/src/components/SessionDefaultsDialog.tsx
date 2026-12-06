@@ -12,6 +12,7 @@ import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { bytesLeft, cleanInstructions, textInUse } from '@core/ownerInstructions'
 import {
   WORKSPACE_TEXT_MAX_BYTES,
+  bytesAlreadyOver,
   workspaceTextBytes
 } from '@plugins/sessions/shared/workspaceInstructions'
 import { modelValue } from '../modelPick'
@@ -142,9 +143,7 @@ export function SessionDefaultsDialog({
 
   const left =
     WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules.trim(), cleanInstructions(instructions))
-  const tooLong =
-    left < 0 &&
-    (rules.trim() !== saved.rules || cleanInstructions(instructions) !== saved.instructions)
+  const tooLong = left < -bytesAlreadyOver(saved.rules, saved.instructions)
 
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {

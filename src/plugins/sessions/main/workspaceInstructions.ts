@@ -12,25 +12,30 @@ import { sanitizeDefaults } from '@shared/sessionDefaults'
 import { isRecord } from '@shared/workbenchState'
 import type { InstructionsBlock } from './instructionsVerb'
 import { basename } from '@shared/preview'
-import { roomForInstructions, rulesAndInstructionsOver } from '../shared/workspaceInstructions'
+import {
+  bytesAlreadyOver,
+  roomForInstructions,
+  rulesAndInstructionsOver
+} from '../shared/workspaceInstructions'
 
 export const workspaceInstructionsPart = (text: string): string =>
   composePrompt('workspace-owner-instructions', { values: { 'owner-instructions': text } })
 
 function versionsWith(
-  versions: readonly InstructionsVersion[] | undefined,
+  saved: SessionDefaults | undefined,
   rules: string,
   text: string,
   by: string,
   at: number
 ): InstructionsVersion[] | undefined {
+  const grace = bytesAlreadyOver(saved?.rules ?? '', textInUse(saved?.instructions))
   const result = savedVersions(
-    versions,
+    saved?.instructions,
     text,
     by,
     at,
-    roomForInstructions(rules),
-    rulesAndInstructionsOver
+    roomForInstructions(rules) + grace,
+    (over) => rulesAndInstructionsOver(over + grace)
   )
   if (!result.ok) throw new Error(result.error)
   return result.versions
@@ -52,8 +57,7 @@ export function savedFromTheDialog(
   const rules = kept.rules ?? ''
   const changed = rules !== (saved?.rules ?? '') || text !== textInUse(saved?.instructions)
   const instructions =
-    (changed ? versionsWith(saved?.instructions, rules, text, OWNER, at) : undefined) ??
-    saved?.instructions
+    (changed ? versionsWith(saved, rules, text, OWNER, at) : undefined) ?? saved?.instructions
   return sanitizeDefaults({ ...kept, instructions })
 }
 
@@ -74,14 +78,14 @@ export const workspaceBlock = (
   read: async () => textInUse((await defaults.read(workspace)).instructions),
   check: async (text) => {
     const saved = await defaults.read(workspace)
-    versionsWith(saved.instructions, saved.rules ?? '', text, '', now())
+    versionsWith(saved, saved.rules ?? '', text, '', now())
   },
   writeIfStill: async (before, after, by) => {
     let written = false
     await defaults.write(workspace, (saved) => {
       if (textInUse(saved?.instructions) !== before) return saved
       written = true
-      const instructions = versionsWith(saved?.instructions, saved?.rules ?? '', after, by, now())
+      const instructions = versionsWith(saved, saved?.rules ?? '', after, by, now())
       return instructions ? sanitizeDefaults({ ...saved, instructions }) : saved
     })
     return written
