@@ -67,7 +67,7 @@ import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import { formatRemoteKey, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { formatRemoteKey, isRemoteKey, keyedOn, parseRemoteKey } from '@shared/remoteKey'
 import {
   defaultControlDir,
   ensureControlDir,
@@ -3713,16 +3713,17 @@ const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 function closableSessions(): ClosableSession[] {
   const live: ClosableSession[] = allSessions()
   const liveIds = new Set(live.map((s) => s.sessionId))
-  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? [])
-    .flatMap((w) => w.rows)
-    .filter((r) => !liveIds.has(r.id))
-    .map((r) => ({
-      sessionId: r.id,
-      nativeSessionId: r.nativeSessionId,
-      backendId: r.backendId,
-      title: r.title,
-      treeRoot: r.cwd
-    }))
+  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
+    w.rows
+      .filter((r) => !liveIds.has(r.id))
+      .map((r) => ({
+        sessionId: r.id,
+        nativeSessionId: r.nativeSessionId,
+        backendId: r.backendId,
+        title: r.title,
+        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd
+      }))
+  )
   return [...live, ...cold]
 }
 
