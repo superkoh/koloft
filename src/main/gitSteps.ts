@@ -25,7 +25,7 @@ function refused(r: GitRunResult, what: string): { ok: false; reason: string } {
 export async function commitAll(run: GitRun, message: string): Promise<GitStepResult> {
   const text = message.trim()
   if (!text) return { ok: false, reason: 'Write a commit message first.' }
-  const added = await run(['add', '-A'])
+  const added = await run(['add', '-A', '--', ':/', `:(top,exclude)${SESSION_WORKTREES_FOLDER}`])
   if (added.code !== 0) return refused(added, 'commit')
   const made = await run(['commit', '-q', '-m', text])
   return made.code === 0 ? { ok: true } : refused(made, 'commit')

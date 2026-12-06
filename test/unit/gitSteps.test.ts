@@ -51,6 +51,13 @@ describe('Commit…', () => {
     ])
   })
 
+  it("leaves Koloft's session worktrees out of the commit when the project does not ignore them", async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    fs.writeFileSync(path.join(repo, 'main-change.txt'), 'main\n')
+    expect(await commitAll(run, 'Main change')).toEqual({ ok: true })
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('main-change.txt')
+  })
+
   it('refuses an empty message without touching git', async () => {
     fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n')
     expect(await commitAll(run, '   ')).toEqual({
