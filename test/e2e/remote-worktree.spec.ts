@@ -346,6 +346,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
         expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('0')
         await expect.poll(() => fs.existsSync(tree), { timeout: 60_000 }).toBe(false)
         expect(kidBranch()).toBe('')
+        expect(sshCommands(env).some((c) => c.includes("'worktree' 'remove'"))).toBe(true)
         await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
         await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
       } finally {

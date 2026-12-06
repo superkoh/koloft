@@ -3815,12 +3815,15 @@ async function endAndRemove(
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
   const machine = parseRemoteKey(info.treeRoot)?.host
-  const runningThereWithNoTab = !tabId && !!workspaceMgr?.machineRunningWithNoTab(target.sessionId)
+  const runningWithNoTabOn = tabId
+    ? undefined
+    : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
+  const koloftEndsIt = !!tabId || !!runningWithNoTabOn
   if (tabId) {
     sendToRenderer(CH.tab.killedByMain, tabId)
     await killTabPty(tabId)
-  } else if (machine && runningThereWithNoTab) {
-    sessionBackends.endOnTheMachine(machine, target.sessionId)
+  } else if (runningWithNoTabOn) {
+    sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
     tell(`${target.title} was opened again, so Koloft did not close it.`)
     return false
@@ -3832,8 +3835,14 @@ async function endAndRemove(
       machineReach
     )
     if (after !== 'gone') {
+      const why =
+        after === 'alive'
+          ? `it is ${STILL_RUNNING_ON_THE_MACHINE}`
+          : `Koloft cannot reach ${machine}`
       tell(
-        `Koloft ended ${target.title} but did not close it: ${after === 'alive' ? `it is ${STILL_RUNNING_ON_THE_MACHINE}` : `Koloft cannot reach ${machine}`}.`
+        koloftEndsIt
+          ? `Koloft ended ${target.title} but did not close it: ${why}.`
+          : `Koloft did not close ${target.title}: ${why}.`
       )
       return false
     }
@@ -3847,9 +3856,7 @@ async function endAndRemove(
     tree && !alreadyRemoved
       ? [
           ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(tabId || runningThereWithNoTab
-            ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
-            : [])
+          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
         ]
       : []
   if (leftSinceTheCheck.length) {
