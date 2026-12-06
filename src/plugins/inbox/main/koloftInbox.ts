@@ -349,7 +349,6 @@ export function doneCard(
 }
 
 export function exitCard(m: AttentionEvent, s: AskedSession): InboxCardInput {
-  const remote = !!s.machine
   return {
     key: signalKey(m),
     level: 'normal',
@@ -362,7 +361,7 @@ export function exitCard(m: AttentionEvent, s: AskedSession): InboxCardInput {
         type: 'facts',
         items: [
           { text: `${BACKEND_LABEL[s.backend]} quit`, tone: 'bad' },
-          { text: remote ? `on ${s.machine}` : 'on this Mac' }
+          { text: s.machine ? `on ${s.machine}` : 'on this Mac' }
         ]
       },
       { type: 'input', id: 'note', placeholder: 'A note for a new session, if you hand it over…' }
@@ -392,20 +391,16 @@ export function exitCard(m: AttentionEvent, s: AskedSession): InboxCardInput {
         },
         then: { done: { state: 'closed', status: 'Handed to a new session' } }
       },
-      ...(remote
-        ? []
-        : [
-            {
-              id: 'close',
-              label: 'Close it for good',
-              style: 'danger' as const,
-              confirm:
-                'It starts once more only to wrap up, then closes its tab and deletes its worktree and branch.',
-              busyText: 'Telling it to wrap up…',
-              run: { type: 'session' as const, session: CARD_SESSION, message: CLOSE_YOURSELF },
-              then: { done: { state: 'in-progress' as const, status: 'Closing it' } }
-            }
-          ])
+      {
+        id: 'close',
+        label: 'Close it for good',
+        style: 'danger',
+        confirm:
+          'It starts once more only to wrap up, then closes its tab and deletes its worktree and branch.',
+        busyText: 'Telling it to wrap up…',
+        run: { type: 'session', session: CARD_SESSION, message: CLOSE_YOURSELF },
+        then: { done: { state: 'in-progress', status: 'Closing it' } }
+      }
     ],
     links: [{ label: 'Open session', to: { type: 'session', session: s.sessionId } }]
   }

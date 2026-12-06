@@ -67,7 +67,7 @@ import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import { formatRemoteKey, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { formatRemoteKey, isRemoteKey, keyedOn, parseRemoteKey } from '@shared/remoteKey'
 import {
   defaultControlDir,
   ensureControlDir,
@@ -3713,16 +3713,17 @@ const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 function closableSessions(): ClosableSession[] {
   const live: ClosableSession[] = allSessions()
   const liveIds = new Set(live.map((s) => s.sessionId))
-  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? [])
-    .flatMap((w) => w.rows)
-    .filter((r) => !liveIds.has(r.id))
-    .map((r) => ({
-      sessionId: r.id,
-      nativeSessionId: r.nativeSessionId,
-      backendId: r.backendId,
-      title: r.title,
-      treeRoot: r.cwd
-    }))
+  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
+    w.rows
+      .filter((r) => !liveIds.has(r.id))
+      .map((r) => ({
+        sessionId: r.id,
+        nativeSessionId: r.nativeSessionId,
+        backendId: r.backendId,
+        title: r.title,
+        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd
+      }))
+  )
   return [...live, ...cold]
 }
 
@@ -3739,7 +3740,7 @@ function leftTabOf(s: SessionInfo | undefined): LeftTab {
 
 function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] {
   return allSessions().filter(
-    (s) => s.tabId !== exceptTabId && s.alive && treeRootOf(s) === treeRoot
+    (s) => s.tabId !== exceptTabId && s.alive && projectInfoOnHost(s.treeRoot).treeRoot === treeRoot
   )
 }
 
@@ -3772,7 +3773,11 @@ async function leftOnceRemovalsEnd(
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const tree = await closingTree(hostGitOut, info ?? projectInfoFor(target.treeRoot))
+  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const machine = parseRemoteKey(where.treeRoot)?.host
+  if (machine && !machineReach.connected(machine))
+    return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
+  const tree = await closingTree(hostGitOut, where)
   if (!tree) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
@@ -3794,7 +3799,7 @@ async function closeSessionFully(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoFor(target.treeRoot)
+    const where = info ?? projectInfoOnHost(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -3814,21 +3819,49 @@ async function endAndRemove(
   tell: (text: string) => void
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
+  const machine = parseRemoteKey(info.treeRoot)?.host
+  const runningWithNoTabOn = tabId
+    ? undefined
+    : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
+  const koloftEndsIt = !!tabId || !!runningWithNoTabOn
   if (tabId) {
     sendToRenderer(CH.tab.killedByMain, tabId)
     await killTabPty(tabId)
+  } else if (runningWithNoTabOn) {
+    sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
     tell(`${target.title} was opened again, so Koloft did not close it.`)
     return false
   }
+  if (machine) {
+    const after = await sessionBackends.waitGoneFromTheMachine(
+      machine,
+      target.sessionId,
+      machineReach
+    )
+    if (after !== 'gone') {
+      const why =
+        after === 'alive'
+          ? `it is ${STILL_RUNNING_ON_THE_MACHINE}`
+          : `Koloft cannot reach ${machine}`
+      tell(
+        koloftEndsIt
+          ? `Koloft ended ${target.title} but did not close it: ${why}.`
+          : `Koloft did not close ${target.title}: ${why}.`
+      )
+      return false
+    }
+  }
   const tree = await closingTree(hostGitOut, info)
   const alreadyRemoved =
-    !!tree && !tree.branches.length && !(await hosts.of(info.treeRoot).dirExists(info.treeRoot))
+    !!tree &&
+    !tree.branches.length &&
+    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
   const leftSinceTheCheck =
     tree && !alreadyRemoved
       ? [
           ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(tabId ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
+          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
         ]
       : []
   if (leftSinceTheCheck.length) {
@@ -3884,8 +3917,6 @@ function cronRunTree(root: string, worktree?: string): ProjectInfo {
 
 const NO_SESSION_FOR_THE_RUN = "Koloft cannot find this run's session."
 const NO_SESSION_TO_CLOSE = 'Koloft cannot find this session in the list.'
-const ON_ANOTHER_MACHINE =
-  'It runs on another machine, where Koloft cannot check what closing it would lose.'
 const THE_OWNERS_AI = 'It is your AI helper, which Koloft keeps open.'
 
 function closableInTab(sessionId: string, tabId: string): ClosableSession | string {
@@ -3893,7 +3924,6 @@ function closableInTab(sessionId: string, tabId: string): ClosableSession | stri
   if (live?.sessionId && live.sessionId !== sessionId) return NO_SESSION_TO_CLOSE
   const found = live?.sessionId ? live : closableSessions().find((s) => s.sessionId === sessionId)
   if (!found || (found.tabId && found.tabId !== tabId)) return NO_SESSION_TO_CLOSE
-  if (hostOfTab(tabId) === 'ssh' || isRemoteKey(found.treeRoot)) return ON_ANOTHER_MACHINE
   if (isButlerNow(tabId)) return THE_OWNERS_AI
   return { ...found, sessionId, tabId }
 }
