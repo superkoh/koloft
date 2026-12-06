@@ -223,8 +223,12 @@ export function mergedAgySettings(
   const notTheUsersBefore = (name: string): string[] =>
     RULES_NOT_THE_USERS in own
       ? strings(notTheUsers[name])
-      : [...strings(ownersLists[name]), ...(name === 'allow' ? everyRuleOfOurs : [])]
-  const usersOwn = Object.fromEntries(
+      : 'permissions' in owners
+        ? strings(ownLists[name])
+        : name === 'allow'
+          ? everyRuleOfOurs
+          : []
+  const usersOwn: Record<string, unknown[]> = Object.fromEntries(
     listNames.map((name) => [
       name,
       strings(ownLists[name]).filter((r) => !notTheUsersBefore(name).includes(r))
@@ -232,7 +236,7 @@ export function mergedAgySettings(
   )
   const rulesNamingAServer = [
     ...Object.values(ownersLists).flatMap(strings),
-    ...listNames.filter((name) => name !== 'allow').flatMap((name) => usersOwn[name])
+    ...listNames.filter((name) => name !== 'allow').flatMap((name) => strings(usersOwn[name]))
   ]
   const ours = [
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
@@ -241,11 +245,11 @@ export function mergedAgySettings(
       .map(allowEveryToolOf),
     ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
-  const notTheUsersNow: Record<string, string[]> = {}
+  const notTheUsersNow: Record<string, unknown[]> = {}
   for (const name of listNames) {
     const list = [
       ...new Set([
-        ...strings(ownersLists[name]),
+        ...(Array.isArray(ownersLists[name]) ? ownersLists[name] : []),
         ...usersOwn[name],
         ...(name === 'allow' ? ours : [])
       ])

@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { shq } from '../../../src/shared/shellQuote'
 import { seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
@@ -457,7 +458,7 @@ export function agyTrustsTheProjectAndFindsKoloftsNode(
     user,
     [
       'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
-      `printf '%s' '${JSON.stringify(settings)}' > .gemini/antigravity-cli/settings.json`,
+      `printf '%s' ${shq(JSON.stringify(settings))} > .gemini/antigravity-cli/settings.json`,
       'ln -s "$(command -v node)" .koloft/node/bin/node'
     ].join(' && ')
   )

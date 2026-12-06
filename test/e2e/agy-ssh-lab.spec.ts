@@ -1048,7 +1048,9 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
             timeout: A_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(true)
-        expect(allowedOn(lab)).toContain(SAVED_RULE)
+        await expect
+          .poll(() => allowedOn(lab), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+          .toContain(SAVED_RULE)
         await expect(rowOfTab(page, first)).toHaveClass(/\bst-waiting\b/, {
           timeout: A_TURN_THROUGH_THE_MIRROR_MS
         })

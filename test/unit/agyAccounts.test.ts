@@ -143,20 +143,24 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home)).permissions).toBeUndefined()
   })
 
-  it("keeps the owner's own permissions on top, a koloft rule the owner wrote included, and the account folder's own rules beside them", () => {
+  it("keeps the owner's own permissions whole on top, a koloft rule and a rule that is not text the owner wrote included; an account folder Koloft has kept no record in yet takes them in place of its own, as before", () => {
+    const notText = { tool: 'x' }
     writeJson(settingsOf(owners), {
-      permissions: { allow: ['command(gh pr list)', 'command(koloft)'], deny: ['command(curl)'] }
+      permissions: {
+        allow: ['command(gh pr list)', 'command(koloft)'],
+        deny: ['command(curl)', notText]
+      }
     })
     writeJson(settingsOf(home), { permissions: { allow: ['command(ls)'] } })
     mergeAgySettings(home, owners, koloft)
     expect(readJson(settingsOf(home)).permissions).toEqual({
-      allow: ['command(gh pr list)', 'command(koloft)', 'command(ls)'],
-      deny: ['command(curl)']
+      allow: ['command(gh pr list)', 'command(koloft)'],
+      deny: ['command(curl)', notText]
     })
     mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
     expect(readJson(settingsOf(home)).permissions).toEqual({
-      allow: ['command(gh pr list)', 'command(koloft)', 'command(ls)'],
-      deny: ['command(curl)']
+      allow: ['command(gh pr list)', 'command(koloft)'],
+      deny: ['command(curl)', notText]
     })
   })
 
