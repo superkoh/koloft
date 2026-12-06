@@ -663,6 +663,35 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
+  // AGY§10 AGY§16
+  test('agy answering while a command it started still runs in the background, then carrying on by itself once that command ends with no status frame of its own, shows the row working again until its last answer', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgy(page, env)
+      const row = agyRows(page)
+      await runIn(page, centerTerm(page), '/bg-carry-on sleep 4')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      const { tabId } = await boundAgy(page)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Carrying on after sleep 4')
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
+      fs.writeFileSync(path.join(env.home, 'fake-agy-carry-on-go'), '')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
+      expect(await terminalText(page, tabId)).toContain('Carried on after sleep 4')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§9 AGY§24
   test('a conversation another agy process holds is refused on resume, with the reason that it is open in another agy window', async ({
     env

@@ -557,6 +557,34 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
+  // AGY§10 AGY§11
+  test('agy on the machine answering while a command it started still runs in the background, then carrying on by itself once that command ends, shows the row working again until its last answer', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const command = `sleep ${BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S}`
+      await runIn(page, centerTerm(page), `/bg-carry-on ${command}`)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+        .toContain(`Carrying on after ${command}`)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      fs.writeFileSync(path.join(machineHome(env), 'fake-agy-carry-on-go'), '')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§29
   test('a command ask declined with 4 in a remote Antigravity tab takes its row off waiting for approval at once, before any next turn', async ({
     env

@@ -1583,19 +1583,16 @@ async function askScenario(turn, spec) {
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-async function backgroundScenario(turn, command) {
-  const c = turn.conv
-  const cmd = command || 'sleep 2'
-  const args = {
-    CommandLine: cmd,
-    Cwd: process.cwd(),
-    WaitMsBeforeAsync: 0,
-    toolAction: 'Running command',
-    toolSummary: cmd
-  }
-  const result = await useTool(turn, {
+function backgroundCommand(c, cmd, whenItEnds) {
+  return {
     name: 'run_command',
-    args,
+    args: {
+      CommandLine: cmd,
+      Cwd: process.cwd(),
+      WaitMsBeforeAsync: 0,
+      toolAction: 'Running command',
+      toolSummary: cmd
+    },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
       ensureDir(tasksDir)
@@ -1609,16 +1606,66 @@ async function backgroundScenario(turn, command) {
       runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
         backgroundTasks.delete(taskId)
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
-        enqueueSelfTurn(c, `Background work finished: ${cmd}`)
+        whenItEnds()
       })
       return {
         background: true,
         content: `Command is running as a background task with task id: ${taskId}. Use manage_task to check on it. Logs at ${pathToFileURL(logFile).href}`
       }
     }
-  })
+  }
+}
+async function backgroundScenario(turn, command) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+  )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
+}
+const CARRY_ON_GATE = 'fake-agy-carry-on-go'
+// AGY§10 AGY§16
+async function carryOnScenario(turn, command) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => carryOnUnannounced(c, cmd).catch(crash))
+  )
+  if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  return finishTurn(turn, 'Started in the background; I will carry on once it ends', {
+    fullyIdle: false,
+    ending: 'none'
+  })
+}
+async function carryOnUnannounced(c, cmd) {
+  while (turnRunning || pendingAsk) await new Promise((resolve) => setTimeout(resolve, 100))
+  if (conversation !== c) return
+  turnRunning = true
+  const turn = { conv: c, invocation: 0, origin: { self: true } }
+  try {
+    streamPush(c, { status: IDLE, executorLoopStatus: IDLE, backgroundTasksUpdate: {} })
+    streamPush(c, { status: RUNNING, executorLoopStatus: RUNNING })
+    updateSummary(c.id, { status: RUNNING, not_fully_idle: 0 })
+    const step = `echo after ${cmd}`
+    await useTool(turn, {
+      name: 'run_command',
+      args: { CommandLine: step, Cwd: process.cwd(), toolAction: 'Running command' },
+      run: () => ({ content: `after ${cmd}` })
+    })
+    say(`Carrying on after ${cmd}: ran ${step}`)
+    while (!fs.existsSync(sentinel(CARRY_ON_GATE))) await pause(100)
+    fs.rmSync(sentinel(CARRY_ON_GATE), { force: true })
+    await finishTurn(turn, `Carried on after ${cmd}`)
+  } catch (error) {
+    if (error !== CANCELLED) throw error
+  } finally {
+    turnRunning = false
+    turnCancelled = false
+    setImmediate(drainQueue)
+  }
 }
 async function subagentScenario(turn, prompt) {
   const parent = turn.conv
@@ -1744,6 +1791,7 @@ const SCENARIOS = {
   '/bash': bashScenario,
   '/ask': askScenario,
   '/bg': backgroundScenario,
+  '/bg-carry-on': carryOnScenario,
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
