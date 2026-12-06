@@ -8,6 +8,8 @@ import { portOffset } from '../../src/shared/worktreeName'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 import {
   addRemoteWorkspace,
+  breakConnection,
+  healConnection,
   installFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -293,7 +295,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`koloft session close from a session on this Mac closes an ended ${backend} worktree session on the machine for good: it refuses while that worktree holds a file not committed, naming it, then removes its row and its worktree folder and branch there`, async ({
+    test(`koloft session close from a session on this Mac closes an ended ${backend} worktree session on the machine for good: it refuses while Koloft cannot reach the machine, and while that worktree holds a file not committed, naming it, then removes its row and its worktree folder and branch there`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -327,6 +329,17 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
 
         await startSessionIn(page, 'ws-a')
         const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+        const connectionDot = page
+          .locator('.ws-head', { hasText: REMOTE_WS_NAME })
+          .locator('.ws-conn')
+        breakConnection(env)
+        await expect(connectionDot).not.toHaveClass(/\bon\b/, { timeout: 60_000 })
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('1')
+        expect(await terminalText(page, closerTab)).toContain('Koloft cannot reach')
+        expect(fs.existsSync(tree)).toBe(true)
+        healConnection(env)
+        await expect(connectionDot).toHaveClass(/\bon\b/, { timeout: 60_000 })
+
         expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('1')
         expect(await terminalText(page, closerTab)).toContain('left-behind.txt')
         await expect(kidRow).toHaveCount(1)

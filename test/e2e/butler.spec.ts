@@ -716,7 +716,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await expect(wsRows(page, 'ws-b')).toHaveCount(0)
 
       expect(await koloftSays(page, "session close 'Yesterday on the build machine'")).toContain(
-        'now'
+        'Closing "Yesterday on the build machine" now'
       )
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
     } finally {

@@ -3772,7 +3772,11 @@ async function leftOnceRemovalsEnd(
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const tree = await closingTree(hostGitOut, info ?? projectInfoOnHost(target.treeRoot))
+  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const machine = parseRemoteKey(where.treeRoot)?.host
+  if (machine && !machineReach.connected(machine))
+    return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
+  const tree = await closingTree(hostGitOut, where)
   if (!tree) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
