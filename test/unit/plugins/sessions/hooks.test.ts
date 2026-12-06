@@ -770,6 +770,35 @@ esac
       expect(quotedPrompt(regDir, 'tabLangShort')).toBe('请先读 /tmp/x/remote-task.md')
     })
 
+    // ADR-0031 AGY§8
+    it('in an Antigravity tab too, a newer input that shows no language keeps the owner’s earlier words, a newer one that shows a language replaces them, and with none that shows one the newest is quoted', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-short-'))
+      const agyScript = path.join(dir, 'hook')
+      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
+      const agyReminderAfter = (...typed: string[]): string => {
+        const transcript = path.join(dir, `${fs.readdirSync(dir).length}.jsonl`)
+        appendTranscript(
+          transcript,
+          typed.map((text) => ({ type: 'USER_INPUT', content: ownerTyped(text) }))
+        )
+        const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
+          input: JSON.stringify({ transcriptPath: transcript }),
+          encoding: 'utf8',
+          env: hookEnv()
+        }).stdout
+        return JSON.parse(out).injectSteps[0].ephemeralMessage
+      }
+      const quoteIn = (told: string): string => /«(.*)»/s.exec(told)![1]
+      expect(agyReminderAfter('先别改代码，帮我查一下', 'ok')).toMatch(writesIn('Chinese'))
+      for (const short of ['A', '1', 'merge', '/tmp/claude-501/x/remote-task.md'])
+        expect(quoteIn(agyReminderAfter('look at the failing test', short))).toBe(
+          'look at the failing test'
+        )
+      expect(quoteIn(agyReminderAfter('先别改代码', 'ok merge it'))).toBe('ok merge it')
+      expect(quoteIn(agyReminderAfter('A', 'ok'))).toBe('ok')
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+
     // ADR-0031 CC§19 CODEX§27
     it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder', () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-transcript-'))
