@@ -1081,33 +1081,34 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
           .locator('[aria-label="Scheduled jobs"]')
       ).toHaveCount(0)
 
-      await page.evaluate(() => {
-        const g = window as unknown as { __copied?: string }
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            writeText: (t: string) => {
-              g.__copied = t
-              return Promise.resolve()
-            }
-          }
-        })
-      })
-
+      await catchClipboardWrites(page)
       await openMenu(page, wsRows(page, REMOTE_WS_NAME).first())
       const rowItems = await menuItemTexts(page)
       expect(rowItems.join(' | ')).not.toContain('Reveal in Finder')
       expect(rowItems.some((t) => t.startsWith('Copy path'))).toBe(true)
       await page.locator('.menu .mi', { hasText: 'Copy path' }).click()
-
-      const copied = await page.evaluate(
-        () => (window as unknown as { __copied?: string }).__copied
-      )
-      expect(copied).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
+      await expect.poll(() => copiedText(page)).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
     } finally {
       await quitAndClose(app)
     }
   })
+
+  const catchClipboardWrites = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const g = window as unknown as { __copied?: string }
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: (t: string) => {
+            g.__copied = t
+            return Promise.resolve()
+          }
+        }
+      })
+    })
+
+  const copiedText = (page: Page): Promise<string | undefined> =>
+    page.evaluate(() => (window as unknown as { __copied?: string }).__copied)
 
   for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
     test(`Copy path on a ${agent.label} session row on the machine gives machine:/path, as on a Claude Code row`, async ({
@@ -1124,24 +1125,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         const row = wsRows(page, REMOTE_WS_NAME).first()
         await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
 
-        await page.evaluate(() => {
-          const g = window as unknown as { __copied?: string }
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              writeText: (t: string) => {
-                g.__copied = t
-                return Promise.resolve()
-              }
-            }
-          })
-        })
-
+        await catchClipboardWrites(page)
         await openMenu(page, row)
         await page.locator('.menu .mi', { hasText: 'Copy path' }).click()
-        await expect
-          .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
-          .toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
+        await expect.poll(() => copiedText(page)).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
       } finally {
         await quitAndClose(app)
       }
