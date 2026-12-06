@@ -683,7 +683,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('the butler closes an ended Claude session and an ended Codex session for good, and is refused an ended session on another machine, which stays listed', async ({
+  test('the butler closes an ended Claude session, an ended Codex session and an ended session on another machine for good', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -716,9 +716,9 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await expect(wsRows(page, 'ws-b')).toHaveCount(0)
 
       expect(await koloftSays(page, "session close 'Yesterday on the build machine'")).toContain(
-        'runs on another machine'
+        'now'
       )
-      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
     } finally {
       await close()
       killFakeRemote(env)
