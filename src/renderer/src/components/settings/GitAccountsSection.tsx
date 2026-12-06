@@ -451,9 +451,8 @@ function GitAccountRow({
       </div>
       {removal?.problem && !onMachine && (
         <div className="acct-confirm">
-          <span>
-            Koloft could not remove <b>{a.login}</b>: {removal.problem}, so it is still here. Unlock
-            the Keychain if macOS asks, then try again.
+          <span className="acct-login-state bad">
+            Koloft could not remove its Keychain token, so the account is kept. Try again to retry.
           </span>
           <button className="mini" onClick={() => onRemove(false)}>
             Try again

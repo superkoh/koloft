@@ -808,8 +808,8 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       fs.chmodSync(env.keychainFile, 0o400)
       try {
         await row.getByRole('button', { name: 'Remove', exact: true }).click()
-        await expect(row.locator('.acct-confirm')).toContainText(
-          'the Keychain would not delete its token'
+        await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
+          'could not remove its Keychain token'
         )
         await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
         expect(keychainEntry(env, 'bob')).toBe(BOB_TOKEN)
