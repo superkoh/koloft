@@ -702,6 +702,26 @@ esac
         tool_name: 'Read'
       })
     const writesIn = (lang: string): RegExp => new RegExp(`^The user writes ${lang}\\. `)
+    const agyReminderAfter = (...typed: string[]): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-said-'))
+      try {
+        const script = path.join(dir, 'hook')
+        fs.writeFileSync(script, AGY_HOOK_SCRIPT)
+        const transcript = path.join(dir, 'transcript.jsonl')
+        appendTranscript(
+          transcript,
+          typed.map((text) => ({ type: 'USER_INPUT', content: ownerTyped(text) }))
+        )
+        const out = spawnSync('sh', [script, 'PreInvocation'], {
+          input: JSON.stringify({ transcriptPath: transcript }),
+          encoding: 'utf8',
+          env: hookEnv()
+        }).stdout
+        return JSON.parse(out).injectSteps[0].ephemeralMessage
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
 
     // CC§17 CC§19
     it('quotes the latest prompt at the prompt and after every tool call; Stop and Notification print nothing', () => {
@@ -768,6 +788,21 @@ esac
         reminder(prompt('tabLangShort', '请先读 /tmp/x/remote-task.md'), 'UserPromptSubmit')
       ).toMatch(writesIn('Chinese'))
       expect(quotedPrompt(regDir, 'tabLangShort')).toBe('请先读 /tmp/x/remote-task.md')
+    })
+
+    // ADR-0031 AGY§8
+    it('in an Antigravity tab too, a newer input that shows no language — a Discord reply’s opening not counted — keeps the owner’s earlier words, a newer one that shows a language replaces them, and with none that shows one the earliest is quoted, as a Claude tab keeps its first', () => {
+      const quoteIn = (told: string): string => /«(.*)»/s.exec(told)![1]
+      expect(agyReminderAfter('先别改代码，帮我查一下', 'ok')).toMatch(writesIn('Chinese'))
+      expect(agyReminderAfter('先别改代码，帮我查一下', '[Discord] ok merge')).toMatch(
+        writesIn('Chinese')
+      )
+      for (const short of ['A', '1', 'merge', '/tmp/claude-501/x/remote-task.md', ''])
+        expect(quoteIn(agyReminderAfter('look at the failing test', short))).toBe(
+          'look at the failing test'
+        )
+      expect(quoteIn(agyReminderAfter('先别改代码', 'ok merge it'))).toBe('ok merge it')
+      expect(quoteIn(agyReminderAfter('A', 'ok'))).toBe('A')
     })
 
     // ADR-0031 CC§19 CODEX§27
@@ -1001,8 +1036,6 @@ esac
       const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
       const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
-      const agyScript = path.join(dir, 'hook')
-      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
       const codexSaid = path.join(dir, 'said')
       let fresh = 0
       const firstPrompt: Record<string, (text: string) => string> = {
@@ -1018,16 +1051,7 @@ esac
             'UserPromptSubmit'
           )
         },
-        agy: (text) => {
-          const transcript = path.join(dir, `${++fresh}.jsonl`)
-          appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
-          const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
-            input: JSON.stringify({ transcriptPath: transcript }),
-            encoding: 'utf8',
-            env: hookEnv()
-          }).stdout
-          return JSON.parse(out).injectSteps[0].ephemeralMessage
-        }
+        agy: (text) => agyReminderAfter(text)
       }
       for (const [agent, judge] of Object.entries(firstPrompt)) {
         expect(
