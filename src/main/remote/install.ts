@@ -465,6 +465,30 @@ ${REMOTE_ENV_LINES}
 ${utilShellPath('${BASH_SOURCE%/*}')}
 `
 
+export const UTIL_SH_LOGIN_FILE = 'util-login.sh'
+
+// PLATFORM§37
+export const UTIL_SH_LOGIN = `koloft_m=\${ENV%/*}
+ENV=$KOLOFT_LOGIN_ENV
+unset KOLOFT_LOGIN_ENV
+[ -n "$ENV" ] || unset ENV
+[ -r /etc/profile ] && command . /etc/profile
+[ -r "$HOME/.profile" ] && command . "$HOME/.profile"
+if [ -n "\${ENV+set}" ]; then eval "koloft_rc=\\"$ENV\\""
+else
+  case "\${KSH_VERSION-}" in
+  *MIRBSD*) koloft_rc=$HOME/.mkshrc ;;
+  *"PD KSH"*|'') koloft_rc= ;;
+  *) koloft_rc=$HOME/.kshrc ;;
+  esac
+fi
+[ -r "$koloft_rc" ] && command . "$koloft_rc"
+unset koloft_rc
+${REMOTE_ENV_LINES}
+${utilShellPath('$koloft_m')}
+unset koloft_m
+`
+
 // PLATFORM§37
 export const UTIL_SH = `#!/bin/sh
 M=$(cd "$(dirname "$0")" && pwd)
@@ -477,6 +501,11 @@ export KOLOFT_UTIL KOLOFT_TAB_ID PATH
 cd "$1" 2>/dev/null || cd
 ${onATerminalEvenWhenSshGaveNone('$3', '$4', '$2', `sh '$M/util.sh' . $2`)}
 mkdir -p "${REMOTE_TABS_DIR}" 2>/dev/null && echo $$ > "${remoteShellPidFile('$2')}"
-case "\${SHELL:-/bin/sh}" in */bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;; esac
+case "\${SHELL:-/bin/sh}" in
+*/bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;;
+*/sh|*/dash|*/ash|*/ksh|*/ksh93|*/mksh)
+  KOLOFT_LOGIN_ENV=\${ENV-}; ENV="$M/${UTIL_SH_LOGIN_FILE}"; export KOLOFT_LOGIN_ENV ENV
+  exec "\${SHELL:-/bin/sh}" -i ;;
+esac
 exec "\${SHELL:-/bin/sh}" -l
 `
