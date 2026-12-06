@@ -45,6 +45,38 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
   await drawn()
 }
 
+const INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS = '1000000'
+
+const A_COST_IN_DOLLARS = /\$\d+\.\d\d/
+
+export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
+  page: Page,
+  tabId: string,
+  agyHome: string
+): Promise<void> {
+  fs.writeFileSync(
+    path.join(agyHome, 'fake-agy-input-tokens'),
+    INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS
+  )
+  const first = 'a turn that costs something'
+  await runIn(page, centerTerm(page), first)
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
+    .toContain(`Answer to: ${first}`)
+  const next = 'the turn after it'
+  await runIn(page, centerTerm(page), next)
+  await expect
+    .poll(
+      async () => {
+        const text = await terminalText(page, tabId)
+        const at = text.lastIndexOf(next)
+        return at < 0 ? '' : text.slice(at)
+      },
+      { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
+    )
+    .toMatch(A_COST_IN_DOLLARS)
+}
+
 export async function agyStatusLineDrawnAgainAfterItsFolderIsRemoved(
   page: Page,
   tabId: string,

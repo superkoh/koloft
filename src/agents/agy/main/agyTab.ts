@@ -8,7 +8,7 @@ import {
   SHARED_FILES,
   SHARED_FOLDERS
 } from './agyAccounts'
-import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
+import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
 import { AGY_VERSION_FILE } from './agyMinimum'
@@ -65,6 +65,13 @@ export function agyLogName(tabId: string): string {
   return `${tabId}.agy.jsonl`
 }
 
+export function agyCostName(tabId: string): string {
+  return `${tabId}.agy-cost`
+}
+
+// AGY§11
+export const AGY_KEEP_COST_SH = `cat > "${REMOTE_HOOK_DIR}/$1"`
+
 // AGY§11
 export function agyLogPointer(conversationId: string): string {
   return `k-${conversationId}${AGY_LOG_POINTER_SUFFIX}`
@@ -120,6 +127,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `[ -f "$T.${file}" ] && { [ -f "${target}" ] || mv "$T.${file}" "${target}"; rm -f "$T.${file}"; }`
   const exported = [
     AGY_LOG_ENV,
+    AGY_COST_ENV,
     NOTICE_ENV,
     AGY_STATUS_FRAMES_ENV,
     ...(s.start ? [AGY_START_ENV] : [])
@@ -139,6 +147,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', { docs: s.docsSkill, koloft: s.koloftSkill }),
     `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
+    `${AGY_COST_ENV}="${REMOTE_HOOK_DIR}/${agyCostName(s.tabId)}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
     `${AGY_STATUS_FRAMES_ENV}=off`,

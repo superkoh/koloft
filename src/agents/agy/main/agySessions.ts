@@ -95,12 +95,14 @@ import {
 } from './agyApi'
 import {
   AGY_HOOK_FILE,
+  AGY_KEEP_COST_SH,
   AGY_KEY_FROM_KOLOFT,
   AGY_SIGN_IN_FROM_KOLOFT,
   AGY_REMOTE_GEMINI,
   AGY_SKILLS,
   AGY_STATUSLINE_FILE,
   AGY_TITLE_FILE,
+  agyCostName,
   agyLogName,
   agyLogPointer,
   agyTab,
@@ -2799,6 +2801,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)
       fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
+    else if (costUsd !== undefined && run.remote)
+      void this.deps.remote
+        .machine(run.remote.host)
+        .sh(AGY_KEEP_COST_SH, [agyCostName(run.tabId)], { input: Buffer.from(String(costUsd)) })
+        .catch(() => undefined)
     this.deps.events(run.tabId, {
       type: 'usage',
       usage: {

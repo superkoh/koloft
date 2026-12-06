@@ -73,6 +73,7 @@ import {
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
+  agyStatusLineShowsTheSessionCostOnTheNextTurn,
   claudeSettingsNameAnotherEffort
 } from './helpers/statusline'
 
@@ -465,6 +466,24 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyStatusLineDrawnAgainAfterItsFolderIsRemoved(page, tabId!, tree)
       expect(machineAgyCalls(env)).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§11
+  test('a remote Antigravity session’s status line shows what its turns cost so far, as a local one does', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
     } finally {
       await quitAndClose(app)
     }
