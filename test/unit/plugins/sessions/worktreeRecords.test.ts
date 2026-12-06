@@ -129,7 +129,8 @@ function gitRepo(): string {
 function worktreeList(
   registry: SessionBackends,
   listedByGit: WorktreeInfo[],
-  onDisk: string[]
+  onDisk: string[],
+  unreachable: string[] = []
 ): (workspace: string) => Promise<WorktreeInfo[]> {
   const handlers = new Map<string, (...args: never[]) => unknown>()
   const ipc: MainIpc = {
@@ -141,7 +142,10 @@ function worktreeList(
   registerChannels(ipc, {
     backends: registry,
     worktrees: async () => listedByGit,
-    dirExists: async (dir: string) => onDisk.includes(dir)
+    dirExistsOrThrow: async (dir: string) => {
+      if (unreachable.includes(dir)) throw new Error('ssh: the link to the machine is down')
+      return onDisk.includes(dir)
+    }
   } as unknown as Parameters<typeof registerChannels>[1])
   const list = handlers.get(CHANNELS.worktrees) as (workspace: string) => Promise<WorktreeInfo[]>
   return (workspace) => list(workspace)
@@ -288,6 +292,34 @@ describe('the records agents keep of the worktrees they made', () => {
         branch: 'worktree-gone-too',
         recoveryResourceId: goneOfTheLaterAgent.id,
         recoveryBackend: SECOND_KEEPER
+      }
+    ])
+  })
+
+  it('a recorded worktree whose folder cannot be looked at, as the link to its machine is down, is listed but not offered for rebuilding, while one known gone still is', async () => {
+    const { registry, store } = everyAgent()
+    const unreachable = recordOf('unreachable')
+    const unreachableListed = recordOf('unreachable-listed')
+    const gone = recordOf('gone')
+    store(FIRST_KEEPER).putResource(unreachable)
+    store(FIRST_KEEPER).putResource(unreachableListed)
+    store(FIRST_KEEPER).putResource(gone)
+    const listed = { name: 'unreachable-listed', dir: treeNamed('unreachable-listed') }
+    const list = worktreeList(
+      registry,
+      [listed],
+      [],
+      [treeNamed('unreachable'), treeNamed('unreachable-listed')]
+    )
+    expect(await list(REPO)).toEqual([
+      listed,
+      { name: 'unreachable', dir: treeNamed('unreachable'), branch: 'worktree-unreachable' },
+      {
+        name: 'gone',
+        dir: treeNamed('gone'),
+        branch: 'worktree-gone',
+        recoveryResourceId: gone.id,
+        recoveryBackend: FIRST_KEEPER
       }
     ])
   })
