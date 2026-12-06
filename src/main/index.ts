@@ -3739,7 +3739,7 @@ function leftTabOf(s: SessionInfo | undefined): LeftTab {
 
 function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] {
   return allSessions().filter(
-    (s) => s.tabId !== exceptTabId && s.alive && treeRootOf(s) === treeRoot
+    (s) => s.tabId !== exceptTabId && s.alive && projectInfoOnHost(s.treeRoot).treeRoot === treeRoot
   )
 }
 
@@ -3772,7 +3772,7 @@ async function leftOnceRemovalsEnd(
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const tree = await closingTree(hostGitOut, info ?? projectInfoFor(target.treeRoot))
+  const tree = await closingTree(hostGitOut, info ?? projectInfoOnHost(target.treeRoot))
   if (!tree) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
@@ -3794,7 +3794,7 @@ async function closeSessionFully(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoFor(target.treeRoot)
+    const where = info ?? projectInfoOnHost(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -3814,21 +3814,42 @@ async function endAndRemove(
   tell: (text: string) => void
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
+  const machine = parseRemoteKey(info.treeRoot)?.host
+  const runningThereWithNoTab = !tabId && !!workspaceMgr?.machineRunningWithNoTab(target.sessionId)
   if (tabId) {
     sendToRenderer(CH.tab.killedByMain, tabId)
     await killTabPty(tabId)
+  } else if (machine && runningThereWithNoTab) {
+    sessionBackends.endOnTheMachine(machine, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
     tell(`${target.title} was opened again, so Koloft did not close it.`)
     return false
   }
+  if (machine) {
+    const after = await sessionBackends.waitGoneFromTheMachine(
+      machine,
+      target.sessionId,
+      machineReach
+    )
+    if (after !== 'gone') {
+      tell(
+        `Koloft ended ${target.title} but did not close it: ${after === 'alive' ? `it is ${STILL_RUNNING_ON_THE_MACHINE}` : `Koloft cannot reach ${machine}`}.`
+      )
+      return false
+    }
+  }
   const tree = await closingTree(hostGitOut, info)
   const alreadyRemoved =
-    !!tree && !tree.branches.length && !(await hosts.of(info.treeRoot).dirExists(info.treeRoot))
+    !!tree &&
+    !tree.branches.length &&
+    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
   const leftSinceTheCheck =
     tree && !alreadyRemoved
       ? [
           ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(tabId ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
+          ...(tabId || runningThereWithNoTab
+            ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
+            : [])
         ]
       : []
   if (leftSinceTheCheck.length) {
@@ -3884,8 +3905,6 @@ function cronRunTree(root: string, worktree?: string): ProjectInfo {
 
 const NO_SESSION_FOR_THE_RUN = "Koloft cannot find this run's session."
 const NO_SESSION_TO_CLOSE = 'Koloft cannot find this session in the list.'
-const ON_ANOTHER_MACHINE =
-  'It runs on another machine, where Koloft cannot check what closing it would lose.'
 const THE_OWNERS_AI = 'It is your AI helper, which Koloft keeps open.'
 
 function closableInTab(sessionId: string, tabId: string): ClosableSession | string {
@@ -3893,7 +3912,6 @@ function closableInTab(sessionId: string, tabId: string): ClosableSession | stri
   if (live?.sessionId && live.sessionId !== sessionId) return NO_SESSION_TO_CLOSE
   const found = live?.sessionId ? live : closableSessions().find((s) => s.sessionId === sessionId)
   if (!found || (found.tabId && found.tabId !== tabId)) return NO_SESSION_TO_CLOSE
-  if (hostOfTab(tabId) === 'ssh' || isRemoteKey(found.treeRoot)) return ON_ANOTHER_MACHINE
   if (isButlerNow(tabId)) return THE_OWNERS_AI
   return { ...found, sessionId, tabId }
 }

@@ -3,7 +3,9 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, quitAndClose } from './helpers/app'
+import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { portOffset } from '../../src/shared/worktreeName'
+import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 import {
   addRemoteWorkspace,
   installFakeRemote,
@@ -22,9 +24,13 @@ import {
   gitWorktreeAdd,
   INCLUDED_ENV,
   openWorktreeSession,
+  picksFor,
   resumedId,
   sendShortcut,
+  startSessionIn,
+  terminalText,
   waitForCalls,
+  wsGroup,
   wsMenuTexts,
   wsRows
 } from './helpers/p1'
@@ -285,4 +291,65 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       await quitAndClose(app)
     }
   })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session close from a session on this Mac closes an ended ${backend} worktree session on the machine for good: it refuses while that worktree holds a file not committed, naming it, then removes its row and its worktree folder and branch there`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      installOnTheMachine(env, backend)
+      gitInit(remoteDir(env))
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        expect(
+          await koloftInSession(
+            page,
+            parentTab,
+            `session new ${picksFor(backend)} -w kid --name kid -- hello`
+          )
+        ).toBe('0')
+        const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )!
+        const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'kid')
+        expect(fs.statSync(tree).isDirectory()).toBe(true)
+        fs.writeFileSync(path.join(tree, 'left-behind.txt'), 'not committed')
+
+        await page.evaluate((tab) => window.api.terminal.kill(tab), kidTab)
+        await expect(kidRow).toHaveClass(/\bcold\b/, { timeout: 90_000 })
+
+        await startSessionIn(page, 'ws-a')
+        const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('1')
+        expect(await terminalText(page, closerTab)).toContain('left-behind.txt')
+        await expect(kidRow).toHaveCount(1)
+        expect(fs.existsSync(tree)).toBe(true)
+
+        const kidBranch = (): string =>
+          execFileSync(
+            'git',
+            ['-C', remoteDir(env), 'branch', '--list', 'worktree-kid', '--format=%(refname:short)'],
+            { encoding: 'utf8' }
+          ).trim()
+        execFileSync('git', ['-C', tree, 'clean', '-fdq'])
+        expect(
+          execFileSync('git', ['-C', tree, 'status', '--porcelain'], { encoding: 'utf8' })
+        ).toBe('')
+        expect(kidBranch()).toBe('worktree-kid')
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('0')
+        await expect.poll(() => fs.existsSync(tree), { timeout: 60_000 }).toBe(false)
+        expect(kidBranch()).toBe('')
+        await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 })

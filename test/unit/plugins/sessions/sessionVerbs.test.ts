@@ -2148,7 +2148,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ended('site-id', 'claude', 'site-build')
   ]
 
-  it('close takes a session on this computer, Claude or Codex, ended or open, in any workspace, off the list, and refuses, closing nothing, one on another machine and the open butler', async () => {
+  it('close takes a session on this computer or another machine, Claude or Codex, ended or open, in any workspace, off the list, and refuses, closing nothing, the open butler', async () => {
     const withEnded = sidebar([
       [
         WS,
@@ -2166,13 +2166,13 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect((await verb(['close', 'old-work'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', OTHER_THREAD], from('butler'))).exit).toBe(0)
     expect(closed).toEqual(['old-id', ENDED_CODEX])
-    expect((await verb(['close', 'api-old'], from('butler'))).text).toContain('another machine')
+    expect((await verb(['close', 'api-old'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', 'Alfred'], from('fix'))).text).toContain('is the butler')
-    expect(closed).toEqual(['old-id', ENDED_CODEX])
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old'])
     expect((await verb(['close', 'fix-login'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', 'site-build'], from('butler'))).exit).toBe(0)
     expect((await verb(['close'], from('butler'))).exit).toBe(0)
-    expect(closed).toEqual(['old-id', ENDED_CODEX, 'fix-id', 'site-id', 'cond-id'])
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old', 'fix-id', 'site-id', 'cond-id'])
   })
 
   it('close from the butler closes nothing and lists what is left when an ended session’s worktree holds work', async () => {
