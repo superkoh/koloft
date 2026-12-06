@@ -44,6 +44,7 @@ if [ "$1" = run ]; then
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "k-<session id>" pty-t1 "k-<session id>" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
   trap : INT QUIT
   (
+  printf '%s\n' 'koloft: account work'
   set -- claude --settings "$HOME/.koloft/tabs/pty-t1.json" --plugin-dir "$M/docs-plugin/" '--session-id' '<session id>'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"
@@ -79,7 +80,6 @@ exited() {
 unset account_env; account_env=$(cat "$HOME/.koloft/tabs/pty-t1.env" 2>/dev/null); rm -f "$HOME/.koloft/tabs/pty-t1.env"
 sh "$M/ensure.sh" || exit $?
 cd '/home/me/proj' || exit 3
-echo 'koloft: account work'
 rm -f "$HOME/.koloft/hook-sessions/pty-t1.json" "$HOME/.koloft/hook-sessions/pty-t1.status.jsonl" "$HOME/.koloft/tabs/pty-t1.exit" "$HOME/.koloft/tabs/pty-t1.screen" "$HOME/.koloft/tabs/pty-t1.tmux" "$HOME/.koloft/tabs/pty-t1.started-by"
 # CC§10
 CJ="$HOME/.claude.json"
