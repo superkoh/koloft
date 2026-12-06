@@ -1,8 +1,9 @@
 import fs from 'fs'
 
-export class LineTail {
-  private rest = ''
+const READ_CHUNK_BYTES = 4 * 1024 * 1024
+const NEWLINE = 0x0a
 
+export class LineTail {
   constructor(
     readonly file: string,
     private onLine: (line: string) => void,
@@ -19,13 +20,23 @@ export class LineTail {
     }
     try {
       const size = fs.fstatSync(fd).size
-      if (size <= this.offset) return
-      const buf = Buffer.alloc(size - this.offset)
-      fs.readSync(fd, buf, 0, buf.length, this.offset)
-      this.offset = size
-      const lines = (this.rest + buf.toString('utf8')).split('\n')
-      this.rest = lines.pop() ?? ''
-      for (const line of lines) if (line) this.onLine(line)
+      let unfinished = Buffer.alloc(0)
+      while (this.offset + unfinished.length < size) {
+        const chunk = Buffer.alloc(
+          Math.min(READ_CHUNK_BYTES, size - this.offset - unfinished.length)
+        )
+        const got = fs.readSync(fd, chunk, 0, chunk.length, this.offset + unfinished.length)
+        if (got === 0) return
+        const data = Buffer.concat([unfinished, chunk.subarray(0, got)])
+        let start = 0
+        for (let end = data.indexOf(NEWLINE); end >= 0; end = data.indexOf(NEWLINE, start)) {
+          const line = data.toString('utf8', start, end)
+          this.offset += end + 1 - start
+          start = end + 1
+          if (line) this.onLine(line)
+        }
+        unfinished = data.subarray(start)
+      }
     } finally {
       fs.closeSync(fd)
     }

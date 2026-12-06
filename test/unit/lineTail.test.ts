@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { LineTail } from '../../src/main/lineTail'
+
+function logFile(text: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-linetail-'))
+  const file = path.join(dir, 'agy.jsonl')
+  fs.writeFileSync(file, text)
+  return file
+}
+
+describe('reading a log as it grows', () => {
+  it('hands on every whole line of a backlog larger than one read, multi-byte characters across the read edges included, and keeps an unfinished last line for later', () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `${i} ${'日本語'.repeat(1000 + (i % 7))}`)
+    const file = logFile(`${lines.join('\n')}\n{"half":`)
+    const seen: string[] = []
+    const tail = new LineTail(file, (line) => seen.push(line))
+    tail.read()
+    expect(seen).toEqual(lines)
+    fs.appendFileSync(file, '1}\n')
+    tail.read()
+    expect(seen.at(-1)).toBe('{"half":1}')
+    expect(seen).toHaveLength(lines.length + 1)
+  })
+
+  it('leaves the lines after one that throws for the next read, and never hands on the throwing line twice', () => {
+    const file = logFile('one\nbad\ntwo\nthree\n')
+    const seen: string[] = []
+    const tail = new LineTail(file, (line) => {
+      if (line === 'bad') throw new Error('bad line')
+      seen.push(line)
+    })
+    expect(() => tail.read()).toThrow('bad line')
+    expect(seen).toEqual(['one'])
+    tail.read()
+    expect(seen).toEqual(['one', 'two', 'three'])
+  })
+})
