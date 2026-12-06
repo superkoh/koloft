@@ -309,7 +309,7 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
   }
 })
 
-// CC§12 CC§13
+// CC§12 CC§13 PLATFORM§35
 function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`

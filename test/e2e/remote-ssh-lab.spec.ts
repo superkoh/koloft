@@ -512,38 +512,42 @@ async function typeAndSubmit(page: Page, session: RealSession, text: string): Pr
 }
 
 test.describe('remote workspaces against real sshd machines behind a company jump host (Docker)', () => {
-  // PLATFORM§3
-  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent and showing the account it runs under while it runs in tmux", async ({
+  // PLATFORM§3 PLATFORM§35 CC§12
+  test("E-SSH-01: with a key, through the jump host: connects before any session, lists and reads files, and a session starts and shows up, its tab free of GNU tar's warnings about the files Koloft sent and, while claude runs in tmux there and the tab keeps its size, showing the account it runs under", async ({
     env
   }) => {
-    await withLab(env, async ({ page }) => {
-      await addMachine(page, 'kt-key', 'kuser')
-      await connectsListsAndReads(page, 'kt-key', 'kuser')
-      await startSessionIn(page, 'kt-key', { remote: true })
-      await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/)
-      const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive
-      )!
-      const beforeTmux = await page.evaluate((id) => {
-        const b = (
-          window as unknown as {
-            __koloftTerms: Record<
-              string,
-              {
-                buffer: {
-                  normal: { length: number; getLine(i: number): { translateToString(): string } }
+    await withLab(
+      env,
+      async ({ page }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await connectsListsAndReads(page, 'kt-key', 'kuser')
+        await startSessionIn(page, 'kt-key', { remote: true })
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/)
+        const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.alive
+        )!
+        expect(await terminalText(page, tabId)).toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
+        const normalBuffer = await page.evaluate((id) => {
+          const b = (
+            window as unknown as {
+              __koloftTerms: Record<
+                string,
+                {
+                  buffer: {
+                    normal: { length: number; getLine(i: number): { translateToString(): string } }
+                  }
                 }
-              }
-            >
-          }
-        ).__koloftTerms[id].buffer.normal
-        return Array.from({ length: b.length }, (_, i) => b.getLine(i)!.translateToString()).join(
-          '\n'
-        )
-      }, tabId)
-      expect(beforeTmux).not.toContain('tar: ')
-      expect(await terminalText(page, tabId)).toContain(`koloft: → ${E2E_CLAUDE_ACCOUNT}`)
-    })
+              >
+            }
+          ).__koloftTerms[id].buffer.normal
+          return Array.from({ length: b.length }, (_, i) => b.getLine(i)!.translateToString()).join(
+            '\n'
+          )
+        }, tabId)
+        expect(normalBuffer).not.toContain('tar: ')
+      },
+      () => seedWorkbenchDefault(env, false)
+    )
   })
 
   test('E-SSH-54: a Claude Code start that fails before tmux, on a machine without tmux that cannot install it, leaves the account’s key in no file there, before and after its tab closes', async ({
