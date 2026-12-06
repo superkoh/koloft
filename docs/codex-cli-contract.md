@@ -3742,6 +3742,17 @@ the one before, the screen read back through `pyte`.
   `ESC[1;3D` moved one word left and `ESC DEL` deleted one word. 2026-11-09, Codex CLI
   0.166.0, `codex --no-daemon` in a python pty read through `pyte`, a scratch
   `CODEX_HOME` with an API-key `auth.json`.
+- **A typed `@<path> ` is plain text, and Codex's own file list gives no more.**
+  `@docs/plan.md ` (the Files tab's "@ Inject into terminal"), then `summarize this
+  file`, then Enter, each its own write: the model request held the user text
+  `@docs/plan.md summarize this file` and nothing of the file (a codeword in it reached
+  no request), with and without `-c disable_paste_burst=true` (§36). Typing `@docs/pl`
+  opens Codex's "Mentions" list; taking `docs/plan.md` there with Enter put
+  `docs/plan.md` (no `@`) in the composer, and the request held only that text too.
+  2026-12-06, codex-cli 0.174.0 (`@openai/codex@0.174.0-linux-arm64`), plain `codex`
+  in tmux 3.3a in Docker `--network none`, a throwaway `HOME` and `CODEX_HOME` whose
+  `config.toml` points the model at a fake Responses server logging every request body;
+  not the `--remote` launch Koloft's tabs use; 1 run each.
 
 ## 26. Reaching the Workbench browser: sandbox, MCP servers and their environment
 
@@ -4790,17 +4801,6 @@ and once with `-c disable_paste_burst=true` on the TUI's command line, in a fres
   - a lone LF between two typed words (Koloft's Shift+Enter) — a new line, not a send;
   - Left, Left and Backspace in typed text (0.166.0 only);
   - `@docs/plan.md ` and then a typed request (the Files tab's "mention", 0.166.0 only).
-- **On 0.174.0 the Files tab's mention still reaches the model as the typed text, and
-  Codex's own file list gives no more.** `@docs/plan.md `, then `summarize this file`,
-  then Enter (each its own write): the model request held the user text
-  `@docs/plan.md summarize this file` and nothing of the file (a codeword in it reached
-  no request), with and without `-c disable_paste_burst=true`. Typing `@docs/pl` opens
-  Codex's "Mentions" list; taking `docs/plan.md` there with Enter put `docs/plan.md`
-  (no `@`) in the composer, and the request held only that text too. 2026-12-06,
-  codex-cli 0.174.0 (`@openai/codex@0.174.0-linux-arm64`), plain `codex` in tmux 3.3a
-  in Docker `--network none`, a throwaway `HOME` and `CODEX_HOME` whose `config.toml`
-  points the model at a fake Responses server logging every request body; not the
-  `--remote` launch Koloft's tabs use; 1 run each.
 - **Two writes are taken differently, and neither is one Koloft makes.** `first`, CR,
   `second` in one unmarked write: without the key the CR became a line break and nothing
   was sent; with it `first` was sent at once and `second` stayed in the composer. Text

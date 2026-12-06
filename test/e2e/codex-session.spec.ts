@@ -2459,7 +2459,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  // CODEX§36
+  // CODEX§25
   test('a Browse row’s @ Inject into terminal puts @ and its path in the Codex composer, and the words typed after it go with it as one message', async ({
     env
   }) => {

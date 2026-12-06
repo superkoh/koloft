@@ -507,6 +507,7 @@ export async function mentionPlanThenAsk(
   await browseRow(page, planPath).click({ button: 'right' })
   await rowMenu(page).getByText('@ Inject into terminal', { exact: true }).click()
   await expect(rowMenu(page)).toHaveCount(0)
+  await expect(centerTerm(page)).toContainText(`@${PLAN_REL}`, { timeout: 30_000 })
   await centerTerm(page).click()
   await page.keyboard.type(words)
   await page.keyboard.press('Enter')
