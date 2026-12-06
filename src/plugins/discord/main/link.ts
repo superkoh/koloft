@@ -482,7 +482,7 @@ export class DiscordLink {
     return THREAD_TYPES.includes(c.type) && c.owner_id === this.botId
   }
 
-  archiveThread(threadId: string): Promise<unknown> {
+  async archiveThread(threadId: string): Promise<unknown> {
     return this.api().request('PATCH', `/channels/${threadId}`, { archived: true })
   }
 
@@ -500,7 +500,7 @@ export class DiscordLink {
   }
 
   // PLATFORM§39
-  addToThread(threadId: string, userId: string): Promise<unknown> {
+  async addToThread(threadId: string, userId: string): Promise<unknown> {
     return this.api().request('PUT', `/channels/${threadId}/thread-members/${userId}`)
   }
 
