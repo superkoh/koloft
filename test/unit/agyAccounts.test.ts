@@ -20,6 +20,8 @@ import {
 import type { AccountMeta, AccountView } from '../../src/shared/types'
 import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
+import type { AgySessions } from '../../src/agents/agy/main/agySessions'
+import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
 
 let root: string
 let home: string
@@ -480,46 +482,55 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
   })
 
-  it('a Google sign-in on a Mac with no agy to read its quota is marked as missing the program, not as a network failure', async () => {
-    const acct: AccountMeta = {
-      name: 'work',
-      kind: 'agy-home',
-      enabled: true,
-      fable: 'unknown',
-      status: 'ok',
-      addedAt: 0
-    }
-    const userData = path.join(root, 'userData')
-    const signedInHome = agyHomeOf(userData, 'work')
-    writeJson(path.join(signedInHome, 'antigravity-cli', 'cache', 'onboarding.json'), {
-      onboardingComplete: true
-    })
-    fs.writeFileSync(agyTokenFile(signedInHome), '{}')
-    const usageViews = new Map<string, Partial<AccountView>>()
-    const { probeAgyAccounts } = agyHomeAccounts({
-      app: { getPath: () => userData },
-      accountViews: () => [],
-      allLimitedNotice: () => undefined,
-      findAccount: () => acct,
-      foldHomeSignIn: () => {},
-      listAccounts: () => [acct],
-      noteHomeAccount: () => {},
-      pushHomeAccount: () => {},
-      savedHomeUsageOf: () => undefined,
-      usageViews,
-      viewKey: (name, kind) => `${kind}:${name}`,
-      sessionAccounts: () => undefined,
-      keychainRead: async () => null,
-      keychainWrite: async () => true,
-      ownersGemini: () => owners,
-      agySessions: () => null,
-      signInInATab: async () => {
-        throw new Error('no sign-in here')
+  it.each([
+    [AGY_NOT_INSTALLED, 'program-missing'],
+    ['Could not load the shell environment.', 'network']
+  ])(
+    'a Google sign-in whose agy cannot be run because %j is marked %s',
+    async (reason, probeError) => {
+      const acct: AccountMeta = {
+        name: 'work',
+        kind: 'agy-home',
+        enabled: true,
+        fable: 'unknown',
+        status: 'ok',
+        addedAt: 0
       }
-    })
-    await probeAgyAccounts()
-    expect(usageViews.get('agy-home:work')?.probeError).toBe('program-missing')
-  })
+      const userData = path.join(root, 'userData')
+      const signedInHome = agyHomeOf(userData, 'work')
+      writeJson(path.join(signedInHome, 'antigravity-cli', 'cache', 'onboarding.json'), {
+        onboardingComplete: true
+      })
+      fs.writeFileSync(agyTokenFile(signedInHome), '{}')
+      const usageViews = new Map<string, Partial<AccountView>>()
+      const { probeAgyAccounts } = agyHomeAccounts({
+        app: { getPath: () => userData },
+        accountViews: () => [],
+        allLimitedNotice: () => undefined,
+        findAccount: () => acct,
+        foldHomeSignIn: () => {},
+        listAccounts: () => [acct],
+        noteHomeAccount: () => {},
+        pushHomeAccount: () => {},
+        savedHomeUsageOf: () => undefined,
+        usageViews,
+        viewKey: (name, kind) => `${kind}:${name}`,
+        sessionAccounts: () => undefined,
+        keychainRead: async () => null,
+        keychainWrite: async () => true,
+        ownersGemini: () => owners,
+        agySessions: () =>
+          ({
+            availability: async () => ({ id: 'agy', available: false, reason })
+          }) as unknown as AgySessions,
+        signInInATab: async () => {
+          throw new Error('no sign-in here')
+        }
+      })
+      await probeAgyAccounts()
+      expect(usageViews.get('agy-home:work')?.probeError).toBe(probeError)
+    }
+  )
 })
 
 describe('pickAgyHome (starting an Antigravity session)', () => {

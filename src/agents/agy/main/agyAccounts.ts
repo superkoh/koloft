@@ -32,6 +32,7 @@ import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { AGY_APP_DIR } from './agyStore'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 
 const AGY_HOMES = 'agy-homes'
@@ -525,8 +526,11 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
 
   async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
     const agySessions = deps.agySessions()
-    const binary = await agyBinary()
-    if (!binary) return 'program-missing'
+    const availability = await agySessions?.availability()
+    if (availability?.available === false && availability.reason === AGY_NOT_INSTALLED)
+      return 'program-missing'
+    const binary = availability?.available && agySessions?.cliBinary
+    if (!binary) return 'network'
     return (
       (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
       'network'
