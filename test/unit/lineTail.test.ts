@@ -13,7 +13,7 @@ afterEach(() => {
 function logFile(text: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-linetail-'))
   dirs.push(dir)
-  const file = path.join(dir, 'agy.jsonl')
+  const file = path.join(dir, 'log.jsonl')
   fs.writeFileSync(file, text)
   return file
 }
@@ -21,6 +21,7 @@ function logFile(text: string): string {
 describe('reading a log as it grows', () => {
   it('hands on every whole line of a backlog larger than one read, a line longer than one read and multi-byte characters across the read edges included, and keeps an unfinished last line for later', () => {
     const lines = Array.from({ length: 700 }, (_, i) => `${i} ${'日本語'.repeat(1000 + (i % 7))}`)
+    lines.unshift(`${'x'.repeat(4 * 1024 * 1024 - 1)}日本`)
     lines.splice(350, 0, `long ${'x'.repeat(9 * 1024 * 1024)}`)
     const file = logFile(`${lines.join('\n')}\n{"half":`)
     const seen: string[] = []

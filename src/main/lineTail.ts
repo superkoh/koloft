@@ -25,21 +25,17 @@ export class LineTail {
     }
     try {
       const size = fs.fstatSync(fd).size
-      const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES)
       while (this.readAt < size) {
-        const got = fs.readSync(
-          fd,
-          chunk,
-          0,
-          Math.min(chunk.length, size - this.readAt),
-          this.readAt
-        )
+        const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, size - this.readAt))
+        const got = fs.readSync(fd, chunk, 0, chunk.length, this.readAt)
         if (got === 0) return
         this.readAt += got
-        const piece = Buffer.from(chunk.subarray(0, got))
+        const piece = chunk.subarray(0, got)
         let start = 0
         for (let end = piece.indexOf(NEWLINE); end >= 0; end = piece.indexOf(NEWLINE, start)) {
-          const bytes = Buffer.concat([...this.unfinished, piece.subarray(start, end)])
+          const bytes = this.unfinished.length
+            ? Buffer.concat([...this.unfinished, piece.subarray(start, end)])
+            : piece.subarray(start, end)
           this.unfinished = []
           this.offset += bytes.length + 1
           start = end + 1
