@@ -213,13 +213,22 @@ const MACHINES_FOR_THE_KOLOFT_COMMAND: [LabAlias, string][] = [
   ['kt-tcsh', 'tuser'],
   ['kt-fish', 'fuser']
 ]
-const ONE_MACHINE_PER_LOGIN_SHELL = MACHINES_FOR_THE_KOLOFT_COMMAND.filter(
-  ([alias]) => alias !== 'kt-few'
-)
+const ONE_MACHINE_PER_LOGIN_SHELL: [LabAlias, string][] = [
+  ...MACHINES_FOR_THE_KOLOFT_COMMAND.filter(([alias]) => alias !== 'kt-few'),
+  ['kt-dash', 'duser'],
+  ['kt-ksh', 'kshuser']
+]
 const LOGIN_SHELL_OF: Record<string, string> = {
   'kt-key': 'bash',
   'kt-tcsh': 'tcsh',
-  'kt-fish': 'fish'
+  'kt-fish': 'fish',
+  'kt-dash': 'sh',
+  'kt-ksh': 'ksh'
+}
+const SLEEP_AS_ITS_OWN_PROGRAM_EVEN_IN_KSH93 = '/bin/sleep 60'
+const LAB_RC_SET_BY_THE_LOGINS_RC_FILE: Partial<Record<LabAlias, string>> = {
+  'kt-dash': 'duser-shrc',
+  'kt-ksh': 'kshuser-kshrc'
 }
 const A_SHELL_REPORT_FROM_THE_MACHINE_MS = 30_000
 
@@ -1146,7 +1155,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-27: koloft open, typed in the Workbench shell of a session on the machine, shows a file there in that session’s Workbench, on machines whose login shell is bash (whose /etc/profile resets PATH), tcsh and fish', async ({
+  test('E-SSH-27: koloft open, typed in the Workbench shell of a session on the machine, shows a file there in that session’s Workbench, on machines whose login shell is bash, dash or ksh (whose /etc/profile resets PATH; the rc file the login names still runs), tcsh and fish', async ({
     env
   }) => {
     await withLab(env, async ({ app, page }) => {
@@ -1154,6 +1163,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await addMachine(page, alias, user)
         await startSessionIn(page, alias, { remote: true })
         await openSessionTerminal(app, page)
+        const rc = LAB_RC_SET_BY_THE_LOGINS_RC_FILE[alias]
+        if (rc) {
+          const ptyId = await page.locator('.wb-panel .wb-term:visible').getAttribute('data-pty')
+          await runIn(page, panelTerm(page), 'echo "rc=$LAB_RC"')
+          await expect.poll(() => terminalText(page, ptyId!)).toContain(`rc=${rc}`)
+        }
         await runIn(page, panelTerm(page), 'koloft open README.md')
         await expect(artifactBody(page)).toContainText(`koloft-ssh-lab marker for ${user}`, {
           timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
@@ -1162,7 +1177,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-36: the Workbench shell of a session on the machine is named for the program running there, not ssh, and its folder follows cd there, on machines whose login shell is bash, tcsh and fish', async ({
+  test('E-SSH-36: the Workbench shell of a session on the machine is named for the program running there, not ssh, and its folder follows cd there, on machines whose login shell is bash, dash, ksh, tcsh and fish', async ({
     env
   }) => {
     await withLab(env, async ({ app, page }) => {
@@ -1175,7 +1190,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect(shellTab).toHaveText(LOGIN_SHELL_OF[alias], {
           timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS
         })
-        await runIn(page, panelTerm(page), 'sleep 60')
+        await runIn(page, panelTerm(page), SLEEP_AS_ITS_OWN_PROGRAM_EVEN_IN_KSH93)
         await expect(shellTab).toHaveText('sleep', { timeout: A_SHELL_REPORT_FROM_THE_MACHINE_MS })
         await page.keyboard.press('Control+C')
         await expect(shellTab).toHaveText(LOGIN_SHELL_OF[alias], {

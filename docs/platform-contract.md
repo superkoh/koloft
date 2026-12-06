@@ -2759,6 +2759,19 @@ command by hand:
   shells are bash, fish and tcsh.) On a macOS machine, `path_helper` in
   the login files may put a real `claude` in `/usr/local/bin` ahead of that prefix —
   inferred, not checked.
+- **dash (`/bin/sh`) and ksh93 (`/bin/ksh`, 93u+m/1.0.4) lose the prefix the same way**:
+  `sh -l` and `ksh -l` read `/etc/profile` and `~/.profile`, and the Workbench shell said
+  `koloft: not found`. Exporting `ENV` to a file that puts the prefix back is not enough
+  with `-l`: both read `$ENV` after the profile, so a `~/.profile` that sets its own `ENV`
+  (`ENV=$HOME/.shrc; export ENV`) wins and that file never runs, and a set `ENV` stops
+  ksh93 reading `~/.kshrc`, which it reads by default when `ENV` is unset. `sh -i` and
+  `ksh -i` (no `-l`) read only `$ENV`, so an `ENV` file that unsets `ENV`, sources
+  `/etc/profile` and `~/.profile`, then the `ENV` the profile left (or `~/.kshrc` in
+  ksh93, where `KSH_VERSION` is set), then puts the prefix back, keeps the prefix and the
+  user's rc file. ksh93's `sleep` is a builtin, so `sleep 60` there leaves `ksh` as the
+  foreground program; `/bin/sleep 60` shows `sleep`. (2026-12-06: the e2e sshd image,
+  `node:22-bookworm-slim` with Debian's `ksh` package, as users whose login shells are
+  `/bin/sh` and `/bin/ksh`.) mksh, whose default rc is `~/.mkshrc` — not checked.
 - **A shell's foreground program and folder, asked from outside it.** `ps -o tpgid= -p <shell pid>`
   gives the group that owns the shell's terminal, and `ps -o comm= -p <that group>` its name:
   `bash`, `tcsh`, `fish` at the prompt, `sleep` while `sleep 60` runs. On Linux that name is

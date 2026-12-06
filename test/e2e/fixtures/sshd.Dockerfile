@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim
 ENV LANG=C.UTF-8
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    openssh-server openssh-client tmux rsync git tcsh fish procps python3 ca-certificates \
+    openssh-server openssh-client tmux rsync git tcsh fish ksh procps python3 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN rm -f /etc/ssh/ssh_host_* \
  && sed -i 's/^session[[:space:]]*required[[:space:]]*pam_loginuid.so/session optional pam_loginuid.so/' /etc/pam.d/sshd \
@@ -27,16 +27,23 @@ RUN useradd -m -s /bin/bash kuser \
  && useradd -m -s /bin/bash puser \
  && useradd -m -s /usr/bin/tcsh tuser \
  && useradd -m -s /usr/bin/fish fuser \
+ && useradd -m -s /bin/sh duser \
+ && useradd -m -s /bin/ksh kshuser \
  && useradd -m -s /bin/bash nuser \
  && useradd -m -s /bin/bash muser \
  && echo 'puser:koloft-pw' | chpasswd \
- && for u in kuser tuser fuser nuser muser; do usermod -p '*' "$u"; done \
- && for u in kuser puser tuser fuser nuser muser; do \
+ && for u in kuser tuser fuser duser kshuser nuser muser; do usermod -p '*' "$u"; done \
+ && for u in kuser puser tuser fuser duser kshuser nuser muser; do \
       mkdir "/home/$u/proj" \
       && printf '# Lab project\n\nkoloft-ssh-lab marker for %s.\n' "$u" > "/home/$u/proj/README.md" \
       && chown -R "$u:$u" "/home/$u/proj"; \
     done \
- && sed -i '1i echo "Welcome to the box"' /home/nuser/.bashrc
+ && sed -i '1i echo "Welcome to the box"' /home/nuser/.bashrc \
+ && printf 'ENV=$HOME/.shrc; export ENV\n' > /home/duser/.profile \
+ && printf 'LAB_RC=duser-shrc\n' > /home/duser/.shrc \
+ && printf 'LAB_RC=kshuser-kshrc\n' > /home/kshuser/.kshrc \
+ && chown duser:duser /home/duser/.profile /home/duser/.shrc \
+ && chown kshuser:kshuser /home/kshuser/.kshrc
 COPY fake-claude.js /usr/local/bin/claude
 COPY sshd-entrypoint.sh /usr/local/sbin/sshd-entrypoint
 RUN chmod 755 /usr/local/bin/claude /usr/local/sbin/sshd-entrypoint
