@@ -872,8 +872,7 @@ announces.
   order it listened. A listener that must hear after a plugin later on the list passes that
   plugin's id in `listen`'s fourth argument, `afterPlugins`; an id there that is not on the
   list throws. Discord passes `passwords` for `tab-exited`, so a tab's password cards end
-  before its Discord room closes. (The Inbox and the butler pass `sessions` for `turn-ended`;
-  as Sessions core is first on the list, that changes nothing today.)
+  before its Discord room closes.
 - **Answers.** Every listener has heard the moment by the time `announce` settles. A listener
   may hand back a sentence; `announce` resolves to every sentence, in listener order.
 - **Failures.** A listener that throws or rejects does not stop the others. Once all have
