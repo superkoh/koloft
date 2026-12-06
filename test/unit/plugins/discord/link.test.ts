@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { DiscordLink, type DiscordLinkDeps } from '../../../../src/plugins/discord/main/link'
+import {
+  DiscordLink,
+  type DiscordInteraction,
+  type DiscordLinkDeps
+} from '../../../../src/plugins/discord/main/link'
 
 function stoppedLink(): DiscordLink {
   const deps: DiscordLinkDeps = {
@@ -20,14 +24,31 @@ function stoppedLink(): DiscordLink {
   return link
 }
 
+const PRESS: DiscordInteraction = {
+  id: 'i1',
+  applicationId: 'a1',
+  token: 'tok',
+  type: 3,
+  channelId: 'c1',
+  userId: 'owner',
+  command: '',
+  options: {}
+}
+
 describe('DiscordLink once stopped', () => {
-  it('archiving a thread or adding the owner to it fails as a rejected promise, so a caller’s .catch takes it', async () => {
+  it('a call that only sends something to Discord fails as a rejected promise, so a caller’s .catch takes it', async () => {
     const link = stoppedLink()
-    let archive: Promise<unknown> | undefined
-    let add: Promise<unknown> | undefined
-    expect(() => (archive = link.archiveThread('t1'))).not.toThrow()
-    expect(() => (add = link.addToThread('t1', 'owner'))).not.toThrow()
-    await expect(archive).rejects.toThrow('Discord is not connected.')
-    await expect(add).rejects.toThrow('Discord is not connected.')
+    const calls: [string, () => Promise<unknown>][] = [
+      ['archiveThread', () => link.archiveThread('t1')],
+      ['addToThread', () => link.addToThread('t1', 'owner')],
+      ['respond', () => link.respond(PRESS, {})],
+      ['followUp', () => link.followUp(PRESS, 'hi')],
+      ['react', () => link.react('c1', 'm1', '✅', true)]
+    ]
+    for (const [name, call] of calls) {
+      let sent: Promise<unknown> | undefined
+      expect(() => (sent = call()), name).not.toThrow()
+      await expect(sent, name).rejects.toThrow('Discord is not connected.')
+    }
   })
 })

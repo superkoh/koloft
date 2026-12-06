@@ -539,12 +539,12 @@ export class DiscordLink {
     await Promise.all(sends)
   }
 
-  respond(i: DiscordInteraction, body: unknown): Promise<unknown> {
+  async respond(i: DiscordInteraction, body: unknown): Promise<unknown> {
     return this.api().request('POST', `/interactions/${i.id}/${i.token}/callback`, body)
   }
 
   // PLATFORM§39
-  followUp(i: DiscordInteraction, privateText: string): Promise<unknown> {
+  async followUp(i: DiscordInteraction, privateText: string): Promise<unknown> {
     return this.api().request(
       'POST',
       `/webhooks/${i.applicationId}/${i.token}`,
@@ -571,7 +571,7 @@ export class DiscordLink {
     }
   }
 
-  react(channelId: string, messageId: string, emoji: string, on: boolean): Promise<unknown> {
+  async react(channelId: string, messageId: string, emoji: string, on: boolean): Promise<unknown> {
     return this.api().request(
       on ? 'PUT' : 'DELETE',
       `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`
