@@ -23,18 +23,22 @@ function tableBody(text, header) {
   return at && lines.slice(at.start + 1, at.end).map((line) => line.trim())
 }
 
+const lineEndOf = (text) => (text.includes('\r\n') ? '\r\n' : '\n')
+
 export function appendTable(text, table) {
-  const gap = text === '' ? '' : text.endsWith('\n') ? '\n' : '\n\n'
-  return `${text}${gap}${table}`
+  const eol = lineEndOf(text)
+  const gap = text === '' ? '' : text.endsWith('\n') ? eol : eol + eol
+  return `${text}${gap}${table.replace(/\r?\n/g, eol)}`
 }
 
 function withTableLine(text, header, line, keyOfLine) {
-  const lines = text.split('\n')
+  const eol = lineEndOf(text)
+  const lines = text.split(eol)
   const at = tableAt(lines, header)
   if (!at) return appendTable(text, `${header}\n${line}\n`)
   const body = lines.slice(at.start + 1, at.end).filter((l) => !keyOfLine.test(l))
   lines.splice(at.start, at.end - at.start, header, line, ...body)
-  return lines.join('\n')
+  return lines.join(eol)
 }
 
 export function folderTrustLevel(text, realDir) {
