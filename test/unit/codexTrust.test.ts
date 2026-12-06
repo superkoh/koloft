@@ -95,6 +95,18 @@ describe('acceptCodexHookTrust', () => {
       `model = "gpt-5"\r\n\r\n[hooks.state."${KEY}"]\r\ntrusted_hash = "sha256:new"\r\nenabled = true\r\n\r\n[hooks.state."other"]\r\ntrusted_hash = "sha256:other"\r\n\r\n[projects."${repo}"]\r\ntrust_level = "trusted"\r\n`
     )
   })
+
+  it('finds the LF table an older Koloft added to a CRLF file and replaces its hash in place, leaving the file all CRLF', () => {
+    fs.mkdirSync(path.dirname(config))
+    fs.writeFileSync(
+      config,
+      `model = "gpt-5"\r\n\n[hooks.state."${KEY}"]\ntrusted_hash = "sha256:old"\n`
+    )
+    acceptCodexHookTrust(config, KEY, 'sha256:new')
+    expect(fs.readFileSync(config, 'utf8')).toBe(
+      `model = "gpt-5"\r\n\r\n[hooks.state."${KEY}"]\r\ntrusted_hash = "sha256:new"\r\n`
+    )
+  })
 })
 
 // CODEX§14
