@@ -213,7 +213,7 @@ export class SessionBackends {
 
   private ownerOfSession(key: string): SessionBackend | undefined {
     const identity = identityOf(key)
-    return identity && this.get(identity.backendId)
+    return identity && this.adapters.get(identity.backendId)
   }
 
   aliveTabFor(key: string): string | undefined {
@@ -454,13 +454,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  private builtOwnerOf(key: string): SessionBackend | undefined {
-    const identity = identityOf(key)
-    return identity && this.adapters.get(identity.backendId)
-  }
-
   endOnTheMachine(host: string, key: string): void {
-    this.builtOwnerOf(key)?.endOnTheMachine(host, key)
+    this.ownerOfSession(key)?.endOnTheMachine(host, key)
   }
 
   async waitGoneFromTheMachine(
@@ -468,7 +463,7 @@ export class SessionBackends {
     key: string,
     machine: MachineReach
   ): Promise<LeftTheMachine> {
-    const owner = this.builtOwnerOf(key)
+    const owner = this.ownerOfSession(key)
     const gone = (): boolean =>
       machine.connected(host) && (!owner || owner.goneFromTheMachine(host, key))
     machine.poke(host)
@@ -514,11 +509,14 @@ export class SessionBackends {
     ) {
       return Promise.resolve({ ok: false, code: 'invalid-args' })
     }
+    const backend = this.adapters.get(options.kind)
+    if (!backend)
+      return Promise.reject(new Error(`Session backend is unavailable: ${options.kind}`))
     const refused =
       (!options.resumeSessionId && this.turnedOff(options.kind)) ||
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
-    return this.get(options.kind).create(options)
+    return backend.create(options)
   }
 
   // ADR-0030
