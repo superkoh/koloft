@@ -1799,6 +1799,68 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
+  test('E-SSH-60: koloft session close, run in a session on this Mac, closes an ended Claude Code worktree session on the machine for good: it refuses while that worktree holds a file not committed there, naming it and leaving the folder, then removes its row and its worktree folder and branch on the machine', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    await withLab(env, async ({ app, page, lab }) => {
+      runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+      await addMachine(page, 'kt-key', 'kuser')
+      await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+      await expect
+        .poll(async () => (await wsMenuTexts(page, 'kt-key')).join(' | '), { timeout: 60_000 })
+        .toContain('New worktree session')
+      await openWorktreeSession(page, 'kt-key')
+      await worktreeDialog(page).locator('input').fill('closing')
+      await page.keyboard.press('Enter')
+      const row = rowsWithSub(page, 'kt-key', 'closing')
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.tabId === tabId
+      )!
+      const there = (what: string): boolean =>
+        runOnTarget(lab, 'kuser', `${what} && echo yes || echo no`).trim() === 'yes'
+      const folder = (): boolean => there('test -d proj/.claude/worktrees/closing')
+      const branch = (): boolean =>
+        there('git -C proj rev-parse -q --verify refs/heads/worktree-closing >/dev/null')
+      expect(branch()).toBe(true)
+      runOnTarget(lab, 'kuser', 'printf x > proj/.claude/worktrees/closing/left-behind.txt')
+
+      await row.click()
+      await expect(row).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => there("tmux -L koloft ls -F '#S' | grep -q ."), { timeout: 30_000 })
+        .toBe(false)
+
+      await startSessionIn(page, 'ws-a')
+      const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+      let closes = 0
+      const closeIt = async (): Promise<string> => {
+        await runIn(page, centerTerm(page), `/koloft session close ${kid.sessionId}`)
+        await expect
+          .poll(async () => (await terminalText(page, closerTab)).match(/koloft exit=\d/g) ?? [], {
+            timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
+          })
+          .toHaveLength(closes + 1)
+        closes += 1
+        return (await terminalText(page, closerTab)).match(/koloft exit=\d/g)!.at(-1)!
+      }
+      expect(await closeIt()).toBe('koloft exit=1')
+      expect((await terminalText(page, closerTab)).replace(/\s+/g, '')).toContain('left-behind.txt')
+      expect(folder()).toBe(true)
+      await expect(row).toHaveCount(1)
+
+      runOnTarget(lab, 'kuser', 'rm proj/.claude/worktrees/closing/left-behind.txt')
+      expect(await closeIt()).toBe('koloft exit=0')
+      await expect.poll(folder, { timeout: 60_000 }).toBe(false)
+      await expect.poll(branch, { timeout: 10_000 }).toBe(false)
+      await expect(row).toHaveCount(0, { timeout: 30_000 })
+    })
+  })
+
   // CC§9 ADR-0026
   test('E-SSH-48: the first Claude Code worktree session on a machine that has no node (and no python3) starts, with the repo trusted in its .claude.json, instead of Claude Code refusing the worktree (downloads node)', async ({
     env
