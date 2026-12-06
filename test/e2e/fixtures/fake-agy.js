@@ -1069,7 +1069,7 @@ const stamped = (body) => {
 }
 function markIdle(c, fullyIdle = true) {
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
-  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, fullyIdle })
+  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
 function fireStop(c, fields) {
   return fireHook('Stop', c.id, {
@@ -1641,26 +1641,35 @@ async function carryOnScenario(turn, command) {
   })
 }
 async function carryOnUnannounced(c, cmd) {
-  while (turnRunning || pendingAsk) await new Promise((resolve) => setTimeout(resolve, 100))
+  while (turnRunning || pendingAsk || phase !== 'prompt')
+    await new Promise((resolve) => setTimeout(resolve, 100))
   if (conversation !== c) return
   turnRunning = true
   const turn = { conv: c, invocation: 0, origin: { self: true } }
   try {
+    runScripts()
     streamPush(c, { status: IDLE, executorLoopStatus: IDLE, backgroundTasksUpdate: {} })
     streamPush(c, { status: RUNNING, executorLoopStatus: RUNNING })
     updateSummary(c.id, { status: RUNNING, not_fully_idle: 0 })
     const step = `echo after ${cmd}`
-    await useTool(turn, {
+    const stepRan = useTool(turn, {
       name: 'run_command',
       args: { CommandLine: step, Cwd: process.cwd(), toolAction: 'Running command' },
       run: () => ({ content: `after ${cmd}` })
     })
+    setAgentState('working')
+    await stepRan
     say(`Carrying on after ${cmd}: ran ${step}`)
     while (!fs.existsSync(sentinel(CARRY_ON_GATE))) await pause(100)
     fs.rmSync(sentinel(CARRY_ON_GATE), { force: true })
     await finishTurn(turn, `Carried on after ${cmd}`)
   } catch (error) {
     if (error !== CANCELLED) throw error
+    say(`⎿ ${INTERRUPTED}`)
+    markIdle(c)
+    sendFrame('done', null, 'Task complete')
+    setAgentState('idle')
+    sendFrame('idle')
   } finally {
     turnRunning = false
     turnCancelled = false
