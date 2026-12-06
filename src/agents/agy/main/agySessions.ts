@@ -95,15 +95,18 @@ import {
 } from './agyApi'
 import {
   AGY_HOOK_FILE,
+  AGY_KEEP_COST_SH,
   AGY_KEY_FROM_KOLOFT,
   AGY_SIGN_IN_FROM_KOLOFT,
   AGY_REMOTE_GEMINI,
   AGY_SKILLS,
   AGY_STATUSLINE_FILE,
   AGY_TITLE_FILE,
+  agyCostName,
   agyLogName,
   agyLogPointer,
   agyTab,
+  tabThatWroteAgyLog,
   runMachineScript
 } from './agyTab'
 import { agyFoldersToMirror } from './agyMirror'
@@ -268,7 +271,7 @@ interface AgyRun extends StoredRun {
   pid?: number
   api?: AgyApi
   dir?: string
-  remote?: { host: string; tmuxName: string }
+  remote?: { host: string; tmuxName: string; costFile: string }
   shown?: string
   lastTitleState?: string
   statesBeforeBind?: ProgramStatus[]
@@ -1160,10 +1163,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     })
     const mirror = remote.mirrorDir(where.host)
     const attachTo = plan.attach ? resumeId : undefined
-    const logFile = path.join(
-      mirror,
-      (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
-    )
+    const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
+    const logFile = path.join(mirror, logName)
     const alreadyThere = attachTo ? logTail(logFile) : { size: 0, text: '' }
     const run: AgyRun = {
       tabId: handle.id,
@@ -1178,7 +1179,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       bypassing: permission === 'bypass',
       firstLine,
       account: pick.account,
-      remote: { host: where.host, tmuxName: plan.tmuxName },
+      remote: {
+        host: where.host,
+        tmuxName: plan.tmuxName,
+        costFile: agyCostName(tabThatWroteAgyLog(logName))
+      },
       log: new LineTail(logFile, (line) => this.onLogLine(run, line), alreadyThere.size),
       touched: new Map(),
       liveWrites: 0,
@@ -2799,6 +2804,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)
       fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
+    else if (costUsd !== undefined && run.remote)
+      void this.deps.remote
+        .machine(run.remote.host)
+        .sh(AGY_KEEP_COST_SH, [run.remote.costFile], { input: Buffer.from(String(costUsd)) })
+        .catch(() => undefined)
     this.deps.events(run.tabId, {
       type: 'usage',
       usage: {
