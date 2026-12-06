@@ -4892,6 +4892,14 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
   with `willRetry: false`, then `turn/completed` with `status: "failed"`** (an HTTP 400
   answer). No `idle` follows; the thread stays `systemError` until the next `turn/start`,
   which goes `active`, then `idle` and `completed` as usual.
+- **A reply stream that drops on every try fails the turn the same way once the retries
+  run out**: `error` `Reconnecting... 1/2` and `2/2` (`willRetry: true`, thread `active`),
+  then `systemError`, `error` with `willRetry: false`, `codexErrorInfo: "other"` and the
+  `additionalDetails` of the retries as its `message` ("stream disconnected before
+  completion: …"), then `turn/completed` `failed` carrying that same `error`. Measured
+  2026-12-06: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), the client, `CODEX_HOME` and
+  provider settings below, the fake provider sending `response.created` and closing the
+  connection on every request; one run.
 - Measured 2026-12-04: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), a Node client on a
   stdio `app-server` in a throwaway `CODEX_HOME` with a fake Responses provider
   (`env_key`, `supports_websockets = false`, `request_max_retries = 2`,
