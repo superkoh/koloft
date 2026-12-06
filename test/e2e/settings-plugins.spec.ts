@@ -160,7 +160,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       await expect(discordSwitch).not.toBeChecked()
       await expect(
         main.locator('.set-row', { has: page.getByRole('switch', { name: 'Turn on Discord' }) })
-      ).toContainText('Needs Butler.')
+      ).toContainText('Needs Butler and Sessions core.')
       await expect(main.getByRole('button', { name: 'Set up with Alfred' })).toBeVisible()
       await expect(main.locator('.set-grp')).toHaveCount(0)
       await discordSwitch.check()
