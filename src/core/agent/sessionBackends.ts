@@ -141,6 +141,8 @@ export interface SessionLifecycle {
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 
+const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
+
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
@@ -207,13 +209,13 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(`Session backend is unavailable: ${id}`)
+    if (!backend) throw new Error(unavailable(id))
     return backend
   }
 
   private ownerOfSession(key: string): SessionBackend | undefined {
     const identity = identityOf(key)
-    return identity && this.get(identity.backendId)
+    return identity && this.adapters.get(identity.backendId)
   }
 
   aliveTabFor(key: string): string | undefined {
@@ -454,13 +456,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  private builtOwnerOf(key: string): SessionBackend | undefined {
-    const identity = identityOf(key)
-    return identity && this.adapters.get(identity.backendId)
-  }
-
   endOnTheMachine(host: string, key: string): void {
-    this.builtOwnerOf(key)?.endOnTheMachine(host, key)
+    this.ownerOfSession(key)?.endOnTheMachine(host, key)
   }
 
   async waitGoneFromTheMachine(
@@ -468,7 +465,7 @@ export class SessionBackends {
     key: string,
     machine: MachineReach
   ): Promise<LeftTheMachine> {
-    const owner = this.builtOwnerOf(key)
+    const owner = this.ownerOfSession(key)
     const gone = (): boolean =>
       machine.connected(host) && (!owner || owner.goneFromTheMachine(host, key))
     machine.poke(host)
@@ -523,6 +520,8 @@ export class SessionBackends {
 
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
-    return this.get(kind).accountUsable() ? null : this.noAccountMessage(kind)
+    const backend = this.adapters.get(kind)
+    if (!backend) return unavailable(kind)
+    return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }
