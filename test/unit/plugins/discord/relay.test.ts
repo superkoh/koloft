@@ -1466,7 +1466,7 @@ describe('DiscordRelay: Koloft telling a conductor something', () => {
 
 // AGY§8
 describe('DiscordRelay: an Antigravity butler that has no conversation yet', () => {
-  it('types an owner message as its first prompt as soon as it shows its prompt, without waiting for a bind, and types the next one only once that bound it', async () => {
+  it('types an owner message as its first prompt as soon as it shows its prompt, without waiting for a bind, and hands the next one over only once that bound it', async () => {
     let prompt = false
     let key: string | undefined
     let looked = 0

@@ -395,7 +395,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     ...LOCAL.map((kind) => ({ ...kind, remote: false })),
     ...REMOTE.map((kind) => ({ ...kind, remote: true }))
   ])
-    test(`what the owner writes in the room of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} reaches it alone while words the owner half typed at the Mac wait unsent in its input box: the reply in the room answers the room's words and never the half-typed ones`, async ({
+    test(`what the owner writes in the room of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} reaches it alone while the owner has words half typed in its input box at the Mac: the reply in the room answers the room's words and never holds the half-typed ones`, async ({
       env
     }) => {
       if (remote) test.setTimeout(300_000)
