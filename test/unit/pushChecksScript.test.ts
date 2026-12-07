@@ -134,7 +134,7 @@ function fakeGh(bin: string, answers: GitHubAnswers = {}): string {
       `  "run list"*) ${answer('runs.json', typeof answers.runs === 'string' ? answers.runs : JSON.stringify(answers.runs ?? []))} ;;`,
       `  *"/compare/main...${pr.headRefOid}"*) echo ${answers.behind ?? 0} ;;`,
       `  *"/commits/${pr.headRefOid}/status"*) echo ${answers.stamp ?? 'null'} ;;`,
-      '  *) exit 1 ;;',
+      '  *) echo "this test never lets gh reach GitHub: $*" >&2; exit 64 ;;',
       'esac',
       ''
     ].join('\n'),
@@ -335,11 +335,25 @@ describe('push-checks PreToolUse hook', () => {
     it.each([
       'gh pr merge "12" --squash',
       "GH_REPO=acme/app gh pr merge '12'",
-      'git push && gh pr merge 12 --body "a b"'
+      'git push && gh pr merge 12 --body "a b"',
+      '/opt/homebrew/bin/gh pr merge 12',
+      'command gh pr merge 12',
+      'gh pr merge 12 --squash 2>&1 | tail -3',
+      'gh pr merge \\\n  12 --squash > /dev/null'
     ])('stops `%s` too', (command) => {
       const { r } = merge({}, command)
       expect(r.status).toBe(2)
       expect(r.stderr).toContain('#12 cannot merge yet')
+    })
+
+    it('lets a merge through with a note when origin is not a github.com address', () => {
+      const root = repo()
+      execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', 'git@github-work:acme/app'])
+      const { bin } = fakeNpm()
+      fakeGh(bin, {})
+      const r = runHook(root, 'gh pr merge 12', bin)
+      expect(r.status).toBe(0)
+      expect(said(r)).toContain('is not a github.com address')
     })
 
     it('still stops an unstamped merge when the CI runs on main cannot be read', () => {

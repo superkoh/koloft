@@ -111,7 +111,13 @@ export async function checkMerges(targets, cwd) {
   const deadline = Date.now() + GITHUB_ANSWER_MS
   const origin = await run('git', ['remote', 'get-url', 'origin'], cwd, deadline).catch(() => '')
   const thisRepo = GITHUB_REPO_IN_URL.exec(origin.trim())?.[1]
-  if (!thisRepo) return { stops: [], notes: [] }
+  if (!thisRepo)
+    return {
+      stops: [],
+      notes: [
+        `Merge check skipped: the origin remote (${origin.trim() || 'none'}) is not a github.com address. GitHub's own rules still stop a merge that is not verified.`
+      ]
+    }
   const results = await Promise.all(
     targets.map((t) =>
       checkOne(t, thisRepo, cwd, deadline).catch((e) => ({

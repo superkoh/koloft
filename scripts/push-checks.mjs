@@ -22,6 +22,9 @@ const MERGE_OPTIONS_WITH_VALUE = new Set([
 ])
 const MERGES_NOTHING = new Set(['--help', '-h', '--disable-auto'])
 const ONE_PLAIN_WORD = /^[\w./:#-]+$/
+const RUNS_THE_NEXT_WORD = new Set(['command', 'env', 'exec'])
+const REDIRECT = /^\d*[<>]|^\\$/
+const BARE_REDIRECT = /^\d*[<>]+$/
 
 function repoIn(words, i) {
   const word = words[i]
@@ -34,10 +37,10 @@ function repoIn(words, i) {
 function whatItDoes(words) {
   let i = 0
   let repo
-  for (; /^\w+=/.test(words[i] ?? ''); i++)
+  for (; /^\w+=/.test(words[i] ?? '') || RUNS_THE_NEXT_WORD.has(words[i]); i++)
     if (words[i].startsWith('GH_REPO=')) repo = words[i].slice('GH_REPO='.length)
   if (words[i] === 'koloft') i++
-  const tool = words[i++]
+  const tool = path.basename(words[i++] ?? '')
   if (tool !== 'git' && tool !== 'gh') return {}
   const takesValue = tool === 'git' ? GIT_OPTIONS_WITH_VALUE : GH_REPO_OPTIONS
   for (; words[i]?.startsWith('-'); i += takesValue.has(words[i]) ? 2 : 1)
@@ -48,6 +51,10 @@ function whatItDoes(words) {
   if (words[i + 1] !== 'merge' || words.some((w) => MERGES_NOTHING.has(w))) return {}
   let selector
   for (i += 2; i < words.length; i++) {
+    if (REDIRECT.test(words[i])) {
+      if (BARE_REDIRECT.test(words[i])) i++
+      continue
+    }
     if (!words[i].startsWith('-')) {
       selector ??= words[i]
       continue
@@ -63,7 +70,10 @@ function commandsIn(line) {
     const inner = quoted.slice(1, -1)
     return ONE_PLAIN_WORD.test(inner) ? inner : 'Q'
   })
-  return unquoted.split(/&&|\|\||[;|&()\n]/).map((segment) => segment.trim().split(/\s+/))
+  return unquoted
+    .replace(/\\\n/g, ' ')
+    .split(/&&|\|\||[;|&()\n]/)
+    .map((segment) => segment.trim().split(/\s+/))
 }
 
 let notes = []
@@ -100,8 +110,8 @@ if (!checkout || !fs.existsSync(path.join(checkout, 'scripts', 'push-checks.mjs'
 if (merges.length > 0) {
   const { checkMerges } = await import('./merge-gate.mjs')
   const checked = await checkMerges(merges, checkout)
-  if (checked.stops.length > 0) stop('because no local verification covers it', checked.stops)
   notes = checked.notes
+  if (checked.stops.length > 0) stop('because no local verification covers it', checked.stops)
 }
 if (!pushes) pass()
 const deps = depsState(worktree)

@@ -104,7 +104,7 @@ function fakeGitHub(bin: string, { stamp, runs }: { stamp: string; runs: object[
       `  "run list"*) cat "${path.join(bin, 'runs.json')}" ;;`,
       '  *"/compare/"*) echo 0 ;;',
       `  *"/status"*) echo ${stamp} ;;`,
-      '  *) exit 1 ;;',
+      '  *) echo "this test never lets gh reach GitHub: $*" >&2; exit 64 ;;',
       'esac',
       ''
     ].join('\n'),
