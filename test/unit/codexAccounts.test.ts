@@ -584,10 +584,9 @@ describe('pickCodexHome (starting a Codex session)', () => {
     ['the folder above the account’s, so the path asked for does not exist', 'codex-homes']
   ])(
     'when a file is in the way of the account’s folder (%s), starting a session is refused in words that name the account and that file, not with the raw file-system error',
-    async (_, blocked) => {
+    (_, blocked) => {
       const blocker = path.join(dir, blocked)
       fs.writeFileSync(blocker, '')
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       const { pickCodexHome } = launcher(readJustNow('work'))
       let refusal = ''
       try {
@@ -598,10 +597,15 @@ describe('pickCodexHome (starting a Codex session)', () => {
       expect(refusal).toContain('"work"')
       expect(refusal).toContain(`at ${blocker}.`)
       expect(refusal).not.toMatch(/EEXIST|ENOTDIR|file already exists/)
-      await roundEnds()
-      logged.mockRestore()
     }
   )
+
+  it('when a folder is in the way of the shared config.toml, starting a session is refused in words that name it, not with the raw file-system error', () => {
+    const blocker = path.join(dir, 'config.toml')
+    fs.mkdirSync(blocker)
+    const { pickCodexHome } = launcher(readJustNow('work'))
+    expect(() => pickCodexHome()).toThrow(`a folder is in the way at ${blocker}.`)
+  })
 
   it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

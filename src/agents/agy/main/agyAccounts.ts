@@ -21,6 +21,7 @@ import {
 } from '@shared/accountUsage'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
+import { agent } from '../agent'
 import {
   addHomeKey,
   answerOfTerminalPick,
@@ -96,7 +97,7 @@ function linkTo(own: string, owners: string): void {
 
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
-  setUpAccountFolder('Antigravity', home, () => linkAgyHome(home, ownersGemini))
+  setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
 }
 
 function linkAgyHome(home: string, ownersGemini: string): void {
