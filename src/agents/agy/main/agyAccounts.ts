@@ -176,6 +176,8 @@ const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
 
 // AGY§26
 const AGY_KOLOFT_ALLOW_RULE = 'command(koloft)'
+// AGY§26
+const RULES_NOT_THE_USERS = 'koloftPermissionsNotTheUsers'
 
 const strings = (list: unknown): string[] =>
   Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []
@@ -227,27 +229,62 @@ export function mergedAgySettings(
     merged.statusLine = { type: 'command', command: k.statusLine, stack_with_default: true }
   else if (owners.statusLine) merged.statusLine = owners.statusLine
   if (k.apiKey) merged.modelProvider = 'gemini'
+  const ownLists = record(own.permissions)
+  const ownersLists = record(owners.permissions)
   const permissions = { ...record(merged.permissions) }
-  const ownerSetsPermissions = 'permissions' in owners
-  const koloftWholeServer = k.playwrightServers.map(allowEveryToolOf)
-  const allow = strings(permissions.allow).filter(
-    (r) => ownerSetsPermissions || (r !== AGY_KOLOFT_ALLOW_RULE && !koloftWholeServer.includes(r))
+  const listNames = [
+    ...new Set(['allow', ...Object.keys(ownLists), ...Object.keys(ownersLists)])
+  ].filter(
+    (name) => name === 'allow' || Array.isArray(ownLists[name]) || Array.isArray(ownersLists[name])
   )
-  const usersRules = Object.entries(permissions)
-    .filter(([list]) => ownerSetsPermissions || list !== 'allow')
-    .flatMap(([, rules]) => strings(rules))
+  const notTheUsers = record(own[RULES_NOT_THE_USERS])
+  const everyRuleOfOurs = [
+    AGY_KOLOFT_ALLOW_RULE,
+    ...k.playwrightServers.map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
+  ]
+  const notTheUsersBefore = (name: string): string[] =>
+    RULES_NOT_THE_USERS in own
+      ? strings(notTheUsers[name])
+      : 'permissions' in owners
+        ? strings(ownLists[name])
+        : name === 'allow'
+          ? everyRuleOfOurs
+          : []
+  const usersOwn: Record<string, unknown[]> = Object.fromEntries(
+    listNames.map((name) => [
+      name,
+      strings(ownLists[name]).filter((r) => !notTheUsersBefore(name).includes(r))
+    ])
+  )
+  const rulesNamingAServer = [
+    ...Object.values(ownersLists).flatMap(strings),
+    ...listNames.filter((name) => name !== 'allow').flatMap((name) => strings(usersOwn[name]))
+  ]
   const ours = [
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
     ...(k.workbenchBrowser ? k.playwrightServers : [])
-      .filter((s) => !usersRules.some((r) => namesServer(r, s)))
+      .filter((s) => !rulesNamingAServer.some((r) => namesServer(r, s)))
       .map(allowEveryToolOf),
     ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
-  for (const rule of ours) if (!allow.includes(rule)) allow.push(rule)
-  if (allow.length) permissions.allow = allow
-  else delete permissions.allow
+  const notTheUsersNow: Record<string, unknown[]> = {}
+  for (const name of listNames) {
+    const list = [
+      ...new Set([
+        ...(Array.isArray(ownersLists[name]) ? ownersLists[name] : []),
+        ...usersOwn[name],
+        ...(name === 'allow' ? ours : [])
+      ])
+    ]
+    if (list.length) permissions[name] = list
+    else delete permissions[name]
+    const koloftsPart = list.filter((r) => !usersOwn[name].includes(r))
+    if (koloftsPart.length) notTheUsersNow[name] = koloftsPart
+  }
   if (Object.keys(permissions).length) merged.permissions = permissions
   else delete merged.permissions
+  merged[RULES_NOT_THE_USERS] = notTheUsersNow
   return merged
 }
 
