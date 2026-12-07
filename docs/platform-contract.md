@@ -4655,3 +4655,16 @@ installer in the tab's shell and needs its end mark to print however the install
 Koloft dependents: the statusline tests that start a statusline from a removed folder
 (`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
 since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.
+
+## §81 Vitest in a checkout whose path runs through a `.git` folder
+
+- **A worktree placed under a `.git` folder fails part of the unit suite**: with the same
+  commit and the same `node_modules`, a worktree at `<clone>/.git/local-verify/batch` ran
+  439 files and failed 26 of them, each with `Cannot find module
+  '/test/unit/setup/pollingFsWatch.ts'` (the vitest setup file), while a worktree of the
+  same clone outside `.git` passed all 7,209 tests; the seven CI checks passed in both.
+  That Vite's default `server.fs.deny` list (which holds `**/.git/**`) is the cause is
+  inferred, not checked. (2026-12-07, vitest 5.1.2, vite 7.3.7, Node 24.22.3.)
+
+Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
+`<repo>/.local-verify/batch`, beside the git folder, not inside it.

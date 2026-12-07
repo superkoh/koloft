@@ -36,3 +36,19 @@ moved on by clean merges of `main` alone.
   merges again, the very gap this closes.
 - Stamping a failure too: a false failure would cover a success on the same commit,
   and a failing status shows as failed CI in Koloft.
+**The merger** (`--merge`):
+- One merger per Mac, held by a lock that names its process, so a dead merger frees it
+  and the next one first verifies `main` and closes the unfinished batch in the ledger,
+  never reusing what the dead one stitched.
+- It stitches in a worktree of its own beside the git folder (not in any session's, and
+  not under `.git`, PLATFORM§81), and runs the newest script from a copy of `scripts/`
+  per `main` commit: a waiting command reading the batch checkout would load unmerged
+  code from the PRs stitched there.
+- An e2e list handed in with `--merge N --e2e …` waits in a file on the merger's Mac and
+  runs in the batch: posting it as the PR's record would claim a pass that has not
+  happened. So a list handed in on another Mac never reaches the merger.
+- A `--no-e2e` reason whose head moved on stops counting, as a spec list does: the
+  reason was given for code that has since changed.
+- A release holds the same lock, for at most a set time, from its version bump to its
+  push, since it pushes straight to `main` and a merge meanwhile would leave its stamped
+  commit behind.

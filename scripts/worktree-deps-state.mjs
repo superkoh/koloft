@@ -4,6 +4,12 @@ import { spawnSync } from 'node:child_process'
 
 export const REINSTALL = 'node scripts/worktree-deps.mjs --here'
 export const LOCK_HEARTBEAT_MS = 60_000
+export const SETUP_STEPS = [
+  ['npm', ['ci']],
+  ['npm', ['run', 'rebuild']],
+  ['node', ['node_modules/electron/install.js']],
+  ['node', ['scripts/fetch-vendor.cjs']]
+]
 const SILENT_LOCK_IS_DEAD_MS = 5 * LOCK_HEARTBEAT_MS
 
 export function worktreeOf(cwd) {
@@ -33,7 +39,7 @@ export function worktreeOf(cwd) {
   }
 }
 
-function isAlive(pid) {
+export function isAlive(pid) {
   try {
     process.kill(pid, 0)
     return true
