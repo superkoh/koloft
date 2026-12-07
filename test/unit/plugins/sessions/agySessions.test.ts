@@ -135,6 +135,7 @@ let mirrorLookedBefore: number
 let server: http.Server
 let apiAnswers: boolean
 let trajectory: unknown
+let trajectoryHeldUntil: Promise<void> | undefined
 let backgroundTasks: unknown
 let streamHandler: ((res: http.ServerResponse) => void) | undefined
 let apiCalls: { method: string; body: unknown }[]
@@ -151,7 +152,7 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
+    req.on('end', async () => {
       if (!apiAnswers) {
         res.writeHead(503)
         return res.end('down')
@@ -160,6 +161,7 @@ beforeAll(async () => {
       if (method === 'StreamAgentStateUpdates')
         return streamHandler ? streamHandler(res) : res.end()
       apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+      if (method === 'GetCascadeTrajectory') await trajectoryHeldUntil
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -261,6 +263,7 @@ beforeEach(() => {
   skipPermissions = false
   assist = undefined
   apiAnswers = false
+  trajectoryHeldUntil = undefined
   trajectory = undefined
   backgroundTasks = {}
   streamHandler = undefined
@@ -3513,22 +3516,10 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.type).not.toHaveBeenCalled()
   })
 
-  it('answers a question through the API even when the answer comes before the API showed the question waiting, so no keys are pressed for it', async () => {
+  it('answers a question through the API, with the options the API gives, when the answer comes while Koloft is still reading the question from the API', async () => {
     apiAnswers = true
-    trajectory = { trajectoryId: 't9', steps: [{ status: 'CORTEX_STEP_STATUS_DONE' }] }
-    const id = await boundTab()
-    hook(id, 'PreToolUse', {
-      toolCall: {
-        name: 'ask_question',
-        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
-      }
-    })
-    await hooksTaken(id)
-    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
-    await vi.waitFor(() =>
-      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
-    )
-    expect(sessions['runs'].get(id)?.waiting?.pending).toBeUndefined()
+    let letTheTrajectoryGo = (): void => {}
+    trajectoryHeldUntil = new Promise((resolve) => (letTheTrajectoryGo = resolve))
     trajectory = waitingStep({
       askQuestion: {
         questions: [
@@ -3542,20 +3533,31 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
         ]
       }
     })
-    expect(await sessions.answer(id, 'A ripe mango')).toEqual({ taken: 'now' })
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Cherry'] }] }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() =>
+      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
+    )
+    const answering = sessions.answer(id, '2')
+    letTheTrajectoryGo()
+    expect(await answering).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: A,
         interaction: {
           trajectoryId: 't9',
           stepIndex: 2,
-          askQuestion: {
-            responses: [{ question: 'Which fruit?', writeInResponse: 'A ripe mango' }]
-          }
+          askQuestion: { responses: [{ question: 'Which fruit?', selectedOptionIds: ['b'] }] }
         }
       }
     ])
-    expect(pty.write).not.toHaveBeenCalled()
   })
 
   it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {

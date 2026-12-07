@@ -284,6 +284,7 @@ interface AgyRun extends StoredRun {
   titleChase?: { id: string; readsLeft: number; timer?: ReturnType<typeof setTimeout> }
   workingTitleChasedFor?: string
   leftForTheResumePicker?: boolean
+  readingAsk?: Promise<void>
   touched: Map<string, FileAcc>
   liveWrites: number
   unattributedBackground?: boolean
@@ -2797,7 +2798,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         this.publishBackground(run)
       }
     }
-    if (status.state === 'blocked' && status.kind !== 'auth') void this.readAsk(run, status)
+    if (status.state === 'blocked' && status.kind !== 'auth')
+      run.readingAsk = this.readAsk(run, status)
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
@@ -3256,13 +3258,18 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§14 AGY§16 AGY§19
   async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
     const run = this.runs.get(tabId)
+    const shown = run?.waiting
+    if (run && shown?.question && !shown.pending) {
+      await run.readingAsk
+      if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
+        return false
+    }
     const ask = run?.waiting
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
-      const { questions, id: askId } = ask.question
-      const pending = ask.pending ?? (await this.pendingQuestionOf(run, id))
-      if (run.waiting?.question?.id !== askId) return false
+      const { questions } = ask.question
+      const pending = ask.pending
       const answers = questionAnswers(questions, reply)
       const sent = !pending
         ? undefined
@@ -3298,15 +3305,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
     return takenAfterTheNoKey(reply)
-  }
-
-  // AGY§16
-  private async pendingQuestionOf(
-    run: AgyRun,
-    conversationId: string
-  ): Promise<PendingInteraction | undefined> {
-    const pending = await run.api?.pending(conversationId).catch(() => undefined)
-    return pending?.kind === 'question' ? pending : undefined
   }
 
   // AGY§15 AGY§16
