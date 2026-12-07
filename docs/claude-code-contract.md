@@ -368,6 +368,21 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   darwin-arm64) are byte-identical to 2.1.335's. Under `claude -p --output-format
   stream-json --verbose` against a stand-in API the init record names the same 44
   `slash_commands`, 4 `terminal_slash_commands`, 22 tools, 5 agents and 16 skills on both.
+- **2.1.337 keeps 2.1.336's 35 hook events.** `strings` of the darwin-arm64 build beside
+  2.1.336's (2026-12-05): the same 35 names in the same order on both — `PreToolUse,
+  PostToolUse, PostToolUseFailure, PostToolBatch, Notification, UserPromptSubmit,
+  UserPromptExpansion, SessionStart, SessionEnd, Stop, StopFailure, Interrupt,
+  SubagentStart, SubagentStop, PreCompact, PostCompact, PreModelSwitch, PostModelSwitch,
+  PermissionRequest, PermissionDenied, Setup, TeammateIdle, TaskCreated, TaskCompleted,
+  Elicitation, ElicitationResult, ConfigChange, WorktreeCreate, WorktreeRemove,
+  InstructionsLoaded, CwdChanged, FileChanged, DirectoryAdded, MessageDisplay,
+  PreSkillShellCommand` — and the same SessionEnd reasons and SessionStart sources; no
+  `ANTHROPIC_*` name new or gone; 13 new `CLAUDE_CODE_*` names and
+  `CLAUDE_PROJECT_RUNTIME_GLOBS` and `CLAUDE_RUNNER_REPORT_READY_IDLE`, none in `src/`; of
+  them `CLAUDE_CODE_STARTER_SAVES_NOTHING` is in §9, and
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` turns off the new exit 1 of a `-p` run
+  auto mode could not check an action of (the changelog); `CLAUDE_CODE_ARTIFACT_PREVIEW`,
+  `…_PREVIEW_EMULATOR` and `…_ARTIFACT_ROOM` gone, none of them used by Koloft.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -1338,6 +1353,23 @@ file with the field kept carries on both builds.
   with `Worktree removed`, the text the removal watch matches. The page comes before the
   title is cleared and before `Removing worktree…`, where the watch starts, so Koloft
   meets it as it meets a dirty worktree's page: it waits in the tab for the owner's key.
+- Rechecked 2026-12-05 on CC 2.1.337 beside 2.1.336 (darwin-arm64, python pty with
+  `pyte`, a scratch `HOME` and `CLAUDE_CONFIG_DIR`, a stand-in Messages API and an
+  `apiKeyHelper` key, a one-commit throwaway repo, `claude -w wtp`; one run per case,
+  the raw bytes replayed through `WorktreeRemovalWatch` whole and in 1-, 7- and
+  64-character pieces): a clean exit with one turn, a clean exit with none, and a dirty
+  one answered `2` wrote the same bytes on both builds — `ESC ] 0 ; BEL`, the 119-byte
+  resume hint (none without a turn), `Removing worktree…`, then `Worktree removed (no
+  changes)` / `Worktree removed. Uncommitted changes were discarded.` — and the watch saw
+  the removal start and no failure each time. At 1000 columns with `--settings`,
+  `--model`, `--dangerously-skip-permissions` and `--add-dir` the hint's second line
+  carried all four ahead of `--resume` (445 bytes) on both builds, still two lines. A
+  dirty one answered `1` on 2.1.337 printed the hint `claude --worktree "wtp" --resume
+  <id>` and `Worktree kept. Your work is saved at … on branch worktree-wtp`, and the watch
+  saw no removal. The 2.1.337 changelog's "∷ mark" on warnings, errors and notices is
+  drawn only inside the conversation view (`strings`: the glyph is a `"∷"` constant
+  used by the TUI's notice components); the exit lines are printed by the same code as
+  2.1.336, with no mark, also in the linux-arm64 build (`strings`, not run).
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
@@ -1459,6 +1491,35 @@ the removal if Koloft quits first.
   Left-arrow move and the exit dialog's second Enter (the 2.1.325 changelog: "Fixed a
   second Enter in the exit dialog stopping background work after the move to the
   background was refused") were not probed.
+- **On 2.1.337 an env OAuth token is refused at ←, `/background` and `/fork` when the
+  saved login's organization differs from the one answering the session's requests; when
+  let through, the background session runs on the saved login.** 2026-12-05, CC 2.1.337
+  and 2.1.336 linux-arm64, the e2e SSH lab image (Docker, `--network none`, user `node`),
+  a scratch `HOME` with a made-up `~/.claude/.credentials.json` (`claudeAiOauth` with a
+  `refreshToken`) and `~/.claude.json` `oauthAccount.organizationUuid` = A,
+  `CLAUDE_CODE_OAUTH_TOKEN` = a made-up token, `ANTHROPIC_BASE_URL` at a stand-in Messages
+  API that answers with `anthropic-organization-id` = B,
+  `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, `tengu_steady_anchor` at its default; one
+  turn in tmux, then the key or command. 2.1.337: ← printed `Cannot open agents —
+  CLAUDE_CODE_OAUTH_TOKEN wouldn't reach a background session, which would use another
+  sign-in, such as your saved login. Keep working in this terminal, or start Claude Code
+  without that variable.`; `/background` and `/fork` printed `Couldn't start a background
+  session: ` and the same notice (3 runs). With organization A on both sides, and with no
+  saved login, it moved. 2.1.336 with A ≠ B moved on ← and on `/background` (2 runs). In
+  every run that moved with a saved login (2.1.336 across organizations, 2.1.337 within
+  one), the background process's requests carried the saved login's token, not the env
+  token. `strings`: the new arm compares `oauthAccount.organizationUuid` with the
+  `anthropic-organization-id` of the last response (kept only for Anthropic's address), so
+  nothing is refused before the first reply; it then asks the daemon `check-credential` —
+  held lets it through, not held refuses, no answer refuses only off macOS when the stored
+  login has a `refreshToken` (`shellOAuthTokenShadowsStoredLogin`, always false on macOS).
+  That a Mac tab is refused only when a running daemon answers "not held" is read from
+  `strings`, not run; the refusal against Anthropic's real address is inferred, not
+  checked. Koloft injects `CLAUDE_CODE_OAUTH_TOKEN` for a subscription account on this Mac
+  and on a remote machine (§7), so by the rule above a tab on a Linux machine whose saved
+  login (with a `refreshToken`) is of another organization than the tab's account is
+  refused, as in the lab, and a Mac tab only when a running daemon answers "not held"
+  (inferred, not checked); Koloft itself never sends `/background`.
 - **A fork's transcript repeats the parent's usage lines word for word** (2026-10-24,
   CC 2.1.310, `claude -p --resume <id> --fork-session` on a two-request session): the
   new file starts with every parent line, same `uuid`, `timestamp`, `message.id`,
@@ -2362,7 +2423,13 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `"matcher":"permission_prompt|idle_prompt"`, and neither reached one with
   `"matcher":"auth_success"`. That `worker_permission_prompt` and `elicitation_url_dialog`
   also mean the run waits on the person is read from their names only; their payloads
-  are not measured.
+  are not measured. On 2.1.336 and 2.1.337 (`strings`, 2026-12-05, darwin-arm64) the
+  list is the same 17 types: the twelve above, then `quota_auto_resume_stale,
+  quota_auto_resume_disabled, model_refusal_fallback, auth_storage_failure,
+  plugin_notification`. 2.1.337 only holds back `idle_prompt` while a background
+  subagent waits on a Monitor or a not serve/watch command it started after the idle
+  mark (read, not run; the changelog: "Fixed the 'Claude is waiting for your input'
+  notification firing while a background subagent waits on its own command or monitor").
 - **An MCP server's form (`elicitation/create`) sends an `Elicitation` hook, then one
   `elicitation_dialog` Notification, and no Stop while it stays open.** Measured
   2026-10-24 on CC 2.1.310: interactive claude in a python pty, haiku,
@@ -2916,6 +2983,24 @@ other bullets of §9 were not re-measured on this build.
   does it was not isolated.
 - **Every process a claude starts carries `CLAUDECODE=1`** (the Bash tool's shell and
   everything under it; seen 2026-09-23 and again 2026-09-24 on CC 2.1.281).
+- **2.1.337 keeps the transcript of an interactive claude started under another session's
+  `CLAUDE_CODE_CHILD_SESSION`; 2.1.336 kept none.** 2026-12-05, CC 2.1.336 and 2.1.337
+  linux-arm64, the e2e SSH lab image, `--network none`, a raw python pty (no tmux), a
+  stand-in Messages API, one turn then `/exit`, with `CLAUDECODE`,
+  `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` and
+  `CLAUDE_PID` set: 2.1.336 showed `Transcript saving is off — inherited
+  CLAUDE_CODE_CHILD_SESSION marker` and wrote no `.jsonl`; 2.1.337 wrote one and printed
+  the resume line. 2.1.337 still turns saving off when the new
+  `CLAUDE_CODE_STARTER_SAVES_NOTHING=1` is set too (measured), or when the server flag
+  `tengu_cosmic_cerf` is off (`strings`); `CLAUDECODE=1` alone kept the transcript on
+  2.1.336 (measured). `strings`: 2.1.337 marks such a transcript `nestedSession` and
+  leaves it out of `/resume` ("started by another session"). Koloft's own tabs never carry
+  these names: `ptyManager` drops every `CLAUDE_CODE_*` and `CLAUDECODE` before a tab
+  starts. An interactive claude that an agent starts from its Bash tool inside a tab does
+  carry them, so on 2.1.337 its transcript lands under `~/.claude/projects` with the
+  `nestedSession` mark; Koloft's session list does not look at that mark, so such a
+  session would show as a row in that folder's workspace (inferred from the `strings`
+  above and Koloft's code, not run).
 - **A claude cleans up its own background shells, but not a program that detaches
   itself.** Measured 2026-09-23 on CC 2.1.281 in tmux. A `run_in_background` `sleep
   900` ran in its own process group under claude, and SIGHUP to claude took the shell
@@ -4435,6 +4520,61 @@ below was one run.
     "use pnpm instead" written right after that line (1 run) or 2 s later (1 run), CR 0.3 s
     after the text, sent one request whose last user message was the same three blocks as
     above, the words last; `x.txt` was never made.
+- **2.1.337 draws the same rows and takes the same keys as 2.1.336 in every dialog Koloft
+  answers; only the text around the rows changed.** 2026-12-05, CC 2.1.337 beside 2.1.336
+  (darwin-arm64 native binaries), a python pty 120×40 drawn through `pyte`, scratch `HOME`
+  and `CLAUDE_CONFIG_DIR`, `--permission-mode default` (plan runs: `--permission-mode plan`,
+  one with `--allow-dangerously-skip-permissions`, two with
+  `showClearContextOnPlanAccept: true`), no hook, a local fake Messages API (an
+  `apiKeyHelper` key) answering one canned tool call and logging every request, keys 300 ms
+  apart; one run per build per line.
+  - `Bash` (`touch`): `1. Yes`, `2. Yes, and always allow access to <dir> from this
+    project`, `3. Yes, and switch to auto mode · auto mode handles these prompts for you`,
+    `4. No`, then `Esc to cancel · Tab to amend`, on both. 2.1.336 drew `Tip: auto mode
+    handles these prompts for you — choose "switch to auto mode" below` under the title in
+    16 of 16 Bash dialogs, 2.1.337 in 0 of 16, and the string is gone from its binary;
+    2.1.337 adds a blank row above the command box and one above `Do you want to proceed?`.
+    `1` ran the command; Esc gave `state=idle` about 65 ms later, and the next prompt's
+    request held the `tool_result` (`is_error: true`, "The user doesn't want to proceed…"),
+    `[Request interrupted by user for tool use]`, then the typed words.
+  - `Write` (a new file): `1. Yes`, `2. Yes, and switch to accept edits (auto-approve file
+    edits and common file commands) for this session (shift+tab)`, `3. No`, the same hint
+    line, on both; 2.1.337 adds the same two blank rows. `1` wrote the file; Esc refused it
+    as on the Bash dialog.
+  - Plan (`ExitPlanMode` after a `Write` of the plans file): the same rows on both —
+    `1. Yes, and use auto mode` (`1. Yes, and switch to BYPASS PERMISSIONS (no further
+    prompts) for this session` in a bypass session), `2. Yes, manually approve edits`,
+    `3. Tell Claude what to change`; with `showClearContextOnPlanAccept` four rows, starting
+    `1. Yes, clear context (0% used) and use auto mode`. Only the question changed: 2.1.336
+    `Claude has written up a plan and is ready to execute. Would you like to proceed?`,
+    2.1.337 `Would you like to proceed?` (the longer string is gone from the binary).
+    Ctrl+U, then Down and Ctrl+U four times, then Shift+Tab approved with no text every
+    time: untouched (auto and bypass), with `hello` left in row 3 and the highlight back on
+    row 1, on four rows untouched, and on four rows with `hello` left in row 4; the footer
+    then read `auto mode on` / `bypass permissions on`. Esc rejected it (`is_error: true`
+    and the interrupt record) and plan mode stayed.
+  - `AskUserQuestion`: one pick of two options draws `1. Red`, `2. Green` (each with its
+    description under it), `3. Type something.`, a rule, `4. Chat about this`, `Enter to
+    select · ↑/↓ to navigate · Esc to cancel`; with tabs the hint reads `Enter to select ·
+    Tab/Arrow keys to navigate · Esc to cancel`; a lone many-pick question `1. [ ] Apple` …
+    `4. [ ] Type something`, `Submit`, `5. Chat about this` — the same screen rows on both.
+    `2` sent `Green`; `3`, the text, then CR 1 s later sent the text; Koloft's sequences
+    (`claudeKeysFor`) sent what was asked on one question, on two questions (one-pick, then
+    many-pick) untouched, after Right, Down×3 and `hello` on tab 2 (the way back first),
+    and on one many-pick question.
+- **A key that reaches a dialog within about 100 ms of its first paint is dropped, on
+  2.1.336 and 2.1.337 alike.** 2026-12-05, the setup above, the key written from the pty
+  reader the moment a regex matched the drawn screen or the OSC 7501 frame. The `blocked`
+  frame came 0.53–0.57 s before the dialog's rows first drew. `1` on a `Bash` dialog and
+  `2` on a one-pick question, written at the `blocked` frame, 50 ms after it, at first
+  paint and 50 ms after it (3 runs each) and 100 ms after it (2 runs), did nothing on
+  either build (28 of 28 per build): the dialog stayed with its highlight on row 1, nothing
+  was sent, and the same key 2 s later answered it and left the input box empty (1 run per
+  dialog per build). Written 200, 300, 500, 800 or 1200 ms after first paint (about 0.75 s
+  or more after the `blocked` frame; 2 runs each), the key answered every time (20 of 20
+  per build). The 2.1.337 changelog's "Fixed some menus, dialogs and surveys ignoring keys
+  pressed just after they open" did not change these two dialogs; a plan dialog and a
+  review page were not tried this early.
 - **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
   read from the tool's definition as the model of a live interactive session is given it (a
   Koloft worktree session): each entry of a question's `options` is `{label, description,
@@ -5788,7 +5928,12 @@ Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks 
 lists models, and `--model` says "Use an alias for the latest model (e.g. 'fable', 'opus',
 or 'sonnet') or a model's full name." So a launch names a model by its alias and CC picks
 the newest one itself. Not probed: whether an account's models can be read some other way
-(the Messages API's model list, a slash command inside a session).
+(the Messages API's model list, a slash command inside a session). Still so on 2.1.337
+(2026-12-05, `--help` and every listed subcommand's `--help` beside 2.1.336 in a scratch
+`HOME`, darwin-arm64): no flag added or gone; the one new command is `accept-program
+[path]` ("Let Claude Code run a moved or newly installed program, such as git or bwrap"),
+and `mcp`, `mcp get` and `mcp list` add "In a folder you have not trusted, user, plugin,
+and managed stdio servers are not started and show Not checked".
 
 Koloft dependents: Claude Code's manifest answers no to
 `listsTheModelsAnAccountCanRun`, and its catalog reads no model list.
