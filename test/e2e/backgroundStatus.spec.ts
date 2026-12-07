@@ -3,7 +3,7 @@ import type { Page, TestInfo } from '@playwright/test'
 import { test, expect, pendingAttention } from './helpers/app'
 import { centerTerm, oneStillRunning, runIn, startSessionIn, waitBooted } from './helpers/p1'
 
-const SLOW_GREEN_RUN_WORTH_A_DUMP_MS = 20_000
+const SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS = 20_000
 const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
 
 interface Step {
@@ -77,17 +77,17 @@ async function dumpState(page: Page, steps: Step[], info: TestInfo, home: string
   })
 }
 
-const greenWithRunningMarker = (page: Page) =>
-  oneStillRunning(page.locator('.ws .ws-tab.st-waiting.st-bg-run'))
+const workingLampWithRunningMarker = (page: Page) =>
+  oneStillRunning(page.locator('.ws .ws-tab.st-working.st-bg-run'))
 
-async function expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(
+async function expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(
   page: Page
 ): Promise<void> {
   for (let i = 0; i < 3; i++) {
     await page.waitForTimeout(700)
-    await expect(page.locator('.ws .ws-tab.st-working')).toHaveCount(0)
+    await expect(page.locator('.ws .ws-tab.st-working:not(.st-bg-run)')).toHaveCount(0)
     expect(await pendingAttention(page)).toHaveLength(0)
-    await expect(greenWithRunningMarker(page)).toBeVisible()
+    await expect(workingLampWithRunningMarker(page)).toBeVisible()
   }
 }
 
@@ -100,8 +100,8 @@ async function expectDrainedThenTurnDone(page: Page, timeout: number): Promise<v
     .toMatchObject([{ kind: 'turn-done' }])
 }
 
-test.describe('background work (subagents, shells, CC-reported tasks) after the turn ends: the lamp is breathing green with a ↻ marker, and turn-done waits until it drains', () => {
-  test('background subagent work shows green with ↻, with no turn-done attention, until it drains', async ({
+test.describe('background work (subagents, shells, CC-reported tasks) after the turn ends: the lamp breathes as working with a ↻ marker, and turn-done waits until it drains', () => {
+  test('background subagent work shows the working lamp with ↻, with no turn-done attention, until it drains', async ({
     page,
     env
   }) => {
@@ -116,10 +116,10 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     stamp(steps, 'startup turn rested')
 
     await runIn(page, centerTerm(page), '/bg-work')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
     stamp(steps, 'running marker up')
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     stamp(steps, 'sampling done')
     try {
@@ -130,12 +130,12 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await dumpState(page, steps, test.info(), env.home)
       throw e
     }
-    if (steps[steps.length - 1].at - steps[0].at > SLOW_GREEN_RUN_WORTH_A_DUMP_MS) {
+    if (steps[steps.length - 1].at - steps[0].at > SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS) {
       await dumpState(page, steps, test.info(), env.home)
     }
   })
 
-  test('a background shell the Stop lists shows green with ↻ while the OS still sees its process, until it drains', async ({
+  test('a background shell the Stop lists shows the working lamp with ↻ while the OS still sees its process, until it drains', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -145,15 +145,15 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
     await runIn(page, centerTerm(page), '/bg-shell')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
   })
 
   // CC§8
-  test('a turn-end whose Stop payload reports its own live background_tasks shows green with ↻ naming the task, with no ack on disk', async ({
+  test('a turn-end whose Stop payload reports its own live background_tasks shows the working lamp with ↻ naming the task, with no ack on disk', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -163,15 +163,15 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
     await runIn(page, centerTerm(page), '/bg-reported')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
-    await greenWithRunningMarker(page).click()
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await workingLampWithRunningMarker(page).click()
     const card = page.locator('.tbu-pop.parked')
     await expect(card).toContainText('Turn done · still running')
     await expect(card).toContainText('agent · subagent · working')
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
   })

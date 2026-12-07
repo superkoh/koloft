@@ -7,6 +7,7 @@ import {
   auxIcon,
   centerTerm,
   clickAppMenuItem,
+  focusOwner,
   gitInit,
   runIn,
   startSessionIn,
@@ -752,7 +753,11 @@ test.describe('Workbench browser cases between the other browser specs: agent op
     await expect(modal).toHaveCount(0, { timeout: 20_000 })
   }
 
-  test('BB-C45: JS dialogs use a DOM modal, not a native dialog', async ({ app, page, env }) => {
+  test('BB-C45: JS dialogs use a DOM modal, not a native dialog; it sits on its own page, takes the keys only from that page, and leaves a terminal’s keys alone', async ({
+    app,
+    page,
+    env
+  }) => {
     test.setTimeout(300_000)
     const server = await startEchoServer()
     try {
@@ -760,18 +765,31 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await typeInAddressBar(page, server.url('/dialogs'))
       const guest = await guestByUrl(app, '/dialogs')
 
+      await page.locator(`${WORKBENCH.panel} webview`).focus()
+      expect(await focusOwner(page)).toBe('panel')
       const alerted = clickThatSettlesOnlyAfterTheModalIsAnswered(guest.locator('#do-alert'))
       const modal = page.locator(BROWSER.modal)
       await expect(modal).toBeVisible({ timeout: 30_000 })
       await expect(modal).toContainText('koloft alert')
       await expect(modal).toContainText(`${server.host}:${server.port}`)
-      await acceptModal(page)
+      await expect(page.locator(`${WORKBENCH.panel} .wb-body ${BROWSER.modal}`)).toBeVisible()
+      await expect(modal.getByRole('button', { name: 'OK' })).toBeFocused()
+      await page.keyboard.press('Enter')
       await alerted
       await expect(guest.locator('#result')).toHaveText('alert-returned', { timeout: 20_000 })
 
-      const confirmed = clickThatSettlesOnlyAfterTheModalIsAnswered(guest.locator('#do-confirm'))
+      await centerTerm(page).click()
+      await expect.poll(() => focusOwner(page)).toBe('tui')
+      await guest.evaluate(() => {
+        setTimeout(() => document.querySelector<HTMLElement>('#do-confirm')!.click())
+      })
+      await expect(modal).toBeVisible({ timeout: 30_000 })
+      expect(await focusOwner(page)).toBe('tui')
+      await page.keyboard.press('Escape')
+      await page.locator(WORKBENCH.tabFiles).click()
+      await expect(modal).toHaveCount(0)
+      await openTabs(page).first().click()
       await acceptModal(page)
-      await confirmed
       await expect(guest.locator('#result')).toHaveText('confirm:true', { timeout: 20_000 })
 
       const prompted = clickThatSettlesOnlyAfterTheModalIsAnswered(guest.locator('#do-prompt'))

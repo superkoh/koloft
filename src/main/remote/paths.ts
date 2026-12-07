@@ -21,12 +21,15 @@ export function tabPackageDir(userData: string, tabId: string): string {
   return path.join(tabPackagesBase(userData), tabId)
 }
 
-export const REMOTE_HOME = '$HOME/.koloft'
+export const KOLOFT_FOLDER_IN_HOME = '.koloft'
+export const REMOTE_HOME = `$HOME/${KOLOFT_FOLDER_IN_HOME}`
 export function remoteMachineDir(machineName: string): string {
   return `${REMOTE_HOME}/${machineName}`
 }
 export const UTIL_BIN_DIR = 'util-bin/'
 export const SESSION_BIN_DIR = 'bin/'
+export const BROWSER_BIN_DIR = 'browser-bin/'
+export const SESSION_TAB_BIN_DIRS = `$M/${BROWSER_BIN_DIR}:$M/${SESSION_BIN_DIR}`
 export const STATUS_LINE_DIR = 'statusline/'
 export const REMOTE_HOOK_DIR = `${REMOTE_HOME}/hook-sessions`
 export const REMOTE_COMPILE_CACHE = `${REMOTE_HOME}/vcache`

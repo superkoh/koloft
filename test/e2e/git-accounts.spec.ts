@@ -793,4 +793,35 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       await forge.close()
     }
   })
+
+  test('GA-15: an account on this Mac whose token the Keychain will not delete stays in the list and says so, offering only Try again, which removes it once the Keychain lets go', async ({
+    env
+  }) => {
+    const github = await withFakeGithub(env)
+    github.addUser(BOB_TOKEN, { login: 'bob', id: 42 })
+    seedGitAccount(env, 'bob', BOB_TOKEN)
+    const { app, page } = await launched(env)
+    try {
+      await openSettings(page)
+      const row = gitAccountRow(page, 'bob')
+      await row.locator('.acct-x').click()
+      fs.chmodSync(env.keychainFile, 0o400)
+      try {
+        await row.getByRole('button', { name: 'Remove', exact: true }).click()
+        await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
+          'could not remove its Keychain token'
+        )
+        await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
+        expect(keychainEntry(env, 'bob')).toBe(BOB_TOKEN)
+      } finally {
+        fs.chmodSync(env.keychainFile, 0o600)
+      }
+      await row.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(row).toHaveCount(0)
+      expect(keychainEntry(env, 'bob')).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+      await github.close()
+    }
+  })
 })

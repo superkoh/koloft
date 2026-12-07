@@ -3,7 +3,7 @@ import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { expect } from './app'
 import type { E2EEnv, FakeGhCheck } from './env'
-import { encodeCwd, layoutOnDisk, withMember } from './p1'
+import { centerTerm, encodeCwd, layoutOnDisk, withMember } from './p1'
 import { assertFixtureDir } from './fixtureGuard'
 import { PNG_1X1 } from './filesFixture'
 import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src/shared/types'
@@ -496,6 +496,29 @@ export async function expectOnePromptFromThePassage(
   const fromNote = (): string[] => prompts().filter((p) => p.includes(note))
   await expect.poll(fromNote, { timeout: 30_000 }).toHaveLength(1)
   expect(fromNote()[0]).toBe(paste + note + TYPED_AFTER_THE_PASTE)
+}
+
+export async function mentionPlanThenAsk(
+  page: Page,
+  planPath: string,
+  words: string
+): Promise<void> {
+  await openInBrowse(page, planPath)
+  await browseRow(page, planPath).click({ button: 'right' })
+  await rowMenu(page).getByText('@ Inject into terminal', { exact: true }).click()
+  await expect(rowMenu(page)).toHaveCount(0)
+  await centerTerm(page).click()
+  await page.keyboard.type(words)
+  await page.keyboard.press('Enter')
+}
+
+export async function expectOnePromptFromTheMention(
+  prompts: () => string[],
+  words: string
+): Promise<void> {
+  const fromWords = (): string[] => prompts().filter((p) => p.includes(words))
+  await expect.poll(fromWords, { timeout: 30_000 }).toHaveLength(1)
+  expect(fromWords()[0]).toBe(`@${PLAN_REL} ${words}`)
 }
 
 // CC§18

@@ -163,7 +163,10 @@ const REFUSALS: Record<AgentId, { row: AssistRowId; refusal: Refusal }> = {
   },
   agy: {
     row: 'title',
-    refusal: { whenArgvHas: 'gemini-3.8-flash', says: 'Error: invalid model selection' }
+    refusal: {
+      whenArgvHas: 'gemini-4-hydrogen',
+      says: 'error: invalid model selection (--model "gemini-4-hydrogen" --effort "low"): --effort is not supported for model "gemini-4-hydrogen"'
+    }
   }
 }
 

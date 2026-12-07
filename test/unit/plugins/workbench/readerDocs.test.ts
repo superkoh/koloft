@@ -89,6 +89,10 @@ describe('Assist picks the docs a session made for its reader', () => {
     fs.writeFileSync(path.join(dir, 'old.md'), 'old')
     fs.writeFileSync(path.join(dir, 'guide.md'), 'made by a shell command')
     fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'for the agent')
+    fs.writeFileSync(path.join(dir, 'GEMINI.md'), 'for the agent')
+    const skillGuide = path.join(dir, '.agents', 'skills', 'x', 'guide.md')
+    fs.mkdirSync(path.dirname(skillGuide), { recursive: true })
+    fs.writeFileSync(skillGuide, 'for the agent')
     const report = path.join(dir, 'docs', 'report.md')
     const prBody = path.join(dir, 'pr-body.md')
     const t = setup({
@@ -96,14 +100,16 @@ describe('Assist picks the docs a session made for its reader', () => {
         wrote(path.join(dir, 'old.md'), TURN_START - 1),
         wrote(report, TURN_START + 10),
         wrote(prBody, TURN_START + 20),
-        wrote(path.join(dir, 'CLAUDE.md'), TURN_START + 30)
+        wrote(path.join(dir, 'CLAUDE.md'), TURN_START + 30),
+        wrote(path.join(dir, 'GEMINI.md'), TURN_START + 40)
       ],
       answer: [
         `- ${report}`,
         '`guide.md`',
         path.join(dir, 'missing.md'),
         path.join(dir, 'x.ts'),
-        path.join(dir, 'CLAUDE.md')
+        path.join(dir, 'CLAUDE.md'),
+        skillGuide
       ].join('\n')
     })
     await t.make().turnEnded('t1', turn('Done.'))

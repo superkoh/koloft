@@ -1,7 +1,7 @@
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
-import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
+import { UNAVAILABLE, type SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
 import { hasAnAccountOf } from '@shared/accountUsage'
@@ -77,7 +77,6 @@ import {
   DOCK_GUTTER_PX,
   everyWorkspaceRows,
   liveTabOf,
-  mixesBackends,
   notesHeightFromDrag,
   paneWidthFromDrag,
   PREVIEW_CARD_WIDTH_PX,
@@ -92,7 +91,7 @@ import {
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
 import { unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
-import { lastLinesOnceWritten, writeOnScreen } from './terminalScreens'
+import { lastLinesOnceWritten, markProgramEnded, writeOnScreen } from './terminalScreens'
 import { requestCloseSession, requestCloseTab } from './closeFlow'
 import {
   allDirty,
@@ -164,6 +163,7 @@ import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
 import { BrowserOverlay } from './components/BrowserOverlay'
+import { BrowserModal } from './components/BrowserModal'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
 import { updateSettings } from './components/settings/useSettingsUpdate'
@@ -347,8 +347,8 @@ export default function App(): JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const closePalette = useCallback((): void => setPaletteOpen(false), [])
   const [panelCmd, setPanelCmd] = useState<WorkbenchCommandSignal | null>(null)
-  const [browserDialog, setBrowserDialog] = useState<BrowserAuthChallenge | BrowserJsDialog | null>(
-    null
+  const [browserDialogs, setBrowserDialogs] = useState<(BrowserAuthChallenge | BrowserJsDialog)[]>(
+    []
   )
   const [extAsks, setExtAsks] = useState<ExtensionPermissionRequest[]>([])
   const dispatchPanel = useCallback((id: WorkbenchCommandSignal['id']): void => {
@@ -401,9 +401,7 @@ export default function App(): JSX.Element {
       (list) => {
         if (alive) setProbed(ofEachAgent((b) => backendAvailable(list, b)))
       },
-      () => {
-        if (alive) setProbed(ofEachAgent(() => false))
-      }
+      () => {}
     )
     return () => {
       alive = false
@@ -532,19 +530,6 @@ export default function App(): JSX.Element {
       window.removeEventListener('blur', recheck)
       window.removeEventListener('focus', recheck)
       offWindowFocus()
-    }
-  }, [])
-  // PLATFORM§10
-  useEffect(() => {
-    const composing = (): void => window.api.browser.reportComposing(true)
-    const done = (): void => window.api.browser.reportComposing(false)
-    document.addEventListener('compositionstart', composing, true)
-    document.addEventListener('compositionupdate', composing, true)
-    document.addEventListener('compositionend', done, true)
-    return () => {
-      document.removeEventListener('compositionstart', composing, true)
-      document.removeEventListener('compositionupdate', composing, true)
-      document.removeEventListener('compositionend', done, true)
     }
   }, [])
   useEffect(() => {
@@ -791,18 +776,29 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    return window.api.browser.onAuthChallenge(setBrowserDialog)
+    const show = (d: BrowserAuthChallenge | BrowserJsDialog): void => {
+      if (d.overlay) useStore.getState().setOverlayDialog(d)
+      else setBrowserDialogs((all) => [...all, d])
+    }
+    const gone = (id: string): void => {
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
+      const st = useStore.getState()
+      if (st.overlayDialog?.id === id) st.setOverlayDialog(null)
+    }
+    const offAuth = window.api.browser.onAuthChallenge(show)
+    const offJs = window.api.browser.onJsDialog(show)
+    const offGone = window.api.browser.onDialogGone(gone)
+    return () => {
+      offAuth()
+      offJs()
+      offGone()
+    }
   }, [])
+  const pageDialogs = useMemo(() => browserDialogs.filter((d) => d.onPage), [browserDialogs])
+  const windowDialog = browserDialogs.find((d) => !d.onPage)
 
   useEffect(() => {
     return window.api.extensions.onPermissionRequest((r) => setExtAsks((q) => [...q, r]))
-  }, [])
-
-  useEffect(() => {
-    return window.api.browser.onJsDialog((d) => {
-      if (d.overlay) useStore.getState().setOverlayDialog(d)
-      else setBrowserDialog(d)
-    })
   }, [])
 
   useEffect(() => {
@@ -1034,6 +1030,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const off = window.api.terminal.onExit((e) => {
+      markProgramEnded(e.id)
       const runStarted = fillsOf(STARTED_BEFORE_EXIT)
         .map((started) => started(e.id))
         .some(Boolean)
@@ -1366,8 +1363,8 @@ export default function App(): JSX.Element {
     listed: launchable[host].listed,
     lead: launchable[host].sole,
     defaultBackend: sessionMethods.defaultBackend,
-    issue: () => '',
-    note: () => ''
+    issue: (b) => (launchable[host].unavailable.includes(b) ? UNAVAILABLE : ''),
+    note: (b) => (launchable[host].unavailable.includes(b) ? UNAVAILABLE : '')
   })
   const fileTreeRoot = selectionRoot(
     hasWorkbench(landedTab) ? landedTab : undefined,
@@ -1405,12 +1402,12 @@ export default function App(): JSX.Element {
   )
   const answerBrowserDialog = useCallback(
     (id: string, answer: BrowserDialogAnswer) => {
-      const auth = browserDialog?.kind === 'auth'
-      setBrowserDialog(null)
+      const auth = browserDialogs.find((d) => d.id === id)?.kind === 'auth'
+      setBrowserDialogs((all) => all.filter((d) => d.id !== id))
       if (auth) window.api.browser.answerAuthChallenge(id, answer)
       else window.api.browser.answerJsDialog(id, answer)
     },
-    [browserDialog]
+    [browserDialogs]
   )
   const onPanelEscapeFellThrough = useCallback(() => {
     if (workbenchFull) setWorkbenchFull(false)
@@ -1842,9 +1839,7 @@ export default function App(): JSX.Element {
                                 <span className="ws-tab-title">{r.title}</span>
                               </div>
                               <div className="ws-tab-sub">
-                                {mixesBackends(welcomeWs.rows) && (
-                                  <SessionBackendIcon backend={r.backendId} />
-                                )}
+                                <SessionBackendIcon backend={r.backendId} />
                                 <span>{r.worktree}</span>
                               </div>
                             </div>
@@ -1921,7 +1916,7 @@ export default function App(): JSX.Element {
                 visible={panelOnScreen}
                 full={panelFull}
                 command={panelCmd}
-                dialog={browserDialog}
+                dialogs={pageDialogs}
                 treeRoot={fileTreeRoot}
                 activeTabId={landedTab?.id ?? null}
                 onUpdate={updateWorkbenchTabs}
@@ -2080,6 +2075,13 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          )}
+          {windowDialog && (
+            <BrowserModal
+              key={windowDialog.id}
+              dialog={windowDialog}
+              onAnswer={answerBrowserDialog}
+            />
           )}
           {extAsks[0] && (
             <ExtensionConfirm

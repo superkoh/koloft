@@ -63,7 +63,11 @@ export interface RemoteSyncDeps {
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
@@ -89,6 +93,8 @@ interface HostState {
   bellAfter: number
   rang: boolean
   endedAt: number
+  lookedAt: number
+  hookLinesPulledNowAreNewSince: number
 }
 
 interface Watch {
@@ -214,6 +220,10 @@ export class RemoteSync {
     })
   }
 
+  newInTheMirrorSince(host: string): number {
+    return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
+  }
+
   nextPullDone(host: string): Promise<void> {
     return new Promise((done) => this.state(host).waitingForNextPull.push(done))
   }
@@ -330,7 +340,9 @@ export class RemoteSync {
           waitingForFirstRound: [],
           bellAfter: 0,
           rang: false,
-          endedAt: 0
+          endedAt: 0,
+          lookedAt: 0,
+          hookLinesPulledNowAreNewSince: 0
         })
       )
     return st
@@ -384,6 +396,7 @@ export class RemoteSync {
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
       const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
@@ -406,7 +419,7 @@ export class RemoteSync {
         this.noticeStamps(host, watched, parsed.stamps)
         st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -418,7 +431,7 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
@@ -465,6 +478,7 @@ export class RemoteSync {
           : pullExtras(EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
         const transcripts: (RunResult | undefined)[] = []
         for (const pulled of transcriptsPulled) transcripts.push(await pulled)
+        st.hookLinesPulledNowAreNewSince = st.lookedAt
         const hooks = await pull(
           'hooks',
           mirrors.hooks,
@@ -482,7 +496,10 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) this.deps.onHooksPulled?.(host)
+        if (!hooks || hooks.code === 0) {
+          st.lookedAt = askedAt
+          this.deps.onHooksPulled?.(host)
+        }
       }
       if (
         before.connected !== st.connected ||

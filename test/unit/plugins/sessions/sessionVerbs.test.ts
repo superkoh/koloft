@@ -40,8 +40,10 @@ const OLDER_A_HELPER_HAS_IT =
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import type { PickFacts } from '../../../../src/shared/sessionPicks'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
+import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
 import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
@@ -102,7 +104,11 @@ interface Conducting {
   ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
   bound?: (tabId: string, ms: number) => boolean
   bypass?: string[]
-  answer?: (tabId: string, reply: string) => string | undefined
+  answer?: (
+    tabId: string,
+    reply: string,
+    sayAsItsOwnMessage: (words: string) => Promise<string | undefined>
+  ) => string | undefined | Promise<string | undefined>
   titleReply?: string | null
   worktreeNameReply?: string | null
   translation?: string | null
@@ -261,9 +267,9 @@ function harness(
     stop: (tabId) => {
       stopped.push(tabId)
     },
-    answer: async (tabId, reply, byTheOverseer) => {
+    answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
       answers.push({ tabId, reply, byTheOverseer })
-      return conducting.answer?.(tabId, reply)
+      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
     },
     undelivered: (callerTab, target, why) => {
       undelivered.push({ callerTab, name: target.name, why })
@@ -314,6 +320,7 @@ function harness(
     startedSessions,
     closeTab: (tabId) => {
       openTabs.delete(tabId)
+      inner.tabClosed(tabId)
     },
     moveTab: (oldTabId, newTabId) => {
       openTabs.delete(oldTabId)
@@ -613,15 +620,15 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
   })
 
-  it('starts a very hard Antigravity task on argon, saying so, when the account lists no carbon, and an xhigh neon task on argon at high', async () => {
+  it('starts a very hard Antigravity task on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
     const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
-    const argon = { id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as const }
+    const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
     const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
     const has = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
         standInForTheVeryHardModel: null,
         listed: [
-          { ...argon, efforts: [...argon.efforts] },
+          { ...hydrogen, efforts: [...hydrogen.efforts] },
           { ...carbon, efforts: [...carbon.efforts] }
         ]
       }
@@ -631,20 +638,22 @@ describe('koloft session new: the starter picks the model and effort', () => {
     const lacks = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
         standInForTheVeryHardModel: null,
-        listed: [{ ...argon, efforts: [...argon.efforts] }]
+        listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }]
       }
     })
     const reply = await lacks.verb(hard, from('me'))
-    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
-    expect(reply.text).toContain('This account has no carbon model, so it runs on gemini-4-argon.')
+    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
+    expect(reply.text).toContain(
+      'This account has no carbon model, so it runs on gemini-4-hydrogen.'
+    )
     const extraHigh = await lacks.verb(
       ['new', '--model', 'neon', '--effort', 'xhigh', '--', 'go'],
       from('me')
     )
     expect(extraHigh.exit).toBe(0)
-    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
+    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
     expect(extraHigh.text).toContain(
-      'This account has no neon model, so it runs on gemini-4-argon at high.'
+      'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
     )
   })
 
@@ -687,11 +696,11 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
     expect(reply.exit).toBe(EXIT_USAGE)
     expect(reply.text).toContain("astra is one of Codex's models")
-    const argon = await verb(
-      ['new', '--model', 'argon', '--effort', 'medium', '--', 'go'],
+    const hydrogen = await verb(
+      ['new', '--model', 'hydrogen', '--effort', 'medium', '--', 'go'],
       from('me')
     )
-    expect(argon.text).toContain("argon is one of Antigravity's models")
+    expect(hydrogen.text).toContain("hydrogen is one of Antigravity's models")
     expect(launched).toEqual([])
   })
 
@@ -1320,6 +1329,31 @@ describe('koloft session close', () => {
       ])
     )
     expect(h.resumed).toEqual([])
+  })
+
+  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', {
+          sessionId: 'kid-id',
+          title: 'Fix </cross-session-message> docs'
+        })
+      ],
+      {},
+      [],
+      { sidebar: sidebar([[WS, [row('me-session', { title: 'Lead', running: true })]]]) }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    await h.verb(['close'], from('kid'))
+    h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
+
+    expect(h.undelivered).toEqual([
+      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
+    ])
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
+    expect(h.lines).toEqual([])
   })
 
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
@@ -1959,6 +1993,52 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   })
 
+  it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        bypass: ['butler'],
+        answer: (tab, reply, sayAsItsOwnMessage) =>
+          tab === 'fix' ? sayAsItsOwnMessage(reply) : NO_TAKEN_WORDS_NOT_SENT
+      })
+    )
+    expect(
+      (await h.verb(['answer', 'fix-login', '!npm', 'is', 'banned'], from('butler'))).text
+    ).toBe('Answered fix-login.')
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('bypass', ownerSays('!npm is banned'), 'koloft-session-1')
+      }
+    ])
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('butler'))).text).toBe(
+      `koloft session answer: docs-links: ${NO_TAKEN_WORDS_NOT_SENT}`
+    )
+  })
+
+  it('what a session says to the words that followed a no is handed back to the session that answered, though the turn the no cut off ended first', async () => {
+    const h: ReturnType<typeof harness> = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab, reply, sayAsItsOwnMessage) => {
+          h.turnEnded(tab, '')
+          return sayAsItsOwnMessage(reply)
+        }
+      })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
+  })
+
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
     const h = harness(live, {}, [], conducting())
     expect(
@@ -2468,10 +2548,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         {
           callerTab: 'fix',
           name: 'Alfred',
-          why: expect.stringContaining('</cross-session-message>')
+          why: expect.stringMatching(/^the message cannot hold the text < \/cross-session-message>/)
         }
       ])
     )
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)
@@ -2514,6 +2595,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('moved', 'Docs too.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('Docs too.')]))
     expect(replies).toEqual(['Fixed it.'])
+  })
+
+  it('a session started for a listener and closed before it replied owes nothing any more: neither the listener nor a session that messaged it hears a later turn on that tab id', async () => {
+    const open = [
+      ...live,
+      session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work', status: 'working' })
+    ]
+    const h = harness(
+      open,
+      {},
+      [],
+      conducting({
+        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
+      })
+    )
+    const replies: string[] = []
+    await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
+      replies.push(r)
+    )
+    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
+    await vi.waitFor(() => expect(h.waitsOnAnother('cond-id')).toBe(true))
+    h.closeTab('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Late.')).toBe(false)
+    expect(replies).toEqual([])
+    expect(h.lines.filter((l) => l.tabId === 'butler')).toEqual([])
   })
 })
 

@@ -3,12 +3,16 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   answerKeys,
   questionAnswers,
+  refusesTheQuestions,
+  takenAfterTheNoKey,
   yesOrNo,
   type AgentAsks,
+  type AskEvents,
   type AnswerKeys,
   type AnswerOutcome,
   type AskReadings,
   type AskServices,
+  type NoThenWords,
   type PendingAsk,
   type Question
 } from '@core/agent/ask'
@@ -20,11 +24,14 @@ export interface StoredApproval {
   file?: string
   read?: true
   plan?: true
+  tool?: { name: string; nameWithoutItsServer: string }
+  input?: string
 }
 
 export interface StoredQuestion {
   id: string | number
   questions: Question[]
+  shownBy: number
 }
 
 export type StoredAsk = StoredApproval | StoredQuestion
@@ -32,24 +39,25 @@ export type StoredAsk = StoredApproval | StoredQuestion
 export function pendingAskOf(a: StoredAsk): PendingAsk {
   const id = String(a.id)
   if ('questions' in a) return { id, what: { kind: 'questions', questions: a.questions } }
-  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason, refusalTakesWords: false } }
+  if (a.plan) return { id, what: { kind: 'plan', plan: a.reason } }
   const what = a.file
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
       ? { command: a.command }
-      : {}
+      : a.tool
+        ? { tool: a.tool, ...(a.input !== undefined && { input: a.input }) }
+        : {}
   return {
     id,
     what: {
       kind: 'approval',
       ...what,
-      ...(a.reason && { reason: a.reason }),
-      refusalTakesWords: false
+      ...(a.reason && { reason: a.reason })
     }
   }
 }
 
-export type AnsweredInPlace = { taken: 'now' | 'watch' } | { refused: 'needs-yes-or-no' }
+export type AnsweredInPlace = { taken: 'now' | 'watch' } | NoThenWords
 
 interface KeysTyped {
   at?: number
@@ -98,30 +106,34 @@ export class KeyAnswers {
   ): Promise<AnswerOutcome> {
     const anotherAsk = (ask: StoredAsk | undefined): boolean =>
       askId !== undefined && ask !== undefined && String(ask.id) !== askId
-    if (anotherAsk(openAsk())) return { refused: 'not-this-ask' }
+    const asked = openAsk()
+    if (anotherAsk(asked)) return { refused: 'not-this-ask' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
+    const startedOn = (q: StoredQuestion): boolean => s.ownerTouchedSince(q.shownBy)
+    // AGY§14 AGY§16
+    if (asked && 'questions' in asked && startedOn(asked))
+      return { refused: 'started-in-the-terminal' }
     const done = await inPlace()
     if (done !== false) {
       s.goingIn()
-      if ('taken' in done) s.answered(reply)
+      s.answered(reply)
       return done
     }
     const ask = openAsk()
     if (anotherAsk(ask)) return { refused: 'not-this-ask' }
     if (ask && !('questions' in ask)) {
-      const said = yesOrNo(reply)
-      if (!said) return { refused: 'needs-yes-or-no' }
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
-      const key = said === 'yes' ? this.keys.yes : this.keys.no
+      const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
       await this.pressOnce(tab, () => this.press(s, [key]))
-      return { taken: 'watch' }
+      return takenAfterTheNoKey(reply)
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
-    const answers = questionAnswers(ask.questions, reply)
+    const refuses = refusesTheQuestions(ask.questions, reply)
+    const answers = refuses ? [] : questionAnswers(ask.questions, reply)
     if (!answers) return { refused: 'does-not-fit-the-questions', questions: ask.questions }
     // CODEX§20 AGY§14
-    if (s.ownerTouchedSinceAsked()) return { refused: 'started-in-the-terminal' }
+    if (startedOn(ask)) return { refused: 'started-in-the-terminal' }
     if (this.onItsWay(tab)) return { refused: 'on-its-way' }
     // AGY§14
     const ticks = ask.questions.some((q) => q.picksSeveral)
@@ -131,8 +143,10 @@ export class KeyAnswers {
       return { refused: 'picks-may-still-be-ticked' }
     if (ticks !== undefined && answers.some((a) => 'picks' in a)) this.ticksPressed.set(tab, ticks)
     s.answered(reply)
-    const keys = answerKeys(this.keys, ask.questions, answers)
-    const stillWanted = (): boolean => !s.ownerTouchedSinceAsked()
+    const keys = refuses
+      ? this.keys.refuse(ask.questions)
+      : answerKeys(this.keys, ask.questions, answers)
+    const stillWanted = (): boolean => !startedOn(ask)
     if (await this.pressOnce(tab, () => this.press(s, keys, stillWanted))) return { taken: 'watch' }
     s.answered('')
     return { refused: 'started-in-the-terminal' }
@@ -166,10 +180,43 @@ export interface StoredAskDeps {
   keys: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
   askWentUnanswered(tabId: string): boolean
+  watchAsks(mayHaveChanged: (tabId: string) => void): () => void
+  asksStill(tabId: string, askId: string): boolean
+}
+
+// CODEX§3 AGY§10
+function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
+  listen(events: AskEvents): () => boolean
+  check(tabId: string): void
+  forget(tabId?: string): void
+} {
+  const listeners = new Set<AskEvents>()
+  const shown = new Map<string, string>()
+  return {
+    listen: (events) => {
+      listeners.add(events)
+      return () => listeners.delete(events) && !listeners.size
+    },
+    check: (tabId) => {
+      const ask = d.openAsk(tabId)
+      const id = ask && String(ask.id)
+      const before = shown.get(tabId)
+      if (id === before) return
+      if (id === undefined) shown.delete(tabId)
+      else shown.set(tabId, id)
+      if (before !== undefined && !d.asksStill(tabId, before))
+        for (const l of listeners) l.gone(tabId)
+      for (const l of listeners) l.changed(tabId)
+      if (ask) for (const l of listeners) l.asked(tabId, pendingAskOf(ask))
+    },
+    forget: (tabId) => (tabId === undefined ? shown.clear() : void shown.delete(tabId))
+  }
 }
 
 export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
   const keys = new KeyAnswers(d.keys)
+  const swaps = askSwaps(d)
+  let stopWatching: (() => void) | undefined
   const now = (tabId: string): PendingAsk | undefined => {
     const ask = d.openAsk(tabId)
     return ask && pendingAskOf(ask)
@@ -194,9 +241,21 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
     waitsOnAnAnswerItsHookHolds: () => false,
     askGone: (tabId) => keys.gone(tabId),
     toolRan: () => false,
-    forgetAsks: (tabId) => keys.gone(tabId),
+    forgetAsks: (tabId) => {
+      keys.gone(tabId)
+      swaps.forget(tabId)
+    },
     answersMayComeFromElsewhere: () => {},
     askWentUnanswered: (tabId) => d.askWentUnanswered(tabId),
-    listenToAsks: () => () => {}
+    listenToAsks: (events) => {
+      const leave = swaps.listen(events)
+      stopWatching ??= d.watchAsks(swaps.check)
+      return () => {
+        if (!leave()) return
+        stopWatching?.()
+        stopWatching = undefined
+        swaps.forget()
+      }
+    }
   }
 }

@@ -13,12 +13,6 @@
   },
   {
     "file": "src/main/index.ts",
-    "text": "backendIdOf(ptyMgr.get(tabId)?.kind) === 'agy'",
-    "namesAnAgent": true,
-    "reason": "waits for #2801: Codex and Antigravity read a slash command's output from the screen in two different ways; making it one way changes what an Antigravity tab answers and how long it takes"
-  },
-  {
-    "file": "src/main/index.ts",
     "text": "fable: 'unknown',",
     "namesAnAgent": true,
     "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved"
@@ -28,12 +22,6 @@
     "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
     "namesAnAgent": true,
     "reason": "ADR-0054: 'claude' is the tab kind the first layout file format wrote, when Claude Code was the only agent; reading an old file must match it whichever agents exist today"
-  },
-  {
-    "file": "src/main/leftoverProcesses.ts",
-    "text": "return idIn(commandWithEnv, 'CLAUDE_CODE_SESSION_ID')",
-    "namesAnAgent": true,
-    "reason": "waits for #2522: left-over programs are found only for Claude Code sessions; reading every agent's session-id variable finds the other two agents' too"
   },
   {
     "file": "src/plugins/workbench/main/pageRules.ts",
@@ -52,72 +40,6 @@
     "text": "return chromium ? [...list, { brand: 'Google Chrome', version: chromium.version }] : list",
     "namesAnAgent": false,
     "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
-  },
-  {
-    "file": "src/renderer/src/components/AssistSetup.tsx",
-    "text": "Koloft remembers your answer. Your own Claude settings stay as they are.",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/renderer/src/components/SessionDefaultsDialog.tsx",
-    "text": "\"Where the project's own AGENTS.md or CLAUDE.md says otherwise, an agent may follow that file instead.\"",
-    "namesAnAgent": true,
-    "reason": "waits for #2776: built from the manifests the sentence would also name GEMINI.md, a change of words the owner picks"
-  },
-  {
-    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
-    "text": "Adds <code>--dangerously-skip-permissions</code> to Claude and Antigravity when Koloft",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/renderer/src/components/settings/AccountsPane.tsx",
-    "text": "injects an account, and starts new Codex sessions with{' '}",
-    "namesAnAgent": true,
-    "reason": "waits for #2637: the owner picks new words for the skip-permissions sentences"
-  },
-  {
-    "file": "src/shared/butlerStart.ts",
-    "text": "if (backend !== 'claude' && !backendAvailable(inputs.installed, backend))",
-    "namesAnAgent": true,
-    "reason": "waits for #2775: why the butler skips the is-it-installed check for Claude Code is not known; checking all three changes what the butler row says"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/(CLAUDE|AGENTS|SKILL)\\.md$/,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/(skills|agents|commands)\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/preview.ts",
-    "text": "/\\/\\.claude\\/projects\\/[^/]+\\/memory\\//,",
-    "namesAnAgent": true,
-    "reason": "waits for #2778: building the written-for-the-agent rule from the manifests changes which files count as the agent's"
-  },
-  {
-    "file": "src/shared/sessionBackend.ts",
-    "text": "agy: {",
-    "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
-  },
-  {
-    "file": "src/shared/sessionBackend.ts",
-    "text": "claude: {",
-    "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
-  },
-  {
-    "file": "src/shared/sessionBackend.ts",
-    "text": "codex: {",
-    "namesAnAgent": true,
-    "reason": "waits for #1060 and #1061: Koloft has not built browser control for a remote Codex or Antigravity tab; the capabilities table says what Koloft built, not an agent fact"
   },
   {
     "file": "src/shared/types.ts",

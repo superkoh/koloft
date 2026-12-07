@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { shq } from '../../../src/shared/shellQuote'
 import { seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
@@ -185,7 +186,7 @@ function sshWorks(lab: SshLab, alias: LabAlias): boolean {
 
 export async function startSshLab(
   env: E2EEnv,
-  opts: { oldGit?: boolean; noNode?: boolean } = {}
+  opts: { oldGit?: boolean; noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
 ): Promise<SshLab> {
   const dir = path.join(env.home, 'ssh-lab')
   fs.mkdirSync(dir, { recursive: true })
@@ -238,7 +239,7 @@ export async function startSshLab(
         ...extra,
         from
       ])
-    run(lab.target, [])
+    run(lab.target, opts.targetCanMakeASandbox ? ['--privileged'] : [])
     if (opts.oldGit)
       run(lab.oldGit, [], ensureImage('koloft-e2e-sshd-oldgit', OLD_GIT_IMAGE_SOURCES))
     if (opts.noNode)
@@ -396,13 +397,18 @@ export function installCurlOnTarget(lab: SshLab): void {
 
 export const FAKE_RESPONSES_PORT = 8090
 
-export function startFakeResponsesOnTarget(lab: SshLab, command: string, log: string): void {
+export function startFakeResponsesOnTarget(
+  lab: SshLab,
+  command: string,
+  log: string,
+  thenCommands: string[] = []
+): void {
   const at = '/usr/local/lib/fake-responses.js'
   dk(['cp', path.join(FIXTURES, 'fake-responses.js'), `${lab.target}:${at}`])
   dk(
     labExec(
       lab.target,
-      ['node', at, String(FAKE_RESPONSES_PORT), command, log],
+      ['node', at, String(FAKE_RESPONSES_PORT), command, log, ...thenCommands],
       ['-d', '-u', 'kuser']
     )
   )
@@ -437,6 +443,24 @@ export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string)
       name,
       value
     ])
+  )
+}
+
+// AGY§5 AGY§8
+export function agyTrustsTheProjectAndFindsKoloftsNode(
+  lab: SshLab,
+  user: string,
+  ownersOtherSettings: Record<string, unknown> = {}
+): void {
+  const settings = { trustedWorkspaces: [`/home/${user}/proj`], ...ownersOtherSettings }
+  runOnTarget(
+    lab,
+    user,
+    [
+      'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
+      `printf '%s' ${shq(JSON.stringify(settings))} > .gemini/antigravity-cli/settings.json`,
+      'ln -s "$(command -v node)" .koloft/node/bin/node'
+    ].join(' && ')
   )
 }
 

@@ -69,6 +69,11 @@ export class RepliesOwed {
     return !!reply && payOwner(owner)
   }
 
+  forget(tab: string): void {
+    this.toSessions.delete(tab)
+    this.toListeners.delete(tab)
+  }
+
   moved(oldTab: string, newTab: string): void {
     carryOver(this.toSessions, oldTab, newTab)
     carryOver(this.toListeners, oldTab, newTab)

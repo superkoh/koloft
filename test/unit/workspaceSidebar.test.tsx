@@ -37,7 +37,12 @@ beforeAll(() => {
 
 afterEach(cleanup)
 
-const claudeAlone: LaunchMenu = { listed: ['claude'], named: null, sole: 'claude' }
+const claudeAlone: LaunchMenu = {
+  listed: ['claude'],
+  named: null,
+  sole: 'claude',
+  unavailable: []
+}
 const onlyClaude = { local: claudeAlone, ssh: claudeAlone }
 
 function row(id: string, backendId: BackendId, running: boolean): SessionRow {
@@ -98,6 +103,33 @@ describe('WorkspaceSidebar (C2): a row redraws only when what it shows changes',
     expect(claudeRow.classList.contains('st-waiting')).toBe(true)
     expect(drawn.claude).toBe(before.claude + 1)
     expect(drawn.codex).toBe(before.codex)
+  })
+})
+
+describe('WorkspaceSidebar (C2): every row names its agent', () => {
+  it('a workspace whose sessions are all one agent still draws that agent’s mark on each row, live or not', () => {
+    useStore.setState({
+      workspaceRows: [
+        {
+          workspace: { path: '/solo', missing: false, isGit: false, hasHistory: false },
+          rows: [row('claude-row', 'claude', true), row('claude-old', 'claude', false)]
+        }
+      ],
+      sessions: [claudeOn('working')],
+      tabs: [],
+      attention: []
+    })
+    const before = drawn.claude ?? 0
+    render(
+      <WorkspaceSidebar
+        onNewSession={() => {}}
+        launchable={onlyClaude}
+        onNewWorktreeSession={() => {}}
+        onRestoreSession={() => {}}
+        onSessionDefaults={() => {}}
+      />
+    )
+    expect((drawn.claude ?? 0) - before).toBe(2)
   })
 })
 

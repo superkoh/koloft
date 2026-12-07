@@ -20,7 +20,7 @@ import {
   remotePtsFile,
   remoteTabPath,
   REMOTE_TABS_DIR,
-  SESSION_BIN_DIR,
+  SESSION_TAB_BIN_DIRS,
   tabPackagesBase
 } from './paths'
 import { passOf, TAB_PASS_ENV } from '../tabPass'
@@ -157,14 +157,14 @@ export function tabScript(spec: TabSpec): string {
   const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; [ -n "$b" ] && for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n=${attachTo}; [ -n "$b" ] && ${anotherTabsSession('$n', spec.tabId)} && n=""; }`
   // PLATFORM§33 CC§3 AGY§25
   const loginPathToo = spec.loginPath ? `  PATH="$PATH":${shq(spec.loginPath)}\n` : ''
-  // PLATFORM§35 PLATFORM§75
+  // PLATFORM§35 PLATFORM§75 PLATFORM§78
   return `#!/bin/sh
 M="$HOME/.koloft/${spec.machineName}"
 T="${T}"
 ${REMOTE_ENV_LINES}
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
-${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="$M/${SESSION_BIN_DIR}:$PATH"; export KOLOFT_TAB_ID PATH
+${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export KOLOFT_TAB_ID PATH
   unset ${[...program.envThatWouldSignItInAsAnotherAccount, TAB_PASS_ENV].join(' ')}
   ${sourceOnceThenRemove(`${T}.env`)}
   ${sourceTabPass(spec.tabId)}
@@ -198,13 +198,13 @@ exited() {
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
 sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
-echo ${shq(spec.banner)}
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${T}.started-by"
 ${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'
-${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u -f "$M/tmux.conf" new-session -A -D -s '${spec.tmuxName}' 'sh "${T}.sh" run'
+${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run') || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
+tmux -L koloft -u attach -d -t "$i"
 exited
 `
 }
@@ -333,6 +333,15 @@ for f in *.sh; do
   s=$(cat "$tab.started-by" 2>/dev/null)
   [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
   ${removeTheTabsFiles}
+  rm -f "${REMOTE_HOOK_DIR}/$tab".*
+done
+for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
+  [ -f "$g" ] || continue
+  tab=\${g##*/}; tab=\${tab%%.*}
+  [ "$tab" = "$seen" ] && continue
+  seen=$tab
+  [ -f "$tab.sh" ] && continue
+  case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
 exit 0`

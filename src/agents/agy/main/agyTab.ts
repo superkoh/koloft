@@ -8,9 +8,11 @@ import {
   SHARED_FILES,
   SHARED_FOLDERS
 } from './agyAccounts'
-import { AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
+import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
-import { CSRF_HEADER, SERVICE } from './agyApi'
+import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { AGY_VERSION_FILE } from './agyMinimum'
+import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
 import {
@@ -21,6 +23,7 @@ import {
   REMOTE_COMPILE_CACHE,
   REMOTE_HOOK_DIR,
   REMOTE_HOME,
+  REMOTE_TABS_DIR,
   remoteMachineDir,
   STATUS_LINE_DIR
 } from '../../../main/remote/paths'
@@ -59,9 +62,22 @@ export function remoteAgyHome(account: string): string {
   return `"${REMOTE_HOME}/agy"/${shq(account)}`
 }
 
+const AGY_LOG_SUFFIX = '.agy.jsonl'
+
 export function agyLogName(tabId: string): string {
-  return `${tabId}.agy.jsonl`
+  return `${tabId}${AGY_LOG_SUFFIX}`
 }
+
+export function tabThatWroteAgyLog(logName: string): string {
+  return logName.endsWith(AGY_LOG_SUFFIX) ? logName.slice(0, -AGY_LOG_SUFFIX.length) : logName
+}
+
+export function agyCostName(tabId: string): string {
+  return `${tabId}.agy-cost`
+}
+
+// AGY§11
+export const AGY_KEEP_COST_SH = `f="${REMOTE_TABS_DIR}/$1"; cat > "$f.$$" && mv -f "$f.$$" "$f" || rm -f "$f.$$"`
 
 // AGY§11
 export function agyLogPointer(conversationId: string): string {
@@ -95,6 +111,7 @@ export interface AgyTabSpec {
   account: string
   banner?: string
   args: string[]
+  apiToken: string
   settings: string
   hooks: string
   onboarding?: string
@@ -117,6 +134,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `[ -f "$T.${file}" ] && { [ -f "${target}" ] || mv "$T.${file}" "${target}"; rm -f "$T.${file}"; }`
   const exported = [
     AGY_LOG_ENV,
+    AGY_COST_ENV,
     NOTICE_ENV,
     AGY_STATUS_FRAMES_ENV,
     ...(s.start ? [AGY_START_ENV] : [])
@@ -136,12 +154,20 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', { docs: s.docsSkill, koloft: s.koloftSkill }),
     `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
+    `${AGY_COST_ENV}="${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"; rm -f "$${AGY_COST_ENV}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
     `${AGY_STATUS_FRAMES_ENV}=off`,
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
-    `set -- agy --gemini_dir=${remoteAgyHome(s.account)} ${s.args.map(shq).join(' ')}`,
+    // AGY§16
+    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
+    [
+      'set -- agy',
+      `--gemini_dir=${remoteAgyHome(s.account)}`,
+      '${c:+"$c"}',
+      ...s.args.map(shq)
+    ].join(' '),
     // AGY§29
     ...EXEC_ARGS_THROUGH_THE_STATUS_RELAY
   ]
@@ -173,7 +199,8 @@ export function readAgyConfigCmd(account: string): string {
       f(`${REMOTE_GEMINI}/${AGY_APP_DIR}/settings.json`),
       f(`${REMOTE_GEMINI}/config/hooks.json`),
       f(`$A/${AGY_APP_DIR}/settings.json`),
-      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`
+      `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
+      `printf '${CONFIG_SPLIT}%s' "$HOME"`
     ].join('\n')
   )
 }
@@ -183,6 +210,7 @@ export interface RemoteAgyConfig {
   ownersHooks: Record<string, unknown>
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
+  home: string
 }
 
 export function parseAgyConfig(stdout: string): RemoteAgyConfig {
@@ -193,12 +221,14 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = ''] = stdout.split(CONFIG_SPLIT)
+  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = ''] =
+    stdout.split(CONFIG_SPLIT)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
-    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed)
+    accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
+    home
   }
 }
 
@@ -289,9 +319,29 @@ for (let size = 0; size !== tree.size; ) {
   for (const p of procs) if (tree.has(p.ppid)) tree.add(p.pid)
 }
 const isTheRelay = (args) => args.includes('/${STATUS_RELAY_FILE} ')
-const agy = procs.find((p) => tree.has(p.pid) && /--csrf_token=\\S+/.test(p.args) && !isTheRelay(p.args))
+let argsThenEnvByPid
+const fromEnv = (p) => {
+  try {
+    const env = fs.readFileSync('/proc/' + p.pid + '/environ', 'utf8').split('\\0')
+    return env.find((e) => e.startsWith('${CSRF_ENV}='))?.slice(${CSRF_ENV.length + 1})
+  } catch {
+    argsThenEnvByPid ??= new Map(
+      out('ps', ['e', '-A', '-ww', '-o', 'pid=,args=']).split('\\n').flatMap((line) => {
+        const m = /^\\s*(\\d+)\\s(.*)$/.exec(line)
+        return m ? [[m[1], m[2]]] : []
+      })
+    )
+    return [...(argsThenEnvByPid.get(p.pid) ?? '').matchAll(/ ${CSRF_ENV}=(\\S+)/g)].pop()?.[1]
+  }
+}
+const tokenOf = (p) => fromEnv(p) ?? /${CSRF_FLAG}=(\\S+)/.exec(p.args)?.[1]
+const holders = procs
+  .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
+  .map((p) => ({ ...p, token: tokenOf(p) }))
+  .filter((p) => p.token)
+const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
 if (!agy) process.exit(1)
-const token = /--csrf_token=(\\S+)/.exec(agy.args)[1]
+const token = agy.token
 function ports() {
   const listed = out('lsof', ['-nP', '-a', '-p', agy.pid, '-iTCP', '-sTCP:LISTEN', '-Fn'])
     .split('\\n')

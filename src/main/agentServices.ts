@@ -29,6 +29,7 @@ import type { LaunchIdentity } from './launchPrompt'
 import type { StatuslinePaths } from './statuslineParts'
 import type { SavedHomeUsageOf } from './savedHomeUsage'
 import type { OpenShim } from './openShimScript'
+import type { InstallTab, RunningInstall } from './toolInstall'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -81,7 +82,8 @@ export interface KoloftForAgents {
   loginEnvReady(): Promise<void>
   cronTestMs(name: string, dflt: number): number
   setupLine(): string | undefined
-  toolInstalling(tabId: string): void
+  installStarted(backend: BackendId, install: RunningInstall): void
+  installTabOf(backend: BackendId): InstallTab | null
   signInsWithoutATab: OpensSignInsWithoutATab
   dialogClosed(tabId: string): void
 }
@@ -130,6 +132,7 @@ export interface KoloftMachines {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  newInTheMirrorSince(host: string): number
   pokeNow(host: string): void
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined

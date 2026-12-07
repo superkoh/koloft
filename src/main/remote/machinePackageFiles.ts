@@ -4,7 +4,8 @@ import type { AgentsMain } from '@core/agent/agentsMain'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from './statusRelay'
 import { ensureSh, TMUX_CONF, UTIL_BASH_LOGIN, UTIL_BASH_LOGIN_FILE, UTIL_SH } from './install'
 import { AGENT_PLUGIN_DIR, DOCS_PLUGIN_DIR } from './launch'
-import { SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
+import { BROWSER_BIN_DIR, SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
+import { MACHINE_PLAYWRIGHT_CLI } from './playwrightCli'
 import { machineGhWrapperScript } from '../gitCredentialScripts'
 import { REMOTE_AGENT_SHIM } from '../agentShim'
 import { REMOTE_OPEN_SHIM } from '../openShimScript'
@@ -23,6 +24,7 @@ export function machinePackageFiles(agents: AgentsMain): Record<string, string |
     [`${SESSION_BIN_DIR}open`]: REMOTE_OPEN_SHIM,
     [`${SESSION_BIN_DIR}gh`]: machineGhWrapperScript(),
     [`${UTIL_BIN_DIR}gh`]: machineGhWrapperScript(),
+    [`${BROWSER_BIN_DIR}playwright-cli`]: MACHINE_PLAYWRIGHT_CLI,
     [STATUS_RELAY_FILE]: STATUS_RELAY_PY
   }
   if (passwordsOn())

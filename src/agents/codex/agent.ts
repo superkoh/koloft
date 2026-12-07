@@ -2,8 +2,9 @@ import type { AgentManifest } from '@core/agent/manifest'
 import { CRON_EFFORTS } from '@shared/efforts'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
-import { codexComposerDraft } from './shared/inputBox'
+import { codexComposerDraft, codexRefusedTheCommandLeftInItsComposer } from './shared/inputBox'
 import { codexPriceOf } from './shared/codexPrices'
+import { permissionFlags, PERMISSIONS } from './shared/permissions'
 
 // CODEX§21
 const CLOSE_PAGER = 'q'
@@ -44,9 +45,15 @@ export const agent = {
     inTheWorkspace: { skills: ['.agents/skills', '.codex/skills'], commands: [] },
     inTheHome: { skills: ['.agents/skills'], commands: [] }
   },
+  // CODEX§17
+  subagentFolders: ['.codex/agents'],
+  // CODEX§15
+  memoryFoldersItsFileToolsWrite: [],
   questionToolName: 'request_user_input',
   // CODEX§17
   instructionFileNames: ['AGENTS.md'],
+  // CODEX§17
+  instructionFolders: [],
   // CODEX§11
   trustQuestion: 'Trust this folder?',
   ownLogFolderNames: [],
@@ -70,6 +77,8 @@ export const agent = {
     ],
     startingWith: []
   },
+  // CODEX§10
+  envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   // CODEX§14
   namedModels: [
@@ -99,6 +108,8 @@ export const agent = {
     backToAnEmptyBox: [ESC, CLOSE_PAGER, EMPTY_THE_BOX]
   },
   howToStopItsBackgroundTasks: 'Stop these tasks in the Codex session to free the resources.',
+  // CODEX§11
+  flagsThatSkipItsPermissionPrompts: permissionFlags(PERMISSIONS.bypass),
   flags: {
     // CODEX§9
     resumeCanWaitOnAQuestionBeforeAnySign: true,
@@ -120,6 +131,8 @@ export const agent = {
     // CODEX§6
     removesItsWorktreeAsItExits: false,
     turnEndCanComeBeforeItsReplyIsWritten: false,
+    // CODEX§21
+    writesWhatASlashCommandPrintsToItsTranscript: false,
     // CODEX§17
     typesASkillOnlyByTheNameInItsFile: false,
     // CODEX§17
@@ -138,6 +151,7 @@ export const agent = {
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
     draftInItsInputBox: codexComposerDraft,
+    refusedTheCommandLeftInItsBox: codexRefusedTheCommandLeftInItsComposer,
     priceOf: codexPriceOf
   },
   // CODEX§15

@@ -134,10 +134,17 @@ function attach(name, paneJustStarted = false) {
   }, 200)
 }
 
+const startedForTheNextAttach = (name) => path.join(STATE, `tmux-started-${name}`)
+
 if (verb === 'new-session') {
   const name = flagVal('-s')
   const cmd = rest[rest.length - 1]
   const paneJustStarted = !alive(pidOf(name))
+  const detached = rest.includes('-d')
+  if (detached && !paneJustStarted) {
+    process.stderr.write(`duplicate session: ${name}\n`)
+    process.exit(1)
+  }
   if (paneJustStarted) {
     const io = name
     const fifo = fifoPath(io)
@@ -166,9 +173,17 @@ if (verb === 'new-session') {
     child.unref()
     fs.writeFileSync(aliveFile(name), JSON.stringify({ pid: child.pid, io, cmd }))
   }
+  if (detached) {
+    fs.writeFileSync(startedForTheNextAttach(name), '')
+    if (rest.includes('-P')) process.stdout.write(name + '\n')
+    process.exit(0)
+  }
   attach(name, paneJustStarted)
 } else if (verb === 'attach') {
-  attach(flagVal('-t'))
+  const name = flagVal('-t').replace(/^=/, '')
+  const justStarted = fs.existsSync(startedForTheNextAttach(name))
+  fs.rmSync(startedForTheNextAttach(name), { force: true })
+  attach(name, justStarted)
 } else if (verb === 'ls') {
   for (const name of fs.readdirSync(aliveDir)) {
     if (alive(pidOf(name))) process.stdout.write(name + '\n')
@@ -201,8 +216,14 @@ if (verb === 'new-session') {
   process.exit(0)
 } else if (verb === 'display-message' || verb === 'display') {
   const io = process.env.KOLOFT_FAKE_TMUX_IO
-  const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false))
-  process.stdout.write((me ?? '') + '\n')
+  const me = fs.readdirSync(aliveDir).find((n) => (io ? recordOf(n)?.io === io : false)) ?? ''
+  const last = rest[rest.length - 1]
+  const format = last && !last.startsWith('-') ? last : '#S'
+  const shown = format
+    .replace(/#S|#\{session_name\}/g, me)
+    .replace(/#\{window_id\}/g, '@0')
+    .replace(/#\{pane_id\}/g, '%0')
+  process.stdout.write((me ? shown : '') + '\n')
   process.exit(0)
 } else if (verb === 'rename-session') {
   const to = rest[rest.length - 1]

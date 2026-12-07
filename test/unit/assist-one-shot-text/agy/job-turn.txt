@@ -7,9 +7,9 @@ argv:
   "--output-format"
   "json"
   "--model"
-  "gemini-4-argon"
+  "gemini-4-hydrogen"
   "--effort"
-  "medium"
+  "low"
 stdin: ""
 cwd: <tmp>
 env: {"PIN_ACCOUNT":"agy-work","PIN_KEPT":"handed over as it is"}
