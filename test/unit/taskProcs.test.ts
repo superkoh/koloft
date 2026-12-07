@@ -206,30 +206,54 @@ describe('taskProcs', () => {
     expect(r!.shells.get('bsleep')?.pid).toBe(6100)
   })
 
-  it('a subshell a tool shell forks, holding the same output file, is not taken for the tool shell', async () => {
+  it('a shell started by anything running inside a tool shell, a forked subshell or a program under a .claude path, is not taken for a tool shell', async () => {
     const s = stub({
       ps: [
         PS,
-        ' 4310  4300       04:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 100"'
+        ' 4310  4300       04:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 100"',
+        ' 4320  4300       04:00 0:00.01 node /Users/me/p/.claude/worktrees/w/scripts/run.mjs',
+        ' 4321  4320       04:00 0:00.01 /bin/sh -c eval "make"'
       ].join('\n'),
-      fd1: ['p4300', 'f1', `n${TASKS}/bsleep.output`].join('\n')
+      fd1: ['p4300', 'p4310', 'p4321']
+        .flatMap((p) => [p, 'f1', `n${TASKS}/bsleep.output`])
+        .join('\n')
+    })
+    const r = await inspect(s)
+    expect([...r!.shells.keys()]).toEqual(['bsleep'])
+    expect(r!.shells.get('bsleep')?.pid).toBe(4300)
+  })
+
+  it('a claude started from inside another claude tool shell still has its own tool shells seen', async () => {
+    const s = stub({
+      ps: [
+        ' 9000     1 01:00 0:00.00 /Users/me/.local/bin/claude',
+        ' 9100  9000 01:00 0:00.00 /bin/zsh -c source ' + SNAP + ' && eval "npx playwright test"',
+        ' 4242  9100 00:50 0:00.00 /Users/me/.local/bin/claude --settings x.json',
+        ' 4300  4242 00:10 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 100"'
+      ].join('\n'),
+      fd1: [
+        'p9100',
+        'f1',
+        'n/tmp/claude-502/proj/outer/tasks/bouter.output',
+        'p4300',
+        'f1',
+        `n${TASKS}/bsleep.output`
+      ].join('\n')
     })
     const r = await inspect(s)
     expect(r!.shells.get('bsleep')?.pid).toBe(4300)
-    const fd1Call = s.calls.find((c) => c.includes('-d'))!
-    expect(fd1Call[fd1Call.indexOf('-p') + 1].split(',')).not.toContain('4310')
   })
 
-  it('a claude with no tool shells of its own stays an empty view when lsof prints nothing for other claudes shells', async () => {
+  it('answers null when lsof prints nothing for the tool shells of claudes outside the tab, as its session may run there', async () => {
     const s = stub({
       ps: [
         ' 4242     1 01:00 0:00.00 /Users/me/.local/bin/claude',
-        ' 5242     1 01:00 0:00.00 /Users/me/.local/bin/claude',
-        ' 5300  5242 00:01 0:00.00 /bin/zsh -c source ' + SNAP + ' && eval "git status"'
+        ' 6001     1 01:00 0:00.00 /Users/me/.local/share/claude/versions/2.1.339 --session-id sid',
+        ' 6100  6001 00:01 0:00.00 /bin/zsh -c source ' + SNAP + ' && eval "sleep 900"'
       ].join('\n'),
       fd1: ''
     })
-    expect(await inspect(s)).toEqual({ at: 0, shells: new Map() })
+    expect(await inspect(s)).toBeNull()
   })
 
   it('counts a shell under any folder slug, since -w and EnterWorktree sessions put tasks/ under different ones', async () => {

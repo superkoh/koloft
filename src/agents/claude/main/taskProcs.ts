@@ -56,6 +56,21 @@ function toolShellsUnder(table: ProcessTable, pid: number): number[] {
   )
 }
 
+function anAncestorHoldsTheSameOutput(
+  table: ProcessTable,
+  pid: number,
+  outputOf: Map<number, string>
+): boolean {
+  const name = outputOf.get(pid)
+  const seen = new Set([pid])
+  for (let p = table.byPid.get(pid)?.ppid; p !== undefined && !seen.has(p);) {
+    if (outputOf.get(p) === name) return true
+    seen.add(p)
+    p = table.byPid.get(p)?.ppid
+  }
+  return false
+}
+
 // CC§8
 async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<ClaudeShells | null> {
   const shells = table.rows
@@ -87,11 +102,12 @@ export async function inspectTaskProcs(
   let read = claudeShellsOf.get(table)
   if (!read) claudeShellsOf.set(table, (read = readClaudeShells(table, exec)))
   const seen = await read
-  if (!seen) return toolShellsUnder(table, rootPid).length ? null : result
+  if (!seen) return null
   const sessionTasks = path.sep + path.join(sessionId, 'tasks')
   const found = await Promise.all(
     [...seen.outputOf].map(async ([pid, name]): Promise<[string, ShellProc] | null> => {
       if (!path.dirname(name).endsWith(sessionTasks)) return null
+      if (anAncestorHoldsTheSameOutput(table, pid, seen.outputOf)) return null
       const tree = descendants(table, pid)
       return [
         path.basename(name, '.output'),
