@@ -434,7 +434,7 @@ export function mainThreadPriority(pid: number): number {
 }
 
 // CC§11
-export function runClaudeElsewhere(env: E2EEnv, sessionId: string): () => void {
+export function runClaudeElsewhere(env: E2EEnv, sessionId: string, home = env.home): () => void {
   const other = spawn('sleep', ['600'], { stdio: 'ignore' })
   const pid = other.pid
   if (!pid) throw new Error('could not start the stand-in claude process')
@@ -443,7 +443,7 @@ export function runClaudeElsewhere(env: E2EEnv, sessionId: string): () => void {
   })
     .toString()
     .trim()
-  const registry = path.join(env.home, '.claude', 'sessions')
+  const registry = path.join(home, '.claude', 'sessions')
   fs.mkdirSync(registry, { recursive: true })
   fs.writeFileSync(
     path.join(registry, `${pid}.json`),

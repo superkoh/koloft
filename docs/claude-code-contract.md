@@ -3059,6 +3059,23 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
   (not the `ps -o lstart=` text below), `"tmux":"cc:@0.%0"`, `"pidDomain":
   "linux::pid:[4026532380]"`, `"messagingSocketPath":"/tmp/cc-socks/60.sock"`, one entry
   per file on one line; the other keys as on macOS.
+- **On Linux `procStart` is field 22 of `/proc/<pid>/stat` (the start time in clock ticks
+  since boot), and a second `claude --resume` of a session that a live claude runs starts
+  anyway.** 2026-12-05, CC 2.1.337 linux-arm64, the e2e SSH lab image (Docker,
+  `--network none`, user `node`), a stand-in Messages API and an `apiKeyHelper` key, one
+  `claude -p hi --session-id <id>`, then two interactive `claude --resume <id>` in plain
+  python ptys, 10 s apart, no tmux (one run): each wrote its own `<pid>.json` with that
+  `sessionId`, `kind: "interactive"`, no `tmux` key, `procStart` equal to field 22 of its
+  `/proc/<pid>/stat` (`"157478034"`, `"157479036"`); the second drew the conversation and
+  its input box with no warning, so both ran the one transcript. `kill -9` of both left
+  both files. The same id resumed inside `tmux -L koloft new-session -s k-<id>` wrote
+  `"tmux": "k-<id>:@0.%0"`, and `tmux kill-server` removed its file within 1 s. `strings`
+  of the darwin-arm64 2.1.337 build: the `tmux` key is `tmux display-message -p -t
+  $TMUX_PANE '#{session_name}:#{window_id}.#{pane_id}'`, written whenever `TMUX` and
+  `TMUX_PANE` are set, on macOS as on Linux (read, not run on macOS). So a remote resume
+  tells a claude Koloft did not start from one in a Koloft tab's tmux by that key, and a
+  live one from a stale file by the pid's start, `/proc` on Linux and `TZ=UTC ps -o
+  lstart=` on macOS, in one ssh exec.
 - **A `/fork` copy writes one too, with `kind: "bg"` and a `jobId`** (2026-10-27, CC
   2.1.311, §5), so a live entry for an id can belong to a background copy that
   `claude --resume` would attach to rather than run twice.
