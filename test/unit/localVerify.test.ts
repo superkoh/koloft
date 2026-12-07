@@ -9,7 +9,13 @@ import * as untyped from '../../scripts/local-verify/index.mjs'
 type RunResult = { status: number | null; signal?: string; output?: string; error?: Error }
 type Step = { name: string; ran: boolean; ok: boolean; failure?: string }
 type Verified = { ok: boolean; head: string; steps: Step[] }
-type PlaywrightStats = { expected: number; unexpected: number; skipped: number; flaky: number }
+type PlaywrightSuite = {
+  title: string
+  file?: string
+  specs?: { title: string; tests: { status: string }[] }[]
+  suites?: PlaywrightSuite[]
+}
+type PlaywrightReport = { suites: PlaywrightSuite[] }
 type Record = { head: string; specs?: string[]; reason?: string }
 type Comment = { body: string; author_association: string; created_at: string }
 
@@ -19,7 +25,13 @@ const lv = untyped as {
     o: { runScript: (s: string, d: string, t: number, a?: string[]) => Promise<RunResult> }
   ) => Promise<Verified>
   CI_CHECKS: { script: string }[]
-  stamp: (o: { sha: string; verified: Verified; description: string }) => Promise<void>
+  stamp: (o: {
+    sha: string
+    verified: Verified
+    batchBase?: string
+    description: string
+    cwd?: string
+  }) => Promise<void>
   stampDescription: (o: {
     batch: number
     batches: number
@@ -31,7 +43,10 @@ const lv = untyped as {
   readLedger: (o: { cwd: string }) => Promise<object[]>
   e2eCommentBody: (r: Record) => string
   latestE2eRecord: (c: Comment[]) => (Record & { at: string }) | null
-  whyE2eRunFallsShort: (s: PlaywrightStats | null) => string | null
+  e2eRunOutcome: (
+    r: PlaywrightReport | null,
+    specs: string[]
+  ) => { why: string | null; skipped?: string[] }
   e2eRecordHolds: (o: {
     record: Record | null
     head: string
@@ -206,10 +221,43 @@ describe('stamp', () => {
     ).rejects.toThrow(/did not pass/)
   })
 
-  it('refuses to stamp a commit other than the one that passed', async () => {
+  it('refuses to stamp a commit whose files are not a step of the batch that passed', async () => {
+    const { dir, recorded } = repoWithBranch()
+    const base = git(dir, 'rev-parse', 'main')
+    git(dir, 'checkout', '-q', '-b', 'batch', 'main')
+    git(dir, 'merge', '-q', '--no-edit', 'feat')
+    const batchTip = git(dir, 'rev-parse', 'HEAD')
+    const verified = { ok: true, head: batchTip, steps: [] }
     await expect(
-      lv.stamp({ sha: 'abc', verified: { ok: true, head: 'def', steps: [] }, description: 'x' })
-    ).rejects.toThrow(/was of def/)
+      lv.stamp({ sha: recorded, verified, batchBase: base, description: 'x', cwd: dir })
+    ).rejects.toThrow(/not those of/)
+    await expect(
+      lv.stamp({ sha: base, verified, batchBase: base, description: 'x', cwd: dir })
+    ).rejects.toThrow(/not those of/)
+  })
+
+  it("stamps a PR's merge of the base whose files equal a step of the batch that passed", async () => {
+    const { dir } = repoWithBranch()
+    const base = git(dir, 'rev-parse', 'main')
+    git(dir, 'checkout', '-q', '-b', 'batch', 'main')
+    git(dir, 'merge', '-q', '--no-edit', 'feat')
+    const verified = { ok: true, head: git(dir, 'rev-parse', 'HEAD'), steps: [] }
+    git(dir, 'checkout', '-q', 'feat')
+    git(dir, 'merge', '-q', '--no-edit', 'main')
+    const prMerge = git(dir, 'rev-parse', 'HEAD')
+    const bin = tmp('koloft-localverify-bin-')
+    const calls = path.join(bin, 'calls.txt')
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$*" >> "${calls}"\n`, {
+      mode: 0o755
+    })
+    const oldPath = process.env.PATH
+    process.env.PATH = `${bin}:${oldPath}`
+    try {
+      await lv.stamp({ sha: prMerge, verified, batchBase: base, description: 'x', cwd: dir })
+    } finally {
+      process.env.PATH = oldPath
+    }
+    expect(fs.readFileSync(calls, 'utf8')).toContain(`statuses/${prMerge}`)
   })
 })
 
@@ -257,17 +305,40 @@ describe('e2e record', () => {
     expect(record).toMatchObject({ head: 'abc', reason: `same as before\n${forged}` })
   })
 
-  it.each([
-    ['a test failed', { expected: 3, unexpected: 1, skipped: 0, flaky: 0 }],
-    ['a test was skipped', { expected: 3, unexpected: 0, skipped: 1, flaky: 0 }],
-    ['no test ran', { expected: 0, unexpected: 0, skipped: 0, flaky: 0 }],
-    ['Playwright wrote no report', null]
-  ])('does not count an e2e run in which %s', (_, stats) => {
-    expect(lv.whyE2eRunFallsShort(stats)).not.toBeNull()
+  const SPECS = ['test/e2e/a.spec.ts', 'test/e2e/b.spec.ts']
+  const report = (a: string[], b: string[]): PlaywrightReport => ({
+    suites: [
+      {
+        title: 'a.spec.ts',
+        file: 'a.spec.ts',
+        suites: [
+          {
+            title: 'flow a',
+            specs: a.map((status, i) => ({ title: `case ${i}`, tests: [{ status }] }))
+          }
+        ]
+      },
+      {
+        title: 'b.spec.ts',
+        file: 'b.spec.ts',
+        specs: b.map((status, i) => ({ title: `case ${i}`, tests: [{ status }] }))
+      }
+    ]
   })
 
-  it('counts an e2e run whose tests all passed, a retried pass included', () => {
-    expect(lv.whyE2eRunFallsShort({ expected: 2, unexpected: 0, skipped: 0, flaky: 1 })).toBeNull()
+  it.each([
+    ['a test failed', report(['expected', 'unexpected'], ['expected'])],
+    ['every test of one named spec was skipped', report(['expected'], ['skipped', 'skipped'])],
+    ['Playwright wrote no report', null]
+  ])('does not count an e2e run in which %s', (_, r) => {
+    expect(lv.e2eRunOutcome(r, SPECS).why).not.toBeNull()
+  })
+
+  it('counts an e2e run in which every named spec passed a test, and lists what it skipped', () => {
+    expect(lv.e2eRunOutcome(report(['expected', 'skipped'], ['flaky']), SPECS)).toEqual({
+      why: null,
+      skipped: ['a.spec.ts › flow a › case 1']
+    })
   })
 
   it("takes the owner's newest record and ignores records others wrote", () => {

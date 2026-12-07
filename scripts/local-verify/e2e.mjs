@@ -1,7 +1,10 @@
-import { exec, git, gitSucceeds } from './exec.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { exec, git, isAncestor } from './exec.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
-export const TRUSTED_COMMENT_AUTHOR = 'OWNER'
+const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
 const MERGE_TREE_FOUND_CONFLICTS = 1
 
@@ -9,10 +12,14 @@ function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 }
 
-export function e2eCommentBody({ head, specs, reason }) {
-  const record = specs ? { head, specs } : { head, reason }
+export function e2eCommentBody({ head, specs, skipped = [], reason }) {
+  const record = specs ? { head, specs, skipped } : { head, reason }
   const human = specs
-    ? `local-verify: these e2e specs passed on ${head}:\n${specs.map((s) => `- \`${s}\``).join('\n')}`
+    ? [
+        `local-verify: these e2e specs passed on ${head}:`,
+        ...specs.map((s) => `- \`${s}\``),
+        ...(skipped.length > 0 ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)] : [])
+      ].join('\n')
     : `local-verify: no e2e run for ${head}. Reason: ${reason}`
   return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
 }
@@ -44,12 +51,55 @@ export function latestE2eRecord(comments) {
   return latest
 }
 
-export function whyE2eRunFallsShort(stats) {
-  if (!stats) return 'Playwright wrote no report'
-  if (stats.unexpected > 0) return `${stats.unexpected} test(s) failed`
-  if (stats.skipped > 0) return `${stats.skipped} test(s) were skipped, so they did not run`
-  if (stats.expected + stats.flaky === 0) return 'no test ran'
-  return null
+function testsIn(suite, titles = []) {
+  const tests = []
+  const here = suite.title ? [...titles, suite.title] : titles
+  for (const spec of suite.specs ?? [])
+    for (const t of spec.tests ?? [])
+      tests.push({ title: [...here, spec.title].join(' › '), status: t.status })
+  for (const inner of suite.suites ?? []) tests.push(...testsIn(inner, here))
+  return tests
+}
+
+export function e2eRunOutcome(report, specs) {
+  if (!report) return { why: 'Playwright wrote no report' }
+  const byFile = new Map(specs.map((s) => [s, []]))
+  for (const suite of report.suites ?? []) {
+    const spec = specs.find((s) => s === suite.file || s.endsWith(`/${suite.file}`))
+    if (spec) byFile.get(spec).push(...testsIn(suite))
+  }
+  const failed = [...byFile.values()].flat().filter((t) => t.status === 'unexpected')
+  if (failed.length > 0) return { why: `${failed.length} test(s) failed` }
+  const ranNothing = specs.filter(
+    (s) => !byFile.get(s).some((t) => t.status === 'expected' || t.status === 'flaky')
+  )
+  if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.join(', ')}` }
+  const skipped = [...byFile.values()]
+    .flat()
+    .filter((t) => t.status === 'skipped')
+    .map((t) => t.title)
+  return { why: null, skipped }
+}
+
+export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
+  if ((await run('npm', ['run', 'build'], { cwd: dir, inherit: true })).status !== 0)
+    return { why: 'npm run build failed' }
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-e2e-'))
+  const reportFile = path.join(folder, 'report.json')
+  try {
+    await run('npm', ['run', 'test:e2e', '--', '--reporter=list,json', ...specs], {
+      cwd: dir,
+      inherit: true,
+      env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
+    })
+    let report = null
+    try {
+      report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
+    } catch {}
+    return e2eRunOutcome(report, specs)
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
 }
 
 export async function currentPr({ cwd, run = exec }) {
@@ -79,22 +129,25 @@ export async function readE2eRecord({ pr, cwd, run = exec }) {
   return latestE2eRecord(comments)
 }
 
-export async function postE2eRecord({ pr, head, specs, reason, cwd, run = exec }) {
+export async function postE2eRecord({ pr, head, specs, skipped, reason, cwd, run = exec }) {
   const r = await run('gh', ['pr', 'comment', String(pr), '--body-file', '-'], {
     cwd,
-    input: e2eCommentBody({ head, specs, reason })
+    input: e2eCommentBody({ head, specs, skipped, reason })
   })
   if (r.status !== 0) throw new Error(`could not comment on #${pr}: ${r.stderr.trim()}`)
-  return r.stdout.trim()
+  const url = r.stdout.trim()
+  const counted = await readE2eRecord({ pr, cwd, run })
+  if (counted?.head !== head || JSON.stringify(counted.specs) !== JSON.stringify(specs))
+    throw new Error(
+      `posted ${url}, but it is not the record that counts: only comments by the repo's ${TRUSTED_COMMENT_AUTHOR} count, so post it signed in to gh as the owner`
+    )
+  return url
 }
 
-async function isCleanMergeOfBase(run, cwd, commit, baseRef) {
-  const parents = (await git(run, cwd, ['rev-list', '--parents', '-n', '1', commit]))
-    .split(' ')
-    .slice(1)
+async function isCleanMergeOfBase(run, cwd, commit, parents, baseRef) {
   if (parents.length !== 2) return `${commit} is not a merge of ${baseRef}`
   const [ours, theirs] = parents
-  if (!(await gitSucceeds(run, cwd, ['merge-base', '--is-ancestor', theirs, baseRef])))
+  if (!(await isAncestor(run, cwd, theirs, baseRef)))
     return `${commit} merges something other than ${baseRef}`
   const remerge = await run('git', ['merge-tree', '--write-tree', ours, theirs], { cwd })
   if (remerge.status === MERGE_TREE_FOUND_CONFLICTS)
@@ -111,17 +164,18 @@ async function isCleanMergeOfBase(run, cwd, commit, baseRef) {
 export async function e2eRecordHolds({ record, head, baseRef, cwd, run = exec }) {
   if (!record) return { holds: false, why: 'no e2e record' }
   if (record.head === head) return { holds: true }
-  if (!(await gitSucceeds(run, cwd, ['merge-base', '--is-ancestor', record.head, head])))
+  if (!(await isAncestor(run, cwd, record.head, head)))
     return { holds: false, why: `${record.head} is no longer in the history of ${head}` }
   const chain = (
-    await git(run, cwd, ['rev-list', '--first-parent', `${record.head}..${head}`])
-  ).split('\n')
-  const oldest = chain[chain.length - 1]
-  const oldestParent = await git(run, cwd, ['rev-parse', `${oldest}^1`])
+    await git(run, cwd, ['rev-list', '--first-parent', '--parents', `${record.head}..${head}`])
+  )
+    .split('\n')
+    .map((line) => line.split(' '))
+  const [, oldestParent] = chain[chain.length - 1]
   if (oldestParent !== record.head)
     return { holds: false, why: `${head} does not lead back to ${record.head} on its own line` }
-  for (const commit of chain) {
-    const why = await isCleanMergeOfBase(run, cwd, commit, baseRef)
+  for (const [commit, ...parents] of chain) {
+    const why = await isCleanMergeOfBase(run, cwd, commit, parents, baseRef)
     if (why) return { holds: false, why }
   }
   return { holds: true }

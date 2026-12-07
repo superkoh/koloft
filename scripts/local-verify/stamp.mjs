@@ -1,14 +1,14 @@
-import { exec } from './exec.mjs'
+import { exec, git } from './exec.mjs'
 
 export const STAMP_CONTEXT = 'local-verify'
 export const STAMP_DESCRIPTION_MAX_CHARS = 140 // PLATFORM§32
 const SHORT_SHA = 7
 
-export function stampDescription({ batch, batches, base, checks, unit = 'all', e2e }) {
+export function stampDescription({ batch, batches, base, checks, e2e }) {
   const text = [
     `batch ${batch}/${batches} of ${base.slice(0, SHORT_SHA)}`,
     `checks ${checks}`,
-    `unit ${unit}`,
+    'unit all',
     `e2e ${e2e}`
   ].join(' · ')
   const chars = [...text]
@@ -16,12 +16,25 @@ export function stampDescription({ batch, batches, base, checks, unit = 'all', e
   return `${chars.slice(0, STAMP_DESCRIPTION_MAX_CHARS - 1).join('')}…`
 }
 
+async function holdsVerifiedContent(run, cwd, sha, verified, batchBase) {
+  if (sha === verified.head) return true
+  if (!batchBase) return false
+  const tree = await git(run, cwd, ['rev-parse', `${sha}^{tree}`])
+  const verifiedTrees = await git(run, cwd, [
+    'log',
+    '--first-parent',
+    '--format=%T',
+    `${batchBase}..${verified.head}`
+  ])
+  return verifiedTrees.split('\n').includes(tree)
+}
+
 // ADR-0056
-export async function stamp({ sha, verified, description, cwd, run = exec }) {
+export async function stamp({ sha, verified, batchBase, description, cwd, run = exec }) {
   if (!verified?.ok) throw new Error(`refusing to stamp ${sha}: its verification did not pass`)
-  if (verified.head !== sha)
+  if (!(await holdsVerifiedContent(run, cwd, sha, verified, batchBase)))
     throw new Error(
-      `refusing to stamp ${sha}: the verification that passed was of ${verified.head}`
+      `refusing to stamp ${sha}: its files are not those of ${verified.head}, nor of a step of the batch from ${batchBase} to it`
     )
   const r = await run(
     'gh',

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { CI_CHECKS, runNpmScript } from '../dev-checks.mjs'
 import { depsState, failureNote, worktreeOf } from '../worktree-deps-state.mjs'
-import { exec, git } from './exec.mjs'
+import { exec, git, isClean } from './exec.mjs'
 
 export const UNIT_SCRIPT = 'test:unit'
 const CHECK_TIMEOUT_MS = 10 * 60_000
@@ -45,8 +45,8 @@ async function timed(name, now, work) {
   return { name, ran: true, ms: now() - started, ...outcome }
 }
 
-async function whyNotReady(dir, run) {
-  if ((await git(run, dir, ['status', '--porcelain'])) !== '')
+export async function whyNotReady(dir, { run = exec } = {}) {
+  if (!(await isClean(run, dir)))
     return `${dir} has uncommitted changes, so no commit holds what would be tested`
   const worktree = worktreeOf(dir)
   const deps = depsState(worktree)
@@ -68,10 +68,10 @@ function notReady(head, failure) {
 export async function verify(dir, { runScript = runNpmScript, run = exec, now = Date.now } = {}) {
   const started = now()
   const head = await git(run, dir, ['rev-parse', 'HEAD'])
-  const why = await whyNotReady(dir, run)
+  const why = await whyNotReady(dir, { run })
   if (why) return notReady(head, why)
   const steps = await runSteps(dir, runScript, now)
-  if ((await git(run, dir, ['rev-parse', 'HEAD'])) !== head || (await whyNotReady(dir, run)))
+  if ((await git(run, dir, ['rev-parse', 'HEAD'])) !== head || (await whyNotReady(dir, { run })))
     return notReady(head, `${dir} changed while it was being verified`)
   return { ok: steps.every((s) => s.ok), head, ms: now() - started, steps }
 }

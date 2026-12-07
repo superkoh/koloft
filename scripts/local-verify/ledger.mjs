@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { exec, git } from './exec.mjs'
 
-export const LEDGER_FOLDER = 'local-verify'
-export const LEDGER_FILE = 'ledger.jsonl'
+const LEDGER_FOLDER = 'local-verify'
+const LEDGER_FILE = 'ledger.jsonl'
 export const LEDGER_KIND = { batchStart: 'batch-start', stamp: 'stamp', batchEnd: 'batch-end' }
 
 export async function ledgerPath({ cwd, run = exec }) {

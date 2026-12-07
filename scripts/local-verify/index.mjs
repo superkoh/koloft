@@ -1,5 +1,5 @@
-export { exec } from './exec.mjs'
-export { verify, formatVerify, UNIT_SCRIPT } from './verify.mjs'
+export { exec, stopExecChildren } from './exec.mjs'
+export { verify, formatVerify, whyNotReady, UNIT_SCRIPT } from './verify.mjs'
 export { stamp, stampDescription, STAMP_CONTEXT, STAMP_DESCRIPTION_MAX_CHARS } from './stamp.mjs'
 export { appendLedger, readLedger, ledgerPath, LEDGER_KIND } from './ledger.mjs'
 export {
@@ -9,7 +9,8 @@ export {
   latestE2eRecord,
   e2eCommentBody,
   e2eRecordHolds,
-  whyE2eRunFallsShort,
+  e2eRunOutcome,
+  runE2eSpecs,
   E2E_RECORD_MARK
 } from './e2e.mjs'
-export { CI_CHECKS } from '../dev-checks.mjs'
+export { CI_CHECKS, stopRunningScripts } from '../dev-checks.mjs'
