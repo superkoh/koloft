@@ -45,11 +45,12 @@ export function refusedByAFullMaster(r: { stderr: string }): boolean {
   return r.stderr.includes(MASTER_FULL)
 }
 
-const spillMoveOfHost = new Map<string, number>()
-let spillMovesMade = 0
+const connectionMovesOfHost = new Map<string, number>()
+const movesOf = (host: string): number => connectionMovesOfHost.get(host) ?? 0
+const onSpill = (moves: number): boolean => moves % 2 === 1
 
 export function backgroundOptions(host: string, controlDir: string): string[] {
-  return sshOptions(controlDir, true, spillMoveOfHost.has(host) ? SPILL_MASTER : SHARED_MASTER)
+  return sshOptions(controlDir, true, onSpill(movesOf(host)) ? SPILL_MASTER : SHARED_MASTER)
 }
 
 export const SSH_LINK_BROKE_EXIT = 255
@@ -61,16 +62,13 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
 // PLATFORM§33
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
-  spillMoveAtStart: number | undefined,
+  movesAtStart: number,
   r: R
 ): R {
-  if (refusedByAFullMaster(r)) spillMoveOfHost.set(host, ++spillMovesMade)
-  else if (
-    r.code === SSH_LINK_BROKE_EXIT &&
-    spillMoveAtStart !== undefined &&
-    spillMoveOfHost.get(host) === spillMoveAtStart
-  )
-    spillMoveOfHost.delete(host)
+  if (movesOf(host) !== movesAtStart) return r
+  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
+  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT
+  if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return r
 }
 
@@ -218,7 +216,7 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
-  const spillMove = spillMoveOfHost.get(host)
+  const movesAtStart = movesOf(host)
   const args = [
     ...(opts.input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
@@ -229,7 +227,7 @@ export function runSshBytes(
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input: opts.input
-  }).then((r) => noteMasterRoom(host, spillMove, { ...r, stdout: answerOf(sent, r.stdout) }))
+  }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
 }
 
 // PLATFORM§33
@@ -247,7 +245,7 @@ export function listenOverSsh(
   onEnd: () => void
 ): () => void {
   const sent = markedFirst(remoteCmd)
-  const spillMove = spillMoveOfHost.get(host)
+  const movesAtStart = movesOf(host)
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -262,7 +260,7 @@ export function listenOverSsh(
     .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
   child.on('close', (code) => {
-    noteMasterRoom(host, spillMove, { code, stderr })
+    noteMasterRoom(host, movesAtStart, { code, stderr })
     onEnd()
   })
   return () => child.kill()
@@ -295,7 +293,7 @@ export function rsyncPull(
   opts: { controlDir: string; timeoutMs?: number }
 ): Promise<RunResult> {
   fs.mkdirSync(localDir, { recursive: true })
-  const spillMove = spillMoveOfHost.get(host)
+  const movesAtStart = movesOf(host)
   return run(
     'rsync',
     [
@@ -308,5 +306,5 @@ export function rsyncPull(
       `${localDir}/`
     ],
     opts.timeoutMs ?? 12_000
-  ).then((r) => noteMasterRoom(host, spillMove, r))
+  ).then((r) => noteMasterRoom(host, movesAtStart, r))
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -122,20 +122,37 @@ describe('when the shared connection to a machine has no room for another comman
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
   })
 
-  describe('a command that drops late does not move the machine back after a newer refusal', () => {
+  describe('only a command started since the machine last moved can move it again', () => {
     const go = path.join(tmp, 'spill-go')
     const opts = { controlDir: tmp }
+    const refusal =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
+    const waitForGo = `while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done`
     beforeEach(() => {
       fs.rmSync(go, { force: true })
       sshThat(
         [
           'case "$*" in',
-          `  *drops-late*) while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done; exit 255;;`,
+          `  *drops-late*) ${waitForGo}; exit 255;;`,
+          `  *refused-late*) ${waitForGo}; ${refusal};;`,
           '  *drops-now*) exit 255;;',
-          '  *refused*) echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255;;',
+          `  *refused*) ${refusal};;`,
           'esac'
         ].join('\n')
       )
+    })
+    const started = (calls: number): Promise<void> =>
+      vi.waitFor(() => expect(socketsUsed()).toHaveLength(calls))
+
+    it('one refused late, started on the shared connection before the machine moved off it and back', async () => {
+      const late = runSsh('stale-box', 'refused-late', opts)
+      await started(1)
+      await runSsh('stale-box', 'refused', opts)
+      await runSsh('stale-box', 'drops-now', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('stale-box', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill', '%C'])
     })
 
     it('one started on the shared connection before another was refused there', async () => {
@@ -150,6 +167,7 @@ describe('when the shared connection to a machine has no room for another comman
     it('one started on the connection of its own before that one failed and the shared one refused again', async () => {
       await runSsh('late-on-spill', 'refused', opts)
       const late = runSsh('late-on-spill', 'drops-late', opts)
+      await started(2)
       await runSsh('late-on-spill', 'drops-now', opts)
       await runSsh('late-on-spill', 'refused', opts)
       fs.writeFileSync(go, '')
