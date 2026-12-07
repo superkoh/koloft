@@ -184,6 +184,7 @@ export function Welcome({
   const phoneReach = useStore((s) => fillsOfNotTurnedOff(OWNER_REACH, s.settings)[0])
   const phoneConnected = useStore((s) => !!phoneReach?.connected(s.settings))
   const butler = useStore((s) => s.settings.butler.name)
+  const butlerChannel = butler.toLowerCase().replace(/\s+/g, '-')
 
   const [step, setStep] = useState<Step>(1)
   const [found, setFound] = useState<DiscoveredFolder[] | null>(null)
@@ -660,28 +661,31 @@ export function Welcome({
               {phoneReach && (
                 <>
                   <div className="wl-phone">
-                    <div className="wl-phone-head">
-                      # {butler.toLowerCase().replace(/\s+/g, '-')}
-                    </div>
+                    <div className="wl-phone-head">{`# ${butlerChannel}`}</div>
                     <div className="wl-phone-msg">
                       <span className="wl-phone-av">
                         <IconAssist size={13} />
                       </span>
                       <div>
                         <b>{butler}</b>
-                        <p>
-                          Hi, I’m {butler}.{' '}
-                          {phoneConnected ? '' : `Connect ${phoneReach.name} any time, and `}I’ll
-                          ask you here when a session needs you.
-                        </p>
+                        {phoneConnected ? (
+                          <p>{`Hi, I’m ${butler}. I’ll ask you here when a session needs you.`}</p>
+                        ) : (
+                          <p>
+                            {`Hi, I’m ${butler}. Connect `}
+                            {phoneReach.name}
+                            {' any time, and I’ll ask you here when a session needs you.'}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
                   <div className="wl-cue c-al">
-                    <b>{butler}</b> on your phone,{' '}
+                    <b>{butler}</b>
                     {phoneConnected
-                      ? `through ${phoneReach.name}`
-                      : `once you connect ${phoneReach.name}`}
+                      ? ' on your phone, through '
+                      : ' on your phone, once you connect '}
+                    {phoneReach.name}
                   </div>
                 </>
               )}
