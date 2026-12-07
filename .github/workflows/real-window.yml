@@ -29,11 +29,8 @@ jobs:
 
       - run: npm run build
 
-      # PLATFORM§41 PLATFORM§52: an app that crashes as it quits leaves macOS's "quit
-      # unexpectedly" box over the next case's window, where a real click lands on it.
-      - run: defaults write com.apple.CrashReporter DialogType none
-
-      - run: node scripts/real-window-mac.mjs here
+      - id: suite
+        run: node scripts/real-window-mac.mjs here
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -41,12 +38,13 @@ jobs:
           name: real-window
           path: test-results/real-window
 
+      # PLATFORM§52: a crash report lands about 40 s after the crash.
       - name: Crash reports
-        if: always()
+        if: always() && steps.suite.outcome != 'skipped'
         run: |
           sleep 60
           mkdir -p crash-reports
-          cp ~/Library/Logs/DiagnosticReports/Electron-*.ips crash-reports/ 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/Electron*.ips crash-reports/ 2>/dev/null || true
           count=$(ls crash-reports | wc -l | tr -d ' ')
           if [ "$count" != "0" ]; then echo "::warning::Electron crashed $count time(s) during the run; see the crash-reports artifact"; fi
 
