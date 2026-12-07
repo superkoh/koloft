@@ -118,14 +118,14 @@ describe('taskProcs', () => {
   })
 
   // CC§8
-  it('finds a tool shell whose command sends its own output to a file (`for …; done > log 2>&1`), which leaves the task output on a saved descriptor, not fd 1', async () => {
+  it('finds a tool shell whose command sends its own output to a file (`for …; done > log 2>&1`), which leaves the task output on a saved descriptor of 10 or more, not fd 1, never by a task output it reads from', async () => {
     const s = stub({
       files: [
         'p4300',
         'fcwd',
         'n/Users/me/proj',
         'f0',
-        'n/dev/null',
+        `n${TASKS}/bother.output`,
         'f1',
         'n/tmp/rollout.log',
         'f2',
@@ -157,7 +157,7 @@ describe('taskProcs', () => {
     expect(await exec('sh', ['-c', 'echo kept; exit 1'])).toBe('kept\n')
   })
 
-  it('answers null when lsof prints nothing for live tool shells (it failed, they did not all close stdout)', async () => {
+  it('answers null when lsof prints nothing for live tool shells, as it then failed', async () => {
     expect(await inspect(stub({ files: '' }))).toBeNull()
   })
 

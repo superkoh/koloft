@@ -30,14 +30,17 @@ export const TOOL_SHELL_LINES_START_WITH = [
   TOOL_PROCS_LISTED
 ]
 const LOOKED = 'looked'
+// CC§8
+export const FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON = 10
 const ONE_TASK_OUTPUT_PER_SHELL =
-  `$1 == "${LOOKED}" { print; next } NF >= 3 { p = $1; gsub(/[^0-9]/, "", p); f = $2; ` +
-  `sub(/^[^ ]+ [^ ]+ /, ""); if (!(p in o) || f == "1") o[p] = $0 } END { for (p in o) print p, o[p] }`
+  `$1 == "${LOOKED}" { print; next } NF >= 3 && ($2 == "1" || $2 + 0 >= ${FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON}) ` +
+  `{ p = $1; f = $2; sub(/^[^ ]+ [^ ]+ /, ""); if (!(p in o) || f == "1") o[p] = $0 } END { for (p in o) print p, o[p] }`
 // CC§8 PLATFORM§67
 export const TOOL_SHELLS_IN_FLIGHT =
-  `if [ -d /proc ]; then d="$(grep -ls 'shell-snap[s]hots' /proc/[0-9]*/cmdline 2>/dev/null | sed 's|/cmdline$|/fd|')"; ` +
-  `ts="$(find /proc/self/fd/1 $d -maxdepth 1 \\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) ` +
-  `-o \\( -lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
+  `if [ -d /proc ]; then ts="$(find /proc/self/fd/1 /proc/[0-9]*/fd/1 /proc/[0-9]*/fd/1[0-9] -maxdepth 0 ` +
+  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( -lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
+  `while read -r td tf tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
+  `else grep -qs shell-snapshots "$d/cmdline" && echo "\${d#/proc/} $tf $tl"; fi; done | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
   `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
   `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -Fpfn 2>/dev/null)"; ts=; ` +
   `[ -n "$o" ] && ts="${LOOKED}$(printf '\\n'; printf '%s\\n' "$o" | ` +
@@ -101,10 +104,17 @@ function toolShellsFrom(
     tree.push({ pid: Number(pid), ageMs: parsePsDuration(elapsed), cpuMs: parsePsDuration(cpu) })
     trees.set(Number(root), tree)
   }
+  const forkedFromAnotherWithTheSameOutput = (pid: number, output: string): boolean =>
+    found.some(
+      (other) =>
+        other.pid !== pid &&
+        other.output === output &&
+        (trees.get(other.pid) ?? []).some((p) => p.pid === pid)
+    )
   const shells = found.flatMap(({ pid, output }): ToolShellOnMachine[] => {
     const tree = trees.get(pid) ?? []
     const itself = tree.find((p) => p.pid === pid)
-    if (!itself) return []
+    if (!itself || forkedFromAnotherWithTheSameOutput(pid, output)) return []
     return [
       {
         output,

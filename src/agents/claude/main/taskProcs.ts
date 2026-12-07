@@ -3,7 +3,7 @@ import path from 'path'
 import { descendants, type ProcessTable } from '../../../main/processTable'
 import { makeExec, type Exec } from '../../../main/taskProcs'
 import { looksLikeClaude } from './claudeLiveness'
-import type { ToolShellOnMachine } from './machineToolShells'
+import { FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON, type ToolShellOnMachine } from './machineToolShells'
 
 export type ShellProc = Omit<ToolShellOnMachine, 'output'>
 
@@ -29,7 +29,9 @@ function taskOutputHeldBy(stdout: string): Map<number, string> {
     if (line.startsWith('p')) pid = Number(line.slice(1))
     else if (line.startsWith('f')) fd = line.slice(1)
     else if (line.startsWith('n') && pid && /\/tasks\/[^/]+\.output$/.test(line)) {
-      if (!out.has(pid) || fd === '1') out.set(pid, line.slice(1))
+      if (fd === '1') out.set(pid, line.slice(1))
+      else if (Number(fd) >= FIRST_FD_A_SHELL_SAVES_ITS_OUTPUT_ON && !out.has(pid))
+        out.set(pid, line.slice(1))
     }
   }
   return out
@@ -83,7 +85,7 @@ async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<Claude
     .flatMap((row) => toolShellsUnder(table, row.pid))
   if (!shells.length) return { outputOf: new Map(), listening: new Set() }
   const [files, listening] = await Promise.all([
-    exec('lsof', ['-a', '-p', shells.join(','), '-Ffn']),
+    exec('lsof', ['-n', '-P', '-a', '-p', shells.join(','), '-Ffn']),
     listeningPids(
       shells.flatMap((pid) => descendants(table, pid)),
       exec

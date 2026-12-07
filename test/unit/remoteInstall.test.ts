@@ -786,7 +786,7 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done > log 2>&1`) too, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output, never its child, a subshell it forked, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const shellOut = path.join(tasks, 'bshell.output')
@@ -818,7 +818,7 @@ describe('the heartbeat question', () => {
       holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
       holding(
         redirectedOut,
-        `snap=shell-snapshots; for i in 1; do perl -e "sleep 60"; done > '${loopLog}' 2>&1; :`
+        `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${strayOut}' > '${loopLog}' 2>&1; :`
       )
       await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
       await expect
