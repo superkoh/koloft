@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
-import { A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS } from '@shared/koloftOpenings'
+import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
 import { nonEmptyString, record } from '@core/unknownValue'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
@@ -44,7 +44,7 @@ type AgyHookName = (typeof EVENTS)[number]
 // AGY§8 ADR-0028 ADR-0031
 const NOT_THE_OWNERS_WORDS = [
   ...openingsThatAreNotTheOwnersWords(),
-  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS
+  ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
 ]
   .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
   .join(' ')
