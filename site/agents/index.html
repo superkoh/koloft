@@ -245,15 +245,18 @@
             <a href="../sessions/#lights"><code>⏸</code> mark</a> lists as <code>left running</code>
             on this Mac to stop, within about a minute. The ended sessions it started are closed
             with it, and so are the ones those started; Koloft names any it left (still open, or
-            holding work). When you ask, it may also close any other session on this Mac, open or
-            ended (an open one is ended first); your butler and a session on another machine are
-            refused. Koloft says no, and lists what is left, while:
+            holding work). When you ask, it may also close any other session, on this Mac or on
+            another machine, open or ended (an open one is ended first). Your butler is refused, and
+            so is a session on another machine that Koloft cannot reach right now. For a session on
+            another machine, Koloft checks its worktree on that machine, and if its agent is still
+            running there once the session is ended, Koloft keeps the session and says so. Koloft
+            says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
-              <li>a file is not committed</li>
+              <li>a file in its worktree is not committed</li>
               <li>
-                a commit is not on the remote yet
+                a commit in its worktree is on no other branch and not on the remote
                 <span class="why"
                   >(unless GitHub shows they are the last commits of a pull request that was merged,
                   as after a squash merge that deleted the branch)</span
