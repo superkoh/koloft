@@ -9,12 +9,15 @@ vi.mock('../../../../src/plugins/browser-control/main/cdpRelay', () => ({
 
 const { CdpOps } = await import('../../../../src/plugins/browser-control/main/cdpOps')
 
-function ops(answer?: (op: BrowserCdpOp) => object): InstanceType<typeof CdpOps> {
+function ops(
+  answer?: (op: BrowserCdpOp) => object,
+  windowOpen = true
+): InstanceType<typeof CdpOps> {
   const made: InstanceType<typeof CdpOps> = new CdpOps({
     push: (_channel, op) => {
       const o = op as BrowserCdpOp
       if (answer) queueMicrotask(() => made.done({ opId: o.opId, ...answer(o) }))
-      return true
+      return windowOpen
     },
     sessionForTab: () => null,
     anotherLiveKoloftOwns: () => false,
@@ -45,5 +48,26 @@ describe('what an agent driving a page hears when a tab operation fails, pinned 
     await expect(
       ops(() => ({ ok: false })).relay.create('s1', 'https://a.example/')
     ).rejects.toThrow(/^could not create a tab$/)
+  })
+})
+
+describe('a tab operation fails at once, not after the budget, when the window cannot answer', () => {
+  it('the window is closed when the operation is sent', async () => {
+    vi.useFakeTimers()
+    const result = ops(undefined, false).op('mount', 's1', { targetId: 't1' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await result).toMatchObject({ ok: false, error: 'the Koloft window is not open' })
+  })
+
+  it('the window closes or reloads while operations wait for its answer', async () => {
+    vi.useFakeTimers()
+    const made = ops()
+    const results = [made.op('mount', 's1', { targetId: 't1' }), made.op('stage', 's2')]
+    made.windowGone()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+    for (const r of await Promise.all(results))
+      expect(r).toMatchObject({ ok: false, error: 'the Koloft window closed or reloaded' })
   })
 })

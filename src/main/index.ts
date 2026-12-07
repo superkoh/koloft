@@ -2165,6 +2165,7 @@ const teardownKilledPtys = new Set<string>()
 
 function rendererTeardown(): void {
   rendererReady = false
+  cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
   closeAllDirWatchers()
   closeAllFileWatchers()

@@ -67,8 +67,14 @@ export class CdpOps {
         resolve(res)
       })
       const payload: BrowserCdpOp = { opId, kind, sessionId, ...extra }
-      this.d.push(CHANNELS.cdpOp, payload)
+      if (!this.d.push(CHANNELS.cdpOp, payload))
+        this.done({ opId, ok: false, error: 'the Koloft window is not open' })
     })
+  }
+
+  windowGone(): void {
+    for (const opId of [...this.pending.keys()])
+      this.done({ opId, ok: false, error: 'the Koloft window closed or reloaded' })
   }
 
   done(res: unknown): void {
