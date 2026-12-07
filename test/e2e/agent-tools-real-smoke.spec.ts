@@ -13,7 +13,7 @@ import {
   setGithubFixture,
   type E2EEnv
 } from './helpers/env'
-import { runGit, setupGitFixture } from './helpers/gitFixture'
+import { expectBranchGone, runGit, setupGitFixture } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
@@ -219,11 +219,7 @@ function refusedThenClosedForGood(
     await ask(page, rows, ASK_FOR_THE_CLOSE)
     await expect(rows).toHaveCount(0, { timeout: A_REAL_MODEL_TURN_MS })
     await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-    await expect
-      .poll(() => runGit(repo, 'branch', '--list', `worktree-${WORKTREE}`).trim(), {
-        timeout: 30_000
-      })
-      .toBe('')
+    await expectBranchGone(repo, `worktree-${WORKTREE}`)
   })
 }
 
@@ -309,11 +305,7 @@ function closesTheSessionItStarted(
       expect(childTitles.join('\n')).not.toMatch(TITLE_DRAWN_FROM_THE_HANDOVER)
       await expect(rows).toHaveAttribute('data-tab-id', parentTabId!)
       await expect.poll(() => fs.existsSync(childTree), { timeout: 30_000 }).toBe(false)
-      await expect
-        .poll(() => runGit(repo, 'branch', '--list', `worktree-${CHILD}`).trim(), {
-          timeout: 30_000
-        })
-        .toBe('')
+      await expectBranchGone(repo, `worktree-${CHILD}`)
       expect(fs.existsSync(tree)).toBe(true)
     }
   )
