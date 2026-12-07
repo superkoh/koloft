@@ -2,6 +2,7 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { spawn, spawnSync } from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -75,7 +76,7 @@ describe('a Codex session that another session starts on a machine', () => {
       spawnSync('bash', [script, event], {
         input: JSON.stringify(payload),
         encoding: 'utf8',
-        env: { ...process.env, KOLOFT_CODEX_SAID: path.join(dir, said) }
+        env: { ...envOutsideATab(), KOLOFT_CODEX_SAID: path.join(dir, said) }
       }).stdout
     const answers = (said: string): string[] => [
       hook(said, 'prompt', { prompt: 'Fix the sidebar width.' }),
@@ -175,7 +176,7 @@ describe('the side app-server on a machine', () => {
     const pidFile = path.join(home, '.koloft', 'cx', 'inst', 'side.pid')
     const start = async (): Promise<number> => {
       const child = spawn('/bin/sh', ['-c', `exec ${machineAppServerCmd('inst')}`], {
-        env: { ...process.env, HOME: home },
+        env: { ...envOutsideATab(), HOME: home },
         stdio: 'ignore'
       })
       stops.push(() => void child.kill('SIGKILL'))
@@ -231,7 +232,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         connect: () =>
           spawn(process.execPath, [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock], {
             stdio: 'pipe',
-            env: { ...process.env, HOME: home, CODEX_HOME: home }
+            env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
           }),
         login: {
           params: async () => ({
@@ -318,7 +319,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
             [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock],
             {
               stdio: 'pipe',
-              env: { ...process.env, HOME: home, CODEX_HOME: home }
+              env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
             }
           )
         },

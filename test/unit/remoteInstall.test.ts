@@ -528,7 +528,10 @@ describe('the heartbeat question', () => {
 
   const ask = (paths: string[], watched: string[] = []): ReturnType<typeof parseHeartbeat> => {
     const cmd = heartbeatCmd(PIECES, paths, watched)
-    const res = spawnSync('sh', ['-c', cmd], { encoding: 'utf8' })
+    const res = spawnSync('sh', ['-c', cmd], {
+      encoding: 'utf8',
+      env: { ...envOutsideATab(), HOME: dir }
+    })
     expect(res.status).toBe(0)
     return parseHeartbeat(res.stdout, PIECES)
   }
@@ -797,7 +800,10 @@ describe('the heartbeat question', () => {
     const started: number[] = []
     const holding = (file: string | null, script: string): void => {
       const fd = file ? fs.openSync(file, 'a') : 'ignore'
-      const child = spawn('/bin/sh', ['-c', script], { stdio: ['ignore', fd, 'ignore'] })
+      const child = spawn('/bin/sh', ['-c', script], {
+        stdio: ['ignore', fd, 'ignore'],
+        env: envOutsideATab()
+      })
       if (typeof fd === 'number') fs.closeSync(fd)
       if (child.pid) started.push(child.pid)
     }

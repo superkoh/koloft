@@ -1,5 +1,5 @@
 const OF_THE_TAB_THE_TESTS_RUN_IN = (key: string): boolean =>
-  key.startsWith('KOLOFT_') || key.startsWith('TMUX') || key === 'ANT_ACCOUNT'
+  key.startsWith('KOLOFT_') || key === 'TMUX' || key === 'TMUX_PANE' || key === 'ANT_ACCOUNT'
 
 export function envOutsideATab(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
