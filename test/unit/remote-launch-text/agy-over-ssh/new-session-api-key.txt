@@ -131,9 +131,10 @@ if [ "$1" = run ]; then
   mkdir -p "$A/antigravity-cli/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$A/antigravity-cli/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$A/antigravity-cli/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$A/antigravity-cli/skills/koloft-docs.new-$$" && rm -rf "$A/antigravity-cli/skills/koloft-docs" && mv "$A/antigravity-cli/skills/koloft-docs.new-$$" "$A/antigravity-cli/skills/koloft-docs"; }; }; rm -rf "$A/antigravity-cli/skills/koloft"
   [ -n "$KOLOFT_AGY_KEY" ] && { GEMINI_API_KEY="$KOLOFT_AGY_KEY"; export GEMINI_API_KEY; }; unset KOLOFT_AGY_KEY
   KOLOFT_AGY_LOG="$HOME/.koloft/hook-sessions/pty-t1.agy.jsonl"
+  KOLOFT_AGY_COST="$HOME/.koloft/tabs/pty-t1.agy-cost"; rm -f "$KOLOFT_AGY_COST"
   KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   AGY_CLI_OSC7501=off
-  export KOLOFT_AGY_LOG KOLOFT_NOTICE AGY_CLI_OSC7501
+  export KOLOFT_AGY_LOG KOLOFT_AGY_COST KOLOFT_NOTICE AGY_CLI_OSC7501
   c='--csrf_token=<token>'; awk -v a="$(cat "$M/agy.version" 2>/dev/null)" -v b=1.5.10 'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }' && { ANTIGRAVITY_SERVER_CSRF_TOKEN='<token>'; export ANTIGRAVITY_SERVER_CSRF_TOKEN; c=; }
   set -- agy --gemini_dir="$HOME/.koloft/agy"/'work' ${c:+"$c"}
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
