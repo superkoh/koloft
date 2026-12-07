@@ -15,21 +15,25 @@ interface Entry {
   ino: number
   isDir: boolean
   stamp: string
+  changedAtMs: number
 }
+
+type Picture = Map<string, Entry>
+type WatchEvent = ['rename' | 'change', string]
 
 function entryOf(st: fs.Stats): Entry {
   const isDir = st.isDirectory()
-  return { ino: st.ino, isDir, stamp: isDir ? '' : `${st.size}:${st.mtimeMs}:${st.ctimeMs}` }
+  return {
+    ino: st.ino,
+    isDir,
+    stamp: isDir ? '' : `${st.size}:${st.mtimeMs}:${st.ctimeMs}`,
+    changedAtMs: st.ctimeMs
+  }
 }
 
-function lookAt(target: string, recursive: boolean): Map<string, Entry> | null {
-  let top: fs.Stats
-  try {
-    top = statSync(target)
-  } catch {
-    return null
-  }
-  const seen = new Map<string, Entry>()
+function lookAtOrThrow(target: string, recursive: boolean): Picture {
+  const top = statSync(target)
+  const seen: Picture = new Map()
   if (!top.isDirectory()) {
     seen.set(path.basename(target), entryOf(top))
     return seen
@@ -59,36 +63,57 @@ function lookAt(target: string, recursive: boolean): Map<string, Entry> | null {
   return seen
 }
 
-function insideOneOf(name: string, folders: Set<string>): boolean {
-  for (let up = path.dirname(name); up !== '.'; up = path.dirname(up))
-    if (folders.has(up)) return true
-  return false
+function lookAt(target: string, recursive: boolean): Picture | null {
+  try {
+    return lookAtOrThrow(target, recursive)
+  } catch {
+    return null
+  }
 }
 
-function foldersMovedFrom(from: Map<string, Entry>, to: Map<string, Entry>): Set<string> {
-  const foldersThere = new Set([...to.values()].filter((e) => e.isDir).map((e) => e.ino))
-  const moved = new Set<string>()
-  for (const [name, entry] of from)
-    if (!to.has(name) && entry.isDir && foldersThere.has(entry.ino)) moved.add(name)
+function foldersMoved(from: Picture, to: Picture): Map<string, string> {
+  const goneByIno = new Map<number, string>()
+  for (const [name, entry] of from) if (entry.isDir && !to.has(name)) goneByIno.set(entry.ino, name)
+  const moved = new Map<string, string>()
+  for (const [name, entry] of to) {
+    const oldName = entry.isDir && !from.has(name) ? goneByIno.get(entry.ino) : undefined
+    if (oldName !== undefined) moved.set(name, oldName)
+  }
   return moved
 }
 
-function namesThatChanged(
-  before: Map<string, Entry>,
-  now: Map<string, Entry>
-): Array<['rename' | 'change', string]> {
-  const movedIn = foldersMovedFrom(now, before)
-  const movedOut = foldersMovedFrom(before, now)
-  const events: Array<['rename' | 'change', string]> = []
+function cameAlongWithItsFolder(
+  name: string,
+  entry: Entry,
+  moved: Map<string, string>,
+  otherSide: Picture
+): boolean {
+  for (let up = path.dirname(name); up !== '.'; up = path.dirname(up)) {
+    const otherName = moved.get(up)
+    if (otherName === undefined) continue
+    const there = otherSide.get(path.join(otherName, path.relative(up, name)))
+    return there !== undefined && there.ino === entry.ino && there.stamp === entry.stamp
+  }
+  return false
+}
+
+function namesThatChanged(before: Picture, now: Picture): WatchEvent[] {
+  const movedIn = foldersMoved(before, now)
+  const movedOut = new Map([...movedIn].map(([to, from]) => [from, to]))
+  const madeOrChanged: Array<[number, WatchEvent]> = []
   for (const [name, entry] of now) {
     const was = before.get(name)
     if (!was || was.ino !== entry.ino) {
-      if (!insideOneOf(name, movedIn)) events.push(['rename', name])
-    } else if (was.stamp !== entry.stamp) events.push(['change', name])
+      if (!cameAlongWithItsFolder(name, entry, movedIn, before))
+        madeOrChanged.push([entry.changedAtMs, ['rename', name]])
+    } else if (was.stamp !== entry.stamp) madeOrChanged.push([entry.changedAtMs, ['change', name]])
   }
-  for (const name of before.keys())
-    if (!now.has(name) && !insideOneOf(name, movedOut)) events.push(['rename', name])
-  return events
+  const inWriteOrder = madeOrChanged.sort((a, b) => a[0] - b[0]).map(([, event]) => event)
+  const gone: WatchEvent[] = []
+  for (const [name, entry] of before)
+    if (!now.has(name) && !cameAlongWithItsFolder(name, entry, movedOut, now))
+      gone.push(['rename', name])
+  return [...inWriteOrder, ...gone]
 }
 
 type WatchListener = (event: 'rename' | 'change', filename: string) => void
@@ -103,26 +128,29 @@ function pollingWatch(
   const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
   const watched = target.toString()
   const recursive = options.recursive === true
-  let before = lookAt(watched, recursive)
-  if (!before)
-    throw Object.assign(new Error(`ENOENT: no such file or directory, watch '${watched}'`), {
-      code: 'ENOENT',
-      errno: -2,
-      syscall: 'watch',
-      path: watched
-    })
+  let before: Picture
+  try {
+    before = lookAtOrThrow(watched, recursive)
+  } catch (err) {
+    throw Object.assign(err as Error, { syscall: 'watch' })
+  }
   const watcher = new EventEmitter() as fs.FSWatcher
   if (listener) watcher.on('change', listener)
   let closed = false
+  const handOver = (event: WatchEvent): void =>
+    process.nextTick(() => {
+      if (!closed) watcher.emit('change', ...event)
+    })
   const looking = startLooking(() => {
     const now = lookAt(watched, recursive)
-    if (!now || !before) return
+    if (!now) {
+      stopLooking(looking)
+      for (const name of before.keys()) handOver(['rename', name])
+      return
+    }
     const events = namesThatChanged(before, now)
     before = now
-    for (const [event, name] of events) {
-      if (closed) return
-      watcher.emit('change', event, name)
-    }
+    events.forEach(handOver)
   }, LOOKS_AGAIN_EVERY_MS)
   if (options.persistent === false) looking.unref()
   watcher.close = () => {
@@ -136,5 +164,6 @@ function pollingWatch(
   return watcher
 }
 
+// PLATFORM§40
 fs.watch = pollingWatch as typeof fs.watch
 syncBuiltinESMExports()

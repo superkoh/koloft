@@ -25,12 +25,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   it renders with `@testing-library/react` and calls `cleanup` in `afterEach` (vitest
   globals are off, so nothing cleans up for it) — sessionBackendIcon.test.tsx. Every
   other file runs in plain Node.
-- vitest's one setup file, `setup/pollingFsWatch.ts`, puts a stand-in in place of
-  `fs.watch` for every unit file: it looks at the folder every 20 ms and reports what
-  changed as `fs.watch` events (`rename`/`change`, the name below the watched folder,
-  `recursive`, `close`). macOS's file-change service falls behind the suite's file churn
-  and drops events (platform ledger §28, §40); real `fs.watch` is the e2e layer's.
-  `vi.spyOn(fs, 'watch')` still works over it.
+- In every unit file the callback `fs.watch` is a polling stand-in
+  (`setup/pollingFsWatch.ts`, vitest's one setup file), since the real one loses events
+  while the process opens and closes other watchers (platform ledger §40), which the
+  suite does all the time. `fs.promises.watch` is not replaced. The real watcher is
+  tested in e2e only; `vi.spyOn(fs, 'watch')` still works over the stand-in.
 - There is no global `$HOME` sandbox. Anything a module
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
