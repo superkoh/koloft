@@ -19,6 +19,7 @@ import { REMOTE_CLAUDE_PROJECTS } from '../../src/agents/claude/main/claudeMirro
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
   toolShellsSaid,
@@ -486,7 +487,7 @@ describe('the hook bell on the machine', () => {
     const log = path.join(hookDir, 't1.status.jsonl')
     fs.writeFileSync(log, '{"event":"prompt"}\n')
     const lines: string[] = []
-    bell = spawn('sh', ['-c', hookBellCmd()], { env: { ...process.env, HOME: home } })
+    bell = spawn('sh', ['-c', hookBellCmd()], { env: { ...envOutsideATab(), HOME: home } })
     readline.createInterface({ input: bell.stdout! }).on('line', (line) => lines.push(line))
     await expect.poll(() => lines.includes(HOOKS_CHANGED), { timeout: 5000 }).toBe(true)
     lines.length = 0
@@ -593,7 +594,7 @@ describe('the heartbeat question', () => {
     const onLinux = (env: Record<string, string>): string | undefined => {
       const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [])], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, ...env }
+        env: { ...envOutsideATab(), PATH: `${fakeBin}:${process.env.PATH}`, ...env }
       })
       return claudesTmp(parseHeartbeat(res.stdout, PIECES))?.tmpRoot
     }
@@ -628,7 +629,7 @@ describe('the heartbeat question', () => {
     const mirrors = (): ReturnType<typeof parseHeartbeat>['mirrors'] => {
       const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
         encoding: 'utf8',
-        env: { ...process.env, HOME: home }
+        env: { ...envOutsideATab(), HOME: home }
       })
       expect(res.status).toBe(0)
       return parseHeartbeat(res.stdout, PIECES).mirrors
@@ -677,7 +678,7 @@ describe('the heartbeat question', () => {
         [],
         ['.gemini/antigravity/brain', 'other', 'gone']
       )
-      const res = spawnSync('sh', ['-c', cmd], { env: { ...process.env, HOME: home } })
+      const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
       expect(res.status).toBe(0)
       return parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
     }
@@ -697,7 +698,7 @@ describe('the heartbeat question', () => {
     const home = fs.mkdtempSync(path.join(dir, 'bare-home-'))
     const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
       encoding: 'utf8',
-      env: { ...process.env, HOME: home }
+      env: { ...envOutsideATab(), HOME: home }
     })
     expect(res.status).toBe(0)
     const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
@@ -712,7 +713,7 @@ describe('the heartbeat question', () => {
     const res = spawnSync(
       'sh',
       ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API, ['brain'])],
-      { encoding: 'utf8', env: { ...process.env, HOME: home } }
+      { encoding: 'utf8', env: { ...envOutsideATab(), HOME: home } }
     )
     expect(res.status).toBe(0)
     const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
