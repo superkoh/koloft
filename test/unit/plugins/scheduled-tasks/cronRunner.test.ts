@@ -16,7 +16,13 @@ import { lastRunOf } from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { turnedOffLine } from '../../../../src/shared/sessionBackend'
-import type { BackendId, CronJob, CronSaveInput, CronState } from '../../../../src/shared/types'
+import type {
+  BackendId,
+  CronJob,
+  CronSaveInput,
+  CronState,
+  LiveRun
+} from '../../../../src/shared/types'
 
 const ACCOUNT_CHECK_REASON = 'the reason the account check gave'
 const T0 = new Date(2026, 8, 2, 10, 0, 0, 0).getTime()
@@ -1055,6 +1061,31 @@ describe('CronRunner — a live run growing up', () => {
       ['finished', 'sess-1']
     ])
     expect(h.runner.state().live).toEqual([])
+  })
+
+  it('a run still working stays the last run when a later tick was skipped, missed or could not start, as those ticks never ran', () => {
+    const working: LiveRun = {
+      jobId: 'j1',
+      tabId: 'tab-1',
+      state: 'running',
+      startedAt: at(9, 0),
+      dueAt: at(9, 0)
+    }
+    for (const state of ['skipped', 'missed', 'failed'] as const) {
+      const job = makeJob({
+        schedule: { kind: 'every', n: 1, unit: 'hours' },
+        history: [
+          { dueAt: at(10, 0), state },
+          { dueAt: at(8, 0), state: 'finished' }
+        ]
+      })
+      const last = lastRunOf(job, [working], new Date(at(10, 5)))
+      expect([last?.lead, last?.words, last?.earlier]).toEqual([
+        'last run today 09:00 · ',
+        'working',
+        null
+      ])
+    }
   })
 
   it('the last-run line counts the earlier runs still held open by sessions they started once there are two or more, and names the newest of them', async () => {
