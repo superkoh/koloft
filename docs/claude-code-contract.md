@@ -6063,3 +6063,62 @@ Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, 
 `src/agents/claude/main/backend.ts` (a tab on a machine, `PLAYWRIGHT_OUTPUT_IN_HOME` of
 `src/main/remote/playwrightCli.ts`) put in each tab's settings for that tab's own page
 snapshot folder.
+
+## §34 A turn the model API ends with an error fires `StopFailure`, never `Stop`
+
+2026-12-05, CC 2.1.337 (macOS arm64, from its versions folder) and CC 2.1.293 (macOS
+arm64, from `npm pack`; the lowest version Koloft runs, CC§16). Each run: interactive
+claude in a python pty (160×45) answering its OSC 7501 query, a throwaway `HOME` and
+`CLAUDE_CONFIG_DIR` whose `settings.json` has `apiKeyHelper` giving a made-up key and a
+logging command hook on `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`,
+`Notification` (no matcher) and `SessionEnd` (and `SubagentStop` and `PostToolUse` for
+the subagent run), the project folder trusted in
+`.claude.json`, `--strict-mcp-config` with no servers, `--dangerously-skip-permissions`,
+`ANTHROPIC_BASE_URL` at a stand-in Messages API on localhost; the prompt "say hi" typed,
+Enter 0.6 s later. The stand-in answered every request with one error (a JSON body
+`{"type":"error","error":{"type":…,"message":…}}` and `x-should-retry: false`), or with a
+normal streamed reply for the control. One run per line.
+
+| The stand-in answered | Hooks after `UserPromptSubmit` | OSC 7501 after `working` |
+| --- | --- | --- |
+| 200, a text reply (control) | `Stop` | `done` |
+| 429 `rate_limit_error` | `StopFailure`, `error: "rate_limit"` | `error`, `msg` the line on screen |
+| 400 `invalid_request_error` ("prompt is too long") | `StopFailure`, `error: "invalid_request"` | `error` |
+| 500 `api_error` | `StopFailure`, `error: "server_error"` | `error` |
+| 500 with retries allowed (no `x-should-retry`, `CLAUDE_CODE_MAX_RETRIES=2`): 3 requests | `StopFailure` after the last, `error: "server_error"` | `error` |
+| 403 `permission_error`, `CLAUDE_CODE_MAX_RETRIES=1`: 4 requests | `StopFailure`, `error: "authentication_failed"` | `blocked:kind=auth`, `msg` "Please run /login · API Error: 403 …" |
+| 429 on 2.1.293 | `StopFailure`, `error: "rate_limit"` | none (no query before 2.1.295, CC§12) |
+| 429 on the 2.1.337 linux-arm64 build (`npm pack`, the e2e SSH lab image, `--network none`, a non-root user) | `StopFailure`, `error: "rate_limit"`; its control got `Stop` | `error` |
+| the first reply an `Agent` call, the subagent's request a 429, the next main request a text reply | `PostToolUse` (`Agent`, launched in the background), `StopFailure` carrying `agent_id` and `agent_type`, then the main turn's own `Stop` | `working` with the subagent's `id`, then `done` |
+
+- **No `Stop` follows an API error.** `StopFailure` fires once, within a second of the
+  last failed request; its input carries `session_id`, `transcript_path`, `cwd`,
+  `prompt_id`, `effort`, `hook_event_name`, `error`, `last_assistant_message` (the line
+  the screen shows, e.g. "API Error: Request rejected (429) · This request would exceed
+  your account's rate limit. Please try again later.") and, on the 400 only,
+  `error_details` (the status and the body). It has no `stop_hook_active`,
+  `background_tasks`, `session_crons` or `permission_mode`. What a `StopFailure` hook's
+  output does is not probed.
+- **A subagent whose request fails fires `StopFailure` into the session's hooks too**, with
+  the session's `session_id` and the subagent's `agent_id` and `agent_type` (as
+  `SubagentStop` carries them); the main turn goes on and ends with its own `Stop`. A
+  main-thread `StopFailure` has no `agent_id`.
+- **The `Notification` hook gets `idle_prompt` ("Claude is waiting for your input") 60 s
+  after the failed turn** (429, 400, 500 on 2.1.337), as it does 60 s after a turn that
+  ended with `Stop` (the control, run again for 75 s).
+- **A 403 is retried even with `x-should-retry: false`**: with no retry limit set, the
+  screen read "403 Your API key does not have permission … · retrying in 8s · attempt
+  5/10" ten seconds in, with OSC 7501 still `working` and no hook since
+  `UserPromptSubmit`.
+- **The transcript gets one `assistant` record for the error**: `model: "<synthetic>"`,
+  the screen's line as its text, `isApiErrorMessage: true`, `error` (the same word as the
+  hook's), `apiErrorStatus`, `apiErrorType`. No `stop_hook_summary` follows it;
+  2.1.293 wrote a `turn_duration` after it, 2.1.337 did not.
+- Not probed: a subscription account's usage limit (an OAuth login, not an API key), a
+  claude behind tmux, and a subagent run in the foreground.
+
+Koloft dependents: `hookSettings` in `src/agents/claude/main/claudeHooks.ts` sends
+`StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`
+and reports the rest as the turn's `stop`, without first handing back a waiting notice
+(CC§21) and clearing the mark that the owner-asleep push was made, for a tab on this Mac
+and on a machine alike; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.

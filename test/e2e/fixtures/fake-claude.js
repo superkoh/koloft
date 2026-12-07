@@ -322,6 +322,7 @@ const EVENT_KEY = {
   end: 'SessionEnd',
   prompt: 'UserPromptSubmit',
   stop: 'Stop',
+  stopFailure: 'StopFailure',
   notify: 'Notification',
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
@@ -1920,6 +1921,46 @@ function handleLine(line) {
         fireHook('stop', { hook_event_name: 'Stop' })
         process.stdout.write('[fake-claude] busy finished\r\n> ')
       }
+    }, BUSY_TICK_MS)
+    return
+  }
+  // CC§34
+  if (text === '/rate-limited') {
+    fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: text })
+    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
+    let ticks = 0
+    const lastTick = busyTicks()
+    const retrying = setInterval(() => {
+      ticks += 1
+      process.stdout.write(`[fake-claude] retrying ${ticks}\r\n`)
+      if (ticks < lastTick) return
+      clearInterval(retrying)
+      const line = `API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.`
+      append([
+        {
+          type: 'assistant',
+          version: FAKE_CLAUDE_VERSION,
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            model: '<synthetic>',
+            stop_reason: 'stop_sequence',
+            content: [{ type: 'text', text: line }]
+          },
+          error: 'rate_limit',
+          isApiErrorMessage: true,
+          apiErrorStatus: 429,
+          cwd
+        }
+      ])
+      fireHook('stopFailure', {
+        transcript_path: transcript,
+        cwd,
+        hook_event_name: 'StopFailure',
+        error: 'rate_limit',
+        last_assistant_message: line
+      })
+      process.stdout.write(`[fake-claude] ${line}\r\n> `)
     }, BUSY_TICK_MS)
     return
   }

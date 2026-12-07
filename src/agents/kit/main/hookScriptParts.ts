@@ -79,7 +79,7 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
-const ASLEEP_PUSHED_SUFFIX = '.asleep'
+export const ASLEEP_PUSHED_SUFFIX = '.asleep'
 
 const keepGoingWhileTheSwitchIsOn = (rule: TurnAboutToEndRule): string =>
   `  asleep="\${notice%/*}/${rule.whileSwitchIsOn}"
@@ -153,6 +153,10 @@ const cutTheOpening = (opening: string): string[] => [
   `-e 's/^${inASingleQuotedSedProgram(opening)}//'`,
   `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
+
+export const CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS = openingsCutFromTheOwnersWords()
+  .map((opening) => `s/^${inASingleQuotedSedProgram(opening)}//`)
+  .join('; ')
 
 const QUOTE_PROMPT_SED = [
   `-e '${CUT_AN_ENGLISH_HANDOVER}'`,

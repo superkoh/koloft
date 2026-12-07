@@ -34,6 +34,7 @@ import {
 import { WORKBENCH, showBrowse } from './helpers/workbench'
 
 const RC_FILES_RUN_LONGER_THAN_THE_TAB_TAKES_TO_SHOW_S = 1
+const RETRIES_OUTLAST_A_REMOTE_ROW_PULL_MS = 8_000
 
 function claudePrompts(home: string): unknown[] {
   const projects = path.join(home, '.claude', 'projects')
@@ -164,6 +165,40 @@ for (const remote of [false, true]) {
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await type('\x1b')
       await expect.poll(interruptions, { timeout }).toBe(2)
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§34
+  test(`a ${remote ? 'remote ' : ''}Claude Code turn that a model API error ends (a rate limit, after its retries) takes its row off working, though Claude fires no Stop for it`, async ({
+    env
+  }) => {
+    if (remote) installFakeRemote(env)
+    fs.writeFileSync(
+      path.join(remote ? machineHome(env) : env.home, 'fake-claude-busy-ms'),
+      String(RETRIES_OUTLAST_A_REMOTE_ROW_PULL_MS)
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
+      await startSessionIn(page, workspace, { remote })
+      await waitStartupTurnOver(page, workspace)
+      const row = wsRows(page, workspace).first()
+      const timeout = remote ? 60_000 : 15_000
+      const tabId = (await row.getAttribute('data-tab-id'))!
+
+      await page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, '/rate-limited\r'])
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout })
+        .toContain('API Error: Request rejected (429)')
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout })
     } finally {
       await quitAndClose(app)
