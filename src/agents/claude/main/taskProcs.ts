@@ -59,7 +59,7 @@ function toolShellsUnder(table: ProcessTable, pid: number): number[] {
 // CC§8
 async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<ClaudeShells | null> {
   const shells = table.rows
-    .filter((row) => looksLikeClaude(row.command))
+    .filter((row) => looksLikeClaude(row.command) && !isToolShell(row.command))
     .flatMap((row) => toolShellsUnder(table, row.pid))
   if (!shells.length) return { outputOf: new Map(), listening: new Set() }
   const [fd1, listening] = await Promise.all([
@@ -87,7 +87,7 @@ export async function inspectTaskProcs(
   let read = claudeShellsOf.get(table)
   if (!read) claudeShellsOf.set(table, (read = readClaudeShells(table, exec)))
   const seen = await read
-  if (!seen) return null
+  if (!seen) return toolShellsUnder(table, rootPid).length ? null : result
   const sessionTasks = path.sep + path.join(sessionId, 'tasks')
   const found = await Promise.all(
     [...seen.outputOf].map(async ([pid, name]): Promise<[string, ShellProc] | null> => {

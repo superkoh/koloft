@@ -206,6 +206,32 @@ describe('taskProcs', () => {
     expect(r!.shells.get('bsleep')?.pid).toBe(6100)
   })
 
+  it('a subshell a tool shell forks, holding the same output file, is not taken for the tool shell', async () => {
+    const s = stub({
+      ps: [
+        PS,
+        ' 4310  4300       04:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 100"'
+      ].join('\n'),
+      fd1: ['p4300', 'f1', `n${TASKS}/bsleep.output`].join('\n')
+    })
+    const r = await inspect(s)
+    expect(r!.shells.get('bsleep')?.pid).toBe(4300)
+    const fd1Call = s.calls.find((c) => c.includes('-d'))!
+    expect(fd1Call[fd1Call.indexOf('-p') + 1].split(',')).not.toContain('4310')
+  })
+
+  it('a claude with no tool shells of its own stays an empty view when lsof prints nothing for other claudes shells', async () => {
+    const s = stub({
+      ps: [
+        ' 4242     1 01:00 0:00.00 /Users/me/.local/bin/claude',
+        ' 5242     1 01:00 0:00.00 /Users/me/.local/bin/claude',
+        ' 5300  5242 00:01 0:00.00 /bin/zsh -c source ' + SNAP + ' && eval "git status"'
+      ].join('\n'),
+      fd1: ''
+    })
+    expect(await inspect(s)).toEqual({ at: 0, shells: new Map() })
+  })
+
   it('counts a shell under any folder slug, since -w and EnterWorktree sessions put tasks/ under different ones', async () => {
     const s = stub({
       fd1: [
