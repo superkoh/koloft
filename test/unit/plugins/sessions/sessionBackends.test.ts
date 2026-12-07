@@ -363,12 +363,14 @@ describe('mightNotTakeAMessageWhileItsTurnRuns (the flag that picks the names th
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
       agy: agyBackend(
         sessionsOf<AgySessions>('agy'),
         NO_RESUME_IS_PLANNED_HERE,
-        () => NO_RESUME_IS_PLANNED_HERE
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
       )
     }
     const theTurnRuns = async () => false
@@ -517,6 +519,27 @@ describe("the owner's words an agent's hooks quote", () => {
     })
     expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[0], 't1')).toEqual({ words: 'said in t1' })
     expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[1], 't1')).toBeNull()
+  })
+})
+
+describe('an agent whose sessions could not load at startup', () => {
+  it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register(stubBackend(SESSION_BACKENDS[0]))
+    const unloaded = SESSION_BACKENDS[1]
+    const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
+    await expect(registry.resumePlan(key)).resolves.toEqual({
+      action: 'unavailable',
+      reason: 'not-found'
+    })
+    expect(registry.aliveTabFor(key)).toBeUndefined()
+    expect(registry.noAccountToResume(key)).toBeNull()
+    expect(registry.noUsableAccount(unloaded)).toBe(`Session backend is unavailable: ${unloaded}`)
+    let started: Promise<unknown> | undefined
+    expect(() => {
+      started = registry.create({ kind: unloaded, cwd: '/repo' })
+    }).not.toThrow()
+    await expect(started).rejects.toThrow(`Session backend is unavailable: ${unloaded}`)
   })
 })
 

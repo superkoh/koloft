@@ -416,6 +416,16 @@ function appendWorktreeState() {
   ])
 }
 
+const promptCacheFile = path.join(home, 'fake-claude-prompt-cache')
+
+function promptCacheAfterTheLastReply() {
+  try {
+    return JSON.parse(fs.readFileSync(promptCacheFile, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 // CC§6 PLATFORM§36
 function renderStatuslineWithoutBlockingSessionStart() {
   if (!statusLine || statusLine.type !== 'command' || !statusLine.command) return
@@ -447,7 +457,8 @@ function renderStatuslineWithoutBlockingSessionStart() {
       },
       used_percentage: 21,
       remaining_percentage: 79
-    }
+    },
+    prompt_cache: promptCacheAfterTheLastReply()
   }
   try {
     const child = cp.exec(
@@ -784,9 +795,34 @@ function registerPeer() {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
+      tmux: tmuxPane(),
       ...(name ? { name } : {})
     })
   )
+}
+// CC§11
+function tmuxPane() {
+  if (!process.env.TMUX || !process.env.TMUX_PANE) return undefined
+  try {
+    return (
+      cp
+        .execFileSync(
+          'tmux',
+          [
+            'display-message',
+            '-p',
+            '-t',
+            process.env.TMUX_PANE,
+            '#{session_name}:#{window_id}.#{pane_id}'
+          ],
+          { timeout: 1000 }
+        )
+        .toString()
+        .trim() || undefined
+    )
+  } catch {
+    return undefined
+  }
 }
 // CC§17
 function hookContext(output) {
@@ -2155,7 +2191,8 @@ function handleLine(line) {
     }
   ])
   fireHook('stop', { hook_event_name: 'Stop' })
-  if (!fs.existsSync(cwd)) renderStatuslineWithoutBlockingSessionStart()
+  if (!fs.existsSync(cwd) || fs.existsSync(promptCacheFile))
+    renderStatuslineWithoutBlockingSessionStart()
   process.stdout.write(`[fake-claude] handled: ${text}\r\n> `)
 }
 // CC§12

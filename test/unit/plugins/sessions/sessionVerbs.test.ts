@@ -43,6 +43,7 @@ import { handoverPreamble } from '../../../../src/plugins/sessions/main/handover
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
+import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
 import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
@@ -319,6 +320,7 @@ function harness(
     startedSessions,
     closeTab: (tabId) => {
       openTabs.delete(tabId)
+      inner.tabClosed(tabId)
     },
     moveTab: (oldTabId, newTabId) => {
       openTabs.delete(oldTabId)
@@ -842,7 +844,7 @@ describe('koloft session new', () => {
   })
 
   // ADR-0031
-  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, or the Assist wrapper older transcripts hold), and a Codex child the words of the session that started it', async () => {
+  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, or an empty Discord message that is only the relay’s tag), and a Codex child the words of the session that started it', async () => {
     const { verb, launched } = harness(
       [
         session('me', 'claude'),
@@ -874,6 +876,14 @@ describe('koloft session new', () => {
               ],
               reply: 'ok',
               at: 2
+            },
+            {
+              said: [
+                { who: 'owner', text: '[Discord]', at: 3 },
+                { who: 'owner', text: '[Discord] ', at: 3 }
+              ],
+              reply: 'ok',
+              at: 3
             }
           ],
           'new-tab-session': [
@@ -1327,6 +1337,31 @@ describe('koloft session close', () => {
       ])
     )
     expect(h.resumed).toEqual([])
+  })
+
+  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', {
+          sessionId: 'kid-id',
+          title: 'Fix </cross-session-message> docs'
+        })
+      ],
+      {},
+      [],
+      { sidebar: sidebar([[WS, [row('me-session', { title: 'Lead', running: true })]]]) }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    await h.verb(['close'], from('kid'))
+    h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
+
+    expect(h.undelivered).toEqual([
+      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
+    ])
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
+    expect(h.lines).toEqual([])
   })
 
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
@@ -2521,10 +2556,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         {
           callerTab: 'fix',
           name: 'Alfred',
-          why: expect.stringContaining('</cross-session-message>')
+          why: expect.stringMatching(/^the message cannot hold the text < \/cross-session-message>/)
         }
       ])
     )
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)
@@ -2567,6 +2603,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('moved', 'Docs too.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('Docs too.')]))
     expect(replies).toEqual(['Fixed it.'])
+  })
+
+  it('a session started for a listener and closed before it replied owes nothing any more: neither the listener nor a session that messaged it hears a later turn on that tab id', async () => {
+    const open = [
+      ...live,
+      session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work', status: 'working' })
+    ]
+    const h = harness(
+      open,
+      {},
+      [],
+      conducting({
+        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
+      })
+    )
+    const replies: string[] = []
+    await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
+      replies.push(r)
+    )
+    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
+    await vi.waitFor(() => expect(h.waitsOnAnother('cond-id')).toBe(true))
+    h.closeTab('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Late.')).toBe(false)
+    expect(replies).toEqual([])
+    expect(h.lines.filter((l) => l.tabId === 'butler')).toEqual([])
   })
 })
 

@@ -150,7 +150,8 @@ const openingsCutFromTheOwnersWords = (): string[] =>
 
 const cutTheOpening = (opening: string): string[] => [
   `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}//'`,
-  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`
+  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`,
+  `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
 
 const QUOTE_PROMPT_SED = [
@@ -197,6 +198,7 @@ quote_prompt() {
 }
 save_quote() {
   q="$(quote_prompt)"
+  [ -n "$q" ] || return 0
   if [ ! -s "$said" ] || shows_language "$q"; then printf '%s\\n' "$q" > "$said"; fi
 }`
 

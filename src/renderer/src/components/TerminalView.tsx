@@ -17,7 +17,11 @@ import {
   registerWebglRepair,
   unregisterWebglRepair
 } from '../webglRepair'
-import { registerScreen, screenSizedToPane } from '../terminalScreens'
+import {
+  registerScreen,
+  screenSizedToPane,
+  wheelWouldTypeArrowKeysForAnEndedProgram
+} from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
@@ -259,6 +263,7 @@ function LiveTerminal({
       reg[id] = term
     }
     const unregisterScreen = registerScreen(id, term)
+    term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
     repaintedRef.current = false
 
     // PLATFORM§20

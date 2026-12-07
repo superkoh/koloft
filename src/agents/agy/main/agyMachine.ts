@@ -98,7 +98,6 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
     launchCommand: () =>
       opened.launchCommand(spec.tabId, {
         cwd: machine.bare(spec.cwd),
-        banner: '',
         env: attach ? undefined : spec.env,
         portOffset: spec.portOffset,
         loginPath,

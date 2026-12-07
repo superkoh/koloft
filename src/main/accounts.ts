@@ -142,8 +142,8 @@ export function gitTokenWrite(host: string, login: string, token: string): Promi
   return writeSecret(gitKeychainService(app.getName(), host), login, token)
 }
 
-export async function gitTokenDelete(host: string, login: string): Promise<void> {
-  await deleteSecret(gitKeychainService(app.getName(), host), login)
+export function gitTokenDelete(host: string, login: string): Promise<boolean> {
+  return deleteSecret(gitKeychainService(app.getName(), host), login)
 }
 
 export function listAccounts(): AccountMeta[] {

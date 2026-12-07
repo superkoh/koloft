@@ -1069,7 +1069,7 @@ const stamped = (body) => {
 }
 function markIdle(c, fullyIdle = true) {
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
-  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, fullyIdle })
+  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
 function fireStop(c, fields) {
   return fireHook('Stop', c.id, {
@@ -1583,19 +1583,16 @@ async function askScenario(turn, spec) {
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-async function backgroundScenario(turn, command) {
-  const c = turn.conv
-  const cmd = command || 'sleep 2'
-  const args = {
-    CommandLine: cmd,
-    Cwd: process.cwd(),
-    WaitMsBeforeAsync: 0,
-    toolAction: 'Running command',
-    toolSummary: cmd
-  }
-  const result = await useTool(turn, {
+function backgroundCommand(c, cmd, whenItEnds) {
+  return {
     name: 'run_command',
-    args,
+    args: {
+      CommandLine: cmd,
+      Cwd: process.cwd(),
+      WaitMsBeforeAsync: 0,
+      toolAction: 'Running command',
+      toolSummary: cmd
+    },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
       ensureDir(tasksDir)
@@ -1609,16 +1606,75 @@ async function backgroundScenario(turn, command) {
       runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
         backgroundTasks.delete(taskId)
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
-        enqueueSelfTurn(c, `Background work finished: ${cmd}`)
+        whenItEnds()
       })
       return {
         background: true,
         content: `Command is running as a background task with task id: ${taskId}. Use manage_task to check on it. Logs at ${pathToFileURL(logFile).href}`
       }
     }
-  })
+  }
+}
+async function backgroundScenario(turn, command) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+  )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
+}
+const CARRY_ON_GATE = 'fake-agy-carry-on-go'
+// AGY§10 AGY§16
+async function carryOnScenario(turn, command) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => carryOnUnannounced(c, cmd).catch(crash))
+  )
+  if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  return finishTurn(turn, 'Started in the background; I will carry on once it ends', {
+    fullyIdle: false,
+    ending: 'none'
+  })
+}
+async function carryOnUnannounced(c, cmd) {
+  while (turnRunning || pendingAsk || phase !== 'prompt')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  if (conversation !== c) return
+  turnRunning = true
+  const turn = { conv: c, invocation: 0, origin: { self: true } }
+  try {
+    runScripts()
+    streamPush(c, { status: IDLE, executorLoopStatus: IDLE, backgroundTasksUpdate: {} })
+    streamPush(c, { status: RUNNING, executorLoopStatus: RUNNING })
+    updateSummary(c.id, { status: RUNNING, not_fully_idle: 0 })
+    const step = `echo after ${cmd}`
+    const stepRan = useTool(turn, {
+      name: 'run_command',
+      args: { CommandLine: step, Cwd: process.cwd(), toolAction: 'Running command' },
+      run: () => ({ content: `after ${cmd}` })
+    })
+    setAgentState('working')
+    await stepRan
+    say(`Carrying on after ${cmd}: ran ${step}`)
+    while (!fs.existsSync(sentinel(CARRY_ON_GATE))) await pause(100)
+    fs.rmSync(sentinel(CARRY_ON_GATE), { force: true })
+    await finishTurn(turn, `Carried on after ${cmd}`)
+  } catch (error) {
+    if (error !== CANCELLED) throw error
+    say(`⎿ ${INTERRUPTED}`)
+    markIdle(c)
+    sendFrame('done', null, 'Task complete')
+    setAgentState('idle')
+    sendFrame('idle')
+  } finally {
+    turnRunning = false
+    turnCancelled = false
+    setImmediate(drainQueue)
+  }
 }
 async function subagentScenario(turn, prompt) {
   const parent = turn.conv
@@ -1744,6 +1800,7 @@ const SCENARIOS = {
   '/bash': bashScenario,
   '/ask': askScenario,
   '/bg': backgroundScenario,
+  '/bg-carry-on': carryOnScenario,
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
@@ -2000,9 +2057,28 @@ function koloftCommand(args) {
     say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
   )
 }
+const isUnknownCommand = (text) =>
+  /^\/\S+$/.test(text) && !INSTANT_COMMANDS.has(text) && !SCENARIOS[text]
+let refusedCommand = null
+function drawInputBox(row) {
+  const rule = '─'.repeat(process.stdout.columns || 80)
+  say(`${rule}\n${row}\n${rule}`)
+}
+// AGY§23
+function refuseUnknownCommand(text) {
+  refusedCommand = text
+  typed = text
+  drawInputBox(`> Unknown command: ${text}`)
+}
+function redrawOnceTheRefusedTextChanged() {
+  if (!refusedCommand || typed === refusedCommand) return
+  refusedCommand = null
+  drawInputBox(typed ? `> ${typed}` : '>')
+}
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
+  if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
     queue.push({ text, origin: { typed: true } })
@@ -2185,6 +2261,7 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
+  if (key === ESC && refusedCommand && !turnRunning) return
   if (key === ESC) {
     typed = ''
     if (turnRunning) cancelTurn()
@@ -2192,6 +2269,8 @@ function onKey(key) {
   }
   if (key === ENTER) {
     const line = typed
+    if (line === refusedCommand) return
+    refusedCommand = null
     typed = ''
     return submit(line)
   }
@@ -2200,6 +2279,7 @@ function onKey(key) {
   else if (key === CLEAR_THE_LINE)
     typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
+  redrawOnceTheRefusedTextChanged()
 }
 function feed(chunk) {
   let text = chunk
@@ -2218,6 +2298,7 @@ function feed(chunk) {
       }
       // AGY§15
       typed += (pasteBuffer + text.slice(i, end)).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+      redrawOnceTheRefusedTextChanged()
       pasteBuffer = null
       i = end + PASTE_END.length
       continue
