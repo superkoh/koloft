@@ -281,7 +281,9 @@ function onceTheRunIsBound(env: E2EEnv, command: string): string {
 }
 
 async function letTheRunGoOnOnceItIsBound(page: Page, env: E2EEnv, wsName: string): Promise<void> {
-  await waitRunStateBound(cronRows(page, wsName))
+  await expect(cronRows(page, wsName)).toHaveClass(/\bst-(working|waiting)\b/, {
+    timeout: 120_000
+  })
   fs.writeFileSync(path.join(env.home, RUN_BOUND), '')
 }
 
