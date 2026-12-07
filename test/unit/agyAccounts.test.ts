@@ -393,6 +393,25 @@ describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
     ])
   })
 
+  it('reads a bucket agy prints as remaining_amount 0 with no remaining_fraction — what it prints when the server sent no fraction — as used up, so the account shows walled; a bucket with some amount left and no fraction stays unread', () => {
+    const out = JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                { name: 'Weekly Limit Remaining', window: 'weekly', remaining_amount: 0 },
+                { name: 'Five Hour Limit Remaining', window: '5h', remaining_amount: 500 }
+              ]
+            }
+          ]
+        }
+      }
+    })
+    expect(agyQuotaFrom(out)).toEqual([{ label: 'Gemini Models · 7d', used: 1, minutes: 10080 }])
+  })
+
   it('reads the empty list of the API-key route as no meters, and output that is not JSON as unknown', () => {
     expect(agyQuotaFrom(JSON.stringify({ command: { data: { groups: [] } } }))).toEqual([])
     expect(agyQuotaFrom('Loading quota summary...')).toBeUndefined()
