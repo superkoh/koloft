@@ -491,8 +491,11 @@ const SITUATIONS: Situation[] = [
       }
     },
     agy: {
-      tool: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } },
-      status: { kind: 'permission', msg: 'Approve Schedule' }
+      tool: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'probe', ToolName: 'ping', Arguments: { host: 'example.com' } }
+      },
+      status: { kind: 'permission', msg: 'Approve McpTool: probe/ping' }
     },
     replies: ['yes', 'no', 'maybe']
   },
@@ -536,8 +539,6 @@ const SAMPLES_NOT_MEASURED: Record<string, string> = {
     '`item/commandExecution/requestApproval` with no params, the sample of codexObservation.test.ts; other `…/requestApproval` kinds are not probed yet (CODEX§3)',
   'use-another-tool-nothing-said/agy':
     'a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured',
-  'use-another-tool-named/agy':
-    'the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger',
   'use-another-tool-named/codex':
     'the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta'
 }
@@ -586,6 +587,9 @@ export function useAskTable(): void {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+const isOneKeyOf = (keys: string[], these: string[]): boolean =>
+  keys.length === 1 && these.includes(keys[0])
+
 interface Raised {
   tab: string
   raw: string
@@ -615,7 +619,9 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   surfaces = surfacesFor(kind, SID)
   surfaces.liveTab = tab
   surfaces.terminals.open(tab, 'claude')
-  surfaces.terminals.takes = () => surfaces.runtime.recordTurn(tab, 'working')
+  // CC§14
+  surfaces.terminals.takes = (_tab, keys) =>
+    surfaces.runtime.recordTurn(tab, isOneKeyOf(keys, [ESC]) ? 'ended' : 'working')
   const backend = claudeBackendIn(world, surfaces.terminals, {
     machine: { run: async () => ({ code: 0, stdout: Buffer.from(''), stderr: '' }) },
     tracker: { infoOf: () => ({ sessionId: SID }) as never, list: () => [] },
@@ -691,7 +697,8 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
       NO_PROBES,
       () => NO_PROBES,
       async () => {},
-      async () => undefined
+      async () => undefined,
+      () => false
     )
   )
   const wire = codexWires.at(-1)!
@@ -737,7 +744,15 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
     const open = sessions.openAsk(tab)
     if (open) send('client', { id: open.id, result: {} })
   }
-  surfaces.terminals.takes = answerTheOpenRequest
+  // CODEX§3
+  surfaces.terminals.takes = (_tab, keys) => {
+    answerTheOpenRequest()
+    if (isOneKeyOf(keys, [ESC]))
+      send('server', {
+        method: 'turn/completed',
+        params: { threadId: THREAD, turn: { id: 't1', status: 'interrupted' } }
+      })
+  }
   const rawFrames = frames.map((f) => `app-server frame: ${JSON.stringify(f)}`)
   return {
     tab,
@@ -794,7 +809,14 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   stops.push(() => sessions.stopAll())
   const { id: tab } = await sessions.launch({ kind: 'agy', cwd: world.repo })
   surfaces.liveTab = tab
-  surfaces.adopt(agyBackend(sessions, NO_PROBES, () => NO_PROBES))
+  surfaces.adopt(
+    agyBackend(
+      sessions,
+      NO_PROBES,
+      () => NO_PROBES,
+      () => false
+    )
+  )
   const accountHome = path.join(world.home, 'agy-homes', 'work')
   const tabEnv = (): NodeJS.ProcessEnv => {
     const c = surfaces.terminals.created.find((one) => one.id === tab)!
@@ -875,7 +897,10 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
       () => expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true),
       { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
     )
-  surfaces.terminals.takes = () => say(agyState('working'))
+  // AGY§26
+  const declines = (keys: string[]): boolean =>
+    ask.status.kind === 'permission' && isOneKeyOf(keys, ['2', '4', ESC])
+  surfaces.terminals.takes = (_tab, keys) => say(agyState(declines(keys) ? 'idle' : 'working'))
   return {
     tab,
     raw: raw.join('\n'),
@@ -1087,12 +1112,23 @@ const DELIVERED = 'reacted ✅'
 
 async function bySessionAnswer(raised: Raised, reply: string): Promise<string> {
   const reachedBefore = (await raised.reached()).length
-  const refused = await surfaces.asks.answerSession(raised.tab, reply)
+  const saidAsTheCallersMessage: string[] = []
+  const refused = await surfaces.asks.answerSession(raised.tab, reply, {
+    sayAsItsOwnMessage: async (words) => void saidAsTheCallersMessage.push(words)
+  })
   const reached = (await raised.reached()).slice(reachedBefore)
   return [
     `--- answered ${JSON.stringify(reply)} with koloft session answer ---`,
     field('Koloft said', refused ?? '(taken, no refusal)'),
-    field('what reached the agent', reached.join('\n'))
+    field('what reached the agent', reached.join('\n')),
+    ...(saidAsTheCallersMessage.length
+      ? [
+          field(
+            'then sent to the session as the caller’s message',
+            saidAsTheCallersMessage.join('\n')
+          )
+        ]
+      : [])
   ].join('\n')
 }
 

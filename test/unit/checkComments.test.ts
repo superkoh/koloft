@@ -167,6 +167,13 @@ describe('check-comments', () => {
     expect(hook(dir, path.join(dir, 'out/kept.mjs')).code).toBe(2)
   })
 
+  it('the hook blocks a comment in a root-level file whose name starts with two dots', () => {
+    const dir = fixtureRepo({ '..scratch.ts': lines('// prose', 'export {}') })
+    const r = hook(dir, path.join(dir, '..scratch.ts'))
+    expect(r.code).toBe(2)
+    expect(reportedSites(r.err)).toEqual(['..scratch.ts:1'])
+  })
+
   it('the hook blocks a comment in a file it is handed through a symlinked path', () => {
     const dir = fixtureRepo({ 'a.ts': lines('// added prose', 'export const a = 1') })
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-link-')))

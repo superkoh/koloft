@@ -411,6 +411,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       alive: () => alive(),
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => 0,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -450,6 +451,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
     machine: {
       instance: 'table-instance',
+      connected: () => true,
       machine: (name) =>
         standInMachine(name, {
           run: (cmd) => {

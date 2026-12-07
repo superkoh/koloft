@@ -95,8 +95,10 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
   layoutState,
+  mentionPlanThenAsk,
   workbenchIcon,
   writePlan,
   sendFailingChecks,
@@ -780,6 +782,34 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  test('a remote Browse row’s @ Inject into terminal reaches claude on the machine as @ and the path inside the workspace, and the words typed after it go with it as one message', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      writePlan(dir)
+      await addRemoteWorkspace(page, env)
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await row.click()
+      const tabId = await row.getAttribute('data-tab-id')
+      await expect.poll(() => boundSessionId(page, tabId), { timeout: 60_000 }).toBeTruthy()
+      const transcript = transcriptFile(
+        machineHome(env),
+        dir,
+        (await boundSessionId(page, tabId)) ?? ''
+      )
+
+      const words = 'claude on the machine summarize this file'
+      await mentionPlanThenAsk(page, `${remoteKey(env)}/${PLAN_REL}`, words)
+      await expectOnePromptFromTheMention(() => claudePrompts(transcript), words)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('E-RW-28: ✎ comment on a remote Changes hunk reaches claude on the machine through ssh and tmux as a paste with the note typed after it, unsent until the person presses Enter', async ({
     env
   }) => {
@@ -1081,33 +1111,59 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
           .locator('[aria-label="Scheduled jobs"]')
       ).toHaveCount(0)
 
-      await page.evaluate(() => {
-        const g = window as unknown as { __copied?: string }
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            writeText: (t: string) => {
-              g.__copied = t
-              return Promise.resolve()
-            }
-          }
-        })
-      })
-
+      await catchClipboardWrites(page)
       await openMenu(page, wsRows(page, REMOTE_WS_NAME).first())
       const rowItems = await menuItemTexts(page)
       expect(rowItems.join(' | ')).not.toContain('Reveal in Finder')
       expect(rowItems.some((t) => t.startsWith('Copy path'))).toBe(true)
       await page.locator('.menu .mi', { hasText: 'Copy path' }).click()
-
-      const copied = await page.evaluate(
-        () => (window as unknown as { __copied?: string }).__copied
-      )
-      expect(copied).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
+      await expect.poll(() => copiedText(page)).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
     } finally {
       await quitAndClose(app)
     }
   })
+
+  const catchClipboardWrites = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const g = window as unknown as { __copied?: string }
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: (t: string) => {
+            g.__copied = t
+            return Promise.resolve()
+          }
+        }
+      })
+    })
+
+  const copiedText = (page: Page): Promise<string | undefined> =>
+    page.evaluate(() => (window as unknown as { __copied?: string }).__copied)
+
+  for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
+    test(`Copy path on a ${agent.label} session row on the machine gives machine:/path, as on a Claude Code row`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await addRemoteWorkspace(page, env)
+        await newSessionInWith(page, REMOTE_WS_NAME, agent.label)
+        await agent.bound?.(page)
+        const row = wsRows(page, REMOTE_WS_NAME).first()
+        await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+
+        await catchClipboardWrites(page)
+        await openMenu(page, row)
+        await page.locator('.menu .mi', { hasText: 'Copy path' }).click()
+        await expect.poll(() => copiedText(page)).toBe(`${REMOTE_HOST}:${remoteDir(env)}`)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
 
   // CC§2
   test('E-RW-18: a workspace pinned through a symlink lights up from the mirror under the path the machine resolved', async ({
@@ -1437,7 +1493,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§5
-  test('E-RW-28: a remote turn that ends while its reported background work still runs shows breathing green with ↻ until the work drains', async ({
+  test('E-RW-28: a remote turn that ends while its reported background work still runs shows the working lamp with ↻ until the work drains', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1451,7 +1507,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await runIn(page, centerTerm(page), '/bg-reported')
       const running = oneStillRunning(row)
       await expect(running).toBeVisible({ timeout: 60_000 })
-      await expect(row).toHaveClass(/\bst-waiting\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(row).toHaveClass(/\bst-bg-run\b/)
       await expect(running).toHaveCount(0, { timeout: 90_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/)
@@ -1462,7 +1518,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§8
-  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows breathing green with ↻ past the silence cap, until the command ends', async ({
+  test('E-RW-64: a remote turn that ends while a background command it started still runs on the machine shows the working lamp with ↻ past the silence cap, until the command ends', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1486,6 +1542,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       while (Date.now() - seenFrom < SILENCE_CAP_MS * 3) {
         await expect(running).toBeVisible({ timeout: 1 })
         await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 1 })
+        await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
         await page.waitForTimeout(500)
       }
       await expect(running).toHaveCount(0, { timeout: 90_000 })

@@ -38,7 +38,7 @@ the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"rol
 Koloft noted in pty-target.discord-ids: "koloft-session-6\n"
 
 === koloft session send from a session, the message holding </cross-session-message> ===
-the sender sees: exit 2: koloft session send: the message cannot hold the text </cross-session-message>.
+the sender sees: exit 2: koloft session send: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
 
 === the butler sends for the owner (an owed reply is recorded) ===
 the butler sees: exit 0: Sent to Target.
@@ -89,7 +89,7 @@ Koloft noted in pty-target.discord-ids: "koloft-notice-1\n"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: false
-told to the sender later: to Target: the message cannot hold the text </cross-session-message>.
+told to the sender later: to Target: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
 
 === the message socket file is gone (its server closed it) ===
 the sender sees: exit 1: koloft: connect ENOENT <home>/t.sock

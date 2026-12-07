@@ -22,6 +22,7 @@ import {
   menuItemTexts,
   newSessionInWith,
   oneStillRunning,
+  handedFromKoloft,
   openMenu,
   openWorktreeSession,
   processAlive,
@@ -60,7 +61,17 @@ import {
   seedRemoteWorkspace
 } from './helpers/remote'
 import { E2E_CODEX_ACCOUNT, seededAccount, seedSettings, type E2EEnv } from './helpers/env'
-import { codexAnswers, codexPromptsSent, fakeCodexLog, type CodexWireLine } from './helpers/codex'
+import {
+  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
+  ASKS_TO_RUN_AN_MCP_TOOL,
+  codexAnswers,
+  codexPromptsSent,
+  fakeCodexLog,
+  MCP_TOOL_APPROVAL_LINE,
+  pickOnItsInboxCard,
+  toolApprovalAnswers,
+  type CodexWireLine
+} from './helpers/codex'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
@@ -174,17 +185,6 @@ async function liveCodexThreads(page: Page): Promise<string[]> {
     .filter((s) => s.backendId === 'codex' && s.alive && s.nativeSessionId)
     .map((s) => s.nativeSessionId!)
     .sort()
-}
-
-function handedFromKoloft(env: E2EEnv): string[] {
-  const file = path.join(env.home, 'fake-claude-peer.jsonl')
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
-    .filter((m) => m.includes('(From Koloft:) '))
 }
 
 async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {
@@ -369,7 +369,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§4
-  test('a child agent a Codex session there leaves running shows on its row breathing green with ↻, named by the task name Codex gave it, until it ends, and the row says Last: Started a helper', async ({
+  test('a child agent a Codex session there leaves running shows on its row the working lamp with ↻, named by the task name Codex gave it, until it ends, and the row says Last: Started a helper', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -381,6 +381,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const row = wsRows(page, REMOTE_WS_NAME)
       await runIn(page, centerTerm(page), 'spawn task lint_checker')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(row.locator('.ws-tab-act')).toHaveText('Last: Started a helper: lint_checker')
       await oneStillRunning(row).click()
       await expect(page.locator('.tbu-pop.parked')).toContainText('agent · lint_checker · working')
@@ -950,7 +951,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-15: ⌘W on a remote Codex tab with ssh down closes the tab and says Codex is still running on the machine, where its app-server stays up', async ({
+  test('E-RC-15: ⌘W on a remote Codex tab with ssh down closes the tab and says, naming the session by its title, that it is still running on the machine, where its app-server stays up', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -964,7 +965,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect(page.locator('.toast .toast-msg')).toHaveText(
-        'Could not stop Codex on devbox: ssh exited with 255. It is still running there.'
+        'Could not stop “Codex fixture session” on devbox: ssh exited with 255. It is still running there.'
       )
       await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
       expect(serverAlive(env, server.tabId!)).toBe(true)
@@ -1087,6 +1088,32 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect(row).toHaveClass(/st-working/, { timeout: 30_000 })
       await page.keyboard.press('Escape')
       await expect.poll(interruptions, { timeout: 30_000 }).toBe(2)
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§26
+  test('E-RC-23: an MCP tool approval the app-server on the machine asks for shows its question and tool parameters on the remote Codex row and as an Inbox card with Codex’s four choices; picking Allow for this session there reaches that app-server as Codex’s session-allow answer, and the row goes back to waiting', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
+      await expect(row).toHaveClass(/st-approval/, { timeout: 30_000 })
+      await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
+      await pickOnItsInboxCard(page, 'Allow for this session')
+      await expect
+        .poll(
+          () => toolApprovalAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
+          { timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS }
+        )
+        .toEqual([{ action: 'accept', _meta: { persist: 'session' } }])
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
     } finally {
       await quitAndClose(app)

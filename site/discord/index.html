@@ -335,10 +335,22 @@ your Mac
           <li>
             Its questions come to the room as cards, with a button per option, like your butler's. A
             small line on the card says how to answer in words too, like
-            <code>Reply yes or no.</code>: while the question waits, a line you write that way in
-            the room answers it. A message with a file in it does not answer the question: Koloft
-            does not pass it on, and says so. Answer first, then send the file again. A question
-            Koloft cannot read says
+            <code>Reply yes or no, or say what to do instead.</code>: while the question waits, a
+            line you write that way in the room answers it. When it asks for your OK, only
+            <code>yes</code>, <code>y</code>, <code>ok</code>, <code>okay</code>,
+            <code>approve</code>, <code>1</code>, <code>sure</code>, <code>yes please</code>,
+            <code>go ahead</code>, <code>好</code>, <code>好的</code>, <code>可以</code>,
+            <code>行</code> or <code>同意</code> (big or small letters, a <code>.</code>,
+            <code>!</code>, <code>。</code> or <code>！</code> after it is fine, and so is a comma
+            in <code>yes, please</code>) means yes. Other words that are not a plain no, like "use
+            pnpm instead" or even "2", are a no too: nothing runs, and the session gets your words
+            as what to do instead. A plan's card usually says
+            <code>Reply yes to approve, or say what to change.</code> If Koloft could say no but not
+            pass on your words, it tells you so with
+            <code>Koloft said no for you, but did not send your words: …</code>. This works for
+            every agent, on your Mac and in a remote folder. A message with a file in it does not
+            answer the question: Koloft does not pass it on, and says so. Answer first, then send
+            the file again. A question Koloft cannot read says
             <code
               >Koloft cannot read this question from here. Ask Alfred in #global to press its keys
               for you.</code
