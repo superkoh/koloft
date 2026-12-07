@@ -2223,6 +2223,32 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
+  -f description=…`) is written by any login with push access and read back with its
+  context, state, description and time. A later write with the same context on the same
+  commit wins, whatever its state. A description over 140 characters is refused (300
+  was), and so is a commit GitHub does not have ("No commit found for SHA"): push first,
+  then stamp.
+- **A ruleset rule "require status check `X`" with an empty bypass list stops
+  `gh pr merge --squash --admin`**, while a rule in another ruleset that admins may
+  bypass (one approval) is still skipped by `--admin`. With "require branches to be up
+  to date" also on, a merge is refused with `Required status check "X" is expected.`
+  when `X` is missing and also when it passed but the branch is behind the base (the
+  same words); `… is failing.` and `… is pending.` for those states. A status on the
+  old head does not carry to a new commit that merges the base in. The merge API
+  refuses the same way, and so does moving the base branch by API (or `git push`) to a
+  commit without the status; with `X` on the top commit it goes in, and GitHub checks
+  only that top commit. The rule names no app: a status written with `gh api` counts.
+  A merge commit whose message carries `[skip ci]` runs no CI, and a squash merge of
+  the PR keeps only the PR's title and body, not that message. Merging three such PRs
+  one after another, the third was refused once with "Base branch was modified" and
+  went in on a retry a second later. (2026-12-07, gh against throwaway `verify-probe/**`
+  branches and rulesets of superkoh/koloft, all deleted after.)
+- **`gh pr view` on a branch with no pull request** exits 1 with
+  `no pull requests found for branch "<branch>"`. **`gh api <path> --paginate --jq
+  '.[] | {…}'`** prints one compact JSON object a line across all pages; an issue
+  comment's `author_association` is `OWNER` for the repo owner. (2026-12-07, gh 2.104.0,
+  by hand against superkoh/koloft.)
 
 ## §33 ssh
 
