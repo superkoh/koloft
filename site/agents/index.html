@@ -246,9 +246,10 @@
             on this Mac to stop, within about a minute. The ended sessions it started are closed
             with it, and so are the ones those started; Koloft names any it left (still open, or
             holding work). When you ask, it may also close any other session, on this Mac or on
-            another machine, open or ended (an open one is ended first); your butler is refused. For
-            a session on another machine, Koloft checks on that machine. Koloft says no, and lists
-            what is left, while:
+            another machine, open or ended (an open one is ended first). Your butler is refused, and
+            so is a session on another machine that Koloft cannot reach right now. For a session on
+            another machine, Koloft looks for the work below on that machine. Koloft says no, and
+            lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
@@ -261,7 +262,6 @@
                 >
               </li>
               <li>another open session uses that worktree</li>
-              <li>the session is on another machine that Koloft cannot reach right now</li>
             </ul>
           </li>
           <li>
