@@ -274,9 +274,19 @@ function untilThere(env: E2EEnv, file: string): string {
   return `while [ ! -f ${path.join(env.home, file)} ]; do sleep 0.2; done`
 }
 
-const ONCE_KOLOFT_KNOWS_THE_RUN = 'until koloft session list > /dev/null; do sleep 0.5; done'
+const RUN_BOUND = 'run-bound'
 
-const START_A_KID = `${ONCE_KOLOFT_KNOWS_THE_RUN}; koloft session new --backend claude --model sonnet --effort low --name kid -- hello`
+function onceTheRunIsBound(env: E2EEnv, command: string): string {
+  return `${untilThere(env, RUN_BOUND)}; ${command}`
+}
+
+async function letTheRunGoOnOnceItIsBound(page: Page, env: E2EEnv, wsName: string): Promise<void> {
+  await waitRunStateBound(cronRows(page, wsName))
+  fs.writeFileSync(path.join(env.home, RUN_BOUND), '')
+}
+
+const START_A_KID =
+  'koloft session new --backend claude --model sonnet --effort low --name kid -- hello'
 
 async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('button.mini', { hasText: 'New job' }).click()
@@ -299,8 +309,8 @@ function startAKidOnlyInTheFirstRun(env: E2EEnv, backend: BackendId = 'claude'):
   const startAKid =
     backend === 'claude'
       ? START_A_KID
-      : `${ONCE_KOLOFT_KNOWS_THE_RUN}; koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
-  return `[ -f ${once} ] || { touch ${once}; ${startAKid}; }`
+      : `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
+  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKid)}; }`
 }
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'
@@ -320,6 +330,7 @@ async function theRunIsHeldByTheSessionItStarted(
   wsName: string,
   job: string
 ): Promise<void> {
+  await letTheRunGoOnOnceItIsBound(page, env, wsName)
   const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
   fs.writeFileSync(path.join(env.home, 'go-run'), '')
@@ -365,6 +376,7 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
   job: string,
   kidBackend: BackendId = 'claude'
 ): Promise<void> {
+  await letTheRunGoOnOnceItIsBound(page, env, wsName)
   const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
   const kidTab = await kidRow.getAttribute('data-tab-id')
@@ -1033,7 +1045,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const dlg = await openCron(page, 'ws-a')
       await createClosingJob(dlg, {
         name: 'Nightly report',
-        task: `/run ${START_A_KID}; ${untilThere(env, 'go-run')}`
+        task: `/run ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`
       })
       await clickRunNow(page, 'Nightly report')
       await theRunIsHeldByTheSessionItStarted(page, env, 'ws-a', 'Nightly report')
@@ -1714,7 +1726,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await createClosingJob(dlg, {
           agent,
           name: 'Nightly report',
-          task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+          task: `${shell} ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`,
           permission
         })
         await clickRunNow(page, 'Nightly report')
@@ -2717,7 +2729,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await createClosingJob(dlg, {
             agent,
             name: 'Remote report',
-            task: `${shell} ${startAKidOnlyInTheFirstRun(env, kid.backend)}; ${untilThere(env, 'go-run')}`,
+            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${startAKidOnlyInTheFirstRun(env, kid.backend)}; ${untilThere(env, 'go-run')}`,
             permission
           })
           await clickRunNow(page, 'Remote report')
@@ -2751,7 +2763,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await createClosingJob(dlg, {
             agent,
             name: 'Remote report',
-            task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`,
             permission
           })
           await clickRunNow(page, 'Remote report')
