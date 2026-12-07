@@ -74,7 +74,7 @@ export const fillsOfNotTurnedOff = <T,>(into: Slot<T>, settings: Settings): read
 
 export function useOwnerReach(): readonly string[] {
   usePluginsOnKey()
-  return fillsOf(OWNER_REACH)
+  return fillsOf(OWNER_REACH).map((reach) => reach.name)
 }
 
 const KEPT_WHILE_OFF: ReadonlySet<UiPlace> = new Set(['settings-page'])

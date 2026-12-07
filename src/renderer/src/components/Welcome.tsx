@@ -182,6 +182,8 @@ export function Welcome({
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
   const phoneReach = useStore((s) => fillsOfNotTurnedOff(OWNER_REACH, s.settings)[0])
+  const phoneConnected = useStore((s) => !!phoneReach?.connected(s.settings))
+  const butler = useStore((s) => s.settings.butler.name)
 
   const [step, setStep] = useState<Step>(1)
   const [found, setFound] = useState<DiscoveredFolder[] | null>(null)
@@ -658,22 +660,26 @@ export function Welcome({
               {phoneReach && (
                 <>
                   <div className="wl-phone">
-                    <div className="wl-phone-head"># alfred</div>
+                    <div className="wl-phone-head"># {butler.toLowerCase()}</div>
                     <div className="wl-phone-msg">
                       <span className="wl-phone-av">
                         <IconAssist size={13} />
                       </span>
                       <div>
-                        <b>Alfred</b>
+                        <b>{butler}</b>
                         <p>
-                          Hi, I’m Alfred. Connect {phoneReach} any time, and I’ll ask you here when
-                          a session needs you.
+                          Hi, I’m {butler}.{' '}
+                          {phoneConnected ? '' : `Connect ${phoneReach.name} any time, and `}I’ll
+                          ask you here when a session needs you.
                         </p>
                       </div>
                     </div>
                   </div>
                   <div className="wl-cue c-al">
-                    <b>Alfred</b> on your phone, once you connect {phoneReach}
+                    <b>{butler}</b> on your phone,{' '}
+                    {phoneConnected
+                      ? `through ${phoneReach.name}`
+                      : `once you connect ${phoneReach.name}`}
                   </div>
                 </>
               )}
