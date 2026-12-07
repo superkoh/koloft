@@ -113,6 +113,7 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 }
 
 const SSH_LINK_BROKE_EXIT = 255
+const COMMAND_NOT_FOUND_EXIT = 127
 
 const callsReach = (r: Remote, n: number): Promise<void> =>
   vi.waitFor(() => expect(r.calls()).toBe(n))
@@ -570,7 +571,7 @@ describe('the Workbench shell of a remote session', () => {
       leave(hooks, `${tab(8)}.status.jsonl`, aDayAgo)
     ]
     const sweptByAnOlderKoloftButInABackgroundSession = hookFilesOnlyOf(tab(10))
-    const notNamedByATab = [leave(hooks, 'req-1234.json'), leave(hooks, 'k-abc123.agy-log')]
+    const notNamedByATab = [leave(hooks, 'req-1234.json')]
 
     const started = path.join(r.dir, 'running-started')
     const stillRunning = spawn(
@@ -615,6 +616,38 @@ describe('the Workbench shell of a remote session', () => {
       ...endedWhileItsLinkWasDown,
       ...inABackgroundSession
     ]
+    expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
+  })
+
+  it('sending a tab removes a hook-folder file named for a tmux session that no longer runs once it is a week old, and keeps one whose session still runs, one less than a week old, and every one on a machine where tmux cannot be found', () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const leave = (name: string, when = aWeekAndADayAgo): string => {
+      const file = path.join(hooks, name)
+      fs.writeFileSync(file, 'x')
+      fs.utimesSync(file, when, when)
+      return file
+    }
+    const gone = leave('k-gone.agy-log')
+    const kept = [
+      leave('k-live.agy-log'),
+      leave('k-fresh.agy-log', new Date(Date.now() - 24 * 60 * 60_000))
+    ]
+    const machineTmux = (body: string): void => {
+      const machineBin = path.join(r.machineHome, '.local', 'bin')
+      fs.mkdirSync(machineBin, { recursive: true })
+      fs.writeFileSync(path.join(machineBin, 'tmux'), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    }
+    machineTmux(`exit ${COMMAND_NOT_FOUND_EXIT}`)
+    typeLine(r, shellLine(r))
+    expect(fs.existsSync(gone)).toBe(true)
+
+    machineTmux(`case "$*" in *'has-session -t =k-live'*) exit 0 ;; *has-session*) exit 1 ;; esac`)
+    typeLine(r, shellLine(r))
+    expect(fs.existsSync(gone)).toBe(false)
     expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 

@@ -305,6 +305,7 @@ const PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN = 1
 
 const SECRET_FILES_NO_TAB_READS_AFTER_MIN = 60
 const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
+const TMUX_HAS_NO_SUCH_SESSION_EXIT = 1
 
 const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
 const removeTheTabsFiles = readLaterByAnAgent.length
@@ -343,6 +344,12 @@ for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   [ -f "$tab.sh" ] && continue
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
+done
+for g in "${REMOTE_HOOK_DIR}"/${tmuxSessionName('')}*; do
+  [ -f "$g" ] && [ -n "$(find "$g" -mmin +${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)" ] || continue
+  n=\${g##*/}; n=\${n%%.*}
+  tmux -L koloft has-session -t "=$n" 2>/dev/null
+  [ $? = ${TMUX_HAS_NO_SUCH_SESSION_EXIT} ] && rm -f "$g"
 done
 exit 0`
 )
