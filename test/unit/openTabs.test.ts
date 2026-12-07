@@ -79,5 +79,7 @@ describe('the open-tabs file', () => {
     expect(falling.tabs).toEqual([tab('a', { asleep: true })])
     const woken = openTabsNow([['t2', tab('a')]], [['t1', tab('a')]], undefined)
     expect(woken.tabs).toEqual([tab('a')])
+    const newSession = openTabsNow([['t1', tab('b')]], [['t1', tab('a')]], undefined)
+    expect(newSession.tabs).toEqual([tab('b'), tab('a', { asleep: true })])
   })
 })

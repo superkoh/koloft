@@ -55,7 +55,9 @@ export function openTabsNow(
   const sleeping = new Map(asleep)
   const tabs = new Map<string, OpenTab>()
   for (const t of [
-    ...awake.filter(([tabId]) => !sleeping.has(tabId)).map(([, t]) => t),
+    ...awake
+      .filter(([tabId, t]) => sleeping.get(tabId)?.sessionId !== t.sessionId)
+      .map(([, t]) => t),
     ...[...sleeping.values()].map((s) => ({ ...s, asleep: true as const }))
   ])
     if (!tabs.has(t.sessionId)) tabs.set(t.sessionId, t)
