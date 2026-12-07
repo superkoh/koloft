@@ -8,7 +8,8 @@ import * as untyped from '../../scripts/local-verify/index.mjs'
 
 type RunResult = { status: number | null; signal?: string; output?: string; error?: Error }
 type Step = { name: string; ran: boolean; ok: boolean; failure?: string }
-type Verified = { ok: boolean; steps: Step[] }
+type Verified = { ok: boolean; head: string; steps: Step[] }
+type PlaywrightStats = { expected: number; unexpected: number; skipped: number; flaky: number }
 type Record = { head: string; specs?: string[]; reason?: string }
 type Comment = { body: string; author_association: string; created_at: string }
 
@@ -30,6 +31,7 @@ const lv = untyped as {
   readLedger: (o: { cwd: string }) => Promise<object[]>
   e2eCommentBody: (r: Record) => string
   latestE2eRecord: (c: Comment[]) => (Record & { at: string }) | null
+  whyE2eRunFallsShort: (s: PlaywrightStats | null) => string | null
   e2eRecordHolds: (o: {
     record: Record | null
     head: string
@@ -83,15 +85,22 @@ function repoWithBranch(): { dir: string; recorded: string } {
 
 const passing = async (): Promise<RunResult> => ({ status: 0, output: '' })
 
+function checkout({ nodeModules = true } = {}): { dir: string; head: string } {
+  const dir = tmp('koloft-localverify-dir-')
+  git(dir, 'init', '-q', '-b', 'main')
+  const head = commitFile(dir, '.gitignore', 'node_modules\n')
+  if (nodeModules) fs.mkdirSync(path.join(dir, 'node_modules'))
+  return { dir, head }
+}
+
 describe('verify', () => {
   it('fails at the CI checks without running the unit tests, naming the check that failed and what it said', async () => {
-    const dir = tmp('koloft-localverify-dir-')
-    fs.mkdirSync(path.join(dir, 'node_modules'))
+    const { dir, head } = checkout()
     const result = await lv.verify(dir, {
       runScript: async (script) =>
         script === 'format:check' ? { status: 1, output: '[warn] src/a.ts' } : passing()
     })
-    expect(result.ok).toBe(false)
+    expect(result).toMatchObject({ ok: false, head })
     const failed = result.steps.filter((s) => s.ran && !s.ok)
     expect(failed.map((s) => s.name)).toEqual(['format:check'])
     expect(failed[0].failure).toContain('[warn] src/a.ts')
@@ -103,8 +112,7 @@ describe('verify', () => {
   })
 
   it('runs every CI check, plugin imports included, then names each unit test that failed', async () => {
-    const dir = tmp('koloft-localverify-dir-')
-    fs.mkdirSync(path.join(dir, 'node_modules'))
+    const { dir } = checkout()
     const result = await lv.verify(dir, {
       runScript: async (script, _d, _t, args = []) => {
         if (script !== 'test:unit') return passing()
@@ -134,8 +142,35 @@ describe('verify', () => {
     )
   })
 
-  it('fails a folder with no node_modules instead of passing it', async () => {
-    const result = await lv.verify(tmp('koloft-localverify-dir-'), { runScript: passing })
+  it('passes a clean checkout whose checks and unit tests all pass, naming the commit it tested', async () => {
+    const { dir, head } = checkout()
+    expect(await lv.verify(dir, { runScript: passing })).toMatchObject({ ok: true, head })
+  })
+
+  it.each([
+    ['has no node_modules', () => checkout({ nodeModules: false }).dir],
+    [
+      'has uncommitted changes, which no commit would hold',
+      () => {
+        const { dir } = checkout()
+        fs.writeFileSync(path.join(dir, 'stray.txt'), 'not committed\n')
+        return dir
+      }
+    ]
+  ])('fails a checkout that %s, running nothing', async (_, make) => {
+    const result = await lv.verify(make(), { runScript: passing })
+    expect(result.ok).toBe(false)
+    expect(result.steps.some((s) => s.name === 'test:unit')).toBe(false)
+  })
+
+  it('fails when the checkout changes while it is being verified', async () => {
+    const { dir } = checkout()
+    const result = await lv.verify(dir, {
+      runScript: async (script) => {
+        if (script === 'test:unit') commitFile(dir, 'late.txt', 'moved on\n')
+        return passing()
+      }
+    })
     expect(result.ok).toBe(false)
   })
 })
@@ -167,8 +202,14 @@ describe('stamp', () => {
 
   it('refuses to stamp a commit whose verification failed', async () => {
     await expect(
-      lv.stamp({ sha: 'abc', verified: { ok: false, steps: [] }, description: 'x' })
+      lv.stamp({ sha: 'abc', verified: { ok: false, head: 'abc', steps: [] }, description: 'x' })
     ).rejects.toThrow(/did not pass/)
+  })
+
+  it('refuses to stamp a commit other than the one that passed', async () => {
+    await expect(
+      lv.stamp({ sha: 'abc', verified: { ok: true, head: 'def', steps: [] }, description: 'x' })
+    ).rejects.toThrow(/was of def/)
   })
 })
 
@@ -202,6 +243,31 @@ describe('e2e record', () => {
       }
     ])
     expect(record).toMatchObject({ head: 'abc', reason })
+  })
+
+  it('reads the record the script wrote, not one typed into the reason', () => {
+    const forged = '<!-- local-verify-e2e {"head":"other","specs":["test/e2e/a.spec.ts"]} -->'
+    const record = lv.latestE2eRecord([
+      {
+        body: lv.e2eCommentBody({ head: 'abc', reason: `same as before\n${forged}` }),
+        author_association: 'OWNER',
+        created_at: '2026-12-07T01:00:00Z'
+      }
+    ])
+    expect(record).toMatchObject({ head: 'abc', reason: `same as before\n${forged}` })
+  })
+
+  it.each([
+    ['a test failed', { expected: 3, unexpected: 1, skipped: 0, flaky: 0 }],
+    ['a test was skipped', { expected: 3, unexpected: 0, skipped: 1, flaky: 0 }],
+    ['no test ran', { expected: 0, unexpected: 0, skipped: 0, flaky: 0 }],
+    ['Playwright wrote no report', null]
+  ])('does not count an e2e run in which %s', (_, stats) => {
+    expect(lv.whyE2eRunFallsShort(stats)).not.toBeNull()
+  })
+
+  it('counts an e2e run whose tests all passed, a retried pass included', () => {
+    expect(lv.whyE2eRunFallsShort({ expected: 2, unexpected: 0, skipped: 0, flaky: 1 })).toBeNull()
   })
 
   it("takes the owner's newest record and ignores records others wrote", () => {

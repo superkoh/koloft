@@ -42,26 +42,34 @@ export const CI_CHECKS = [
   }
 ]
 
+const running = new Set()
+
+function killGroup(child) {
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
+  }
+}
+
+export function stopRunningScripts() {
+  for (const child of running) killGroup(child)
+}
+
 export function runNpmScript(script, cwd, timeoutMs, args = []) {
   return new Promise((resolve) => {
     let output = ''
     const child = spawn('npm', ['run', '--silent', script, ...args], { cwd, detached: true })
-    const timer = setTimeout(() => {
-      try {
-        process.kill(-child.pid, 'SIGKILL')
-      } catch {
-        child.kill('SIGKILL')
-      }
-    }, timeoutMs)
+    running.add(child)
+    const timer = setTimeout(() => killGroup(child), timeoutMs)
+    const settle = (result) => {
+      clearTimeout(timer)
+      running.delete(child)
+      resolve(result)
+    }
     child.stdout.on('data', (d) => (output += d))
     child.stderr.on('data', (d) => (output += d))
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolve({ error })
-    })
-    child.on('close', (status, signal) => {
-      clearTimeout(timer)
-      resolve({ status, signal, output })
-    })
+    child.on('error', (error) => settle({ error }))
+    child.on('close', (status, signal) => settle({ status, signal, output }))
   })
 }

@@ -1,18 +1,22 @@
 import { spawn } from 'node:child_process'
 
-export function exec(cmd, args, { cwd, input, inherit = false } = {}) {
+export function exec(cmd, args, { cwd, input, env, inherit = false } = {}) {
   return new Promise((resolve) => {
     let stdout = ''
     let stderr = ''
     const child = spawn(cmd, args, {
       cwd,
+      env: env ? { ...process.env, ...env } : process.env,
       stdio: inherit ? 'inherit' : [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
     })
     child.stdout?.on('data', (d) => (stdout += d))
     child.stderr?.on('data', (d) => (stderr += d))
     child.on('error', (error) => resolve({ status: null, stdout, stderr, error }))
     child.on('close', (status) => resolve({ status, stdout, stderr }))
-    if (input !== undefined) child.stdin.end(input)
+    if (input !== undefined) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
+    }
   })
 }
 

@@ -3,6 +3,7 @@ import { exec, git, gitSucceeds } from './exec.mjs'
 export const E2E_RECORD_MARK = 'local-verify-e2e'
 export const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
+const MERGE_TREE_FOUND_CONFLICTS = 1
 
 function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
@@ -16,13 +17,20 @@ export function e2eCommentBody({ head, specs, reason }) {
   return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
 }
 
-const RECORD_IN_BODY = new RegExp(`<!-- ${E2E_RECORD_MARK} (\\{.*\\}) -->`)
+const RECORD_ON_LAST_LINE = new RegExp(`\\n<!-- ${E2E_RECORD_MARK} (\\{.*\\}) -->\\s*$`)
+
+function isRecord(r) {
+  if (typeof r?.head !== 'string') return false
+  if (Array.isArray(r.specs))
+    return r.specs.length > 0 && r.specs.every((s) => typeof s === 'string')
+  return typeof r.reason === 'string'
+}
 
 export function latestE2eRecord(comments) {
   let latest = null
   for (const c of comments) {
     if (c.author_association !== TRUSTED_COMMENT_AUTHOR) continue
-    const found = RECORD_IN_BODY.exec(c.body ?? '')
+    const found = RECORD_ON_LAST_LINE.exec(c.body ?? '')
     if (!found) continue
     let record
     try {
@@ -30,10 +38,18 @@ export function latestE2eRecord(comments) {
     } catch {
       continue
     }
-    if (typeof record.head !== 'string') continue
+    if (!isRecord(record)) continue
     if (!latest || c.created_at >= latest.at) latest = { ...record, at: c.created_at }
   }
   return latest
+}
+
+export function whyE2eRunFallsShort(stats) {
+  if (!stats) return 'Playwright wrote no report'
+  if (stats.unexpected > 0) return `${stats.unexpected} test(s) failed`
+  if (stats.skipped > 0) return `${stats.skipped} test(s) were skipped, so they did not run`
+  if (stats.expected + stats.flaky === 0) return 'no test ran'
+  return null
 }
 
 export async function currentPr({ cwd, run = exec }) {
@@ -81,13 +97,17 @@ async function isCleanMergeOfBase(run, cwd, commit, baseRef) {
   if (!(await gitSucceeds(run, cwd, ['merge-base', '--is-ancestor', theirs, baseRef])))
     return `${commit} merges something other than ${baseRef}`
   const remerge = await run('git', ['merge-tree', '--write-tree', ours, theirs], { cwd })
-  if (remerge.status !== 0) return `${commit} merged ${baseRef} with conflicts resolved by hand`
+  if (remerge.status === MERGE_TREE_FOUND_CONFLICTS)
+    return `${commit} merged ${baseRef} with conflicts resolved by hand`
+  if (remerge.status !== 0)
+    throw new Error(`git merge-tree --write-tree failed: ${remerge.stderr.trim()}`)
   const remergedTree = remerge.stdout.split('\n')[0].trim()
   const tree = await git(run, cwd, ['rev-parse', `${commit}^{tree}`])
   if (remergedTree !== tree) return `${commit} differs from merging ${baseRef} again`
   return null
 }
 
+// ADR-0056
 export async function e2eRecordHolds({ record, head, baseRef, cwd, run = exec }) {
   if (!record) return { holds: false, why: 'no e2e record' }
   if (record.head === head) return { holds: true }

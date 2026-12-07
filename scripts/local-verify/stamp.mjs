@@ -16,8 +16,13 @@ export function stampDescription({ batch, batches, base, checks, unit = 'all', e
   return `${chars.slice(0, STAMP_DESCRIPTION_MAX_CHARS - 1).join('')}…`
 }
 
+// ADR-0056
 export async function stamp({ sha, verified, description, cwd, run = exec }) {
   if (!verified?.ok) throw new Error(`refusing to stamp ${sha}: its verification did not pass`)
+  if (verified.head !== sha)
+    throw new Error(
+      `refusing to stamp ${sha}: the verification that passed was of ${verified.head}`
+    )
   const r = await run(
     'gh',
     [

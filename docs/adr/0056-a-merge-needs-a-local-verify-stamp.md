@@ -11,8 +11,9 @@ access writes counts for it (PLATFORM§32).
 merges them onto the latest `main`, runs the CI checks and every unit test (and the
 e2e specs the rules pick) once on the result, then, one PR at a time, merges the latest
 `main` into the PR, stamps that commit with a `local-verify` status (only on success)
-and merges it. Each stamp is written to a ledger outside the repo and checked at night,
-since nothing stops a hand-written stamp. The e2e specs a PR's session ran are recorded
+and merges it. Each stamp is written to a ledger on this Mac, outside the repo's files
+(in the clone's shared git folder, so every worktree writes the same one), and checked
+at night, since nothing stops a hand-written stamp. The e2e specs a PR's session ran are recorded
 in a PR comment bound to the head commit, and count only while that head stands, or
 moved on by clean merges of `main` alone.
 **Rejected**:

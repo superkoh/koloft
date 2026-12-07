@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CI_CHECKS, runNpmScript } from '../dev-checks.mjs'
+import { depsState, failureNote, worktreeOf } from '../worktree-deps-state.mjs'
+import { exec, git } from './exec.mjs'
 
 export const UNIT_SCRIPT = 'test:unit'
 const CHECK_TIMEOUT_MS = 10 * 60_000
@@ -43,14 +45,38 @@ async function timed(name, now, work) {
   return { name, ran: true, ms: now() - started, ...outcome }
 }
 
-export async function verify(dir, { runScript = runNpmScript, now = Date.now } = {}) {
+async function whyNotReady(dir, run) {
+  if ((await git(run, dir, ['status', '--porcelain'])) !== '')
+    return `${dir} has uncommitted changes, so no commit holds what would be tested`
+  const worktree = worktreeOf(dir)
+  const deps = depsState(worktree)
+  if (deps === 'installing') return `${dir} is still installing its node_modules`
+  if (deps === 'failed') return failureNote(worktree)
+  if (!fs.existsSync(path.join(dir, 'node_modules'))) return `${dir} has no node_modules`
+  return null
+}
+
+function notReady(head, failure) {
+  return {
+    ok: false,
+    head,
+    ms: 0,
+    steps: [{ name: 'checkout', ran: true, ok: false, ms: 0, failure }]
+  }
+}
+
+export async function verify(dir, { runScript = runNpmScript, run = exec, now = Date.now } = {}) {
   const started = now()
-  if (!fs.existsSync(path.join(dir, 'node_modules')))
-    return {
-      ok: false,
-      ms: 0,
-      steps: [{ name: 'node_modules', ran: true, ok: false, ms: 0, failure: `${dir} has none` }]
-    }
+  const head = await git(run, dir, ['rev-parse', 'HEAD'])
+  const why = await whyNotReady(dir, run)
+  if (why) return notReady(head, why)
+  const steps = await runSteps(dir, runScript, now)
+  if ((await git(run, dir, ['rev-parse', 'HEAD'])) !== head || (await whyNotReady(dir, run)))
+    return notReady(head, `${dir} changed while it was being verified`)
+  return { ok: steps.every((s) => s.ok), head, ms: now() - started, steps }
+}
+
+async function runSteps(dir, runScript, now) {
   const checks = await Promise.all(
     CI_CHECKS.map((c) =>
       timed(c.script, now, async () => {
@@ -92,7 +118,7 @@ export async function verify(dir, { runScript = runNpmScript, now = Date.now } =
       failure: NOT_RUN_AFTER_A_FAILED_CHECK
     })
   }
-  return { ok: steps.every((s) => s.ok), ms: now() - started, steps }
+  return steps
 }
 
 function seconds(ms) {

@@ -2228,7 +2228,8 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   context, state, description and time. A later write with the same context on the same
   commit wins, whatever its state. A description over 140 characters is refused (300
   was), and so is a commit GitHub does not have ("No commit found for SHA"): push first,
-  then stamp.
+  then stamp. (2026-12-07, gh 2.104.0, by hand against a throwaway branch of
+  superkoh/koloft, deleted after.)
 - **A ruleset rule "require status check `X`" with an empty bypass list stops
   `gh pr merge --squash --admin`**, while a rule in another ruleset that admins may
   bypass (one approval) is still skipped by `--admin`. With "require branches to be up
@@ -2242,7 +2243,7 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   A merge commit whose message carries `[skip ci]` runs no CI, and a squash merge of
   the PR keeps only the PR's title and body, not that message. Merging three such PRs
   one after another, the third was refused once with "Base branch was modified" and
-  went in on a retry a second later. (2026-12-07, gh against throwaway `verify-probe/**`
+  went in on a retry a second later. (2026-12-07, gh 2.104.0 against throwaway `verify-probe/**`
   branches and rulesets of superkoh/koloft, all deleted after.)
 - **`gh pr view` on a branch with no pull request** exits 1 with
   `no pull requests found for branch "<branch>"`. **`gh api <path> --paginate --jq

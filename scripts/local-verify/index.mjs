@@ -9,6 +9,7 @@ export {
   latestE2eRecord,
   e2eCommentBody,
   e2eRecordHolds,
+  whyE2eRunFallsShort,
   E2E_RECORD_MARK
 } from './e2e.mjs'
 export { CI_CHECKS } from '../dev-checks.mjs'

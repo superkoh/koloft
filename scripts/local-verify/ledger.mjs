@@ -11,6 +11,7 @@ export async function ledgerPath({ cwd, run = exec }) {
   return path.join(common, LEDGER_FOLDER, LEDGER_FILE)
 }
 
+// ADR-0056
 export async function appendLedger(entry, { cwd, run = exec, now = () => new Date() }) {
   const file = await ledgerPath({ cwd, run })
   fs.mkdirSync(path.dirname(file), { recursive: true })
