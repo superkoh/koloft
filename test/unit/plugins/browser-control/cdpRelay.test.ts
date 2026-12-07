@@ -666,7 +666,7 @@ describe('a client driving a page while the user is mid-word in an input method'
   describe('an input to the page, which the client gives up on 5 s after its action began', () => {
     const CLICK = { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 }
     const clockAndTimersFaked = (): void => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     }
     afterEach(() => vi.useRealTimers())
     const sendLater = (a: Conn, method: string, params: unknown, sessionId: string) => {
@@ -729,6 +729,25 @@ describe('a client driving a page while the user is mid-word in an input method'
       await settle()
       expect(click.reply).toHaveProperty('result')
       expect(evaluated(guest)).toBe(1)
+    })
+
+    // PLATFORM§17
+    it('gets a fresh 4.5 s once its client was quiet for 1 s, since that quiet ends the action before it', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      await a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
+      await vi.advanceTimersByTimeAsync(4_000)
+      composition.userComposing(true)
+      const click = sendLater(a, 'Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(3_000)
+      await settle()
+      expect(click.reply).toBeUndefined()
+
+      composition.userComposing(false)
+      await settle()
+      expect(click.reply).toHaveProperty('result')
+      expect(evaluated(guest)).toBe(2)
     })
 
     it('is sent at once, however long its action has run, while no word is open', async () => {

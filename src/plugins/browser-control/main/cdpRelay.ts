@@ -273,21 +273,21 @@ function backendFor(client: Client): RelayBackend {
     if (clients.get(client.tabId) !== client) throw new Error('the client disconnected')
   }
   let commandsUnderway = 0
-  let lastCommandEndedAt = 0
+  let lastCommandEndedAt = -Infinity
   let actionStartedAt = 0
   // PLATFORM§17
   const commandArrives = (): void => {
-    const now = Date.now()
+    const now = performance.now()
     if (commandsUnderway === 0 && now - lastCommandEndedAt > QUIET_THAT_ENDS_AN_ACTION_MS)
       actionStartedAt = now
     commandsUnderway++
   }
   const commandEnds = (): void => {
     commandsUnderway--
-    lastCommandEndedAt = Date.now()
+    lastCommandEndedAt = performance.now()
   }
   const inputOnlyBeforeTheClientGivesUp = async (): Promise<void> => {
-    const left = actionStartedAt + INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS - Date.now()
+    const left = actionStartedAt + INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS - performance.now()
     await within(compositionDone(), Math.max(0, left), INPUT_DROPPED_FOR_A_WORD)
   }
   return {
