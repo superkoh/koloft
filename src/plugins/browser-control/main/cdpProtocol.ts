@@ -40,6 +40,12 @@ function raceBudget(work: Promise<unknown>, ms: number): Promise<void> {
 
 export const RELAY_BROWSER_TARGET_ID = 'KOLOFT-BROWSER'
 
+// PLATFORM§14
+const EMULATION_A_PAGE_WOULD_SEE = new Set([
+  'Emulation.setFocusEmulationEnabled',
+  'Emulation.setEmulatedMedia'
+])
+
 interface Incoming {
   id?: number
   method?: string
@@ -208,7 +214,7 @@ export class CdpProtocol {
   ): Promise<unknown> {
     const targetId = this.owners.get(sessionId)
     if (!targetId) throw new Error(`no session ${sessionId}`)
-    if (method === 'Page.bringToFront') return {}
+    if (method === 'Page.bringToFront' || EMULATION_A_PAGE_WOULD_SEE.has(method)) return {}
     const guestId = this.guestFor(targetId)
     const sub = this.sessions.get(targetId) === sessionId ? undefined : sessionId
     return await this.backend.forward(targetId, guestId, method, params, sub)

@@ -963,6 +963,15 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   true (`Emulation.setFocusEmulationEnabled`), and console calls ~2 ms slower per 200;
   the request headers on the wire were identical. Which of these Discord reads: not
   probed yet.
+- **Where the first two come from.** Measured 2026-12-07, Electron 43.8.7, Playwright
+  1.65 through Koloft's relay, a hidden Workbench page on `127.0.0.1` with a same-site
+  and a cross-site iframe, read from main with `WebFrameMain.executeJavaScript`, the
+  system set to dark. On attach the client sends `Emulation.setFocusEmulationEnabled
+  {enabled: true}` to the page's session and `Emulation.setEmulatedMedia` with
+  `prefers-color-scheme: light` to the page's and to each cross-site iframe's session.
+  Forwarded, every frame read `prefers-color-scheme: dark` false, and the top frame's
+  `document.hasFocus()` turned from false to true (the iframes stayed false). Answered
+  by the relay itself, every frame read as it did with no client.
 
 ## §15 Chrome extensions in Electron (electron-chrome-extensions)
 
@@ -1373,6 +1382,13 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   the 13-coded composing Enter that sticks xterm. Measured 2026-10-12 on macOS 26.6.2,
   Electron 43.7.3, `com.apple.inputmethod.SCIM.ITABC`, real keys in a shown window
   (test/real-window, §52).
+- **The suite's own Playwright connection emulates on every `<webview>` guest too.** A
+  Workbench page with no relay client read `prefers-color-scheme: light` with the
+  system set to dark, until the suite's own `Page` for that guest called
+  `emulateMedia({ colorScheme: null })`; and that call, made after a relay client's own
+  `Emulation.setEmulatedMedia`, undid the client's too (the last one sent wins). So a
+  case about what a relay client makes a page see clears the suite's emulation first,
+  then attaches the client. Measured 2026-12-07, Electron 43.8.7, Playwright 1.65.
 
 ## §19 The `ws` library (8.x)
 

@@ -498,6 +498,77 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
     })
   })
 
+  // PLATFORM§14
+  test('a page reads the same colour scheme and focus in every frame whether or not a client is attached', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await withServer(async (server) => {
+      const url = await drivenSession(page, env)
+      await app.evaluate(({ nativeTheme }) => {
+        nativeTheme.themeSource = 'dark'
+      })
+      server.page('/inner', '<!doctype html><title>inner</title><body>inner</body>')
+      const seen = server.page(
+        '/seen',
+        '<!doctype html><title>Seen</title>' +
+          `<iframe src="${server.url('/inner')}"></iframe>` +
+          `<iframe src="${server.localhostUrl('/inner')}"></iframe>`
+      )
+      const whatEachFrameReads = (): Promise<string[]> =>
+        app.evaluate(async ({ webContents }) => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('/seen'))
+          if (!wc) return []
+          const read = await Promise.all(
+            wc.mainFrame.framesInSubtree.map(
+              (f) =>
+                f.executeJavaScript(
+                  '(top === self ? "page" : "frame on " + location.hostname) + " dark=" + matchMedia("(prefers-color-scheme: dark)").matches + " focus=" + document.hasFocus()'
+                ) as Promise<string>
+            )
+          )
+          return read.sort()
+        })
+
+      const first = await connect(page, url)
+      try {
+        await (await first.contexts()[0].newPage()).goto(seen)
+        await expect.poll(whatEachFrameReads, { timeout: 30_000 }).toHaveLength(3)
+      } finally {
+        await first.close()
+      }
+      // PLATFORM§18
+      const harnessView = await guestByUrl(app, '/seen')
+      await harnessView.emulateMedia({ colorScheme: null })
+      await (
+        await harnessView.context().newCDPSession(harnessView)
+      ).send('Emulation.setFocusEmulationEnabled', { enabled: false })
+      const nobodyAttached = await whatEachFrameReads()
+
+      let again: Browser | undefined
+      await expect(async () => {
+        again = await connect(page, url)
+      }).toPass({ timeout: 30_000 })
+      try {
+        const driven = (): Page | undefined =>
+          again!
+            .contexts()[0]
+            .pages()
+            .find((p) => p.url().endsWith('/seen'))
+        await expect.poll(driven, { timeout: 30_000 }).toBeDefined()
+        expect(await driven()!.evaluate('1 + 1')).toBe(2)
+        const clientAttached = await whatEachFrameReads()
+
+        expect(nobodyAttached.every((r) => r.includes('dark=true'))).toBe(true)
+        expect(clientAttached).toEqual(nobodyAttached)
+      } finally {
+        await again?.close().catch(() => {})
+      }
+    })
+  })
+
   test('the stage is given back when the client lets go of the page', async ({ page, env }) => {
     test.setTimeout(240_000)
     await withServer(async (server) => {
