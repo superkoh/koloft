@@ -100,8 +100,13 @@ const ZSH_FILES_AFTER_PATH_HELPER = ['.zprofile', '.zshrc', '.zlogin']
 const USER_ZDOTDIR_VAR = 'koloft_user_zdotdir'
 const FOUND_ZDOTDIR_VAR = 'koloft_found_zdotdir'
 
-export function unlessInAKoloftRunsShim(file: string | undefined): string | undefined {
-  return file && OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file))) ? undefined : file
+const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
+
+export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
+  for (const name of SHELL_FILE_VARS) {
+    const file = env[name]
+    if (file && OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))) delete env[name]
+  }
 }
 
 // PLATFORM§2 CODEX§12

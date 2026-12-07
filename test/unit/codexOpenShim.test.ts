@@ -5,8 +5,9 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { spawnSync } from 'child_process'
 import {
+  bashEnvFileIn,
+  forgetAnOuterKoloftsShellFiles,
   removeOpenShim,
-  unlessInAKoloftRunsShim,
   writeOpenShim,
   type OpenShim
 } from '../../src/main/openShimScript'
@@ -186,13 +187,18 @@ describe('Codex open shim dotfile folder', () => {
         ownedByThisRun(randomUUID()),
         undefined
       )
-      const zdotdirInOuterTab = loginShell(outer.zdotDir, 'printf %s "$ZDOTDIR"').stdout
+      const innerEnv: NodeJS.ProcessEnv = {
+        ZDOTDIR: loginShell(outer.zdotDir, 'printf %s "$ZDOTDIR"').stdout,
+        BASH_ENV: bashEnvFileIn(outer.shimDir)
+      }
+      forgetAnOuterKoloftsShellFiles(innerEnv)
+      expect(innerEnv, label).toEqual({})
       removeOpenShim(outer)
       fs.rmSync(ran, { force: true })
       const inner = writeOpenShim(
         path.join(base, `inner-${i}`),
         ownedByThisRun(randomUUID()),
-        unlessInAKoloftRunsShim(zdotdirInOuterTab)
+        innerEnv.ZDOTDIR
       )
       try {
         const res = loginShell(inner.zdotDir, 'command -v open')
@@ -207,6 +213,13 @@ describe('Codex open shim dotfile folder', () => {
         removeOpenShim(inner)
       }
     }
+  })
+
+  it("keeps a ZDOTDIR and BASH_ENV of the owner's own at start, as only an outer Koloft tab's are dropped", () => {
+    const own = { ZDOTDIR: path.join(base, '.config/zsh'), BASH_ENV: path.join(base, '.bashrc') }
+    const env: NodeJS.ProcessEnv = { ...own }
+    forgetAnOuterKoloftsShellFiles(env)
+    expect(env).toEqual(own)
   })
 
   it("lets an older Koloft started from one of its Codex tabs, whose wrapper sources this one's files as the user's, put its own shim first", () => {
