@@ -29,6 +29,7 @@ import { TerminalDataSinks } from './terminalDataSinks'
 
 const terminalDataSinks = new TerminalDataSinks()
 ipcRenderer.on(CH.terminal.data, (_e, d: TerminalData) => terminalDataSinks.deliver(d.id, d.data))
+ipcRenderer.on(CH.terminal.exit, (_e, e: TerminalExit) => terminalDataSinks.programEnded(e.id))
 
 const pluginIpc: PreloadIpc = {
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

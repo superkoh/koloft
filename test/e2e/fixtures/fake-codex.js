@@ -9,6 +9,34 @@ const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
 const ASK_LATER_CHECKED_EVERY_MS = 200
 const LOGIN_HOLD_CHECKED_EVERY_MS = 50
+// CODEX§26
+const TOOL_APPROVAL_ROWS = [
+  {
+    label: 'Allow',
+    description: 'Run the tool and continue',
+    result: { action: 'accept', content: null, _meta: null }
+  },
+  {
+    label: 'Allow for this session',
+    description: 'Run the tool and remember this choice for this session',
+    result: { action: 'accept', _meta: { persist: 'session' } }
+  },
+  {
+    label: 'Always allow',
+    description: 'Run the tool and remember this choice for future tool calls',
+    result: { action: 'accept', _meta: { persist: 'always' } }
+  },
+  {
+    label: 'Cancel',
+    description: 'Cancel this tool call',
+    result: {
+      action: 'cancel',
+      content: null,
+      _meta: { codex_approval_cancellation_reason: 'user' }
+    }
+  }
+]
+const TOOL_APPROVAL_CANCEL = TOOL_APPROVAL_ROWS[3]
 
 const argv = process.argv.slice(2)
 const colsAtStart = process.stdout.columns ?? null
@@ -334,6 +362,45 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       event('turn/completed', { threadId: thread.id, turn })
       queued.shift()?.()
     }
+    // CODEX§39
+    const dropStreamUntilTurnFails = (thread, turn) => {
+      const held = Number(read('fake-codex-busy-ms', '15000'))
+      const streamCut =
+        'stream disconnected before completion: Transport error: network error: error decoding response body'
+      const notice = (error, willRetry) =>
+        event('error', { error, willRetry, threadId: thread.id, turnId: turn.id })
+      for (const attempt of [1, 2])
+        setTimeout(
+          () =>
+            turn.status === 'inProgress' &&
+            notice(
+              {
+                message: `Reconnecting... ${attempt}/2`,
+                codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                additionalDetails: streamCut,
+                misalignment: null
+              },
+              true
+            ),
+          (held * attempt) / 4
+        )
+      setTimeout(() => {
+        if (turn.status !== 'inProgress') return
+        const error = {
+          message: streamCut,
+          codexErrorInfo: 'other',
+          additionalDetails: null,
+          misalignment: null
+        }
+        turn.status = 'failed'
+        turn.error = error
+        threadsWorkingHere.delete(thread.id)
+        thread.turns.push(turn)
+        status(thread, { type: 'systemError' })
+        notice(error, false)
+        event('turn/completed', { threadId: thread.id, turn })
+      }, held)
+    }
     const queued = []
     const startTurn = (thread, text, clientId, started) => {
       persistTurn(thread, text)
@@ -437,7 +504,53 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         runTool(tool, command, () => complete(thread, turn))
         return
       }
-      if (text.includes('approve')) {
+      // CODEX§26
+      if (text.includes('call the probe tool')) {
+        pendingApproval = { id: 'tool-approval-' + turn.id, thread, turn }
+        status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
+        emit({
+          id: pendingApproval.id,
+          method: 'mcpServer/elicitation/request',
+          params: {
+            threadId: thread.id,
+            turnId: turn.id,
+            serverName: 'probe',
+            mode: 'form',
+            _meta: {
+              codex_approval_kind: 'mcp_tool_call',
+              persist: ['session', 'always'],
+              tool_name: 'ping',
+              tool_description: 'Ping a host',
+              tool_params: { host: 'example.com' },
+              tool_params_display: [{ name: 'host', value: 'example.com', display_name: 'host' }]
+            },
+            message: 'Allow the probe MCP server to run tool "ping"?',
+            requestedSchema: { type: 'object', properties: {} }
+          }
+        })
+        return
+      }
+      if (text.includes('approve both')) {
+        const asked = [
+          ['first', 'echo first'],
+          ['second', 'echo second']
+        ]
+        pendingApproval = { ids: asked.map(([n]) => `approval-${n}-${turn.id}`), thread, turn }
+        status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
+        // CODEX§3
+        for (const [n, command] of asked)
+          emit({
+            id: `approval-${n}-${turn.id}`,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              threadId: thread.id,
+              turnId: turn.id,
+              itemId: `command-${n}`,
+              command,
+              cwd: thread.cwd
+            }
+          })
+      } else if (text.includes('approve')) {
         pendingApproval = { id: 'approval-' + turn.id, thread, turn }
         status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
         emit({
@@ -534,6 +647,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         )
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
+      else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
       else if (!text.includes('hold')) setTimeout(() => complete(thread, turn), 120)
     }
     return (line) => {
@@ -565,7 +679,20 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         error(id, 'Not initialized')
         return
       }
-      if (!method && pendingApproval && id === pendingApproval.id) {
+      if (!method && pendingApproval?.ids?.includes(id) && frame.result?.decision !== 'cancel') {
+        pendingApproval.ids = pendingApproval.ids.filter((x) => x !== id)
+        if (pendingApproval.ids.length) return
+        const { thread, turn } = pendingApproval
+        pendingApproval = undefined
+        status(thread, { type: 'active', activeFlags: [] })
+        complete(thread, turn)
+        return
+      }
+      if (
+        !method &&
+        pendingApproval &&
+        (id === pendingApproval.id || pendingApproval.ids?.includes(id))
+      ) {
         const { thread, turn } = pendingApproval
         pendingApproval = undefined
         status(thread, { type: 'active', activeFlags: [] })
@@ -959,6 +1086,8 @@ async function startTui() {
   let turnId
   let working = false
   let approval
+  const laterApprovals = []
+  let toolApproval
   let question
   let typed = ''
   const pending = new Map()
@@ -1013,7 +1142,7 @@ async function startTui() {
           result: { decision: text.toLowerCase().startsWith('y') ? 'accept' : 'decline' }
         })
       )
-      approval = undefined
+      approval = laterApprovals.shift()
     } else if (text === '/exit' || text === '/quit') await exit()
     else if (text === '/drop') ws.terminate()
     else if (text === '/new' || text === '/clear') await open('thread/start', { cwd })
@@ -1028,8 +1157,33 @@ async function startTui() {
   const onMessage = (bytes) => {
     const frame = JSON.parse(bytes.toString())
     if (frame.method === 'item/commandExecution/requestApproval') {
-      approval = frame.id
+      if (approval) laterApprovals.push(frame.id)
+      else approval = frame.id
       process.stdout.write('\r\nApprove command? [y/n] ')
+    } else if (
+      frame.method === 'mcpServer/elicitation/request' &&
+      frame.params._meta?.codex_approval_kind === 'mcp_tool_call'
+    ) {
+      // CODEX§26
+      const { message, _meta } = frame.params
+      toolApproval = frame.id
+      const params = _meta.tool_params_display
+        .slice(0, 3)
+        .map((p) => `${p.display_name}: ${p.value}`)
+      const shown = TOOL_APPROVAL_ROWS.map((row, i) => `${i + 1}. ${row.label}  ${row.description}`)
+      process.stdout.write(
+        [
+          '',
+          'Field 1/1',
+          message,
+          '',
+          ...params,
+          '',
+          ...shown,
+          'enter to submit | esc to cancel',
+          ''
+        ].join('\r\n')
+      )
     } else if (frame.method === 'item/tool/requestUserInput') {
       const [q] = frame.params.questions
       question = { id: frame.id, key: q.id, labels: q.options.map((o) => o.label) }
@@ -1052,6 +1206,7 @@ async function startTui() {
       turnId = frame.params.turn.id
     } else if (frame.method === 'turn/completed') {
       working = false
+      toolApproval = undefined
       if (frame.params.turn.status === 'interrupted')
         process.stdout.write('\r\n■ Conversation interrupted')
       process.stdout.write('\r\nCodex done\r\n> ')
@@ -1112,9 +1267,13 @@ async function startTui() {
       process.stdin.resume()
       // CODEX§3 CODEX§20 CODEX§25
       const pressEsc = () => {
-        if (approval) {
+        if (toolApproval) {
+          ws.send(JSON.stringify({ id: toolApproval, result: TOOL_APPROVAL_CANCEL.result }))
+          toolApproval = undefined
+        } else if (approval) {
           ws.send(JSON.stringify({ id: approval, result: { decision: 'cancel' } }))
           approval = undefined
+          laterApprovals.length = 0
         } else if (question?.note !== undefined) question.note = undefined
         else if (working) {
           question = undefined
@@ -1124,10 +1283,24 @@ async function startTui() {
       const typeIn = (part) => {
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
+          // CODEX§26
+          if (toolApproval) {
+            const row =
+              ch === '\r'
+                ? TOOL_APPROVAL_ROWS[0]
+                : ch === '\u0003'
+                  ? TOOL_APPROVAL_CANCEL
+                  : TOOL_APPROVAL_ROWS[Number(ch) - 1]
+            if (row) {
+              ws.send(JSON.stringify({ id: toolApproval, result: row.result }))
+              toolApproval = undefined
+            }
+            continue
+          }
           // CODEX§3
           if (approval && ['y', '1', 'p'].includes(ch)) {
             ws.send(JSON.stringify({ id: approval, result: { decision: 'accept' } }))
-            approval = undefined
+            approval = laterApprovals.shift()
             continue
           }
           // CODEX§20

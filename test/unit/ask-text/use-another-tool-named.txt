@@ -134,20 +134,21 @@ Koloft said: Reply with the number or the name of one option.
 what reached the agent: (nothing)
 
 ## Antigravity, read through its API (a tab on this Mac)
-the sample: the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger
 the raw ask:
-    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"schedule","args":{"DurationSeconds":1800,"Prompt":"Look again"}}}
-    7501 status: state=blocked, kind=permission, msg="Approve Schedule"
-the session row's small line: Asks: Approve Schedule
-Discord card: body: Antigravity asks for your approval: Approve Schedule
+    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
+    7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
+the session row's small line: Wants to use: ping
+Discord card: body:
+    Antigravity asks to use probe/ping:
+    {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve Schedule
+Inbox card: title: “Fix the docs” wants to use a tool
+Inbox card: quote: probe/ping: {"host":"example.com"}
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks for your approval: Approve Schedule"
+the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to use probe/ping: {"host":"example.com"}"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -177,20 +178,21 @@ what reached the agent: written to its terminal: "4"
 then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-the sample: the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger
 the raw ask:
-    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"schedule","args":{"DurationSeconds":1800,"Prompt":"Look again"}}}
-    7501 status: state=blocked, kind=permission, msg="Approve Schedule"
-the session row's small line: Asks: Approve Schedule
-Discord card: body: Antigravity asks for your approval: Approve Schedule
+    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
+    7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
+the session row's small line: Wants to use: ping
+Discord card: body:
+    Antigravity asks to use probe/ping:
+    {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve Schedule
+Inbox card: title: “Fix the docs” wants to use a tool
+Inbox card: quote: probe/ping: {"host":"example.com"}
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks for your approval: Approve Schedule"
+the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to use probe/ping: {"host":"example.com"}"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

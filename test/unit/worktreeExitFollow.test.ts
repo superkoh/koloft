@@ -51,12 +51,14 @@ function everyAgent(
     NO_RESUME_IS_PLANNED_HERE,
     () => NO_RESUME_IS_PLANNED_HERE,
     async () => {},
-    async () => undefined
+    async () => undefined,
+    () => false
   )
   const agy = agyBackend(
     { id: 'agy', ...SESSIONS_NOT_ASKED_HERE } as unknown as Parameters<typeof agyBackend>[0],
     NO_RESUME_IS_PLANNED_HERE,
-    () => NO_RESUME_IS_PLANNED_HERE
+    () => NO_RESUME_IS_PLANNED_HERE,
+    () => false
   )
   return { claude, codex, agy }
 }

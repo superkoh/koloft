@@ -57,6 +57,7 @@ import {
   type TurnOverEdge
 } from '@core/agent/sessionRuntime'
 import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
+import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
 
 const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
@@ -194,6 +195,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private pendingLaunches = new Set<Promise<{ id: string; cwd: string }>>()
   private starting = new Set<LaunchedSession>()
   private startingIn = new Set<{ folder?: string }>()
+  private askWatchers = new Set<(tabId: string) => void>()
   protected shuttingDown = false
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
@@ -464,6 +466,15 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const entry = this.history.get(key)
     const workspace = member?.workspacePath ?? (entry ? this.workspaceFor(entry.cwd) : undefined)
     return workspace ? this.rows(workspace).find((row) => row.id === key) : undefined
+  }
+  protected shownTitleOf(
+    info: { sessionId: string; title?: string } | undefined
+  ): string | undefined {
+    if (!info) return undefined
+    return isStandInTitle(info.title) ? this.findRow(info.sessionId)?.title : info.title
+  }
+  protected stillRunningOn(host: string, problem: string, title: string | undefined): void {
+    this.deps.error(couldNotStopThere(host, problem, title))
   }
   hasHistoryOn(host: string): boolean {
     for (const key of this.history.keys()) if (hostOfKey(key) === host) return true
@@ -915,7 +926,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return { id: run.tabId, cwd }
   }
 
+  watchAsks(mayHaveChanged: (tabId: string) => void): () => void {
+    this.askWatchers.add(mayHaveChanged)
+    return () => void this.askWatchers.delete(mayHaveChanged)
+  }
+
   observe(tabId: string, event: SessionEvent): void {
+    if (this.askWatchers.size)
+      queueMicrotask(() => this.askWatchers.forEach((watch) => watch(tabId)))
     const run = this.runs.get(tabId)
     if (event.type === 'degraded') {
       this.markDegraded(run)
@@ -1039,7 +1057,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.history.set(key, { ...entry, cwd: run.cwd })
     this.deps.pty.clearResumeIntent(run.tabId)
     this.changed()
-    this.deps.events(run.tabId, { type: 'bound', key })
+    this.deps.events(run.tabId, {
+      type: 'bound',
+      key,
+      ...(change === 'replace' && old && old !== key && { startedOver: true })
+    })
   }
 
   protected retitle(info: BackendSessionInfo, title: string, named?: true): void {

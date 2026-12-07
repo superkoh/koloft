@@ -579,6 +579,13 @@ promise nobody handled to the same log, with no toast.
   - `disableHtmlFullscreenWindowResize` changes nothing, set on the guest or on the
     host window.
   - A hidden window that is allowed to follow the guest shows itself.
+  - **The `<webview>` itself becomes the host document's `fullscreenElement`, even while it
+    is `visibility: hidden`, and the rest of the host page then takes no clicks**:
+    `elementFromPoint` on a sidebar row answers `<html>`, and Playwright's click on it waits
+    forever on "`<html>` intercepts pointer events". A guest not on screen can enter
+    fullscreen (here with the user gesture of a CDP evaluate) and its `requestFullscreen()`
+    resolves. Measured 2026-12-04, Electron 43.8.7, the e2e suite's hidden window, with a
+    probe in BB-C74.
 - **Taking a `<webview>` out of the DOM ends its renderer process and gives its memory
   back; one that is only `visibility: hidden` keeps both.** With three hidden-or-shown
   pages on three origins (a title and about 100 KB of text each), `app.getAppMetrics()`
@@ -2576,6 +2583,11 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   own screen (2026-10-25, tmux 3.3a in the `koloft-muse-probe` Docker image and in the agy
   probe image, a python pty answering the terminal's queries, its output replayed into
   `@xterm/headless`). So a remote tab's account line goes in the pane's run lines.
+  Narrowing the pane can still push it up into tmux's history: with a line longer than
+  the new width below it, 107 to 69 columns left `history_size` at 1 and the account line
+  off the screen (2026-12-06,
+  tmux 3.3a in the e2e sshd image, `printf` of the line and a 90-character line, then
+  `resize-window`).
 - **The tmux client exits 0 however the program in the pane ends** — exit 1, SIGKILL, or
   the session killed from outside — and prints `[exited]`. To pass the program's code on,
   the pane's shell runs it in a subshell, writes `$?` to a file, and the script that ran
@@ -2753,6 +2765,23 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   known effort suffix) to `effort: { level: effort || null }` shows Antigravity's
   effort and keeps an effort-less or unrecognized model at `default` instead of
   reading Claude Code's settings.
+- **`custom-command` runs its command with `sh -c`, the status JSON on its stdin, and
+  draws nothing when the output is empty** (2.2.34, read and run 2026-12-04 on macOS
+  arm64): the JSON is `JSON.stringify` of the parsed input with `terminal_width` added,
+  so it is compact and keeps the input's key order; the command starts from a second
+  `process.execPath -e` process each render (no cache, `customCommandCacheTtlSeconds`
+  defaults to 0); a non-zero exit draws `[Exit: <code>]`, a signal `[Signal: …]`, and
+  passing its 1000 ms default `[Timeout]`. One such segment added about 60 ms to a render
+  (median of 10, Electron 43 as node with `NODE_COMPILE_CACHE` on macOS arm64, a
+  version + model + thinking-effort line: 113 ms without, 172 ms with, 2026-12-04).
+- **Its own `cache-timer` widget cannot show only Claude Code's `prompt_cache`**
+  (2.2.34, read and run 2026-12-04, six status JSONs): with `prompt_cache` warm it draws
+  `Cache: 🟢 52m 12s`, past `expires_at` or `warm: false` `Cache: ❄️ COLD`; with the field
+  `null`, absent, or `caching_observed: false` it falls back to a 5-minute timer from the
+  transcript's last reply (`Cache: 🟢 2m 54s`), and draws `HOT` while a turn runs. A
+  `custom-command` with a POSIX `sed`/`expr`/`date` script gives `cache 53m` /
+  `cache cold` / nothing for the same inputs, under macOS `/bin/sh` and under dash
+  (Docker `ubuntu:24.04`).
 
 ## §37 Shell tools on a remote machine (for the remote Workbench)
 

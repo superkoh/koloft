@@ -857,6 +857,30 @@ esac
       expect(remindedQuote(tool('tabLangDc'), 'PostToolUse')).toBe('please look at the PR')
     })
 
+    // CC§13 ADR-0031
+    it('an empty Discord message, only the relay’s mark, is no words of the owner’s: a Claude or Codex tab quotes nothing for it', () => {
+      prompt('tabDcEmpty', '[Discord]')
+      expect(fs.existsSync(path.join(regDir, 'tabDcEmpty.said'))).toBe(false)
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-empty-discord-'))
+      try {
+        const said = path.join(dir, 'codex.said')
+        const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: '[Discord]'
+          }),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: said })
+        })
+        expect(res.status).toBe(0)
+        expect(fs.existsSync(said)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     // ADR-0028
     it('a [Discord] message Koloft did not send is flagged as not the owner’s words and does not replace the quote', () => {
       prompt('tabSpoof', 'look but do not change')

@@ -3,13 +3,26 @@ import path from 'path'
 import { test, expect, launchApp } from './helpers/app'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import type { E2EEnv } from './helpers/env'
-import { centerTerm, runIn, startSessionIn, termIds, waitBooted, waitForCalls } from './helpers/p1'
+import {
+  boundSessionId,
+  centerTerm,
+  runIn,
+  startSessionIn,
+  termIds,
+  transcriptFile,
+  waitBooted,
+  waitForCalls,
+  wsRows
+} from './helpers/p1'
 import { LINE42_MARKER, seedOutsideDir, setupChangeFixture } from './helpers/filesFixture'
 import {
   WORKBENCH,
   activeKind,
   browseRow,
   browseSection,
+  claudePrompts,
+  expectOnePromptFromTheMention,
+  mentionPlanThenAsk,
   openInBrowse,
   rowMenu,
   rowMenuItems,
@@ -17,7 +30,8 @@ import {
   showBrowse,
   wbActiveTab,
   wbTabs,
-  workbenchPanel
+  workbenchPanel,
+  writePlan
 } from './helpers/workbench'
 import { guestByUrl, openTabs } from './helpers/browser'
 
@@ -603,6 +617,25 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
       .poll(() => ttyCursorX(page), { timeout: 20_000 })
       .toBe(before + rel.length + AT_SIGN_PLUS_TRAILING_SPACE)
     await expect(centerTerm(page)).not.toContainText('handled:')
+  })
+
+  test('a Browse row’s @ Inject into terminal puts @ and its path in the Claude input box, and the words typed after it go with it as one message', async ({
+    page,
+    env
+  }) => {
+    const plan = writePlan(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
+    await expect.poll(() => boundSessionId(page, tabId), { timeout: 30_000 }).toBeTruthy()
+    const transcript = transcriptFile(
+      env.home,
+      env.workspaces.a,
+      (await boundSessionId(page, tabId)) ?? ''
+    )
+
+    const words = 'Claude summarize this file'
+    await mentionPlanThenAsk(page, plan, words)
+    await expectOnePromptFromTheMention(() => claudePrompts(transcript), words)
   })
 
   test('WB-B09: Browse’s reading area and a split-off file tab carry the same header controls, in the same order', async ({

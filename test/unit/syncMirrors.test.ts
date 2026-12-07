@@ -233,10 +233,18 @@ async function targetOf(c: Case): Promise<RemoteTarget> {
           probes,
           () => probes,
           async () => {},
-          async () => undefined
+          async () => undefined,
+          () => false
         )
       )
-      backends.register(agyBackend(agy, probes, () => probes))
+      backends.register(
+        agyBackend(
+          agy,
+          probes,
+          () => probes,
+          () => false
+        )
+      )
       await c.has?.({ codex, agy, codexAnswersOn, agyListsOn })
     }
     return {

@@ -17,7 +17,6 @@ export interface TabProgram {
 export interface TabContent {
   cwd: string
   fallbackCwd?: string
-  banner: string
   env?: Record<string, string>
   portOffset?: number
   ownerWords?: string
