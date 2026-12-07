@@ -1,46 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { depsState, failureNote, worktreeOf } from './worktree-deps-state.mjs'
+import { PUSH_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
 
 const CHECK_TIMEOUT_MS = 100_000
 const OUTPUT_TAIL_LINES = 30
 const NODE_CANNOT_LOAD_A_PACKAGE = /ERR_MODULE_NOT_FOUND|^Error: Cannot find (module|package)/m
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
 const GH_OPTIONS_WITH_VALUE = new Set(['-R', '--repo'])
-
-const CHECKS = [
-  {
-    script: 'format:check',
-    findsProblemsWith: [1, 2],
-    fix: 'run `npm run format`, commit, and try again'
-  },
-  {
-    script: 'check:comments',
-    findsProblemsWith: [1],
-    fix: 'remove or replace the comments it lists (see "Comments" in AGENTS.md), commit, and try again'
-  },
-  {
-    script: 'check:agent-words',
-    findsProblemsWith: [1, 2],
-    fix: 'run `npm run check:agent-words` to see all it lists, do what it says, commit, and try again'
-  },
-  {
-    script: 'check:agent-imports',
-    findsProblemsWith: [1, 2],
-    fix: 'run `npm run check:agent-imports` to see all it lists, do what it says, commit, and try again'
-  },
-  {
-    script: 'check:agent-removal',
-    findsProblemsWith: [1, 2],
-    fix: 'run `npm run check:agent-removal` to see all it lists, do what it says, commit, and try again'
-  },
-  {
-    script: 'typecheck',
-    findsProblemsWith: [1, 2],
-    fix: 'fix the type errors it lists, commit, and try again'
-  }
-]
 
 function startsPushOrPr(segment) {
   const words = segment.trim().split(/\s+/)
@@ -58,30 +25,6 @@ function startsPushOrPr(segment) {
 function isPushOrPr(command) {
   const unquoted = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'Q')
   return unquoted.split(/&&|\|\||[;|&()\n]/).some(startsPushOrPr)
-}
-
-function run(script, cwd) {
-  return new Promise((resolve) => {
-    let output = ''
-    const child = spawn('npm', ['run', '--silent', script], { cwd, detached: true })
-    const timer = setTimeout(() => {
-      try {
-        process.kill(-child.pid, 'SIGKILL')
-      } catch {
-        child.kill('SIGKILL')
-      }
-    }, CHECK_TIMEOUT_MS)
-    child.stdout.on('data', (d) => (output += d))
-    child.stderr.on('data', (d) => (output += d))
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolve({ error })
-    })
-    child.on('close', (status, signal) => {
-      clearTimeout(timer)
-      resolve({ status, signal, output })
-    })
-  })
 }
 
 function pass(reason) {
@@ -120,7 +63,9 @@ function couldNotCheck({ script, findsProblemsWith }, r) {
   return null
 }
 
-const results = await Promise.all(CHECKS.map((c) => run(c.script, checkout)))
+const results = await Promise.all(
+  CHECKS.map((c) => runNpmScript(c.script, checkout, CHECK_TIMEOUT_MS))
+)
 const failures = []
 const skipped = []
 for (const [i, r] of results.entries()) {
