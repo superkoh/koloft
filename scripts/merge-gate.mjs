@@ -9,62 +9,15 @@ const SHORT_SHA = 7
 const CI_WORKFLOW = 'ci.yml'
 const RUNS_TO_LOOK_AT = 10
 const RUN_ENDINGS_THAT_SAY_NOTHING = new Set(['cancelled', 'skipped'])
-const GH_REPO_OPTIONS = new Set(['-R', '--repo'])
-const MERGE_OPTIONS_WITH_VALUE = new Set([
-  '-R',
-  '--repo',
-  '-b',
-  '--body',
-  '-F',
-  '--body-file',
-  '-t',
-  '--subject',
-  '-A',
-  '--author-email',
-  '--match-head-commit'
-])
-const MERGES_NOTHING = new Set(['--help', '-h', '--disable-auto'])
 const GITHUB_REPO_IN_URL = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/
 const REPO_OF_PR_URL = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/
 
-function repoIn(words, i) {
-  const word = words[i]
-  if (GH_REPO_OPTIONS.has(word)) return words[i + 1]
-  if (word.startsWith('--repo=')) return word.slice('--repo='.length)
-  if (word.startsWith('-R') && word.length > 2) return word.slice(2)
-  return undefined
-}
+const gh = (args, cwd, deadline) => run('gh', args, cwd, deadline)
 
-export function mergeTarget(words) {
-  let i = 0
-  let repo
-  for (; /^\w+=/.test(words[i] ?? ''); i++)
-    if (words[i].startsWith('GH_REPO=')) repo = words[i].slice('GH_REPO='.length)
-  if (words[i] === 'koloft') i++
-  if (words[i++] !== 'gh') return null
-  while (words[i]?.startsWith('-')) {
-    repo = repoIn(words, i) ?? repo
-    i += GH_REPO_OPTIONS.has(words[i]) ? 2 : 1
-  }
-  if (words[i] !== 'pr' || words[i + 1] !== 'merge') return null
-  if (words.some((w) => MERGES_NOTHING.has(w))) return null
-  let selector
-  for (i += 2; i < words.length; i++) {
-    const word = words[i]
-    if (!word.startsWith('-')) {
-      selector ??= word
-      continue
-    }
-    repo = repoIn(words, i) ?? repo
-    if (MERGE_OPTIONS_WITH_VALUE.has(word)) i++
-  }
-  return { selector, repo }
-}
-
-function gh(args, cwd, deadline) {
+function run(tool, args, cwd, deadline) {
   return new Promise((resolve, reject) => {
     execFile(
-      'gh',
+      tool,
       args,
       { cwd, timeout: Math.max(deadline - Date.now(), 1), encoding: 'utf8' },
       (error, stdout, stderr) => {
@@ -72,14 +25,6 @@ function gh(args, cwd, deadline) {
           reject(new Error(error.killed ? 'no answer in time' : stderr.trim() || error.message))
         else resolve(stdout)
       }
-    )
-  })
-}
-
-function git(args, cwd) {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd, encoding: 'utf8' }, (error, stdout) =>
-      resolve(error ? '' : stdout.trim())
     )
   })
 }
@@ -111,14 +56,19 @@ async function lastFinishedMainRun(repo, cwd, deadline) {
 }
 
 async function checkOne({ selector, repo }, thisRepo, cwd, deadline) {
-  const viewArgs = [
-    'pr',
-    'view',
-    ...(selector ? [selector] : []),
-    ...(repo ? ['--repo', repo] : [])
-  ]
   const pr = JSON.parse(
-    await gh([...viewArgs, '--json', 'number,url,baseRefName,headRefOid'], cwd, deadline)
+    await gh(
+      [
+        'pr',
+        'view',
+        ...(selector ? [selector] : []),
+        ...(repo ? ['--repo', repo] : []),
+        '--json',
+        'number,url,baseRefName,headRefOid'
+      ],
+      cwd,
+      deadline
+    )
   )
   const prRepo = REPO_OF_PR_URL.exec(pr.url)?.[1]
   if (pr.baseRefName !== MAIN || prRepo?.toLowerCase() !== thisRepo.toLowerCase()) return {}
@@ -159,7 +109,8 @@ async function checkOne({ selector, repo }, thisRepo, cwd, deadline) {
 
 export async function checkMerges(targets, cwd) {
   const deadline = Date.now() + GITHUB_ANSWER_MS
-  const thisRepo = GITHUB_REPO_IN_URL.exec(await git(['remote', 'get-url', 'origin'], cwd))?.[1]
+  const origin = await run('git', ['remote', 'get-url', 'origin'], cwd, deadline).catch(() => '')
+  const thisRepo = GITHUB_REPO_IN_URL.exec(origin.trim())?.[1]
   if (!thisRepo) return { stops: [], notes: [] }
   const results = await Promise.all(
     targets.map((t) =>

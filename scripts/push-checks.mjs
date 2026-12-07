@@ -2,25 +2,60 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { depsState, failureNote, worktreeOf } from './worktree-deps-state.mjs'
 import { CI_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
-import { checkMerges, mergeTarget } from './merge-gate.mjs'
 
 const CHECK_TIMEOUT_MS = 100_000
 const OUTPUT_TAIL_LINES = 30
 const NODE_CANNOT_LOAD_A_PACKAGE = /ERR_MODULE_NOT_FOUND|^Error: Cannot find (module|package)/m
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
-const GH_OPTIONS_WITH_VALUE = new Set(['-R', '--repo'])
+const GH_REPO_OPTIONS = new Set(['-R', '--repo'])
+const MERGE_OPTIONS_WITH_VALUE = new Set([
+  ...GH_REPO_OPTIONS,
+  '-b',
+  '--body',
+  '-F',
+  '--body-file',
+  '-t',
+  '--subject',
+  '-A',
+  '--author-email',
+  '--match-head-commit'
+])
+const MERGES_NOTHING = new Set(['--help', '-h', '--disable-auto'])
 const ONE_PLAIN_WORD = /^[\w./:#-]+$/
 
-function startsPushOrPr(words) {
+function repoIn(words, i) {
+  const word = words[i]
+  if (GH_REPO_OPTIONS.has(word)) return words[i + 1]
+  if (word.startsWith('--repo=')) return word.slice('--repo='.length)
+  if (word.startsWith('-R') && word.length > 2) return word.slice(2)
+  return undefined
+}
+
+function whatItDoes(words) {
   let i = 0
-  while (/^\w+=/.test(words[i] ?? '')) i++
+  let repo
+  for (; /^\w+=/.test(words[i] ?? ''); i++)
+    if (words[i].startsWith('GH_REPO=')) repo = words[i].slice('GH_REPO='.length)
   if (words[i] === 'koloft') i++
   const tool = words[i++]
-  if (tool !== 'git' && tool !== 'gh') return false
-  const takesValue = tool === 'git' ? GIT_OPTIONS_WITH_VALUE : GH_OPTIONS_WITH_VALUE
-  while (words[i]?.startsWith('-')) i += takesValue.has(words[i]) ? 2 : 1
-  if (tool === 'git') return words[i] === 'push'
-  return words[i] === 'pr' && (words[i + 1] === 'create' || words[i + 1] === 'new')
+  if (tool !== 'git' && tool !== 'gh') return {}
+  const takesValue = tool === 'git' ? GIT_OPTIONS_WITH_VALUE : GH_REPO_OPTIONS
+  for (; words[i]?.startsWith('-'); i += takesValue.has(words[i]) ? 2 : 1)
+    if (tool === 'gh') repo = repoIn(words, i) ?? repo
+  if (tool === 'git') return { push: words[i] === 'push' }
+  if (words[i] !== 'pr') return {}
+  if (words[i + 1] === 'create' || words[i + 1] === 'new') return { push: true }
+  if (words[i + 1] !== 'merge' || words.some((w) => MERGES_NOTHING.has(w))) return {}
+  let selector
+  for (i += 2; i < words.length; i++) {
+    if (!words[i].startsWith('-')) {
+      selector ??= words[i]
+      continue
+    }
+    repo = repoIn(words, i) ?? repo
+    if (MERGE_OPTIONS_WITH_VALUE.has(words[i])) i++
+  }
+  return { merge: { selector, repo } }
 }
 
 function commandsIn(line) {
@@ -54,15 +89,16 @@ function stop(why, lines) {
 const UNTIL_INSTALLED = "until this worktree's node_modules is installed"
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
-const commands = commandsIn(input.tool_input?.command ?? '')
-const merges = commands.map(mergeTarget).filter(Boolean)
-const pushes = commands.some(startsPushOrPr)
+const commands = commandsIn(input.tool_input?.command ?? '').map(whatItDoes)
+const merges = commands.map((c) => c.merge).filter(Boolean)
+const pushes = commands.some((c) => c.push)
 if (!pushes && merges.length === 0) pass()
 
 const worktree = worktreeOf(input.cwd ?? process.cwd())
 const checkout = worktree.root
 if (!checkout || !fs.existsSync(path.join(checkout, 'scripts', 'push-checks.mjs'))) pass()
 if (merges.length > 0) {
+  const { checkMerges } = await import('./merge-gate.mjs')
   const checked = await checkMerges(merges, checkout)
   if (checked.stops.length > 0) stop('because no local verification covers it', checked.stops)
   notes = checked.notes
