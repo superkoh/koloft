@@ -136,6 +136,7 @@ let server: http.Server
 let apiAnswers: boolean
 let trajectory: unknown
 let trajectoryHeldUntil: Promise<void> | undefined
+let letTheTrajectoryGo = (): void => {}
 let backgroundTasks: unknown
 let streamHandler: ((res: http.ServerResponse) => void) | undefined
 let apiCalls: { method: string; body: unknown }[]
@@ -380,6 +381,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  letTheTrajectoryGo()
   await sessions.stopAll()
   process.env.PATH = REAL_PATH
   await BackgroundFile.whenAllWritten()
@@ -3516,9 +3518,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.type).not.toHaveBeenCalled()
   })
 
-  it('answers a question through the API, with the options the API gives, when the answer comes while Koloft is still reading the question from the API', async () => {
+  it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
     apiAnswers = true
-    let letTheTrajectoryGo = (): void => {}
     trajectoryHeldUntil = new Promise((resolve) => (letTheTrajectoryGo = resolve))
     trajectory = waitingStep({
       askQuestion: {
@@ -3537,7 +3538,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     hook(id, 'PreToolUse', {
       toolCall: {
         name: 'ask_question',
-        args: { questions: [{ question: 'Which fruit?', options: ['Cherry'] }] }
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
       }
     })
     await hooksTaken(id)

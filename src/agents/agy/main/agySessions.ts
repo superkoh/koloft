@@ -82,6 +82,7 @@ import type { StatuslinePaths } from '../../../main/statuslineParts'
 import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
+import { sleep } from '@core/sleep'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import { isNewer } from '../../../main/releaseNotes'
@@ -365,6 +366,7 @@ const AGY: CliSpec = {
 
 // AGY§3
 const TICK_MS = 500
+const A_QUESTION_READ_IS_AWAITED_FOR_MS = 2000
 // AGY§17
 const COMPACTION_SHOWS_AFTER_MS = 500
 const CONTEXT_SUMMARY = 'context_summary'
@@ -2799,7 +2801,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
     }
     if (status.state === 'blocked' && status.kind !== 'auth')
-      run.readingAsk = this.readAsk(run, status)
+      run.readingAsk = this.readAsk(run, status).catch((error) => this.deps.error(String(error)))
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
@@ -3260,7 +3262,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const run = this.runs.get(tabId)
     const shown = run?.waiting
     if (run && shown?.question && !shown.pending) {
-      await run.readingAsk
+      await this.questionReadSettled(run)
       if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
         return false
     }
@@ -3305,6 +3307,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
     return takenAfterTheNoKey(reply)
+  }
+
+  private async questionReadSettled(run: AgyRun): Promise<void> {
+    const givenUpAt = Date.now() + A_QUESTION_READ_IS_AWAITED_FOR_MS
+    let reading: Promise<void> | undefined
+    while (run.readingAsk !== reading && Date.now() < givenUpAt) {
+      reading = run.readingAsk
+      await Promise.race([reading, sleep(givenUpAt - Date.now())])
+    }
   }
 
   // AGY§15 AGY§16
