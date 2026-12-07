@@ -62,7 +62,8 @@ import type { SessionStarted, SessionStarting } from '@core/moment'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT } from '../shared/messageOpenings'
-import { A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS } from '@shared/koloftOpenings'
+import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   OWNER_WORDS_QUOTED_CHARS,
   handoverInOwnersLanguage,
@@ -407,7 +408,6 @@ export interface Overseer {
   target(ref: string): Target | undefined
   folder(): string
   says(text: string): string
-  wrote(said: string): boolean
 }
 
 export type SessionScreen = { lines: string[]; notes: string[] } | { error: string }
@@ -937,26 +937,16 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
-const ASSIST_SAYS_OPENING_IN_OLDER_TRANSCRIPTS = "(From Assist, Koloft's AI, for your owner."
-
-const KOLOFT_ENVELOPES = [
-  SESSION_SAYS_OPENING,
-  ASSIST_SAYS_OPENING_IN_OLDER_TRANSCRIPTS,
-  FROM_KOLOFT,
-  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS
-]
-
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
+  const notTheOwners = [
+    ...openingsThatAreNotTheOwnersWords(),
+    ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
+  ]
   const words = turns
     .flatMap((t) => t.said)
-    .filter(
-      (l) =>
-        l.who === 'owner' &&
-        !KOLOFT_ENVELOPES.some((e) => l.text.startsWith(e)) &&
-        !d.overseer.wrote(l.text)
-    )
+    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
     .map((l) => d.ownersWords(l.text).trim())
     .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
