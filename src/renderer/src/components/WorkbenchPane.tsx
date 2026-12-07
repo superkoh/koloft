@@ -16,7 +16,12 @@ import { CDP_GUEST_ID_RETRIES, CDP_GUEST_ID_RETRY_MS } from '@shared/cdpBudget'
 import { isWebPagePath } from '@shared/preview'
 import { BACKEND_LABEL, backendIdOf } from '@shared/sessionBackend'
 import { isWorkspaceWorkbenchKey } from '@shared/workbenchState'
-import type { ArtifactView, BrowserCdpOp, EditFingerprint } from '@shared/types'
+import type {
+  ArtifactView,
+  BrowserCdpOp,
+  BrowserPermissionAsk,
+  EditFingerprint
+} from '@shared/types'
 import { useChangeTotals } from './FilesTabLabel'
 import { BrowserActions } from './BrowserActions'
 import { BrowserAddressBar } from './BrowserAddressBar'
@@ -70,6 +75,7 @@ import {
   openTab,
   retargetOrOpenTab,
   retitleTab,
+  routePageAsks,
   setTabScrollTop,
   setTabView,
   shortAuxCwd,
@@ -107,6 +113,8 @@ function globalLiveGuestLimit(): number {
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
 
 const WATCHLESS_REFRESH_THROTTLE_MS = 600
+
+const LEAVE_PAGE_FULLSCREEN = 'document.exitFullscreen?.()'
 
 const NO_TABS = emptyTabSet()
 
@@ -196,7 +204,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const [newMenuOpen, setNewMenuOpen] = useState(false)
   const perms = useBrowserPermissions()
   const [audio, setAudio] = useState<TabAudio>({})
-  const [pageFullscreen, setPageFullscreen] = useState(false)
+  const [fullscreenGuests, setFullscreenGuests] = useState<ReadonlySet<number>>(() => new Set())
   const [zoom, setZoom] = useState<string | null>(null)
   const [caps, setCaps] = useState<Record<string, ArtifactCaps>>({})
   const [outlineOpen, setOutlineOpen] = useState<Record<string, boolean>>({})
@@ -445,8 +453,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
       }
-      // PLATFORM§8
-      if (id === before.activeId) setPageFullscreen(false)
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
       setVisited((prev) => prev.filter((x) => x !== id))
@@ -752,6 +758,22 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const activeWebId = activeKind === 'web' ? (activeTab?.id ?? null) : null
   const shownGuest = visible && !sessionCold && activeWebId ? guestIdOf(activeWebId) : null
   const shownPageDialog = dialogs.find((d) => d.guestId === shownGuest)
+  const pageFullscreen = shownGuest !== null && fullscreenGuests.has(shownGuest)
+  const pageAskOwner = (ask: BrowserPermissionAsk): string | null =>
+    ownerOfGuest(ask.guestId) ?? ownerTab
+  const pagePerms = routePageAsks(perms.asks, pageAskOwner, ownerTab, visible)
+  const { waitingIn } = pagePerms
+  useEffect(() => {
+    const { setPageAsks } = useStore.getState()
+    setPageAsks(waitingIn.map((tabId) => ({ tabId })))
+    return () => setPageAsks([])
+  }, [waitingIn.join('\n')])
+  const permissionAskWaitsHere = !!pagePerms.shown
+  useEffect(() => {
+    if (!permissionAskWaitsHere || !ownerTab) return
+    const st = useStore.getState()
+    if (!st.workbenchOpen[ownerTab]) st.setWorkbenchOpen(ownerTab, true)
+  }, [permissionAskWaitsHere, ownerTab])
   const pageAsk = usePageAsk(ownerTab)
   const secretBarAsk =
     pageAsk &&
@@ -1052,37 +1074,51 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     activate(load.tabId)
   }, [load, ownerTab, activate])
 
-  const cancelPermissions = perms.cancelAll
+  const dismissRefusal = perms.dismissRefusal
   const cancelPrompts = useCallback((): void => {
-    cancelPermissions()
+    dismissRefusal()
     setDlOpen(false)
     setMenuOpen(false)
     setNewMenuOpen(false)
     closePartMenus()
-  }, [cancelPermissions, closePartMenus])
+  }, [dismissRefusal, closePartMenus])
 
   const resetOwner = useRef(ownerTab)
   useEffect(() => {
     if (resetOwner.current === ownerTab) return
     resetOwner.current = ownerTab
     cancelPrompts()
-    // PLATFORM§8
-    setPageFullscreen(false)
     setZoom(null)
   }, [ownerTab, cancelPrompts])
 
   useEffect(() => {
     if (!sessionCold) return
     cancelPrompts()
-    setPageFullscreen(false)
+    perms.cancelWhere((ask) => pageAskOwner(ask) === ownerTab)
     for (const dialog of dialogs)
       if (!dialogHasLiveOwner(dialog, ownerOfGuest, liveTabs))
         onDialogAnswer(dialog.id, { ok: false })
   }, [sessionCold, cancelPrompts])
 
   useEffect(() => {
-    return window.api.browser.onFullscreen((on) => setPageFullscreen(on))
+    return window.api.browser.onFullscreen(({ guestId, on }) =>
+      setFullscreenGuests((prev) => {
+        const next = new Set(prev)
+        if (on) next.add(guestId)
+        else next.delete(guestId)
+        return next
+      })
+    )
   }, [])
+
+  // PLATFORM§8
+  useEffect(() => {
+    for (const el of els.current.values()) {
+      const gid = guestId(el)
+      if (gid !== shownGuest && fullscreenGuests.has(gid))
+        el.executeJavaScript(LEAVE_PAGE_FULLSCREEN).catch(() => {})
+    }
+  }, [fullscreenGuests, shownGuest])
 
   // PLATFORM§25
   useLayoutEffect(() => {
@@ -1091,7 +1127,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       if (e.key !== 'Escape') return
       e.stopPropagation()
       const el = activeTab ? els.current.get(activeTab.id) : null
-      el?.executeJavaScript('document.exitFullscreen?.()').catch(() => {})
+      el?.executeJavaScript(LEAVE_PAGE_FULLSCREEN).catch(() => {})
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
@@ -1569,8 +1605,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       {menuOpen && <PageMoreMenu url={activeTab?.url} onClose={() => setMenuOpen(false)} />}
 
       <BrowserPermissionBar
-        ask={perms.ask}
-        refusal={perms.ask ? null : perms.refusal}
+        ask={pagePerms.shown}
+        refusal={pagePerms.shown ? null : perms.refusal}
         onAnswer={perms.answer}
         onDismissRefusal={perms.dismissRefusal}
         onEscapeHatch={(origin) => {

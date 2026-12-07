@@ -1,6 +1,6 @@
 import type { Assist } from '@core/assistModels'
 import type { SessionsAssistJobId } from '../shared/assistJobs'
-import { isUsableNewWorktreeName, NEW_WORKTREE_NAME_MAX_CHARS } from '@shared/worktreeName'
+import { NEW_WORKTREE_NAME_MAX_CHARS, newWorktreeNameFrom } from '@shared/worktreeName'
 
 const NAME_MAX_CHARS = 40
 const TASK_MAX_CHARS_SENT_FOR_A_TITLE = 4000
@@ -78,12 +78,7 @@ const NAME_LIKE_LINE = /^(?:[-*#>]+\s+)?[*`"'“‘]*([A-Za-z0-9][A-Za-z0-9_-]*)
 
 function worktreeNameFromReply(reply: string): string | null {
   const bare = nonEmptyLines(reply).flatMap((line) => NAME_LIKE_LINE.exec(line)?.[1] ?? [])
-  const name = (bare.find((n) => n.includes('-')) ?? bare[0] ?? '')
-    .toLowerCase()
-    .replace(/_+/g, '-')
-    .slice(0, NEW_WORKTREE_NAME_MAX_CHARS)
-    .replace(/-+$/, '')
-  return isUsableNewWorktreeName(name) ? name : null
+  return newWorktreeNameFrom(bare.find((n) => n.includes('-')) ?? bare[0] ?? '')
 }
 
 const nullWhenAborted = (signal: AbortSignal): Promise<null> =>

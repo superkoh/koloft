@@ -8,6 +8,7 @@ import type {
   BrowserJsDialog,
   BrowserOpenRequest,
   BrowserOverlayOpen,
+  BrowserPageFullscreen,
   BrowserPagesInUse,
   BrowserPermissionAsk,
   BrowserPermissionRefusal,
@@ -110,7 +111,7 @@ export interface WorkbenchBridge {
     onAudioState(cb: (s: BrowserAudioState) => void): () => void
     setMuted(guestId: number, muted: boolean): void
     copyText(text: string): void
-    onFullscreen(cb: (on: boolean) => void): () => void
+    onFullscreen(cb: (f: BrowserPageFullscreen) => void): () => void
     onBlockedScheme(cb: (url: string) => void): () => void
     onAuthChallenge(cb: (c: BrowserAuthChallenge) => void): () => void
     answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void
@@ -215,7 +216,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     overlayReady: () => ipc.send(CHANNELS.overlayReady),
     setOverlayGuest: (guestId, on) => ipc.send(CHANNELS.overlayGuest, guestId, on),
     setGuestOwner: (guestId, ownerTabId) => ipc.send(CHANNELS.guestOwner, guestId, ownerTabId),
-    reportComposing: (on) => ipc.send(CHANNELS.hostComposing, on),
+    reportComposing: (on) => ipc.send(CHANNELS.userComposing, on),
     onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
     takeInputMethodBackInPage: (guestId) => ipc.send(CHANNELS.takeInputMethodBackInPage, guestId),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),

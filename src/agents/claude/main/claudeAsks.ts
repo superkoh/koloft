@@ -251,6 +251,7 @@ export interface ClaudeAskDeps {
   regDir(): string
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
+  onScreenNoSoonerThan(tabId: string): number
 }
 
 export class ClaudeAsks implements AgentAsks {
@@ -354,7 +355,8 @@ export class ClaudeAsks implements AgentAsks {
       return
     }
     if (before?.hook && before.hook !== hook) this.release(tab, before.hook)
-    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at: Date.now() }
+    const at = this.d.onScreenNoSoonerThan(tab)
+    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at }
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))

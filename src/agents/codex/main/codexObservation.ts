@@ -336,6 +336,11 @@ export class CodexObservation {
     return undefined
   }
 
+  // CODEX§3
+  asksStill(id: string): boolean {
+    return [...this.approvals.keys()].some((open) => String(open) === id)
+  }
+
   // CODEX§20
   questionWentUnanswered(): boolean {
     return this.unanswered

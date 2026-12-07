@@ -148,6 +148,18 @@ export function familyEfforts(
   )
 }
 
+export function effortsOfAPick(
+  byFamily: Partial<Record<BackendId, Record<string, CronEffort[]>>> | null,
+  backend: BackendId,
+  model: string | undefined
+): readonly CronEffort[] {
+  const ofBackend = byFamily?.[backend]
+  return (
+    (model && ofBackend && Object.hasOwn(ofBackend, model) && ofBackend[model]) ||
+    effortsFor(backend, model)
+  )
+}
+
 export function aFamilyNameTakesOtherEffortsThanItsModel(backend: BackendId): boolean {
   const byModel = familyEfforts(backend, undefined)
   return familyNamesOf(backend).some(
