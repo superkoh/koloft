@@ -27,7 +27,7 @@ import { typeKeys } from '../../../../src/core/typeKeys'
 import type { ToolCall } from '../../../../src/core/moment'
 import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
-import { ClaudeAsks } from '../../../../src/agents/claude/main/claudeAsks'
+import { ClaudeAsks, markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
 
@@ -104,11 +104,18 @@ const QUESTION = {
 // CC§14
 const TO_THE_EMPTIED_FIELD_OF_TWO = [...Array<string>(4).fill('\x1b[B'), '\x1b[A', '\x15']
 
-async function watchAsksOnceArmed(asks: SessionAsks, asksChanged: string[]): Promise<() => void> {
+const A_LOST_ASK_FILE_IS_SWEPT_UP = { timeout: 2500 }
+
+async function watchAsksOnceArmed(
+  asks: SessionAsks,
+  asksChanged: string[],
+  heldIn: string
+): Promise<() => void> {
+  for (const tab of ['armed', heldIn]) markAnswerable(dir, tab, true)
   await vi.waitFor(() => {
     drop(hookFile('armed', 'ask'), QUESTION)
     expect(asksChanged).toContain('armed')
-  })
+  }, A_LOST_ASK_FILE_IS_SWEPT_UP)
   asksChanged.length = 0
   return () => {}
 }
@@ -120,14 +127,17 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   // CC§14
   it('an approval answered yes is allowed with its input, no is denied with the words', async () => {
     const { asks, asksChanged } = setup()
-    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const watcher = await watchAsksOnceArmed(asks, asksChanged, MANAGED)
     for (const [reply, decision] of [
       ['yes', { behavior: 'allow', updatedInput: BASH.tool_input }],
       ['no, use make clean', { behavior: 'deny', message: 'no, use make clean' }]
     ] as const) {
       fs.rmSync(hookFile(MANAGED, 'answer'), { force: true })
       drop(hookFile(MANAGED, 'ask'), BASH)
-      await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
+      await vi.waitFor(
+        () => expect(dialogOf(asks, MANAGED)).toBeDefined(),
+        A_LOST_ASK_FILE_IS_SWEPT_UP
+      )
       expect(await asks.answerSession(MANAGED, reply)).toBeUndefined()
       expect(
         JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8')).hookSpecificOutput.decision
@@ -141,7 +151,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   // CC§14
   it('a held question of several parts takes one line per part; a reply of any other line count is refused, answers nothing and leaves the question open', async () => {
     const { asks, asksChanged, answered } = setup()
-    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const watcher = await watchAsksOnceArmed(asks, asksChanged, MANAGED)
     const options = [{ label: 'Red' }, { label: 'Green' }]
     drop(hookFile(MANAGED, 'ask'), {
       tool_name: 'AskUserQuestion',
@@ -152,7 +162,10 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
         ]
       }
     })
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
+    await vi.waitFor(
+      () => expect(dialogOf(asks, MANAGED)).toBeDefined(),
+      A_LOST_ASK_FILE_IS_SWEPT_UP
+    )
     for (const reply of ['2', '2\n1\n1'])
       expect(await asks.answerSession(MANAGED, reply)).toBe(ONE_LINE_PER_QUESTION)
     expect(fs.existsSync(hookFile(MANAGED, 'answer'))).toBe(false)
@@ -168,12 +181,18 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   // CC§14
   it('a newer dialog on the same tab lets the older hook, answered at the Mac, go; a result of another call leaves the open one alone', async () => {
     const { asks, asksChanged } = setup()
-    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const watcher = await watchAsksOnceArmed(asks, asksChanged, MANAGED)
     drop(hookFile(MANAGED, 'ask', '1'), BASH)
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
+    await vi.waitFor(
+      () => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'),
+      A_LOST_ASK_FILE_IS_SWEPT_UP
+    )
     const next = { tool_name: 'Bash', tool_input: { command: 'make' } }
     drop(hookFile(MANAGED, 'ask', '2'), next)
-    await vi.waitFor(() => expect(fs.existsSync(hookFile(MANAGED, 'answer', '1'))).toBe(true))
+    await vi.waitFor(
+      () => expect(fs.existsSync(hookFile(MANAGED, 'answer', '1'))).toBe(true),
+      A_LOST_ASK_FILE_IS_SWEPT_UP
+    )
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
@@ -881,6 +900,69 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     expect([marker('here'), marker('there')]).toEqual([true, false])
     claude.forgetAsks('here')
     expect(marker('here')).toBe(false)
+  })
+
+  const heldAsks = () => {
+    const claude = new ClaudeAsks({
+      regDir: () => dir,
+      showsDialogsClosing: () => false,
+      onThisMac: () => true,
+      onScreenNoSoonerThan: () => Date.now()
+    })
+    claude.answersMayComeFromElsewhere('here', true)
+    const asked: { tab: string; id: string }[] = []
+    watching.push(
+      claude.listenToAsks({
+        gone: () => {},
+        changed: () => {},
+        asked: (tab, ask) => void asked.push({ tab, id: ask.id })
+      })
+    )
+    return { claude, asked }
+  }
+
+  // PLATFORM§28
+  it('a held ask is found within about a second even when the folder watch never reports it', async () => {
+    const realWatch = fs.watch.bind(fs)
+    const silent = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-silent-'))
+    const spy = vi.spyOn(fs, 'watch').mockImplementation((() => realWatch(silent)) as never)
+    try {
+      const { asked } = heldAsks()
+      drop(hookFile('here', 'ask'), QUESTION)
+      await vi.waitFor(() => expect(asked.map((a) => a.tab)).toEqual(['here']), {
+        timeout: A_LOST_ASK_FILE_IS_SWEPT_UP.timeout
+      })
+    } finally {
+      spy.mockRestore()
+      for (const stop of watching.splice(0)) stop()
+      fs.rmSync(silent, { recursive: true, force: true })
+    }
+  })
+
+  // PLATFORM§28
+  it('an ask file read again by the sweep is never a new ask: one answered while its hook has not yet removed its file is not asked again, and does not push aside the next ask of the same tab', async () => {
+    const { claude, asked } = heldAsks()
+    const first = { tool_name: 'Bash', tool_input: { command: 'make one' } }
+    const next = { tool_name: 'Bash', tool_input: { command: 'make two' } }
+    drop(hookFile('here', 'ask', '1'), first)
+    await vi.waitFor(() => expect(asked).toHaveLength(1), A_LOST_ASK_FILE_IS_SWEPT_UP)
+    expect(
+      await claude.answer('here', asked[0]!.id, 'yes', {
+        status: () => 'approval',
+        awaitsInput: () => false,
+        turnOver: () => false,
+        type: async () => true,
+        ownerTouchedSince: () => false,
+        answered: () => {},
+        goingIn: () => {}
+      })
+    ).toEqual({ taken: 'now' })
+    drop(hookFile('here', 'ask', '2'), next)
+    await vi.waitFor(() => expect(asked).toHaveLength(2), A_LOST_ASK_FILE_IS_SWEPT_UP)
+    await new Promise((r) => setTimeout(r, A_LOST_ASK_FILE_IS_SWEPT_UP.timeout))
+    expect(asked).toHaveLength(2)
+    expect(claude.askNow('here')?.id).toBe(asked[1]!.id)
+    expect(fs.existsSync(hookFile('here', 'answer', '2'))).toBe(false)
   })
 })
 

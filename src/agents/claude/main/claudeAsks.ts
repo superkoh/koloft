@@ -26,7 +26,11 @@ import {
   type Question
 } from '@core/agent/ask'
 import { toolFilePath, withoutMcpServer, WRITE_TOOLS } from './claudeTouchedFiles'
-import { watchJsonDrops, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+import {
+  watchAndSweepJsonDrops,
+  writeWholeBeforeVisible,
+  type DropHandlerFor
+} from '../../../main/jsonDrops'
 
 // CC§14
 export function questionsOf(p: AskPayload): Question[] {
@@ -224,14 +228,22 @@ function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
 }
 
 // CC§14
+const answerableMarker = (regDir: string, tabId: string): string =>
+  path.join(regDir, `${tabId}.answerable`)
+
 export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
-  const file = path.join(regDir, `${tabId}.answerable`)
+  const file = answerableMarker(regDir, tabId)
   if (on) fs.writeFileSync(file, '')
   else fs.rmSync(file, { force: true })
 }
 
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
+
+function writtenOnce(file: string): string | undefined {
+  const st = fs.statSync(file, { throwIfNoEntry: false })
+  return st && `${st.ino}:${st.mtimeMs}`
+}
 
 const AN_ASK_TRAILS_ITS_STATUS_POLLS = 8
 const AN_ASK_POLL_MS = 250
@@ -262,6 +274,7 @@ export class ClaudeAsks implements AgentAsks {
   private watcher: fs.FSWatcher | null = null
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
+  private askFilesRaised = new Map<string, string>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -326,17 +339,27 @@ export class ClaudeAsks implements AgentAsks {
     }
   }
 
-  // CC§14
+  // CC§14 PLATFORM§28
   private watchAsks(): fs.FSWatcher | null {
-    return watchJsonDrops(this.d.regDir(), (name) => {
+    const dir = this.d.regDir()
+    const askFile: DropHandlerFor = (name) => {
       if (!name.endsWith(ASK_SUFFIX)) return null
       const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
       if (!hook) return null
-      if (fs.existsSync(path.join(this.d.regDir(), name)))
-        return (obj): void => this.onAsk(tab, obj as AskPayload, hook)
+      if (fs.existsSync(path.join(dir, name)))
+        return (obj, full): void => {
+          const written = writtenOnce(full)
+          if (!written || this.askFilesRaised.get(name) === written) return
+          this.askFilesRaised.set(name, written)
+          this.onAsk(tab, obj as AskPayload, hook)
+        }
+      this.askFilesRaised.delete(name)
       if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
       return null
-    })
+    }
+    const askFileOfAMarkedTab: DropHandlerFor = (name) =>
+      fs.existsSync(answerableMarker(dir, name.split('.')[0]!)) ? askFile(name) : null
+    return watchAndSweepJsonDrops(dir, askFile, askFileOfAMarkedTab)
   }
 
   heard(tab: string, event: SessionEvent): void {
