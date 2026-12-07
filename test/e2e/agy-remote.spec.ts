@@ -57,6 +57,7 @@ import {
   REMOTE_WS_NAME,
   agyReady,
   boundRemoteSession,
+  breakConnection,
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
@@ -726,6 +727,37 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(page.locator('.term-wrap:visible .empty', { hasText: 'Resuming' })).toHaveCount(
         0
       )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('⌘W on a remote Antigravity tab with ssh down closes the tab and says, naming the session by its title, that it is still running on the machine', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'keep remote')
+      const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      const { id } = await boundRemoteSession(page, 'agy')
+      const [tabId] = await termIds(page)
+      await expect(row.locator('.ws-tab-title')).toHaveText('keep remote')
+
+      breakConnection(env)
+      await sendShortcut(app, 'shortcut:close-tab')
+
+      await expect(page.locator('.toast .toast-msg')).toHaveText(
+        'Could not stop “keep remote” on devbox: ssh exited with 255. It is still running there.',
+        { timeout: 30_000 }
+      )
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+      expect(liveTmuxSessions(env)).toContain(`k-${id}`)
     } finally {
       await quitAndClose(app)
     }

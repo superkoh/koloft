@@ -38,6 +38,7 @@ import type {
 } from '@core/agent/sessionBackends'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
+import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
 import { withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
@@ -644,18 +645,13 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
-    const id = sessionIdOfTmux(tmuxName)
-    const title = id && this.d.store()?.findRow(id)?.title
+    const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
+    const title = id ? this.d.store()?.findRow(id)?.title : undefined
     void this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
-        if (problem) {
-          const which = title ? `“${title}”` : 'a session'
-          this.d.error(
-            `Could not stop ${which} on ${machine}: ${problem}. It is still running there.`
-          )
-        }
+        if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
       })
   }
