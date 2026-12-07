@@ -210,7 +210,7 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     expect(text.split(projectHeader(folder))).toHaveLength(2)
   })
 
-  it('joins the second copy of a table an older Koloft added into the first', () => {
+  it('drops the second copy of a table an older Koloft added, so the file has that table once', () => {
     const table = `${hookStateHeader(hook.key)}\r\ntrusted_hash = "sha256:old"\r\n`
     const { text } = trustOnTheMachine(
       () => `${table}\n${hookStateHeader(hook.key)}\ntrusted_hash = "sha256:old2"\n`,

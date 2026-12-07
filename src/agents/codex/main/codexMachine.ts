@@ -203,7 +203,8 @@ export function trustLines(folders: string[], hooks: { key: string; hash: string
     ({ key, hash }) =>
       `set_table_line ${shq(hookStateHeader(key))} ${shq(trustedHashLine(hash))} '^trusted_hash[ \\t]*='\n`
   )
-  return SET_CONFIG_TABLE_LINE + [...folderLines, ...hookLines].join('')
+  const lines = [...folderLines, ...hookLines]
+  return lines.length ? SET_CONFIG_TABLE_LINE + lines.join('') : ''
 }
 
 // ADR-0031
