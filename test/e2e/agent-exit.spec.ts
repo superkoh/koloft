@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import type { Page } from '@playwright/test'
+import type { Terminal } from '@xterm/xterm'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   agySessionCalls,
@@ -64,6 +66,18 @@ const AGENT = {
     calls: (env: E2EEnv): number => agySessionCalls(env).length
   }
 } as const
+
+const PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS =
+  '\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1004h\\033[?1006h'
+const WHEEL_TICKS_OF_SEVERAL_LINES = 300
+
+const screenModes = (page: Page, id: string): Promise<{ mouse: string; buffer: string }> =>
+  page.evaluate((tabId) => {
+    const term = (window as unknown as { __koloftTerms: Record<string, Terminal> }).__koloftTerms[
+      tabId
+    ]
+    return { mouse: term.modes.mouseTrackingMode, buffer: term.buffer.active.type }
+  }, id)
 
 const startupExitFile = (env: E2EEnv, backend: keyof typeof AGENT): string =>
   path.join(env.home, `fake-${backend}-exit`)
@@ -195,6 +209,66 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       await expect.poll(() => readCalls(env).length, { timeout: 30_000 }).toBe(2)
       expect(readCalls(env)[1].argv).toContain(first.sessionId)
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CC§12
+  test('a fullscreen Claude that turned on mouse and focus reports and then died leaves a screen a mouse drag selects text on, and whose wheel types nothing into the dead program', async ({
+    env
+  }) => {
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      const [tabId] = await termIds(page)
+      await page.evaluate(
+        ([id, line]) => window.api.terminal.write(id, line),
+        [tabId, `/sh printf '${PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS}'\r`]
+      )
+      await expect.poll(() => terminalText(page, tabId)).toContain('sh exit=0')
+      expect(await screenModes(page, tabId)).toEqual({ mouse: 'any', buffer: 'alternate' })
+
+      fs.writeFileSync(path.join(env.home, 'fake-claude-crash-after-end'), '3')
+      await runIn(page, centerTerm(page), '/exit')
+      await expect(row.locator('.ws-tab-sub')).toHaveText('main · exited (code 3)', {
+        timeout: 20_000
+      })
+      await expect
+        .poll(() => terminalText(page, tabId))
+        .toContain('[Koloft] Claude session ended unexpectedly (exit code 3)')
+      expect(await screenModes(page, tabId)).toEqual({ mouse: 'none', buffer: 'alternate' })
+
+      await page.evaluate((id) => {
+        const w = window as unknown as {
+          __koloftTerms: Record<string, Terminal>
+          __sentByEndedScreen: string[]
+        }
+        w.__sentByEndedScreen = []
+        w.__koloftTerms[id].onData((d) => w.__sentByEndedScreen.push(d))
+      }, tabId)
+      const screen = (await centerTerm(page).boundingBox())!
+      await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2)
+      await page.mouse.wheel(0, -WHEEL_TICKS_OF_SEVERAL_LINES)
+      await page.mouse.move(screen.x + 10, screen.y + 10)
+      await page.mouse.down()
+      await page.mouse.move(screen.x + screen.width / 2, screen.y + screen.height / 2, {
+        steps: 10
+      })
+      await page.mouse.up()
+      expect(
+        await page.evaluate((id) => {
+          const w = window as unknown as {
+            __koloftTerms: Record<string, Terminal>
+            __sentByEndedScreen: string[]
+          }
+          return { selected: w.__koloftTerms[id].hasSelection(), sent: w.__sentByEndedScreen }
+        }, tabId)
+      ).toEqual({ selected: true, sent: [] })
     } finally {
       await quitAndClose(app)
     }

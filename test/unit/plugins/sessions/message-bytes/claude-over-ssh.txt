@@ -47,7 +47,7 @@ noted on the machine: script 1 with set -- 'pty-target'
   its stdin: "koloft-session-7\n"
 
 === koloft session send from a session, the message holding </cross-session-message> ===
-the sender sees: exit 2: koloft session send: the message cannot hold the text </cross-session-message>.
+the sender sees: exit 2: koloft session send: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
 
 === the butler sends for the owner (an owed reply is recorded) ===
 the butler sees: exit 0: Sent to Target.
@@ -102,7 +102,7 @@ noted on the machine: script 1 with set -- 'pty-target'
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: false
-told to the sender later: to Target: the message cannot hold the text </cross-session-message>.
+told to the sender later: to Target: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
 
 === script 1, as run on the machine ===
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"'

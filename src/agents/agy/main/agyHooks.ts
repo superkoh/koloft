@@ -279,7 +279,7 @@ function titleSubagents(raw: unknown): AgyTitleSubagent[] | undefined {
   })
 }
 
-const NO_CONVERSATION_YET = ''
+export const NO_CONVERSATION_YET = ''
 
 // AGY§9 AGY§11
 function titleState(r: Record<string, unknown>): AgyTitleState | undefined {

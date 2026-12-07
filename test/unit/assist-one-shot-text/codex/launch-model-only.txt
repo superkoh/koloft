@@ -8,6 +8,8 @@ argv:
   "--ignore-rules"
   "-s"
   "read-only"
+  "-c"
+  "approval_policy=\"never\""
   "-m"
   "the-accounts-model"
   "-C"

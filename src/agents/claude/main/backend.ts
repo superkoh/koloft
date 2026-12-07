@@ -38,6 +38,7 @@ import type {
 } from '@core/agent/sessionBackends'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
+import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
 import { withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
@@ -112,6 +113,8 @@ import {
   claudePeerNames,
   claudePidsHolding,
   claudeShowsAPanelInTab,
+  heldOnMachineOutsideKoloft,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -173,7 +176,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow'>
+  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow' | 'newInTheMirrorSince'>
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -206,6 +209,7 @@ const SESSION_END_SETTLE_MS = 800
 const EVICTING_END_REASONS = new Set(['prompt_input_exit', 'logout'])
 const REMOTE_EXIT_SLACK_MS = 30_000
 const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
+const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 
@@ -282,6 +286,7 @@ export class ClaudeBackend implements SessionBackend {
     () => this.d.remoteTargets(),
     (dir, host) => this.watchHookRegistrations(dir, host)
   )
+  private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
@@ -295,7 +300,11 @@ export class ClaudeBackend implements SessionBackend {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
-      onThisMac: (tabId) => !d.tracker.remoteOf(tabId)
+      onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
+      onScreenNoSoonerThan: (tabId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host ? d.machines.newInTheMirrorSince(host) : Date.now()
+      }
     })
   }
 
@@ -480,7 +489,9 @@ export class ClaudeBackend implements SessionBackend {
     return true
   }
 
-  mirrorPulled(): void {}
+  mirrorPulled(host: string): void {
+    this.drainMirroredStatusLogs.get(host)?.()
+  }
 
   foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
     return [claudeRecordsFolder(landing)]
@@ -548,9 +559,24 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   async runningElsewhere(key: string): Promise<boolean> {
+    const home = this.homeOf(key)
+    if (home) return this.runsOnItsMachineOutsideKoloft(home, key)
     const closed = this.closedClaudes.get(key)
     const pid = await runningClaudePidBesides(key, closed?.pids ?? new Set(), closed?.until ?? 0)
     return pid !== null
+  }
+
+  // CC§11
+  private async runsOnItsMachineOutsideKoloft(home: string, sessionId: string): Promise<boolean> {
+    const machine = this.d.hosts.machineOf(home)
+    if (!machine || !this.d.machines.connected(machine.name)) return false
+    if (!this.goneFromTheMachine(machine.name, sessionId)) return false
+    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+    })
+    return (
+      listed.code === 0 && heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
+    )
   }
 
   workStillRunning(tabId: string): Promise<boolean> {
@@ -644,18 +670,13 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
-    const id = sessionIdOfTmux(tmuxName)
-    const title = id && this.d.store()?.findRow(id)?.title
+    const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
+    const title = id ? this.d.store()?.findRow(id)?.title : undefined
     void this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
-        if (problem) {
-          const which = title ? `“${title}”` : 'a session'
-          this.d.error(
-            `Could not stop ${which} on ${machine}: ${problem}. It is still running there.`
-          )
-        }
+        if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
       })
   }
@@ -806,9 +827,12 @@ export class ClaudeBackend implements SessionBackend {
       machine ? MIRROR_STATUS_LOG_POLL_MS : LOCAL_STATUS_LOG_POLL_MS,
       tabNoteFirst
     )
+    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainFollowedThatGrew)
     return () => {
       drops?.close()
-      logs()
+      logs.stop()
+      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainFollowedThatGrew)
+        this.drainMirroredStatusLogs.delete(machine)
     }
   }
 
@@ -823,7 +847,7 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): () => void {
+  ): { stop: () => void; drainFollowedThatGrew: () => void } {
     const drain = (name: string): void => {
       const full = path.join(dir, name)
       before?.(full)
@@ -837,19 +861,34 @@ export class ClaudeBackend implements SessionBackend {
         drain(name)
       })
     } catch {}
-    const poll = setInterval(() => {
-      void fs.promises.readdir(dir).then(
-        (names) => {
-          for (const name of names) {
-            if (name.endsWith(STATUS_LOG_SUFFIX)) drain(name)
-          }
-        },
-        () => {}
+    const logsIn = (): Promise<string[]> =>
+      fs.promises.readdir(dir).then(
+        (names) => names.filter((name) => name.endsWith(STATUS_LOG_SUFFIX)),
+        () => []
       )
-    }, pollMs)
-    return () => {
-      watcher?.close()
-      clearInterval(poll)
+    const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
+    const drainFollowedThatGrew = (): void => {
+      void logsIn().then((names) =>
+        Promise.all(
+          names.map(async (name) => {
+            const full = path.join(dir, name)
+            const followed = this.statusLogCursors.get(full)
+            if (!followed) return
+            const size = await fs.promises.stat(full).then(
+              (s) => s.size,
+              () => followed.offset
+            )
+            if (size !== followed.offset) drain(name)
+          })
+        )
+      )
+    }
+    return {
+      stop: () => {
+        watcher?.close()
+        clearInterval(poll)
+      },
+      drainFollowedThatGrew
     }
   }
 
@@ -1166,6 +1205,7 @@ export class ClaudeBackend implements SessionBackend {
       this.emit(obj.tabId, {
         type: 'bound',
         key: nextId,
+        ...(prevId && nextId !== prevId && obj.source === 'clear' && { startedOver: true }),
         ...(obj.source === 'compact' &&
           tracker.takeIdleCompaction(obj.tabId) && { idleCompaction: true })
       })
@@ -1312,14 +1352,10 @@ export class ClaudeBackend implements SessionBackend {
       : where.split(`/${SESSION_WORKTREES_FOLDER}/`)[0]
   }
 
-  resumePlan(key: string): Promise<ResumePlan> {
+  async resumePlan(key: string): Promise<ResumePlan> {
+    if (await this.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
     const home = this.homeOf(key)
-    return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localResumePlan(key)
-  }
-
-  private async localResumePlan(sessionId: string): Promise<ResumePlan> {
-    if (await this.runningElsewhere(sessionId)) return { action: 'unavailable', reason: 'running' }
-    return this.localWorktreePlan(sessionId)
+    return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localWorktreePlan(key)
   }
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
