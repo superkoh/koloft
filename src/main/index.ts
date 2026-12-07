@@ -3671,6 +3671,7 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
+    if (!restarting) sessionCommand.tabClosed(tabId)
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -3679,7 +3680,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
       resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
     ).then(() => true)
   }
-  return stopTabProcess(tabId, restarting)
+  return stopTabProcess(tabId, restarting).then((stopped) => {
+    if (stopped && !restarting) sessionCommand.tabClosed(tabId)
+    return stopped
+  })
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {

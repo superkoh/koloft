@@ -320,6 +320,7 @@ function harness(
     startedSessions,
     closeTab: (tabId) => {
       openTabs.delete(tabId)
+      inner.tabClosed(tabId)
     },
     moveTab: (oldTabId, newTabId) => {
       openTabs.delete(oldTabId)
@@ -2594,6 +2595,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('moved', 'Docs too.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('Docs too.')]))
     expect(replies).toEqual(['Fixed it.'])
+  })
+
+  it('a session started for a listener and closed before it replied owes nothing any more: neither the listener nor a session that messaged it hears a later turn on that tab id', async () => {
+    const open = [
+      ...live,
+      session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work', status: 'working' })
+    ]
+    const h = harness(
+      open,
+      {},
+      [],
+      conducting({
+        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
+      })
+    )
+    const replies: string[] = []
+    await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
+      replies.push(r)
+    )
+    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
+    await vi.waitFor(() => expect(h.waitsOnAnother('cond-id')).toBe(true))
+    h.closeTab('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Late.')).toBe(false)
+    expect(replies).toEqual([])
+    expect(h.lines.filter((l) => l.tabId === 'butler')).toEqual([])
   })
 })
 
