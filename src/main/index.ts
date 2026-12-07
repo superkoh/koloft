@@ -463,11 +463,11 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
-  bound: (tabId, key, idleCompaction) => {
+  bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
-    announceNow(SESSION_BOUND, { tabId, key, idleCompaction })
+    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)

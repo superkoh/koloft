@@ -342,6 +342,19 @@ describe('CodexSessions', () => {
     expect(deps.replaced).toHaveBeenCalledTimes(1)
   })
 
+  it('says a native new started the tab over, so a room follows it even once its first turn is in; the first bind and a switch do not', async () => {
+    const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+    const startedOver = (): unknown[] =>
+      vi
+        .mocked(deps.events)
+        .mock.calls.filter(([tab, e]) => tab === id && e.type === 'bound')
+        .map(([, e]) => e.type === 'bound' && e.startedOver)
+    bind()
+    bind(0, B, repo, 2)
+    bind(0, A, repo, 3, 'thread/resume')
+    expect(startedOver()).toEqual([undefined, true, undefined])
+  })
+
   it('keeps a bound run visible if saving its member fails', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     vi.spyOn(sessions.store, 'upsertMember').mockImplementation(() => {
