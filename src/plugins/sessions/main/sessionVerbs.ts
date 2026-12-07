@@ -34,7 +34,7 @@ import {
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { textItCannotHold, withoutBlankEdges } from './messageText'
+import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import type { SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
@@ -985,6 +985,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   messaged(tabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
   tabMoved(oldTabId: string, newTabId: string): void
+  tabClosed(tabId: string): void
   sendFrom(sender: string, ref: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   startForReply(
@@ -1101,10 +1102,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   ): Promise<AgentReply> => {
     const cannotHold = textItCannotHold(t.backend, text)
     if (cannotHold)
-      return refused(
-        `koloft session ${verb}: the message cannot hold the text ${cannotHold}.`,
-        EXIT_USAGE
-      )
+      return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
     const busy = t.tabId !== undefined && (await mightNotTakeItNow(t.backend, t.tabId))
     const assist = fromAssist ? caller.session.sessionId : undefined
@@ -1161,11 +1159,15 @@ export function sessionVerb(d: SessionVerbDeps): {
   const deliverOrReport = (
     from: Pick<AgentCaller, 'tabId' | 'session'>,
     to: Target,
-    text: string
-  ): void =>
+    text: string,
+    reportOn = from.tabId
+  ): void => {
+    const cannotHold = textItCannotHold(to.backend, text)
+    if (cannotHold) return d.undelivered(reportOn, to, cannotHoldRefusal(cannotHold))
     void deliver('send', to, text, from, false)
-      .then((reply) => reply.exit === 0 || d.undelivered(from.tabId, to, reply.text))
-      .catch((error: unknown) => d.undelivered(from.tabId, to, errorText(error)))
+      .then((reply) => reply.exit === 0 || d.undelivered(reportOn, to, reply.text))
+      .catch((error: unknown) => d.undelivered(reportOn, to, errorText(error)))
+  }
 
   const tellFromKoloft = async (tabId: string, text: string): Promise<boolean> => {
     const session = d.allSessions().find((s) => s.tabId === tabId)
@@ -1174,7 +1176,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const said = `${FROM_KOLOFT}${text}`
     const cannotHold = textItCannotHold(to.backend, said)
     if (cannotHold) {
-      d.undelivered(tabId, to, `the message cannot hold the text ${cannotHold}.`)
+      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
       return false
     }
     try {
@@ -1417,7 +1419,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
         if (starter?.tabId && !starter.overseer)
-          void deliver('send', starter, `${FROM_KOLOFT}${text}`, caller, false).catch(() => {})
+          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
       })
       return answered(
         [
@@ -1557,6 +1559,10 @@ export function sessionVerb(d: SessionVerbDeps): {
     messaged,
     startHelper,
     tabMoved,
+    tabClosed: (tabId) => {
+      repliesOwed.forget(tabId)
+      messagedBy.delete(tabId)
+    },
     sendFrom,
     tellFromKoloft,
     startForReply

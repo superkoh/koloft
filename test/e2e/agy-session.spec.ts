@@ -39,6 +39,7 @@ import {
   dialogPrimary,
   gitCommitAll,
   gitInit,
+  koloftSessionCommandFromAClaudeTabReadsAgysScreen,
   newSessionInWith,
   oneStillRunning,
   openMenu,
@@ -85,6 +86,8 @@ const IDLE_TO_SLEEP_MS = 3000
 const A_TURN_LONG_ENOUGH_TO_SEE_THE_DOT_GO_MS = '10000'
 const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
+const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
+const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
 
 const accountHome = (env: E2EEnv): string => path.join(env.userData, 'agy-homes', E2E_AGY_ACCOUNT)
 const ownersApp = (env: E2EEnv): string => path.join(ownersGemini(env), 'antigravity-cli')
@@ -614,6 +617,28 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
+  // AGY§23
+  test('koloft session command from another session hands back the card agy drew for /help, read off its screen soon after the Enter; a command agy does not know comes back as agy’s own refusal, never reaches the model, and leaves agy’s box empty for the next prompt', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const agy = await agyConversationOnceFirstTurnEnded(page)
+      await koloftSessionCommandFromAClaudeTabReadsAgysScreen(page, env, agy, () =>
+        transcriptOf(env, agy.id)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§12 AGY§13 AGY§17
   test('a command or subagent agy leaves running in the background shows the working lamp with ↻, named by its command line or subagent role, until it ends; /compact shows the row working while agy compacts and ends done, not working', async ({
     env
@@ -658,6 +683,39 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const { id } = await boundAgy(page)
       expect(transcriptOf(env, id)).toContain('Resuming from a compaction')
       expect(apiCalls(env).some((c) => c.method === 'StreamAgentStateUpdates')).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§10 AGY§16
+  test('agy answering while a command it started still runs in the background, then carrying on by itself once that command ends with no status frame of its own, shows the row working again until its last answer', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgy(page, env)
+      const row = agyRows(page)
+      await runIn(page, centerTerm(page), `/bg-carry-on ${COMMAND_OUTLASTING_ITS_TURN}`)
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      const { tabId } = await boundAgy(page)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain(`Carrying on after ${COMMAND_OUTLASTING_ITS_TURN}`)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
+      await page.waitForTimeout(A_LATE_ROW_UPDATE_HAS_LANDED_MS)
+      expect(await row.getAttribute('class')).toMatch(/\bst-working\b/)
+      fs.writeFileSync(path.join(env.home, 'fake-agy-carry-on-go'), '')
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
+      await expect
+        .poll(() => terminalText(page, tabId))
+        .toContain(`Carried on after ${COMMAND_OUTLASTING_ITS_TURN}`)
     } finally {
       await quitAndClose(app)
     }

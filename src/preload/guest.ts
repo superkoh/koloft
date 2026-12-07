@@ -63,6 +63,7 @@ interface PageField {
 }
 
 interface PageEvent {
+  isTrusted: boolean
   composedPath(): PageField[]
   stopImmediatePropagation(): void
 }
@@ -136,33 +137,40 @@ for (const whatAFieldHearsWhenTheCaretMoves of ['blur', 'focusout', 'focus', 'fo
     },
     true
   )
-page.addEventListener(
-  'compositionstart',
-  (e) => {
-    fieldWithAWordOpen = e.composedPath()[0] ?? null
-  },
-  true
-)
+const tellMainTheUsersWordIsOpen = (open: boolean): void =>
+  ipcRenderer.send('browser:user-composing', open)
+const askTheWindowToHandItBack = (): void => ipcRenderer.send('browser:input-method-back-needed')
+const aWordIsOpen = (e: PageEvent): void => {
+  if (!e.isTrusted) return
+  fieldWithAWordOpen = e.composedPath()[0] ?? null
+  tellMainTheUsersWordIsOpen(true)
+}
+page.addEventListener('compositionstart', aWordIsOpen, true)
+page.addEventListener('compositionupdate', aWordIsOpen, true)
+const theUsersWordWasOpenUntilNow = (): boolean => {
+  if (!fieldWithAWordOpen) return false
+  fieldWithAWordOpen = null
+  tellMainTheUsersWordIsOpen(false)
+  return true
+}
 page.addEventListener(
   'compositionend',
   () => {
-    fieldWithAWordOpen = null
-    if (!owedOnceTheWordIsPicked) return
+    if (!theUsersWordWasOpenUntilNow() || !owedOnceTheWordIsPicked) return
     owedOnceTheWordIsPicked = false
-    page.setTimeout(handTheInputMethodBack, 0)
+    askTheWindowToHandItBack()
   },
   true
 )
 ipcRenderer.on('browser:take-input-method-back', handTheInputMethodBack)
 
-const fieldLeft = (): void => ipcRenderer.send('browser:page-field-left')
 // PLATFORM§10
 page.addEventListener(
   'focusout',
   (e) => {
     if (!isATextField(e.composedPath()[0] ?? null)) return
     page.setTimeout(() => {
-      if (!page.document.hasFocus() || !takesTyping(caretHolder())) fieldLeft()
+      if (!page.document.hasFocus() || !takesTyping(caretHolder())) askTheWindowToHandItBack()
     }, 0)
   },
   true
@@ -170,7 +178,8 @@ page.addEventListener(
 page.addEventListener(
   'pagehide',
   () => {
-    if (takesTyping(caretHolder())) fieldLeft()
+    theUsersWordWasOpenUntilNow()
+    if (takesTyping(caretHolder())) askTheWindowToHandItBack()
   },
   true
 )

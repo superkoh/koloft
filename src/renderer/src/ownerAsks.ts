@@ -15,9 +15,10 @@ export function useWatchOwnerAsks(): void {
 export function useAskedTabs(): readonly { tabId: string }[] {
   const lists = useEachAsker((asker) => asker.useAsked())
   const instructionAsks = useStore((s) => s.instructionAsks)
+  const pageAsks = useStore((s) => s.pageAsks)
   return useMemo(
-    () => [...lists.flatMap((list) => list ?? NOTHING), ...instructionAsks],
-    [...lists, instructionAsks]
+    () => [...lists.flatMap((list) => list ?? NOTHING), ...instructionAsks, ...pageAsks],
+    [...lists, instructionAsks, pageAsks]
   )
 }
 

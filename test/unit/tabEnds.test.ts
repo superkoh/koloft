@@ -224,13 +224,19 @@ async function aTabOfEveryAgent() {
   const whenTornDown: ((exit: TabEnded) => void)[] = []
   const lifecycle = new TabLifecycle()
   const backends = new SessionBackends(nothingListensToTheSessions())
-  const agyAsABackend = agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+  const agyAsABackend = agyBackend(
+    agy,
+    NO_RESUME_IS_PLANNED_HERE,
+    () => NO_RESUME_IS_PLANNED_HERE,
+    () => false
+  )
   const codexAsABackend = codexBackend(
     codex,
     NO_RESUME_IS_PLANNED_HERE,
     () => NO_RESUME_IS_PLANNED_HERE,
     async () => {},
-    async () => undefined
+    async () => undefined,
+    () => false
   )
   for (const backend of [claude, agyAsABackend, codexAsABackend]) backends.register(backend)
   subscribeTabSubsystems(lifecycle, {
