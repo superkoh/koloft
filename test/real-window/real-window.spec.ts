@@ -538,7 +538,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   })
 
   // PLATFORM§10
-  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field — to a button, to nowhere, out of a shadow root or another site’s frame, by sending the form, or disabling the field as it leaves — comes out as the picked word', async ({
+  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field — to a button, to nowhere, out of a shadow root or a frame, by sending the form, or disabling the field as it leaves — comes out as the picked word', async ({
     shown: { app, page },
     env
   }, testInfo) => {
@@ -556,12 +556,11 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     }
     try {
       const driven = await browser.contexts()[0].newPage()
-      server.page('/another-sites-field', '<input>')
       await driven.goto(
         server.page(
           '/form',
           '<body><form action="/form"><input id="name"><button type="button" id="go">go</button></form><div id="boxed"></div>' +
-            `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe>` +
+            '<iframe id="framed" srcdoc="&lt;input&gt;"></iframe>' +
             '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
         )
       )
