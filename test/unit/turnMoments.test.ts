@@ -8,7 +8,6 @@ import {
   TURN_STARTED
 } from '../../src/core/moment'
 import { knowPluginStates } from '../../src/core/switches'
-import type { AskPayload } from '../../src/shared/sessionEvent'
 import type { Turn } from '../../src/shared/turns'
 import { PLUGINS } from '../../src/plugins/list'
 import { followEachTurn } from '../../src/plugins/sessions/main/sessionHooks'
@@ -19,10 +18,9 @@ import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHoo
 import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
 
 const turn = { reply: 'done', said: [] } as unknown as Turn
-const ask = {} as AskPayload
 
 function wired(
-  o: { handsOff?: boolean; asksMade?: boolean; askKept?: boolean; butlerTab?: boolean } = {}
+  o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean; turnsYet?: boolean } = {}
 ): {
   moments: Moments
   calls: string[]
@@ -47,9 +45,8 @@ function wired(
         return !!o.handsOff
       }
     },
-    asks: () => (o.asksMade === false ? null : { onAsk: (tabId) => say('asks.onAsk')(tabId) }),
-    askBeforeAsksAreMade: say('row shows the ask'),
-    askAsItsAgentGaveIt: () => (o.askKept === false ? undefined : ask)
+    asks: () => (o.asksMade === false ? null : {}),
+    askBeforeAsksAreMade: say('row shows the ask')
   })
   butlerFollowsEachTurn(moments, {
     butler: () => ({ onBound: say('butler.onBound'), isButlerTab: () => !!o.butlerTab }),
@@ -85,13 +82,13 @@ function wired(
     relay: () => ({
       turnEnded: (tabId) => say('relay.turnEnded')(tabId),
       stoppedAsking: () => {},
-      codexAsked: () => {}
+      askedAtItsState: () => {}
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => ({
       bound: async (tabId, _key, fresh) => say('rooms.bound')(tabId, await fresh())
     }),
-    noTurnsYet: async () => true,
+    noTurnsYet: async () => !o.turnsYet,
     buttons: () => null,
     askChannelOf: () => undefined,
     pendingAskOf: async () => undefined,
@@ -130,8 +127,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => handsOff },
       asks: () => null,
-      askBeforeAsksAreMade: () => {},
-      askAsItsAgentGaveIt: () => undefined
+      askBeforeAsksAreMade: () => {}
     })
     const ended = (): Promise<unknown> =>
       moments.announce(TURN_ENDED, { tabId: 't1', turn }).catch(() => undefined)
@@ -158,13 +154,12 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     expect(calls).toEqual(['judge.prompted t1', 'digest.prompted t1'])
   })
 
-  it('a question goes to the session’s asks, as its agent gave it, and the Inbox; before the asks exist it shows on its row; with nothing kept for its tab only the Inbox hears', () => {
-    for (const [asksMade, askKept, heard] of [
-      [true, true, ['asks.onAsk t1', 'inbox.asked t1']],
-      [false, true, ['row shows the ask t1', 'inbox.asked t1']],
-      [true, false, ['inbox.asked t1']]
+  it('a question reaches the Inbox; before the asks exist it also shows on its row', () => {
+    for (const [asksMade, heard] of [
+      [true, ['inbox.asked t1']],
+      [false, ['row shows the ask t1', 'inbox.asked t1']]
     ] as const) {
-      const { moments, calls } = wired({ asksMade, askKept })
+      const { moments, calls } = wired({ asksMade })
       void moments.announce(QUESTION_ASKED, { tabId: 't1', id: '1' })
       expect(calls).toEqual(heard)
     }
@@ -173,7 +168,12 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
   it('a bind reaches slash commands, the butler, the Inbox, scheduled runs and Discord; the butler’s own tab also wakes the asleep watch and the answerable marks', async () => {
     for (const butlerTab of [false, true]) {
       const { moments, calls, settle } = wired({ butlerTab })
-      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: false })
+      void moments.announce(SESSION_BOUND, {
+        tabId: 't1',
+        key: 'k1',
+        idleCompaction: false,
+        startedOver: false
+      })
       await settle()
       expect(calls).toEqual([
         'slash.bound t1 k1',
@@ -187,18 +187,30 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a room counts a bind as a new conversation only when it is no idle compaction and the session has no turn yet', async () => {
-    const { moments, calls, settle } = wired()
-    void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: true })
-    await settle()
-    expect(calls).toContain('rooms.bound t1 false')
+  it('a room counts a bind as a new conversation when it is no idle compaction and the agent says the tab started over, or the session has no turn yet', async () => {
+    for (const [bind, turnsYet, fresh] of [
+      [{ idleCompaction: true, startedOver: false }, false, false],
+      [{ idleCompaction: false, startedOver: false }, false, true],
+      [{ idleCompaction: false, startedOver: false }, true, false],
+      [{ idleCompaction: false, startedOver: true }, true, true]
+    ] as const) {
+      const { moments, calls, settle } = wired({ turnsYet })
+      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', ...bind })
+      await settle()
+      expect(calls).toContain(`rooms.bound t1 ${fresh}`)
+    }
   })
 
   it('while Discord is off a bind still reaches its rooms, so a room follows a new conversation started then, but not its typing', async () => {
     const { moments, calls, settle } = wired()
     try {
       knowPluginStates({ discord: { on: false } })
-      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: false })
+      void moments.announce(SESSION_BOUND, {
+        tabId: 't1',
+        key: 'k1',
+        idleCompaction: false,
+        startedOver: false
+      })
       await settle()
     } finally {
       knowPluginStates({})

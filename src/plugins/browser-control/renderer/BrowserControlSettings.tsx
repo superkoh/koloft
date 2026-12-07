@@ -2,14 +2,9 @@ import type { JSX } from 'react'
 import { Switch } from '@renderer/components/settings/Switch'
 import { useSettingsUpdate } from '@renderer/components/settings/useSettingsUpdate'
 import { useStore } from '@renderer/store'
-import { SESSION_BACKENDS, shortProductList, whenAny } from '@shared/sessionBackend'
-import { reachesTheWorkbenchBrowserOverSsh } from '../skill/text'
+import { SESSION_BACKENDS, shortProductList } from '@shared/sessionBackend'
 
-const OVER_SSH = whenAny(
-  shortProductList(SESSION_BACKENDS.filter(reachesTheWorkbenchBrowserOverSsh), 'and'),
-  (products) =>
-    `${products} sessions on another machine (over SSH) can drive it too, but never open this Mac's files or its local web servers. `
-)
+const OVER_SSH = `${shortProductList(SESSION_BACKENDS, 'and')} sessions on another machine (over SSH) can drive it too, but never open this Mac's files or its local web servers. `
 
 export function BrowserControlSettings(): JSX.Element {
   const browserControl = useStore((s) => s.settings.browserControl)

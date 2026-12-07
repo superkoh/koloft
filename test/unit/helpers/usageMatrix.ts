@@ -1,7 +1,7 @@
 import type {
   AccountKind,
   AccountView,
-  CodexLimits,
+  WindowLimits,
   QuotaBucket,
   UsageSnapshot
 } from '../../../src/shared/types'
@@ -96,7 +96,7 @@ export const CLAUDE_SETS: Record<string, AccountView[]> = {
   ]
 }
 
-function limits(l: Partial<CodexLimits>): CodexLimits {
+function limits(l: Partial<WindowLimits>): WindowLimits {
   return {
     windows: [
       { minutes: 300, used: 0.25, resetsAt: S + 4 * HOUR + 30 * MIN },
@@ -161,6 +161,13 @@ export const CODEX_SETS: Record<string, AccountView[]> = {
     view('b', 'codex-home', {
       limits: limits({ windows: [{ minutes: 300, used: 1, resetsAt: S + HOUR }] })
     })
+  ],
+  codexFallback: [
+    view('a', 'codex-home', { limits: limits({ windows: cappedWindows }) }),
+    view('b', 'codex-home', {
+      limits: limits({ windows: [{ minutes: 300, used: 1, resetsAt: S + HOUR }] })
+    }),
+    view('byok', 'codex-home', { apiKey: true })
   ]
 }
 
@@ -168,6 +175,8 @@ const buckets: QuotaBucket[] = [
   { label: 'Gemini Models · 7d', used: 0.42, resetsAt: S + 4 * DAY, minutes: 10080 },
   { label: 'Gemini Models · 5h', used: 0.1, resetsAt: S + 3 * HOUR, minutes: 300 }
 ]
+
+const drainedBuckets: QuotaBucket[] = buckets.map((b) => ({ ...b, used: 1 }))
 
 export const AGY_SETS: Record<string, AccountView[]> = {
   agyOne: [view('google', 'agy-home', { quota: buckets, quotaAt: NOW })],
@@ -181,6 +190,7 @@ export const AGY_SETS: Record<string, AccountView[]> = {
     view('empty', 'agy-home', { quota: [], quotaAt: NOW }),
     view('flaky', 'agy-home', { quota: buckets, quotaAt: NOW, probeError: 'network' }),
     view('offline', 'agy-home', { probeError: 'network' }),
+    view('no-agy', 'agy-home', { probeError: 'program-missing' }),
     view('new', 'agy-home'),
     view('logged-off', 'agy-home', { status: 'expired' }),
     view('stale-off', 'agy-home', { status: 'expired', quota: buckets, quotaAt: NOW }),
@@ -188,7 +198,12 @@ export const AGY_SETS: Record<string, AccountView[]> = {
     view('gemini-key', 'agy-home', { apiKey: true }),
     view('badkey', 'agy-home', { apiKey: true, probeError: 'expired' })
   ],
-  agyKeyOnly: [view('gemini-key', 'agy-home', { apiKey: true })]
+  agyKeyOnly: [view('gemini-key', 'agy-home', { apiKey: true })],
+  agyFallback: [
+    view('google', 'agy-home', { quota: drainedBuckets, quotaAt: NOW }),
+    view('work', 'agy-home', { quota: drainedBuckets, quotaAt: NOW }),
+    view('gemini-key', 'agy-home', { apiKey: true })
+  ]
 }
 
 export const ACCOUNT_SETS: Record<string, AccountView[]> = {
@@ -202,4 +217,13 @@ export const ACCOUNT_SETS: Record<string, AccountView[]> = {
   ],
   codexAndAgyOnly: [...CODEX_SETS.codexEveryState, ...AGY_SETS.agyOne],
   agyAndKeyOnly: [...AGY_SETS.agyKeyOnly, ...CODEX_SETS.codexOne]
+}
+
+export const FALLBACK_WITH_ONE_SIGNED_OUT: Record<string, AccountView[]> = {
+  claude: [view('signed-out', 'oauth', { status: 'expired' }), ...CLAUDE_SETS.claudeFallback],
+  codex: [
+    view('signed-out', 'codex-home', { status: 'expired' }),
+    ...CODEX_SETS.codexFallback.slice(1)
+  ],
+  agy: [view('signed-out', 'agy-home', { status: 'expired' }), ...AGY_SETS.agyFallback.slice(1)]
 }

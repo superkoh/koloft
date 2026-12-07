@@ -155,7 +155,7 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     expect(await api().pending('c1')).toBeUndefined()
   })
 
-  it('answers an approval with allow or deny, and each question of an ask with the picked option id or the owner’s own words, for the step that waits', async () => {
+  it('answers an approval with allow or deny, a deny carrying the owner’s words when there are some, and each question of an ask with the picked option id or the owner’s own words, for the step that waits', async () => {
     const ask: PendingInteraction = {
       trajectoryId: 't1',
       stepIndex: 4,
@@ -171,12 +171,21 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         { question: 'Which size?', options: [{ id: 's', text: 'Small' }] }
       ]
     }
-    await api().allow('c1', { ...ask, kind: 'command' }, false)
+    await api().allow('c1', { ...ask, kind: 'command' }, false, undefined)
+    await api().allow('c1', { ...ask, kind: 'command' }, false, 'use pnpm instead')
     await api().answer('c1', ask, [{ pick: 2 }, { words: 'Medium, please' }])
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
         cascadeId: 'c1',
         interaction: { trajectoryId: 't1', stepIndex: 4, permission: { allow: false } }
+      },
+      {
+        cascadeId: 'c1',
+        interaction: {
+          trajectoryId: 't1',
+          stepIndex: 4,
+          permission: { allow: false, userDenyInstruction: 'use pnpm instead' }
+        }
       },
       {
         cascadeId: 'c1',

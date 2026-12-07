@@ -1,5 +1,5 @@
 import { shq } from '@shared/shellQuote'
-import { HANDOVER_OPENING } from '@core/handOver'
+import { HANDOVER_OPENING, RESULT_PLACEHOLDER, SEND_THE_RESULT_BACK } from '@core/handOver'
 import {
   isAnOpeningRule,
   messageArrivesRules,
@@ -79,7 +79,7 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
-const ASLEEP_PUSHED_SUFFIX = '.asleep'
+export const ASLEEP_PUSHED_SUFFIX = '.asleep'
 
 const keepGoingWhileTheSwitchIsOn = (rule: TurnAboutToEndRule): string =>
   `  asleep="\${notice%/*}/${rule.whileSwitchIsOn}"
@@ -134,10 +134,14 @@ export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|agen
 
 export const insideAJsonString = (text: string): string => JSON.stringify(text).slice(1, -1)
 
-const inASingleQuotedSedProgram = (text: string): string =>
+export const inASingleQuotedSedProgram = (text: string): string =>
   insideAJsonString(text)
     .replace(/[.[\]()*+?^$|{}\\/]/g, '\\$&')
     .replaceAll("'", "'\\''")
+
+export const HAND_BACK_LINE_ERE = `koloft session send [^ ]+ ${inASingleQuotedSedProgram(RESULT_PLACEHOLDER)}\\\\n\\\\n`
+export const RESULT_GOES_BACK_ERE = `${inASingleQuotedSedProgram(SEND_THE_RESULT_BACK)} ${HAND_BACK_LINE_ERE}`
+export const CUT_AN_ENGLISH_HANDOVER = `s/^${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}//`
 
 const openingsCutFromTheOwnersWords = (): string[] =>
   messageArrivesRules()
@@ -146,11 +150,12 @@ const openingsCutFromTheOwnersWords = (): string[] =>
 
 const cutTheOpening = (opening: string): string[] => [
   `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}//'`,
-  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`
+  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`,
+  `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
 
 const QUOTE_PROMPT_SED = [
-  `-e 's/^${HANDOVER_OPENING}.*koloft session send [^ ]+ \\\\"<your result>\\\\"\\\\n\\\\n//'`,
+  `-e '${CUT_AN_ENGLISH_HANDOVER}'`,
   ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening),
   `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`
 ].join(' \\\n      ')
@@ -193,6 +198,7 @@ quote_prompt() {
 }
 save_quote() {
   q="$(quote_prompt)"
+  [ -n "$q" ] || return 0
   if [ ! -s "$said" ] || shows_language "$q"; then printf '%s\\n' "$q" > "$said"; fi
 }`
 

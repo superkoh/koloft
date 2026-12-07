@@ -1,12 +1,14 @@
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { gitInit, startSessionIn, clickAppMenuItem } from './helpers/p1'
+import type { E2EEnv } from './helpers/env'
+import { gitInit, startSessionIn, clickAppMenuItem, switchToRow, wsRows } from './helpers/p1'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
   BROWSER_MENU_IDS,
+  closeBrowser,
   downloadedFiles,
   globeIcon,
   guestByUrl,
@@ -745,6 +747,145 @@ document.getElementById('go').addEventListener('click', async function () {
     }
   })
 
+  const ASKS_WHEN_TOLD = `<!doctype html><html><head><meta charset="utf-8"><title>Asks when told</title></head>
+<body><div id="mic"></div><div id="geo"></div>
+<script>
+window.__askMic = function () {
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(
+    function (s) { s.getTracks().forEach(function (t) { t.stop() }); document.getElementById('mic').textContent = 'granted' },
+    function (e) { document.getElementById('mic').textContent = e.name }
+  )
+}
+window.__askGeo = function () {
+  navigator.geolocation.getCurrentPosition(
+    function () { document.getElementById('geo').textContent = 'granted' },
+    function (e) { document.getElementById('geo').textContent = 'error:' + e.code }
+  )
+}
+window.__goFull = function () {
+  return document.body.requestFullscreen().then(function () { return 'ok' }, function (e) { return 'rejected:' + e.name })
+}
+</script></body></html>`
+
+  async function pageInSessionAThenSessionBOnScreen(
+    app: ElectronApplication,
+    page: Page,
+    env: E2EEnv,
+    url: string,
+    opts: { shutTheWorkbenchInA?: boolean } = {}
+  ): Promise<{ guest: Page; rowA: Locator }> {
+    gitInit(env.workspaces.a)
+    gitInit(env.workspaces.b)
+    await startSessionIn(page, 'ws-a')
+    await browserSession(page)
+    await typeInAddressBar(page, url)
+    const guest = await guestByUrl(app, url)
+    if (opts.shutTheWorkbenchInA) await closeBrowser(page)
+    await startSessionIn(page, 'ws-b')
+    await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
+    return { guest, rowA: wsRows(page, 'ws-a').first() }
+  }
+
+  test('BB-C73: a page in a session not on screen that asks for a permission shows no bar over the session on screen; its own row shows the red dot, and the bar shows once that session is on screen, its Workbench opened though it was shut', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const { guest, rowA } = await pageInSessionAThenSessionBOnScreen(
+        app,
+        page,
+        env,
+        server.page('/asks-off-screen', ASKS_WHEN_TOLD),
+        { shutTheWorkbenchInA: true }
+      )
+      await guest.evaluate(() => (window as unknown as { __askMic(): void }).__askMic())
+
+      await expect(rowA).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await expect(page.locator(BROWSER.permissionDeny)).toHaveCount(0)
+
+      await switchToRow(page, rowA)
+      const deny = page.locator(BROWSER.permissionDeny).first()
+      await expect(deny).toBeVisible({ timeout: 30_000 })
+      await deny.click()
+      await expect(guest.locator('#mic')).toHaveText('NotAllowedError', { timeout: 30_000 })
+
+      await switchToRow(page, wsRows(page, 'ws-b').first())
+      await expect(rowA).not.toHaveClass(/\bst-approval\b/)
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('BB-C75: one site asking the same thing from pages in two sessions is answered once: refusing it in the session on screen answers the other session’s page too and clears its red dot', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const url = server.page('/asks-twice', ASKS_WHEN_TOLD)
+      const { guest: guestA, rowA } = await pageInSessionAThenSessionBOnScreen(app, page, env, url)
+      await guestA.evaluate(() => (window as unknown as { __askGeo(): void }).__askGeo())
+      await expect(rowA).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+
+      await browserSession(page)
+      await typeInAddressBar(page, `${url}?in-b`)
+      const guestB = await guestByUrl(app, `${url}?in-b`)
+      await guestB.evaluate(() => (window as unknown as { __askGeo(): void }).__askGeo())
+      const deny = page.locator(BROWSER.permissionDeny).first()
+      await expect(deny).toBeVisible({ timeout: 30_000 })
+      await deny.click()
+
+      await expect(guestB.locator('#geo')).toHaveText(`error:${GEOLOCATION_PERMISSION_DENIED}`, {
+        timeout: 30_000
+      })
+      await expect(guestA.locator('#geo')).toHaveText(`error:${GEOLOCATION_PERMISSION_DENIED}`, {
+        timeout: 30_000
+      })
+      await expect(rowA).not.toHaveClass(/\bst-approval\b/)
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('BB-C74: a page in a session not on screen that goes full screen is taken out of it at once, so the session on screen stays as it is and the window can still be clicked', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const { guest, rowA } = await pageInSessionAThenSessionBOnScreen(
+        app,
+        page,
+        env,
+        server.page('/full-off-screen', ASKS_WHEN_TOLD)
+      )
+      const went = await guest.evaluate(() =>
+        (window as unknown as { __goFull(): Promise<string> }).__goFull()
+      )
+      expect(went).toBe('ok')
+      await expect
+        .poll(() => guest.evaluate(() => document.fullscreenElement === null), { timeout: 30_000 })
+        .toBe(true)
+      await expect
+        .poll(() => page.evaluate(() => document.fullscreenElement === null), { timeout: 30_000 })
+        .toBe(true)
+      await expect(page.locator(BROWSER.pageFullscreen)).toHaveCount(0)
+
+      await switchToRow(page, rowA)
+      await expect(page.locator(BROWSER.pageFullscreen)).toHaveCount(0)
+      expect(await guest.evaluate(() => document.fullscreenElement === null)).toBe(true)
+    } finally {
+      await server.close()
+    }
+  })
+
   test('BB-C70: a page "Copy" button\'s writeText() resolves and the grant is recorded, with the real clipboard untouched', async ({
     app,
     page,
@@ -787,7 +928,7 @@ document.getElementById('go').addEventListener('click', async function () {
     }
   })
 
-  test('BB-C62: HTTP basic auth challenges only the main frame and shows origin+realm without memory (sub-resource half first, so no cached credential can mask it)', async ({
+  test('BB-C62: HTTP basic auth challenges only the main frame and shows origin+realm without memory, on its own page with the keys in it, and gone once the page moves on so the next challenge shows (sub-resource half first, so no cached credential can mask it)', async ({
     app,
     page,
     env
@@ -809,6 +950,8 @@ document.getElementById('go').addEventListener('click', async function () {
       await typeInAddressBar(page, server.url('/auth'))
       const modal = page.locator(BROWSER.modal)
       await expect(modal).toBeVisible({ timeout: 40_000 })
+      await expect(page.locator(`.wb-panel .wb-body ${BROWSER.modal}`)).toBeVisible()
+      await expect(modal.getByPlaceholder('Username')).toBeFocused()
       await expect(modal).toContainText(server.origin)
       await expect(modal).toContainText(BASIC_REALM)
 
@@ -818,6 +961,17 @@ document.getElementById('go').addEventListener('click', async function () {
         els.map((el) => (el as HTMLInputElement).value)
       )
       expect(values.every((v) => v === '')).toBe(true)
+
+      await typeInAddressBar(
+        page,
+        server.page('/after-auth', '<title>after</title><p id="after">after</p>')
+      )
+      await expect(
+        (await guestByUrl(app, server.url('/after-auth'))).locator('#after')
+      ).toBeVisible({ timeout: 30_000 })
+      await expect(modal).toHaveCount(0)
+      await typeInAddressBar(page, server.url('/auth'))
+      await expect(modal).toBeVisible({ timeout: 40_000 })
     } finally {
       await server.close()
     }

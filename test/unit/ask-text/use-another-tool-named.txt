@@ -6,7 +6,7 @@ the session row's small line: Wants to use: ping
 Discord card: body:
     Claude asks to use mcp__probe__ping:
     {"host":"example.com"}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: mcp__probe__ping: {"host":"example.com"}
@@ -47,7 +47,7 @@ the session row's small line: Wants to use: ping
 Discord card: body:
     Claude asks to use mcp__probe__ping:
     {"host":"example.com"}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: mcp__probe__ping: {"host":"example.com"}
@@ -75,64 +75,80 @@ what reached the agent: keys pressed: "\u001b"
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u001b"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: keys pressed: "\u001b"
+--- answered "maybe" with koloft session answer ---
+Koloft said: (taken, no refusal)
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: maybe
+
+## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
+the sample: the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta
+the raw ask: app-server frame: {"id":7,"method":"mcpServer/elicitation/request","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","serverName":"probe","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"ping","tool_params_display":[{"name":"host","value":"example.com","display_name":"host"}]},"message":"Allow the probe MCP server to run tool \"ping\"?","requestedSchema":{"type":"object","properties":{}}}}
+the session row's small line: Asks: Allow the probe MCP server to run tool "ping"? host: example.com
+Discord card: body:
+    Allow the probe MCP server to run tool "ping"?
+    
+    host: example.com
+    1. Allow — Run the tool and continue
+    2. Allow for this session — Run the tool and remember this choice for this session
+    3. Always allow — Run the tool and remember this choice for future tool calls
+    4. Cancel — Cancel this tool call
+Discord card: footnote: -# Reply with the number or the name of one option.
+Discord card: buttons: 1. Allow | 2. Allow for this session | 3. Always allow | 4. Cancel
+Inbox card: title: “Fix the docs” asks a question
+Inbox card: quote: (nothing)
+Inbox card: questions:
+    “Allow the probe MCP server to run tool "ping"?
+    
+    host: example.com”: options Allow | Allow for this session | Always allow | Cancel; several picks: no; own-words box: no
+Inbox card: text: (nothing)
+Inbox card: buttons: Answer
+the butler's owner-asleep report, the part that says what was asked: asked the owner "Allow the probe MCP server to run tool "ping"? host: example.com 1. Allow — Run the tool and continue 2. Allow for this session — Run the tool and remember this choice for this session 3. Always allow…"
+this ask's id: the app-server's request id: 7
+--- pressed the Discord card's first button, "1. Allow" ---
+the card now says: -# ✅ 1. Allow
+Discord said: (nothing)
+what reached the agent: keys pressed: "1"
+--- replied "yes" in the session's Discord room ---
+Discord said: under the message: Tap a button, or reply with the number or the name of one option. To answer in your own words, answer it at the Mac.
+handed to the session as a message: (nothing)
+what reached the agent: (nothing)
+--- answered "yes" with koloft session answer ---
+Koloft said: Reply with the number or the name of one option.
+what reached the agent: (nothing)
+--- replied "no" in the session's Discord room ---
+Discord said: reacted ✅
+handed to the session as a message: (nothing)
+what reached the agent: keys pressed: "\u001b"
+--- answered "no" with koloft session answer ---
+Koloft said: (taken, no refusal)
+what reached the agent: keys pressed: "\u001b"
+--- replied "maybe" in the session's Discord room ---
+Discord said: under the message: Tap a button, or reply with the number or the name of one option. To answer in your own words, answer it at the Mac.
 handed to the session as a message: (nothing)
 what reached the agent: (nothing)
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
-
-## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
-the sample: the MCP tool approval Codex measured (CODEX§20): an elicitation form with no fields
-the raw ask: app-server frame: {"id":7,"method":"mcpServer/elicitation/request","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","serverName":"probe","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"]},"message":"Allow the probe MCP server to run tool \"ping\"?","requestedSchema":{"type":"object","properties":{}}}}
-the session row's small line: (nothing)
-Discord card: body: Koloft cannot read this question from here. Ask Alfred to press its keys for you.
-Discord card: footnote: (nothing)
-Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” is waiting for you in its tab
-Inbox card: quote: (nothing)
-Inbox card: questions: (nothing)
-Inbox card: text: Koloft cannot show what it asks here. Open the session to answer it.
-Inbox card: buttons: (nothing)
-the butler's owner-asleep report, the part that says what was asked: (nothing)
-this ask's id: none: Koloft holds no ask it can read
---- replied "yes" in the session's Discord room ---
-Discord said: reacted ⏳
-handed to the session as a message: [Discord] yes
-what reached the agent: (nothing)
---- answered "yes" with koloft session answer ---
-Koloft said: Codex is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list. The butler can still answer this one by pressing its keys.
-what reached the agent: (nothing)
---- replied "no" in the session's Discord room ---
-Discord said: reacted ⏳
-handed to the session as a message: [Discord] no
-what reached the agent: (nothing)
---- answered "no" with koloft session answer ---
-Koloft said: Codex is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list. The butler can still answer this one by pressing its keys.
-what reached the agent: (nothing)
---- replied "maybe" in the session's Discord room ---
-Discord said: reacted ⏳
-handed to the session as a message: [Discord] maybe
-what reached the agent: (nothing)
---- answered "maybe" with koloft session answer ---
-Koloft said: Codex is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list. The butler can still answer this one by pressing its keys.
+Koloft said: Reply with the number or the name of one option.
 what reached the agent: (nothing)
 
 ## Antigravity, read through its API (a tab on this Mac)
-the sample: the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger
 the raw ask:
-    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"schedule","args":{"DurationSeconds":1800,"Prompt":"Look again"}}}
-    7501 status: state=blocked, kind=permission, msg="Approve Schedule"
-the session row's small line: Asks: Approve Schedule
-Discord card: body: Antigravity asks for your approval: Approve Schedule
-Discord card: footnote: -# Reply yes or no.
+    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
+    7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
+the session row's small line: Wants to use: ping
+Discord card: body:
+    Antigravity asks to use probe/ping:
+    {"host":"example.com"}
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve Schedule
+Inbox card: title: “Fix the docs” wants to use a tool
+Inbox card: quote: probe/ping: {"host":"example.com"}
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks for your approval: Approve Schedule"
+the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to use probe/ping: {"host":"example.com"}"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -153,28 +169,30 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
-handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: written to its terminal: "4"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: written to its terminal: "4"
+then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-the sample: the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger
 the raw ask:
-    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"schedule","args":{"DurationSeconds":1800,"Prompt":"Look again"}}}
-    7501 status: state=blocked, kind=permission, msg="Approve Schedule"
-the session row's small line: Asks: Approve Schedule
-Discord card: body: Antigravity asks for your approval: Approve Schedule
-Discord card: footnote: -# Reply yes or no.
+    PreToolUse hook input: {"conversationId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","workspacePaths":["<home>/repo"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"probe","ToolName":"ping","Arguments":{"host":"example.com"}}}}
+    7501 status: state=blocked, kind=permission, msg="Approve McpTool: probe/ping"
+the session row's small line: Wants to use: ping
+Discord card: body:
+    Antigravity asks to use probe/ping:
+    {"host":"example.com"}
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve Schedule
+Inbox card: title: “Fix the docs” wants to use a tool
+Inbox card: quote: probe/ping: {"host":"example.com"}
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks for your approval: Approve Schedule"
+the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to use probe/ping: {"host":"example.com"}"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -195,9 +213,10 @@ what reached the agent: written to its terminal: "4"
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "4"
 --- replied "maybe" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
-handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+Discord said: (nothing)
+handed to the session as a message: [Discord] maybe
+what reached the agent: written to its terminal: "4"
 --- answered "maybe" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: written to its terminal: "4"
+then sent to the session as the caller’s message: maybe

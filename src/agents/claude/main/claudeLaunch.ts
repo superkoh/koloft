@@ -6,7 +6,7 @@ import { shq } from '@shared/shellQuote'
 import { portOffset } from '@shared/worktreeName'
 import { pictureFolderIn } from '@shared/pastedPictures'
 import { aboveItsTools } from '../../../main/agentLift'
-import { AGENT_PROMPT_FILE } from '../../../main/agentPromptFile'
+import { AGENT_PROMPT_FILE } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
@@ -35,8 +35,6 @@ import {
   markClaudeOnboarded
 } from './claudeTrust'
 import { TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
-
-export const CLAUDE_BIN_DIR = 'claude-bin/'
 
 export interface ClaudeLaunch {
   root: string
@@ -101,7 +99,7 @@ export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   agentPlugin(): string | undefined
-  projectPromptFile(userData: string, rules: string): string | undefined
+  projectPromptFile(folder: string, rules: string): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   pastedPicturesDir(): string
@@ -268,6 +266,7 @@ export function machineClaudeArgs(
 
 export interface ClaudeTab {
   settings: Record<string, unknown>
+  accountLine?: string
   agentPlugin?: boolean
   docsPlugin?: boolean
   projectPrompt?: string
@@ -310,7 +309,7 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
   }
 })
 
-// CC§12 CC§13
+// CC§12 CC§13 PLATFORM§35
 function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
@@ -318,8 +317,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
     ? projectPromptOfThisRun(tabId)
     : `"$M/${AGENT_PLUGIN_DIR}${AGENT_PROMPT_FILE}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  PATH="$M/${CLAUDE_BIN_DIR}:$PATH"; export PATH
-  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -327,6 +325,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
 const trustOnTheMachine = (folder: string): string =>
   `( cd ${shq(folder)} 2>/dev/null && node -e ${shq(TRUST_CWD_JS)} "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1\n`
 
+// CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
   const T = remoteTabPath(tab.tabId)
   return `${tab.ownerWords ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f "${T}".said* "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
@@ -339,7 +338,7 @@ if [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ]; then
   # CC§10
   if ! grep -q cachedGrowthBookFeatures "$CJ"; then
     echo '[Koloft] first run on this machine: fetching Claude settings (a few seconds)'
-    ( set -a; eval "$${ACCOUNT_ENV_HELD_IN_MEMORY}"; set +a
+    ( unset ${CLAUDE_AUTH_ENV_VARS.join(' ')}; set -a; eval "$${ACCOUNT_ENV_HELD_IN_MEMORY}"; set +a
       if command -v timeout >/dev/null 2>&1; then timeout 60 claude -p ok --max-turns 1; else claude -p ok --max-turns 1; fi ) >/dev/null 2>&1
   fi
 fi
@@ -386,7 +385,6 @@ export async function launchClaudeOnMachine(
       opened.launchCommand(tabId, {
         cwd,
         fallbackCwd: wsRoot !== cwd ? wsRoot : undefined,
-        banner: account?.banner ?? '',
         env: account?.env,
         portOffset: worktree ? portOffset(worktree) : undefined,
         ownerWords: spec.ownerWords,
@@ -401,6 +399,7 @@ export async function launchClaudeOnMachine(
           },
           {
             settings: d.hookSettings(tabId, machineDir, agentTools),
+            accountLine: account?.banner,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
             projectPrompt,

@@ -30,7 +30,10 @@ const catalogOf = (id: AgentId): AgentCatalog => ({
   oneShot: EVERY_AGENTS_ONE_SHOT[id]
 })
 
-const toolsOf = (id: AgentId): AgentTools => ({ shimScript: () => `the ${id} shim` })
+const toolsOf = (id: AgentId): AgentTools => ({
+  shimScript: () => `the ${id} shim`,
+  filesBesideTheSkills: () => ({})
+})
 
 const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts => ({
   pickForThisStart: async (ask) => ({ account: `${id}'s`, tabId: ask.tabId }),
@@ -58,7 +61,12 @@ const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts 
   act: async (kind, name, action) => {
     asked.push(`${id} does ${action} on ${kind} ${name}`)
     return `${id}'s answer`
-  }
+  },
+  takeWhyAStartFoundNoAccount: (tabId) => {
+    asked.push(`${id} forgets why ${tabId} found no account`)
+    return id === AGENT_IDS[1] ? `${id}'s reason` : undefined
+  },
+  standInForTheVeryHardModel: () => ({ model: `${id}'s stand-in`, effort: 'xhigh' })
 })
 
 const progressOf = (
@@ -166,6 +174,17 @@ describe('the agents registered with their main-process side', () => {
     )
   })
 
+  it('asks the agent that was named, and no other, what its very hard model runs on instead, and answers no stand-in for an agent that was not built', () => {
+    const agents = agentsWithAccounts(AGENT_IDS.slice(0, 2))
+
+    for (const id of AGENT_IDS.slice(0, 2))
+      expect(agents.standInForTheVeryHardModel(id)).toEqual({
+        model: `${id}'s stand-in`,
+        effort: 'xhigh'
+      })
+    expect(agents.standInForTheVeryHardModel(AGENT_IDS[2])).toBeNull()
+  })
+
   it('asks the agent that was named which account this start gets, and answers an agent that was not built, or none, with an empty answer', async () => {
     const agents = agentsWithAccounts([AGENT_IDS[0]])
 
@@ -184,6 +203,81 @@ describe('the agents registered with their main-process side', () => {
     await agentsWithAccounts(built, asked).probeAllAccounts()
 
     expect(asked).toEqual(built.map((id) => `${id} probes`))
+  })
+
+  it('takes from every agent why a start in a tab found no account, so each forgets it, and answers the one that kept a reason', () => {
+    const asked: string[] = []
+
+    const why = agentsWithAccounts(AGENT_IDS, asked).takeWhyAStartFoundNoAccount('t1')
+
+    expect(why).toBe(`${AGENT_IDS[1]}'s reason`)
+    expect(asked).toEqual(AGENT_IDS.map((id) => `${id} forgets why t1 found no account`))
+  })
+
+  it('hands what a terminal printed to the agent that was named and no other, and the end of a terminal to every agent', () => {
+    const heard: string[] = []
+    const agents = new AgentsMain()
+    for (const id of AGENT_IDS)
+      agents.register({
+        id,
+        oneShotTarget: async () => null,
+        catalog: catalogOf(id),
+        tools: toolsOf(id),
+        accounts: accountsThatAreNeverAsked,
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        terminalSaid: (tabId, data) => heard.push(`${id} heard ${tabId} say ${data}`),
+        terminalEnded: (tabId) => heard.push(`${id} heard ${tabId} end`)
+      })
+
+    agents.terminalSaid(AGENT_IDS[2], 't1', 'hello')
+    agents.terminalEnded('t1')
+
+    expect(heard).toEqual([
+      `${AGENT_IDS[2]} heard t1 say hello`,
+      ...AGENT_IDS.map((id) => `${id} heard t1 end`)
+    ])
+  })
+
+  it("hands every agent only its own lines of a machine's heartbeat, none to one whose piece printed nothing, and to all that the heartbeat failed, with when it was asked", () => {
+    const heard: [string, AgentId, readonly string[] | null, number][] = []
+    const agents = new AgentsMain()
+    for (const id of AGENT_IDS)
+      agents.register({
+        id,
+        oneShotTarget: async () => null,
+        catalog: catalogOf(id),
+        tools: toolsOf(id),
+        accounts: accountsThatAreNeverAsked,
+        ...PARTS_THE_TEST_DOES_NOT_USE,
+        heartbeatAnswered: (host, said, at) => heard.push([host, id, said, at])
+      })
+
+    agents.heartbeatAnswered('devbox', new Map([[AGENT_IDS[1], [`${AGENT_IDS[1]}'s line`]]]), 5)
+    agents.heartbeatAnswered('devbox', null, 7)
+
+    expect(heard).toEqual([
+      ...AGENT_IDS.map((id) => [
+        'devbox',
+        id,
+        id === AGENT_IDS[1] ? [`${AGENT_IDS[1]}'s line`] : [],
+        5
+      ]),
+      ...AGENT_IDS.map((id) => ['devbox', id, null, 7])
+    ])
+  })
+
+  it('probes, for the sign-in-folder probe, only the agents with an account kind that is a sign-in folder', async () => {
+    const asked: string[] = []
+
+    await agentsWithAccounts(AGENT_IDS, asked).probeSignInFolderAccounts()
+
+    expect(asked).toEqual(
+      AGENT_IDS.filter((id) =>
+        agentManifest(id).accountKinds.some((kind) => kind.isASignInFolder)
+      ).map((id) => `${id} probes`)
+    )
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.length).toBeLessThan(AGENT_IDS.length)
   })
 
   it('adds a pasted secret to, forgets an account of, and reads the folder of the agent whose manifest lists that kind of account, and no other', async () => {

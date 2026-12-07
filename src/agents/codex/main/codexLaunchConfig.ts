@@ -1,5 +1,6 @@
 import path from 'path'
-import type { CreateTabOptions, LaunchPermission } from '@shared/types'
+import type { CreateTabOptions } from '@shared/types'
+import type { Permissions } from '../shared/permissions'
 import { record } from '@core/unknownValue'
 import { playwrightMcpEnv } from '../../../main/browserControlEnv'
 
@@ -98,29 +99,12 @@ export const hookOverrides = (hooks: KoloftHook[]): string[] =>
         .join(',')}]`
   )
 
-interface Permissions {
-  approval: 'never' | 'on-request'
-  sandbox: 'workspace-write' | 'danger-full-access'
-}
-
-// CODEX§11
-export const PERMISSIONS: Record<LaunchPermission, Permissions | undefined> = {
-  default: undefined,
-  acceptEdits: { approval: 'on-request', sandbox: 'workspace-write' },
-  bypass: { approval: 'never', sandbox: 'danger-full-access' }
-}
-
 // CODEX§11 CODEX§16
 export function machineTrustedFolderFlags(ownConfig: Record<string, unknown>): string[] {
   return [
     ...(ownConfig.approval_policy ? [] : ['-a', 'on-request']),
     ...(ownConfig.sandbox_mode ? [] : ['-s', 'workspace-write'])
   ]
-}
-
-// CODEX§11
-export function permissionFlags(p: Permissions | undefined): string[] {
-  return p ? ['-a', p.approval, '-s', p.sandbox] : []
 }
 
 // CODEX§11

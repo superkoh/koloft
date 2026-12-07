@@ -30,7 +30,7 @@ import { dirExists } from '../../../main/fileTree'
 import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
 import { replacesTheConversation } from '../../../main/hookRouting'
-import { isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
+import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import {
   isWorkspaceWorkbenchKey,
   workspaceOfWorkbenchKey,
@@ -236,6 +236,11 @@ export class WorkspaceManager {
 
   pinnedPathList(): string[] {
     return this.layout.workspaces.map((ws) => ws.path)
+  }
+
+  listedPathList(): string[] {
+    const claimed = this.deps.claimedFolder
+    return claimed ? [...this.pinnedPathList(), claimed.path] : this.pinnedPathList()
   }
 
   // PLATFORM§69
@@ -472,7 +477,7 @@ export class WorkspaceManager {
     dirOk: Map<string, boolean>
   ): string | undefined {
     if (!dir) return undefined
-    if (remote) return dir
+    if (remote) return barePath(dir)
     let ok = dirOk.get(dir)
     if (ok === undefined) dirOk.set(dir, (ok = dirExistsSync(dir)))
     return ok ? dir : undefined
@@ -521,6 +526,14 @@ export class WorkspaceManager {
       .filter((r) => r.running || r.pending)
       .map((r) => (r.pending ? r.id : bindings.get(r.id)))
       .filter((t): t is string => !!t)
+  }
+
+  machineRunningWithNoTab(sessionKey: string): string | undefined {
+    for (const { path } of this.layout.workspaces) {
+      const key = parseRemoteKey(path)
+      if (key && this.remoteOrphansOf(path).includes(sessionKey)) return key.host
+    }
+    return undefined
   }
 
   private remoteOrphansOf(wsPath: string): string[] {
@@ -608,7 +621,7 @@ export class WorkspaceManager {
       let now: RowsNow | undefined
       const answers = await pass.in(
         { path: ws.path, realPath: scanPath, worktreeDirs: async () => (await readGit()).wtDirs },
-        () => (now ??= this.rowsNow(key))
+        () => (now ??= this.rowsNow(ws.path, key))
       )
       const { isGit } = await readGit()
       for (const answer of answers) for (const id of answer.ids) wsBySession.set(id, ws.path)
@@ -656,13 +669,14 @@ export class WorkspaceManager {
     this.deps.onRescanned?.(this.layout.workspaces.map((w) => w.path))
   }
 
-  private rowsNow(key: RemoteKey | null): RowsNow {
+  private rowsNow(wsPath: string, key: RemoteKey | null): RowsNow {
     const bindings = this.deps.runningBindings()
     return {
       bindings,
       running: new Set([
         ...bindings.keys(),
-        ...((key && this.deps.remoteRunning?.(key.host)) || [])
+        ...((key && this.deps.remoteRunning?.(key.host)) || []),
+        ...((key && this.deps.sessionsRunningOnTheMachine?.(wsPath)) || [])
       ]),
       hidden: (id) => this.deps.hiddenRow?.(id) ?? false
     }

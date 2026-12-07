@@ -358,6 +358,60 @@ describe('PtyManager handles after the pty exits', () => {
     mocks.state.exit?.({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
+
+  describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const tooLongToType = `echo ${'x'.repeat(2000)}`
+    let kill: MockInstance
+    beforeEach(() => {
+      kill = vi.spyOn(mocks.proc, 'kill')
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+    const refusedLeavesNothing = (mgr: PtyManager, start: () => unknown): void => {
+      expect(start).toThrow(full)
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(kill).toHaveBeenCalledTimes(1)
+      expect(mgr.list()).toEqual([])
+    }
+
+    it('the launch line itself writes the tab files and that write fails', () => {
+      const mgr = new PtyManager()
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          launchCommand: () => {
+            throw full
+          }
+        })
+      )
+    })
+
+    it('a line too long to type is written to a file and that write fails after an earlier one worked', async () => {
+      const mgr = new PtyManager()
+      const write = fs.writeFileSync
+      const written: string[] = []
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (written.length > 0) throw full
+        written.push(String(file))
+        return write(file, ...rest)
+      })
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          setupCommand: tooLongToType,
+          launchCommand: tooLongToType
+        })
+      )
+      expect(written).toHaveLength(1)
+      await vi.waitFor(() => expect(fs.existsSync(written[0])).toBe(false))
+    })
+  })
 })
 
 describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
@@ -393,6 +447,21 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('PtyManager.timesKoloftReached: how often Koloft typed or sent something into a tab', () => {
+  it('counts what goes through type and every message Koloft marks, and not a bare write, the way the owner’s keys come in', async () => {
+    const mgr = new PtyManager()
+    const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = mgr.timesKoloftReached(h.id)
+    mgr.write(h.id, 'hello')
+    expect(mgr.timesKoloftReached(h.id)).toBe(before)
+    await mgr.type(h.id, ['2'])
+    const afterTyping = mgr.timesKoloftReached(h.id)
+    expect(afterTyping).toBeGreaterThan(before)
+    mgr.koloftReached(h.id)
+    expect(mgr.timesKoloftReached(h.id)).toBeGreaterThan(afterTyping)
   })
 })
 

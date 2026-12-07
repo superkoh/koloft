@@ -226,7 +226,8 @@ interface PinnedFormats {
       slots: readonly string[],
       was: V2PromptState,
       now: V2PromptState,
-      values: Readonly<Record<string, string>> | undefined
+      values: Readonly<Record<string, string>> | undefined,
+      agent?: BackendId
     ) => string[]
     pluginStateOf: (id: string) => { on: boolean; offBecause?: V2Manifest }
     carries: {
@@ -246,7 +247,7 @@ interface PinnedFormats {
         }
       }
       QUESTION_ASKED: { tabId: string; id: string }
-      SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean }
+      SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
       STATE_CHANGED: { tabId: string; prev: V2RunState | undefined; next: V2RunState }
       TOOL_DONE: {
         tabId: string

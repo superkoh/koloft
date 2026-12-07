@@ -48,11 +48,11 @@ ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
 
 === the butler sends for the owner (an owed reply is recorded) ===
 the butler sees: exit 0: Sent to Target.
-the target ends a turn that did not take the message: paid back now: true
-Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) An unrelated reply.\\n(Koloft message koloft-session-1)\\n</cross-session-message>\"}}\n"
+the target ends a turn that did not take the message: paid back now: false
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From the butler, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is the butler's and is not the owner's decision:) Please check the build."
-the target ends a turn that took the message: paid back now: false
+the target ends a turn that took the message: paid back now: true
+Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From the session \\\"Target\\\", id <session id>:) The build is green.\\n(Koloft message koloft-session-1)\\n</cross-session-message>\"}}\n"
 
 === Koloft's own notice (a restart cut the run off) ===
 delivered: true
@@ -149,9 +149,29 @@ for (let size = 0; size !== tree.size; ) {
   for (const p of procs) if (tree.has(p.ppid)) tree.add(p.pid)
 }
 const isTheRelay = (args) => args.includes('\''/status-relay.py '\'')
-const agy = procs.find((p) => tree.has(p.pid) && /--csrf_token=\S+/.test(p.args) && !isTheRelay(p.args))
+let argsThenEnvByPid
+const fromEnv = (p) => {
+  try {
+    const env = fs.readFileSync('\''/proc/'\'' + p.pid + '\''/environ'\'', '\''utf8'\'').split('\''\0'\'')
+    return env.find((e) => e.startsWith('\''ANTIGRAVITY_SERVER_CSRF_TOKEN='\''))?.slice(30)
+  } catch {
+    argsThenEnvByPid ??= new Map(
+      out('\''ps'\'', ['\''e'\'', '\''-A'\'', '\''-ww'\'', '\''-o'\'', '\''pid=,args='\'']).split('\''\n'\'').flatMap((line) => {
+        const m = /^\s*(\d+)\s(.*)$/.exec(line)
+        return m ? [[m[1], m[2]]] : []
+      })
+    )
+    return [...(argsThenEnvByPid.get(p.pid) ?? '\'''\'').matchAll(/ ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)/g)].pop()?.[1]
+  }
+}
+const tokenOf = (p) => fromEnv(p) ?? /--csrf_token=(\S+)/.exec(p.args)?.[1]
+const holders = procs
+  .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
+  .map((p) => ({ ...p, token: tokenOf(p) }))
+  .filter((p) => p.token)
+const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
 if (!agy) process.exit(1)
-const token = /--csrf_token=(\S+)/.exec(agy.args)[1]
+const token = agy.token
 function ports() {
   const listed = out('\''lsof'\'', ['\''-nP'\'', '\''-a'\'', '\''-p'\'', agy.pid, '\''-iTCP'\'', '\''-sTCP:LISTEN'\'', '\''-Fn'\''])
     .split('\''\n'\'')

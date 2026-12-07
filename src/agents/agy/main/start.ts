@@ -1,0 +1,115 @@
+import path from 'path'
+import type { OneShotTarget } from '@core/agent/agentsMain'
+import type { StartAgent } from '../../../main/agentServices'
+import { watchHistoryOf } from '../../../main/historyWatch'
+import { agyAccountEnv, agyHomeAccounts, endAgyOneShots, oneShotAgyHome } from './agyAccounts'
+import { ownersGeminiDir } from './agyStore'
+import { mirrorAgyGemini } from './agyMirror'
+import { agyCatalog } from './agyCatalog'
+import { agyTools } from './agyShim'
+import { agyMachinePackage } from './agyMachinePackage'
+import { agySearch, agyUsage } from './agyUsage'
+import { AgySessions } from './agySessions'
+import { agyBackend } from './backend'
+
+export const start: StartAgent = (koloft) => {
+  const { userData } = koloft
+  let sessions: AgySessions | null = null
+  const oneShotsDir = path.join(userData, 'agy-one-shots')
+  const ownersGemini = (): string => ownersGeminiDir(sessions?.defaultEnv ?? process.env)
+  const accounts = agyHomeAccounts({
+    ...koloft.homeAccounts,
+    keychainRead: koloft.keychainRead,
+    keychainWrite: koloft.keychainWrite,
+    ownersGemini,
+    agySessions: () => sessions
+  })
+  const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
+
+  // AGY§6 AGY§20
+  async function oneShotTarget(): Promise<OneShotTarget | null> {
+    const picked = agyPicker.pick(koloft.homeAccounts.accountViews())
+    const binary = await agyBinary()
+    if (!picked || !binary) return null
+    const apiKey = await agyApiKeyOf(picked.name)
+    if (koloft.oneShotsEnded()) return null
+    const shot = oneShotAgyHome(agyHomeFor(picked.name), oneShotsDir, !!apiKey)
+    return {
+      binary,
+      env: { ...sessions?.defaultEnv, ...agyAccountEnv(apiKey) },
+      args: [`--gemini_dir=${shot.dir}`],
+      done: shot.done
+    }
+  }
+
+  return {
+    main: {
+      id: 'agy',
+      oneShotTarget,
+      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
+      tools: agyTools,
+      machinePackage: agyMachinePackage,
+      heartbeat: null,
+      accounts: accounts.accounts,
+      usage: agyUsage(
+        () => sessions,
+        ownersGemini,
+        () => userData
+      ),
+      search: agySearch(() => sessions),
+      terminalSaid: () => {},
+      terminalEnded: () => {},
+      hookSettingsInAnyTab: () => undefined,
+      machineChanged: () => {},
+      heartbeatAnswered: () => {}
+    },
+    appReady: () => endAgyOneShots(oneShotsDir),
+    sessions: (k) => {
+      const { machines } = k
+      const built = new AgySessions(path.join(userData, 'agy-sessions.json'), {
+        ...k.stored,
+        remote: {
+          ...machines,
+          mirrorGemini: (host) => mirrorAgyGemini(userData, host),
+          nextPull: (host) => {
+            const pulled = machines.nextPull(host)
+            machines.pokeNow(host)
+            return pulled
+          }
+        },
+        leftWorktree: (resource) => k.removeUntouchedWorktree('agy', resource),
+        openShimRoot: path.join(userData, 'agy-open'),
+        scriptsDir: path.join(userData, 'agy-scripts'),
+        ownersGemini,
+        keepSkillsIn: k.keepSkillsIn,
+        docsWritingOn: k.docsWritingOn,
+        pickHome: pickAgyHome,
+        apiKeyOf: agyApiKeyOf,
+        builtInStatusLine: k.builtInStatusLine,
+        skipPermissions: k.skipPermissions,
+        assistOf: k.assistOf,
+        browserEndpoint: k.browserEndpoint,
+        playwrightBin: k.playwrightBin,
+        startToolShim: k.startToolShim,
+        fallbackBin: k.fallbackBin,
+        gitBin: k.gitBin,
+        agent: k.agentTools,
+        gitAccounts: k.gitAccounts
+      })
+      sessions = built
+      return {
+        backend: agyBackend(built, k.resumeProbes, k.machineProbes, k.leftBehind),
+        registered: () => {
+          void built
+            .availability()
+            .then(() => built.refreshHistory())
+            .catch((error) => k.stored.error(String(error)))
+          void watchHistoryOf(built).catch(() => undefined)
+        }
+      }
+    },
+    workspacesBuilt: () => {},
+    workspacesRescanned: () => {},
+    quitting: () => endAgyOneShots(oneShotsDir)
+  }
+}

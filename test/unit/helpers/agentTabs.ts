@@ -21,9 +21,11 @@ import { localHost } from '../../../src/main/host/localHost'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
-import { claudeProjectPrompt, keepSkillsIn, projectPromptFile } from '../../../src/main/agentPlugin'
+import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
+import { startToolShim } from '../../../src/main/toolShim'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
 
 export const MACHINE = 'devbox'
 export const MACHINE_PACKAGE = 'm-0000000000000000'
@@ -66,7 +68,7 @@ export function makeWorld(): World {
 }
 
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
-const ONE_TIME_TOKEN = /--csrf_token=[0-9a-f]{48}/g
+const ONE_TIME_TOKEN = /(--csrf_token=|ANTIGRAVITY_SERVER_CSRF_TOKEN=')[0-9a-f]{48}/g
 const TAB_PASS = /KOLOFT_TAB_PASS=[A-Za-z0-9_-]+/g
 const TOOL_FOLDER_OF_ONE_TAB = /\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const PROMPT_FILE_NAMED_BY_ITS_TEXT = /agent-prompts\/[0-9a-f]{16}\.md/g
@@ -77,7 +79,7 @@ export const sameOnEveryRun = (text: string, world: World): string =>
     .replace(TOOL_FOLDER_OF_ONE_TAB, '<tool folder of this tab>')
     .replace(PROMPT_FILE_NAMED_BY_ITS_TEXT, 'agent-prompts/<hash of the prompt text>.md')
     .replace(SESSION_ID, '<session id>')
-    .replace(ONE_TIME_TOKEN, '--csrf_token=<token>')
+    .replace(ONE_TIME_TOKEN, '$1<token>')
     .replace(TAB_PASS, 'KOLOFT_TAB_PASS=<pass>')
 
 export function filesUnder(dir: string, pinnedElsewhere?: { name: RegExp; where: string }): string {
@@ -289,7 +291,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
       agentPlugin: () =>
         c.withPlugin === false ? undefined : path.join(world.home, 'koloft', 'agent-plugin'),
-      projectPromptFile,
+      projectPromptFile: (folder: string, rules: string) =>
+        projectPromptFile('claude', folder, rules),
       docsPlugin: () => path.join(world.home, 'koloft', 'docs-plugin'),
       assistOf: () => undefined,
       pastedPicturesDir: () => path.join(world.userData, 'palette-pictures')
@@ -298,7 +301,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
       agentTools: () => c.machine.agentTools ?? true,
-      projectPrompt: claudeProjectPrompt,
+      projectPrompt: (rules: string) => projectPrompt('claude', rules),
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
@@ -306,7 +309,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     store: () =>
       c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null,
-    remoteSync: () => null,
+    machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
@@ -318,6 +321,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     error: () => {},
     projectRules: async () => c.projectRules,
     liveRegistryOn: c.liveRegistryOn,
+    showsDialogsClosing: () => false,
     messages: c.messages
   } as unknown as ClaudeBackendDeps)
 }
@@ -362,6 +366,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
   const alive = a.machine.alive ?? (() => new Set<string>())
   let sessions: AgySessions | undefined
   const deps: AgySessionDeps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as AgySessionDeps['pty'],
     runtime: a.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -385,9 +390,11 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     scriptsDir: path.join(world.home, 'scripts'),
     ownersGemini: () => path.join(world.home, '.gemini'),
     keepSkillsIn,
+    docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
     playwrightBin: tools,
+    startToolShim,
     browserEndpoint: () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,
@@ -404,6 +411,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       alive: () => alive(),
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => 0,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -417,6 +425,7 @@ export interface CodexSetup extends WiredIntoTheApp {
   ranOnTheMachine: string[]
   agentTools?: boolean
   builtInStatusLine?: boolean
+  browserEndpoint?: string
   events?: (tabId: string, event: SessionEvent) => void
   runtime?: SessionRuntime
 }
@@ -431,6 +440,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
       background ? 'BatchMode=yes' : ''
     ].filter(Boolean)
   const sessions: CodexSessions = new CodexSessions(path.join(world.home, 'sessions.json'), {
+    ...STORED_SESSIONS_UNWIRED,
     pty: pty as CodexSessionDeps['pty'],
     runtime: c.runtime ?? new SessionRuntime(),
     projectInfo: (p) => ({
@@ -441,6 +451,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
     machine: {
       instance: 'table-instance',
+      connected: () => true,
       machine: (name) =>
         standInMachine(name, {
           run: (cmd) => {
@@ -481,12 +492,14 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     pickHome: () => ({ account: 'work', home: path.join(world.home, 'codex-home') }),
     homeOf: () => undefined,
     assistOf: () => undefined,
-    replyLanguageScript: '/koloft/codex-reply-language.sh',
+    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: () => c.builtInStatusLine ?? true,
-    browserEndpoint: () => '',
+    browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     playwrightBin: path.join(world.home, 'commands', 'bin'),
+    startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
+    docsWritingOn,
     agent: { enabled: () => c.agentTools ?? true, answer: () => {}, skillsFolder: () => undefined },
     gitAccounts: {
       configEnv: (env) => env,

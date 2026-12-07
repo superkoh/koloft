@@ -1,12 +1,14 @@
 == the pill
 <button class="tbu" aria-label="1 account, highest 100%, 0 usable, 1 walled" aria-expanded="true">
+<span class="tbu-group">
 <span class="tbu-bar">
 <i class="tbu-fill bad" style="height: 100%;">
 </i>
 </span>
-<span class="tbu-bar" title="Every subscription is walled — metered fallback active">
+<span class="tbu-bar" title="No subscription can be used right now — metered fallback active">
 <i class="tbu-fill acc" style="height: 100%;">
 </i>
+</span>
 </span>
 </button>
 == its panel

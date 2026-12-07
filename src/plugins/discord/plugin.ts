@@ -23,11 +23,12 @@ export const plugin: PluginManifest = {
   name: 'Discord',
   does: 'Talk to {{butler-name}} from your phone: the bot, rooms, copies on the phone, slash commands.',
   mandatory: false,
-  needs: ['butler'],
+  needs: ['sessions', 'butler'],
   offUntilSetUp: 'discord',
   settings: { page: { label: 'Discord', words: ['机器人'] }, keys: ['discord'] },
   commands: [{ verb: 'discord' }],
   text: [...TEXT, ...SKILL_TEXT],
+  slotsEachAgentFills: ['discord-setup-question-tool-note'],
   ui: [
     { place: 'dialog', id: DISCORD_BIND },
     { place: 'settings-page', id: DISCORD_PAGE }

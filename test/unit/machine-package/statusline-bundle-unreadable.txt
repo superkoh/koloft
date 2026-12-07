@@ -10,7 +10,7 @@ bin/koloft
 bin/koloft-askpass
 bin/open
 bin/sudo
-claude-bin/playwright-cli
+browser-bin/playwright-cli
 codex-reply-language.bash
 codex-reply-language.sh
 docs-plugin/.claude-plugin/plugin.json
@@ -32,4 +32,5 @@ util-bin/claude
 util-bin/codex
 util-bin/gh
 util-login.bash
+util-login.sh
 util.sh

@@ -1,17 +1,13 @@
 // ADR-0054
-import fs from 'node:fs'
 import path from 'node:path'
-import * as prettier from 'prettier'
 import {
   AGENTS_DIR,
   ENTRY_EACH_LIST_OF_AGENTS_IMPORTS,
   EVERY_NAME,
   LISTS_OF_AGENTS,
   MANIFEST_TYPES,
-  byCodeUnit,
   importedPath,
   importedSpecifierOf,
-  isMember,
   keyOf,
   nameOf,
   parseSource,
@@ -24,11 +20,9 @@ import {
   flagsByKindOfTab,
   flagsThatAreNotYesOrNo
 } from './agent-facts.mjs'
+import { ALLOWED, namingEntriesOf, readAllowed } from './agent-words-allowed.mjs'
 
 const ROOT = process.cwd()
-const BASELINE = 'scripts/agent-imports-baseline.json'
-const WORDS_BASELINE = 'scripts/agent-words-baseline.json'
-const EMPTY_BASELINE = { imports: {}, optionalMethods: {}, messagingOf: {} }
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const ENDINGS_TRIED = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
 const KIT = 'kit'
@@ -36,7 +30,7 @@ const LIST_NAMES = [...LISTS_OF_AGENTS].map((f) => path.basename(f)).join(', ')
 const LIST_ENTRIES = Object.entries(ENTRY_EACH_LIST_OF_AGENTS_IMPORTS)
   .map(([list, entry]) => `${path.basename(list)} its ${entry}`)
   .join(', ')
-const MESSAGING = { file: 'src/shared/sessionBackend.ts', name: 'messagingOf' }
+const WHAT_KOLOFT_HANDS_EACH_AGENT = 'src/main/agentServices.ts'
 const CANNOT_RUN = 2
 const RULES = {
   'plugin-into-agent':
@@ -69,14 +63,10 @@ const RULES = {
     'the list imports the manifest, so the two would wait on each other. Use `import type`.',
   'agent-main-into-mixed-main':
     'An agent’s main/ (kit’s too) imports a src/main module only when that module names no ' +
-    `agent (no line of its own in ${WORDS_BASELINE}) and no chain of src/main modules from ` +
-    'it imports anything under src/plugins, a list of agents, or another agent’s folder.'
+    `agent (no line of its own allowed in ${ALLOWED} as one that names an agent) and no chain ` +
+    'of src/main modules from it imports anything under src/plugins, a list of agents, or ' +
+    'another agent’s folder.'
 }
-
-const flag = (name) => process.argv.includes(name)
-const PRUNE = flag('--prune')
-const ACCEPT_NEW = flag('--accept-new')
-const STEP_FOR_NEW = ACCEPT_NEW ? process.argv[process.argv.indexOf('--accept-new') + 1] : undefined
 
 const importKey = (c) => [c.rule, c.from, c.to].join('\n')
 const methodKey = (m) => keyOf(m.file, m.name)
@@ -261,23 +251,10 @@ function chainTo(modules, start, isGoal, follows) {
   return undefined
 }
 
-function wordsBaseline() {
-  const file = path.join(ROOT, WORDS_BASELINE)
-  const empty = { lines: {}, awaitingMove: {} }
-  if (!fs.existsSync(file)) return empty
-  try {
-    return { ...empty, ...JSON.parse(fs.readFileSync(file, 'utf8')) }
-  } catch (e) {
-    return cannotRun(`cannot read ${WORDS_BASELINE} (${e.message}); fix the file, then run again.`)
-  }
-}
-
-function boundaryChecker(modules) {
-  const words = wordsBaseline()
+function boundaryChecker(modules, allowed) {
   const reasonMixed = (file, owner) => {
-    if (Object.hasOwn(words.awaitingMove, file)) return 'it is an agent’s own file, not moved yet'
-    const named = words.lines[file]?.length ?? 0
-    if (named > 0) return `it names an agent on ${named} lines`
+    const named = namingEntriesOf(allowed, file).length
+    if (named > 0) return `it names an agent on ${named} lines allowed by name`
     const isPluginsOrOtherAgents = (to) => {
       const zone = zoneOf(to)
       return !!zone && (isPluginCode(zone) || zone.kind === 'list' || isForeignAgent(zone, owner))
@@ -322,8 +299,8 @@ function boundaryChecker(modules) {
   }
 }
 
-function crossings(modules) {
-  const breach = boundaryChecker(modules)
+function crossings(modules, allowed) {
+  const breach = boundaryChecker(modules, allowed)
   const found = new Map()
   const add = (rule, from, to, line, note) => {
     const crossing = { rule, from, to, line, note }
@@ -366,7 +343,8 @@ function crossings(modules) {
 
 const holdsRuntimeInterfaces = (file) =>
   (file.startsWith('src/core/agent/') && file !== MANIFEST_TYPES) ||
-  file.startsWith(`${AGENTS_DIR}${KIT}/main/`)
+  file.startsWith(`${AGENTS_DIR}${KIT}/main/`) ||
+  file === WHAT_KOLOFT_HANDS_EACH_AGENT
 
 function objectTypesIn(type) {
   if (type.type === 'TSTypeLiteral') return [type]
@@ -422,207 +400,26 @@ function optionalMethods(modules) {
   return found
 }
 
-const isMessaging = (modules, file, name) =>
-  declaredIn(modules, file, name).some(
-    (d) => d.file === MESSAGING.file && d.name === MESSAGING.name
-  )
-
-function messagingReferences(modules) {
-  const found = new Map()
-  for (const [file, mod] of modules) {
-    const zone = zoneOf(file)
-    if ((zone?.kind === 'agent' && zone.owner !== KIT) || file === MESSAGING.file) continue
-    const names = new Set()
-    const namespaces = new Map()
-    for (const [local, from] of mod.namesBoundToImports) {
-      if (from.name === EVERY_NAME) namespaces.set(local, from.to)
-      else if (isMessaging(modules, from.to, from.name)) names.add(local)
-    }
-    if (names.size === 0 && namespaces.size === 0 && mod.passedOn.size === 0) continue
-    const notAUse = new Set()
-    const lines = []
-    walk(mod.program, (node) => {
-      if (node.type === 'VariableDeclarator') notAUse.add(node.id)
-      if (node.type === 'ImportDeclaration')
-        for (const s of node.specifiers) notAUse.add(s.local).add(s.imported)
-      if (node.type === 'ExportSpecifier') notAUse.add(node.exported)
-      if (node.type === 'ExportNamedDeclaration' && node.source)
-        for (const s of node.specifiers) {
-          notAUse.add(s.local)
-          const to = mod.passedOn.get(nameOf(s.exported))
-          if (to && isMessaging(modules, to.to, to.name)) lines.push(s.loc.start.line)
-        }
-      if (isMember(node) && !node.computed) {
-        notAUse.add(node.property)
-        const from = node.object.type === 'Identifier' && namespaces.get(node.object.name)
-        if (from && isMessaging(modules, from, nameOf(node.property)))
-          lines.push(node.loc.start.line)
-      }
-      if (node.key && !node.computed) notAUse.add(node.key)
-      if (node.type === 'Identifier' && names.has(node.name) && !notAUse.has(node))
-        lines.push(node.loc.start.line)
-    })
-    if (lines.length > 0) found.set(file, lines)
-  }
-  return found
-}
-
-function readBaseline() {
-  const file = path.join(ROOT, BASELINE)
-  if (!fs.existsSync(file)) return EMPTY_BASELINE
-  try {
-    return { ...EMPTY_BASELINE, ...JSON.parse(fs.readFileSync(file, 'utf8')) }
-  } catch (e) {
-    return cannotRun(`cannot read ${BASELINE} (${e.message}); fix the file, then run again.`)
-  }
-}
-
-function sortedDeep(value) {
-  if (typeof value !== 'object' || value === null) return value
-  return Object.fromEntries(
-    Object.entries(value)
-      .map(([k, v]) => [k, sortedDeep(v)])
-      .sort(([a], [b]) => byCodeUnit(a, b))
-  )
-}
-
-async function writeBaseline(baseline) {
-  const file = path.join(ROOT, BASELINE)
-  const options = (await prettier.resolveConfig(file)) ?? {}
-  const whole = { ...EMPTY_BASELINE, ...sortedDeep(baseline) }
-  fs.writeFileSync(
-    file,
-    await prettier.format(JSON.stringify(whole), { ...options, filepath: file })
-  )
-}
-
-function baselineImports(baseline) {
-  return Object.entries(baseline.imports).flatMap(([rule, byFrom]) =>
-    Object.entries(byFrom).flatMap(([from, byTo]) =>
-      Object.entries(byTo).map(([to, step]) => ({ rule, from, to, step }))
-    )
-  )
-}
-
-function baselineMethods(baseline) {
-  return Object.entries(baseline.optionalMethods).flatMap(([file, byName]) =>
-    Object.entries(byName).map(([name, step]) => ({ file, name, step }))
-  )
-}
-
-const importEntry = (b) => `imports  ${b.rule}  ${b.from} → ${b.to}`
-const methodEntry = (b) => `optionalMethods  ${b.file}  ${b.name}`
-const hasNoStep = (b) => typeof b.step !== 'string' || b.step.trim() === ''
-
-function compare(baseline, now) {
-  const recordedImports = baselineImports(baseline)
-  const recordedMethods = baselineMethods(baseline)
-  const importKeys = new Set(recordedImports.map(importKey))
-  const methodKeys = new Set(recordedMethods.map(methodKey))
-  const moreReferences = [...now.references]
-    .map(([file, lines]) => ({ file, lines, allowed: baseline.messagingOf[file] ?? 0 }))
-    .filter((r) => r.lines.length > r.allowed)
-  const fewerReferences = Object.entries(baseline.messagingOf)
-    .map(([file, allowed]) => ({ file, allowed, left: now.references.get(file)?.length ?? 0 }))
-    .filter((r) => r.left < r.allowed)
-  return {
-    newImports: [...now.imports].filter(([key]) => !importKeys.has(key)).map(([, c]) => c),
-    newMethods: [...now.methods].filter(([key]) => !methodKeys.has(key)).map(([, m]) => m),
-    moreReferences,
-    gone: [
-      ...recordedImports.filter((b) => !now.imports.has(importKey(b))).map(importEntry),
-      ...recordedMethods.filter((b) => !now.methods.has(methodKey(b))).map(methodEntry),
-      ...fewerReferences.map(
-        (r) => `messagingOf  ${r.file}  (${r.left} left, the baseline says ${r.allowed})`
-      )
-    ],
-    stepless: [
-      ...recordedImports.filter(hasNoStep).map(importEntry),
-      ...recordedMethods.filter(hasNoStep).map(methodEntry)
-    ]
-  }
-}
-
-function rewritten(baseline, now, takeNewWithStep) {
-  const imports = {}
-  const stepOfImport = new Map(baselineImports(baseline).map((b) => [importKey(b), b.step]))
-  for (const [key, c] of now.imports) {
-    const step = stepOfImport.get(key) ?? takeNewWithStep
-    if (step !== undefined) ((imports[c.rule] ??= {})[c.from] ??= {})[c.to] = step
-  }
-  const optionalMethods = {}
-  const stepOfMethod = new Map(baselineMethods(baseline).map((b) => [methodKey(b), b.step]))
-  for (const [key, m] of now.methods) {
-    const step = stepOfMethod.get(key) ?? takeNewWithStep
-    if (step !== undefined) (optionalMethods[m.file] ??= {})[m.name] = step
-  }
-  const messagingOf = {}
-  for (const [file, lines] of now.references) {
-    const allowed = baseline.messagingOf[file] ?? 0
-    const count = takeNewWithStep !== undefined ? lines.length : Math.min(allowed, lines.length)
-    if (count > 0) messagingOf[file] = count
-  }
-  return { imports, optionalMethods, messagingOf }
-}
-
-function tally(values) {
-  const counts = new Map()
-  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1)
-  return [...counts]
-    .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
-    .map(([k, n]) => `${k} ${n}`)
-    .join(', ')
-}
-
-function summary(baseline) {
-  const imports = baselineImports(baseline)
-  const methods = baselineMethods(baseline)
-  const references = Object.values(baseline.messagingOf).reduce((n, c) => n + c, 0)
-  return [
-    `check-agent-imports: nothing new. What the baseline still holds (${BASELINE}):`,
-    `  imports that cross a boundary: ${imports.length}`,
-    ...(imports.length > 0
-      ? [
-          `    by rule: ${tally(imports.map((b) => b.rule))}`,
-          `    by the step that removes them: ${tally(imports.map((b) => b.step))}`
-        ]
-      : []),
-    `  optional methods on the run-time interfaces: ${methods.length}` +
-      (methods.length > 0 ? ` (${tally(methods.map((b) => b.step))})` : ''),
-    `  references to ${MESSAGING.name}: ${references} in ${Object.keys(baseline.messagingOf).length} files`
-  ].join('\n')
-}
-
-const IF_IT_MUST_STAY = [
-  '- If it truly must stay for now, say why in the PR body, then run',
-  '  `npm run check:agent-imports -- --accept-new <step>` and commit the baseline. <step> is',
-  '  the step of issue #2410 that removes it, such as C4. It also drops what --prune drops.'
-]
+const NO_EXCEPTION =
+  '- There is no list of exceptions: neither allowing a line by name nor anything else lets it through.'
 const IMPORT_HELP = [
   'How to fix:',
   '- Do not add the import. Code about one agent goes in src/agents/<id>/; what every agent',
-  '  fills or uses goes in src/core; parts only agents share go in src/agents/kit.',
+  '  fills or uses goes in src/core; parts only agents share go in src/agents/kit; what Koloft',
+  `  hands every agent goes in ${WHAT_KOLOFT_HANDS_EACH_AGENT}.`,
   '- An import counts at the file it names and at the file the name is really declared in, so',
   '  passing it on through another file, another name, `import type` or `import()` changes',
   '  nothing.',
-  ...IF_IT_MUST_STAY
+  NO_EXCEPTION
 ]
 const METHOD_HELP = [
-  'A method of the run-time interfaces (src/core/agent but not manifest.ts, and',
-  'src/agents/kit/main) is never optional: a caller must not pick one agent’s way by whether a',
-  'method is there (issue #2410, Section 3).',
+  'A method of the run-time interfaces (src/core/agent but not manifest.ts, src/agents/kit/main',
+  `and ${WHAT_KOLOFT_HANDS_EACH_AGENT}) is never optional: a caller must not pick one agent’s way by whether a`,
+  'method is there (ADR-0054).',
   'How to fix:',
   '- Make it required and let every agent answer it; an agent that cannot do it answers with a',
   '  reason code. Delete a method nobody fills. A field that is not a function may be optional.',
-  ...IF_IT_MUST_STAY
-]
-const MESSAGING_HELP = [
-  `Common code and plugins add no new use of ${MESSAGING.name} (${MESSAGING.file}): picking what`,
-  'to do by how an agent takes a message belongs in that agent’s folder (issue #2410, Section 3).',
-  'How to fix:',
-  '- Do the work in the agent’s own code, or ask a yes-or-no question that would hold for any',
-  '  agent. Step C2 of issue #2410 removes the uses that are left.',
-  ...IF_IT_MUST_STAY
+  NO_EXCEPTION
 ]
 const FLAG_HELP = [
   `A flag (a field of \`flags\` in AgentManifest, ${MANIFEST_TYPES}) answers one yes-or-no`,
@@ -653,70 +450,29 @@ const FACT_HELP = [
   'namespace import or a table built from another table, and it does not see other tests of a',
   'text (startsWith, a list kept under a name). Code review asks the same question there.'
 ]
-const GONE_HELP = [
-  'These baseline entries are gone. Run `npm run check:agent-imports -- --prune` and commit',
-  `${BASELINE}, so they cannot come back.`
-]
-const STEPLESS_HELP = [
-  `Give each of these a step in ${BASELINE}: the step of issue #2410 that removes it, such as "C4".`
-]
-
-if (ACCEPT_NEW && (!STEP_FOR_NEW || STEP_FOR_NEW.startsWith('--')))
-  cannotRun(
-    '--accept-new needs the step of issue #2410 that removes the new entries, such as `--accept-new C4`.'
-  )
-
+const read = readAllowed(ROOT)
+if (read.error) cannotRun(read.error)
 const modules = loadModules(sourceFilesUnder(ROOT, SOURCE_FILE))
-const now = {
-  imports: crossings(modules),
-  methods: optionalMethods(modules),
-  references: messagingReferences(modules)
-}
-let baseline = readBaseline()
-if (PRUNE || ACCEPT_NEW) {
-  await writeBaseline(rewritten(baseline, now, STEP_FOR_NEW))
-  baseline = readBaseline()
-}
-const result = compare(baseline, now)
+const imports = [...crossings(modules, read.allowed).values()]
+const methods = [...optionalMethods(modules).values()]
 
 const out = []
-if (result.gone.length > 0)
+if (imports.length > 0) {
+  const rules = [...new Set(imports.map((c) => c.rule))].sort()
   out.push(
-    `check-agent-imports: ${result.gone.length} baseline entries no longer match the code.`,
-    ...result.gone.map((g) => `  ${g}`),
-    ...GONE_HELP
-  )
-if (result.stepless.length > 0)
-  out.push(
-    `check-agent-imports: ${result.stepless.length} baseline entries do not say which step removes them.`,
-    ...result.stepless.map((s) => `  ${s}`),
-    ...STEPLESS_HELP
-  )
-if (result.newImports.length > 0) {
-  const rules = [...new Set(result.newImports.map((c) => c.rule))].sort()
-  out.push(
-    `check-agent-imports: ${result.newImports.length} new imports cross a boundary around src/agents (ADR-0054, issue #2410).`,
-    ...result.newImports.map(
+    `check-agent-imports: ${imports.length} imports cross a boundary around src/agents (ADR-0054).`,
+    ...imports.map(
       (c) => `  ${c.from}:${c.line}  [${c.rule}]  → ${c.to}${c.note ? `  (${c.note})` : ''}`
     ),
     ...rules.map((r) => `[${r}] ${RULES[r]}`),
     ...IMPORT_HELP
   )
 }
-if (result.newMethods.length > 0)
+if (methods.length > 0)
   out.push(
-    `check-agent-imports: ${result.newMethods.length} new optional methods on the run-time interfaces.`,
-    ...result.newMethods.map((m) => `  ${m.file}:${m.line}  ${m.name}`),
+    `check-agent-imports: ${methods.length} optional methods on the run-time interfaces.`,
+    ...methods.map((m) => `  ${m.file}:${m.line}  ${m.name}`),
     ...METHOD_HELP
-  )
-if (result.moreReferences.length > 0)
-  out.push(
-    `check-agent-imports: new references to ${MESSAGING.name}.`,
-    ...result.moreReferences.map(
-      (r) =>
-        `  ${r.file}  ${r.lines.length} now, the baseline allows ${r.allowed} (lines ${r.lines.join(', ')})`
-    ),
-    ...MESSAGING_HELP
   )
 const flagsNotYesOrNo = flagsThatAreNotYesOrNo(modules)
 if (flagsNotYesOrNo.length > 0)
@@ -736,4 +492,9 @@ if (out.length > 0) {
   console.error(out.join('\n'))
   process.exit(1)
 }
-console.log([summary(baseline), ...flagsByKindOfTab(modules)].join('\n'))
+console.log(
+  [
+    'check-agent-imports: no import crosses a boundary around src/agents, and no method of the run-time interfaces is optional.',
+    ...flagsByKindOfTab(modules)
+  ].join('\n')
+)

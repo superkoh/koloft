@@ -25,7 +25,7 @@ import type {
   WorktreeRecordsOfEveryAgent,
   WorktreeResource
 } from '../../../../src/core/agent/worktreeRecords'
-import { SessionStore, codexSessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { SessionStore, sessionKeyOn } from '../../../../src/agents/kit/main/sessionStore'
 import { SessionWorktrees } from '../../../../src/agents/kit/main/sessionWorktrees'
 import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
@@ -77,7 +77,10 @@ function everyAgent(built: readonly BackendId[] = SESSION_BACKENDS): EveryAgent 
     preparing: new Map<string, Promise<unknown>>()
   }
   for (const id of KEEPERS.filter((keeper) => built.includes(keeper))) {
-    const store = new SessionStore(path.join(directory, `${id}-sessions.json`))
+    const store = new SessionStore(
+      path.join(directory, `${id}-sessions.json`),
+      sessionKeyOn(id, id)
+    )
     kept.set(id, { store, worktrees: new SessionWorktrees(store, worktreesOfEveryAgent) })
   }
   for (const id of [...built].reverse()) {
@@ -126,7 +129,8 @@ function gitRepo(): string {
 function worktreeList(
   registry: SessionBackends,
   listedByGit: WorktreeInfo[],
-  onDisk: string[]
+  onDisk: string[],
+  unreachable: string[] = []
 ): (workspace: string) => Promise<WorktreeInfo[]> {
   const handlers = new Map<string, (...args: never[]) => unknown>()
   const ipc: MainIpc = {
@@ -138,7 +142,10 @@ function worktreeList(
   registerChannels(ipc, {
     backends: registry,
     worktrees: async () => listedByGit,
-    dirExists: async (dir: string) => onDisk.includes(dir)
+    dirExistsOrThrow: async (dir: string) => {
+      if (unreachable.includes(dir)) throw new Error('ssh: the link to the machine is down')
+      return onDisk.includes(dir)
+    }
   } as unknown as Parameters<typeof registerChannels>[1])
   const list = handlers.get(CHANNELS.worktrees) as (workspace: string) => Promise<WorktreeInfo[]>
   return (workspace) => list(workspace)
@@ -172,9 +179,15 @@ describe('what each agent says about worktrees', () => {
         probes,
         () => probes,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
-      agyBackend(agy, probes, () => probes)
+      agyBackend(
+        agy,
+        probes,
+        () => probes,
+        () => false
+      )
     ]
     expect(backends.map((backend) => backend.id)).toEqual(SESSION_BACKENDS)
     const kept = recordOf('one')
@@ -223,7 +236,7 @@ describe('the records agents keep of the worktrees they made', () => {
     const sessionId = randomUUID()
     store(SECOND_KEEPER).upsertMember({
       id: sessionId,
-      key: codexSessionKey(sessionId),
+      key: sessionKeyOn(SECOND_KEEPER, SECOND_KEEPER)(sessionId),
       workspacePath: REPO,
       cwd: treeNamed('one'),
       title: 'Uses the worktree',
@@ -285,6 +298,34 @@ describe('the records agents keep of the worktrees they made', () => {
         branch: 'worktree-gone-too',
         recoveryResourceId: goneOfTheLaterAgent.id,
         recoveryBackend: SECOND_KEEPER
+      }
+    ])
+  })
+
+  it('a recorded worktree whose folder cannot be looked at, as the link to its machine is down, is listed but not offered for rebuilding, while one known gone still is', async () => {
+    const { registry, store } = everyAgent()
+    const unreachable = recordOf('unreachable')
+    const unreachableListed = recordOf('unreachable-listed')
+    const gone = recordOf('gone')
+    store(FIRST_KEEPER).putResource(unreachable)
+    store(FIRST_KEEPER).putResource(unreachableListed)
+    store(FIRST_KEEPER).putResource(gone)
+    const listed = { name: 'unreachable-listed', dir: treeNamed('unreachable-listed') }
+    const list = worktreeList(
+      registry,
+      [listed],
+      [],
+      [treeNamed('unreachable'), treeNamed('unreachable-listed')]
+    )
+    expect(await list(REPO)).toEqual([
+      listed,
+      { name: 'unreachable', dir: treeNamed('unreachable'), branch: 'worktree-unreachable' },
+      {
+        name: 'gone',
+        dir: treeNamed('gone'),
+        branch: 'worktree-gone',
+        recoveryResourceId: gone.id,
+        recoveryBackend: FIRST_KEEPER
       }
     ])
   })

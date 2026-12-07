@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   codexHomeAccounts,
   codexHomeOf,
@@ -12,7 +12,7 @@ import { USE_A_SAVED_RESET } from '../../src/agents/codex/shared/savedResets'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { allLimitedNotice } from '../../src/main/accountPicker'
-import { windowLabel } from '../../src/shared/accountUsage'
+import { FAILED_READ_RETRY_MS, windowLabel } from '../../src/shared/accountUsage'
 import type { AccountView } from '../../src/shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '../../src/core/agent/agentsMain'
 
@@ -525,6 +525,75 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
   })
 })
 
+describe('pickCodexHome (starting a Codex session)', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-launch-')))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const readJustNow = (name: string, over: Partial<AccountView> = {}): AccountView =>
+    account(name, {
+      limits: { windows: [{ minutes: 10080, used: 0.1, resetsAt: 0 }], at: Date.now() },
+      ...over
+    })
+
+  const launcher = (...accts: AccountView[]) => {
+    const readAccount = vi.fn(async (_home: string) => {
+      throw new Error('offline')
+    })
+    const { pickCodexHome } = codexHomeAccounts({
+      app: { getPath: () => dir },
+      accountViews: () => accts,
+      allLimitedNotice: () => undefined,
+      findAccount: (name) => accts.find((a) => a.name === name),
+      foldHomeSignIn: () => {},
+      listAccounts: () => accts,
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => path.join(dir, 'config.toml'),
+      codexSessions: () =>
+        ({ readAccount, launchedSessions: () => [] }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    return { pickCodexHome, readAccount }
+  }
+
+  const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('starting a session reads again an account whose last read failed, even while the usage from the read before it is under 5 minutes old, and leaves an account whose last read worked', () => {
+    const { pickCodexHome, readAccount } = launcher(
+      readJustNow('failed', { probeError: 'network' }),
+      readJustNow('fine')
+    )
+    pickCodexHome()
+    expect(readAccount.mock.calls.map(([home]) => path.basename(home))).toEqual(['failed'])
+  })
+
+  it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickCodexHome, readAccount } = launcher(readJustNow('work', { probeError: 'network' }))
+    pickCodexHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS)
+    pickCodexHome()
+    await roundEnds()
+    expect(readAccount).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1)
+    pickCodexHome()
+    expect(readAccount).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('acting on a Codex account', () => {
   const resetsWith = (
     outcome: string
@@ -582,15 +651,18 @@ describe('acting on a Codex account', () => {
   })
 })
 
-describe('signing in to a Codex account', () => {
-  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
-    const touched: string[] = []
-    const signInInATab = vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+describe('a Codex account', () => {
+  const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+
+  const accountsTouching = (
+    touched: string[],
+    signInInATab: ReturnType<typeof signInFails>
+  ): AgentAccounts => {
     const touch = (dep: string) => (): undefined => {
       touched.push(dep)
       return undefined
     }
-    const { accounts }: { accounts: AgentAccounts } = codexHomeAccounts({
+    return codexHomeAccounts({
       app: { getPath: () => '/nowhere' },
       accountViews: () => [],
       allLimitedNotice: touch('allLimitedNotice'),
@@ -609,7 +681,13 @@ describe('signing in to a Codex account', () => {
         return null
       },
       signInInATab
-    })
+    }).accounts
+  }
+
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+    const touched: string[] = []
+    const signInInATab = signInFails()
+    const accounts = accountsTouching(touched, signInInATab)
 
     expect(await accounts.signIn('codex-home', 'work', true)).toEqual({
       ok: false,
@@ -620,6 +698,12 @@ describe('signing in to a Codex account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('codex-home', 'work')
+    expect(touched).toEqual([])
+  })
+
+  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Codex', () => {
+    const touched: string[] = []
+    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

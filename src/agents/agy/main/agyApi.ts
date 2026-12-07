@@ -2,13 +2,16 @@ import http from 'http'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { nonEmptyString, record } from '@core/unknownValue'
-import type { QuestionAnswer } from '@plugins/sessions/main/dialog'
+import type { QuestionAnswer } from '@core/agent/ask'
 
 const exec = promisify(execFile)
 
 // AGY§16
 export const SERVICE = '/exa.language_server_pb.LanguageServerService/'
 export const CSRF_HEADER = 'x-codeium-csrf-token'
+export const CSRF_FLAG = '--csrf_token'
+export const CSRF_ENV = 'ANTIGRAVITY_SERVER_CSRF_TOKEN'
+export const CSRF_ENV_TAKEN_SINCE = '1.5.10'
 const CALL_TIMEOUT_MS = 15_000
 const FIND_TIMEOUT_MS = 5_000
 
@@ -270,14 +273,19 @@ export class AgyApi {
     })
   }
 
-  // AGY§16
-  async allow(conversationId: string, pending: PendingInteraction, allow: boolean): Promise<void> {
+  // AGY§14 AGY§16
+  async allow(
+    conversationId: string,
+    pending: PendingInteraction,
+    allow: boolean,
+    userDenyInstruction: string | undefined
+  ): Promise<void> {
     await this.call('HandleCascadeUserInteraction', {
       cascadeId: conversationId,
       interaction: {
         trajectoryId: pending.trajectoryId,
         stepIndex: pending.stepIndex,
-        permission: { allow }
+        permission: { allow, ...(userDenyInstruction && { userDenyInstruction }) }
       }
     })
   }
@@ -300,6 +308,18 @@ export class AgyApi {
         trajectoryId: pending.trajectoryId,
         stepIndex: pending.stepIndex,
         askQuestion: { responses }
+      }
+    })
+  }
+
+  // AGY§16
+  async refuse(conversationId: string, pending: PendingInteraction): Promise<void> {
+    await this.call('HandleCascadeUserInteraction', {
+      cascadeId: conversationId,
+      interaction: {
+        trajectoryId: pending.trajectoryId,
+        stepIndex: pending.stepIndex,
+        askQuestion: { cancelled: true }
       }
     })
   }

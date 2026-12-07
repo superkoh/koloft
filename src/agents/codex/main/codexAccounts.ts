@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { AUTO_PROBE_MS, launchLine } from '@shared/accountUsage'
-import type { AccountView, CodexLimits, CodexLimitWindow, SignInCommand } from '@shared/types'
+import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
+import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
@@ -25,6 +25,11 @@ function codexHomesRoot(userData: string): string {
 export function codexHomeOf(userData: string, name: string): string {
   return path.join(codexHomesRoot(userData), name)
 }
+
+export const CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
+  'CODEX_API_KEY',
+  'OPENAI_API_KEY'
+]
 
 // CODEX§15
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
@@ -101,7 +106,7 @@ export function prepareCodexHome(home: string, sharedConfig: string): void {
   fs.symlinkSync(sharedConfig, config)
 }
 
-function limitWindow(value: unknown): CodexLimitWindow | undefined {
+function limitWindow(value: unknown): LimitWindow | undefined {
   if (!value || typeof value !== 'object') return undefined
   const w = value as Record<string, unknown>
   if (typeof w.usedPercent !== 'number' || typeof w.windowDurationMins !== 'number')
@@ -114,7 +119,7 @@ function limitWindow(value: unknown): CodexLimitWindow | undefined {
 }
 
 // CODEX§15
-export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined {
+export function limitsFrom(reply: unknown, at: number): WindowLimits | undefined {
   const r = reply as {
     rateLimits?: Record<string, unknown>
     rateLimitResetCredits?: unknown
@@ -122,7 +127,7 @@ export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined 
   const limits = r?.rateLimits
   if (!limits) return undefined
   const windows = [limitWindow(limits.primary), limitWindow(limits.secondary)].filter(
-    (w): w is CodexLimitWindow => !!w
+    (w): w is LimitWindow => !!w
   )
   const credits = creditsFrom(limits.credits)
   const resets = resetsFrom(r.rateLimitResetCredits)
@@ -135,7 +140,7 @@ export function limitsFrom(reply: unknown, at: number): CodexLimits | undefined 
   }
 }
 
-function creditsFrom(value: unknown): CodexLimits['credits'] {
+function creditsFrom(value: unknown): WindowLimits['credits'] {
   if (!value || typeof value !== 'object') return undefined
   const c = value as Record<string, unknown>
   const balance = typeof c.balance === 'string' ? Number(c.balance) : NaN
@@ -143,7 +148,7 @@ function creditsFrom(value: unknown): CodexLimits['credits'] {
   return Number.isFinite(balance) ? { unlimited: false, balance } : undefined
 }
 
-function resetsFrom(value: unknown): CodexLimits['resets'] {
+function resetsFrom(value: unknown): WindowLimits['resets'] {
   if (!value || typeof value !== 'object') return undefined
   const s = value as { availableCount?: unknown; credits?: unknown }
   if (typeof s.availableCount !== 'number') return undefined
@@ -176,6 +181,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     viewKey
   } = deps
   const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
+  const codexReadTriedAt = new Map<string, number>()
 
   // CODEX§15
   function pickCodexHome(
@@ -191,9 +197,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
-      a.apiKey ? !!a.probeError : !a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS
-    if (views.some((a) => a.kind === 'codex-home' && a.enabled && stale(a)))
-      void probeCodexAccounts()
+      a.probeError
+        ? Date.now() - (codexReadTriedAt.get(a.name) ?? 0) > FAILED_READ_RETRY_MS
+        : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
+    const due = views.filter((a) => a.kind === 'codex-home' && a.enabled && stale(a))
+    if (due.length > 0) void probeCodexAccounts(new Set(due.map((a) => a.name)))
     const home = codexHomeOf(app.getPath('userData'), picked.name)
     prepareCodexHome(home, codexSharedConfig())
     return {
@@ -208,6 +216,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const codexSessions = deps.codexSessions()
     const acct = findAccount(name, 'codex-home')
     if (!acct || !codexSessions) return
+    codexReadTriedAt.set(name, Date.now())
     const key = viewKey(name, 'codex-home')
     try {
       const r = await codexSessions.readAccount(codexHomeOf(app.getPath('userData'), name))
@@ -222,6 +231,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
             }
       )
     } catch {
+      codexReadTriedAt.set(name, Date.now())
       usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
     }
     pushHomeAccount(name, 'codex-home')
@@ -239,10 +249,10 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   let codexProbeRound: Promise<void> | null = null
 
-  function probeCodexAccounts(): Promise<void> {
+  function probeCodexAccounts(only?: Set<string>): Promise<void> {
     codexProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'codex-home' && a.enabled)
+        .filter((a) => a.kind === 'codex-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeCodexAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Codex account ${a.name}:`, err)
@@ -283,7 +293,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const available = (await codexSessions?.availability())?.available
     const home = codexHomeOf(app.getPath('userData'), name)
     prepareCodexHome(home, codexSharedConfig())
-    return { binary: available ? codexSessions?.cliBinary : undefined, env: { CODEX_HOME: home } }
+    return {
+      binary: available ? codexSessions?.cliBinary : undefined,
+      env: { CODEX_HOME: home },
+      envThatWouldSignItInAsAnotherAccount: CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT
+    }
   }
 
   return {
@@ -297,11 +311,13 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
         deps.signInInATab('codex-home', name, again, { homeLogin, probeHomeAccount }),
       cancelSignIn: () => {},
       pickForThisStart: () => answerOfTerminalPick('codex', () => terminalPickOf(pickCodexHome())),
+      takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
+      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name),
+      standInForTheVeryHardModel: () => null
     } satisfies AgentAccounts
   }
 }

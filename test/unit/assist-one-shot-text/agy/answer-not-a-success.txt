@@ -7,7 +7,7 @@ argv:
   "--output-format"
   "json"
   "--model"
-  "gemini-3.8-flash"
+  "gemini-4-hydrogen"
   "--effort"
   "low"
 stdin: ""

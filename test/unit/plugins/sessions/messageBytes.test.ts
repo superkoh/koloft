@@ -576,9 +576,17 @@ async function stage(kind: Kind): Promise<Stage> {
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         noteKoloftSent,
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
-    agy: agy && agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+    agy:
+      agy &&
+      agyBackend(
+        agy,
+        NO_RESUME_IS_PLANNED_HERE,
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
+      )
   } as Record<BackendId, SessionMessages>
   const messaging = sessionMessaging({
     hosts: {
@@ -619,7 +627,7 @@ async function stage(kind: Kind): Promise<Stage> {
     peerNames: () => async () => null,
     turnedOff: () => null,
     projectRules: async () => undefined,
-    pickFacts: async () => ({ fableLeft: true }),
+    pickFacts: async () => ({ standInForTheVeryHardModel: null }),
     launch: async () => null,
     handOverLaunch: () => {
       throw new Error('no session is started in this bench')
@@ -658,7 +666,7 @@ async function stage(kind: Kind): Promise<Stage> {
     worktrees: async () => [],
     readTurns: async () => [],
     transcriptPlaces: () => undefined,
-    quotedPrompt: () => undefined,
+    ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
     resume: tracked(async () => {
       open.now = true
       return TARGET_TAB

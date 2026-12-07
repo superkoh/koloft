@@ -365,14 +365,13 @@ fills:
 
 Inside a text, `{{name}}` (lowercase letters and hyphens) marks a place for more text.
 
-A text is put together for one of three kinds of reader. The caller says which by giving
+A text is put together for one of two kinds of reader. The caller says which by giving
 `agent` or leaving it out; nothing else in the format names a reader.
 
 | Reader | Examples | What the text may take |
 |---|---|---|
-| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`) | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
-| an agent the caller does not know (no `agent`) | the butler's role and the sentences it is told later (`fillsGained`); the butler runs on any agent, and its text is put together without asking which | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
-| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints | the same as the row above |
+| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`); the butler's role and the sentences it is told later (`fillsGained`), for the agent it runs on | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
+| every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints, the prompt of a helper the butler starts (given no facts) | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
 
 A place left empty on purpose is written out, never left to a missing entry: an agent with
 nothing to say for a slot each agent fills gives it the text `''` (Claude Code's
@@ -431,9 +430,7 @@ to a yes-or-no flag, in the order of the list: `agentsThatSay(flag)` in
 `src/core/agent/registry.ts` gives their ids, and `kindsOf`, `productList` and `whenAny` in
 `src/shared/sessionBackend.ts` turn them into "Codex or Antigravity", and into nothing at
 all when no agent answers so. A flag states the agent's own fact, with a measured basis in
-its contract ledger. A sentence about something Koloft itself does differently for some
-agents reads the table that Koloft's code reads for it, until that table moves into the
-agents' folders.
+its contract ledger.
 
 These are two of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
 longer one about `koloft todo` itself, and exports the notice an old butler conversation gets,
@@ -482,7 +479,7 @@ fact names that hold) and `values` (a map from a name to a text). It works in th
 slot of its own. Todo's `koloft todo` method uses it: Discord fills its
 `{{todo-method-phone}}`.
 
-`fillsGained(slots, was, now, values)` gives the filled text of each block in those slots
+`fillsGained(slots, was, now, values, agent)` gives the filled text of each block in those slots
 that is kept in state `now` but was dropped in state `was`, slot by slot in the order given,
 one text per block. A state names which plugins are on (`on`, a map from plugin id; a plugin
 it leaves out counts as it is now) and which facts hold (`facts`). `values` are the values
@@ -490,9 +487,9 @@ the caller gives when it puts the whole text together, so a block gets the same 
 the same values both ways. Only the blocks are weighed against the two states: a `{{…}}`
 inside a block is filled from the switches as they are now, with the facts of `now`, so `now`
 should be the state the prompt is put together in today. It does not join an `-or-list`
-slot's items, and gives no agent, so it suits slots whose blocks need no agent: a block
-there with `whenAgentFlag`, or a slot each agent fills, makes it throw. The butler uses it,
-with its name as the one value, to tell a conversation that is already running the sentences
+slot's items. `agent` is optional and is the agent reading the text, as in `composePrompt`:
+without it, a block with `whenAgentFlag`, or a slot each agent fills, makes it throw. The
+butler uses it, with its name as the one value and the agent it runs on, to tell a conversation that is already running the sentences
 a plugin turned on, or a fact that came to hold, adds to its prompt.
 
 For example, the slot `owners-ai-koloft` is filled by Sessions core, GitHub, Discord and
@@ -508,6 +505,8 @@ These are the slots, values, facts and agent flags in use today:
 | slot for each agent | `session-helper-rules` | listed by Sessions core, filled by each agent; the numbered rules of the session prompt for handing work to a helper, which name the agent's own tools for it |
 | slot for each agent | `session-questions` | listed by Sessions core, filled by each agent; the session prompt's part on asking the owner with the agent's question tool, empty for an agent that needs none |
 | slot for each agent | `session-send-left-to-its-own-tool` | listed by Sessions core, filled by each agent; the first sentence of what `koloft session send` answers a caller whose own tool reaches the target, empty for an agent whose sessions do not talk to each other with a tool of their own |
+| slot for each agent | `session-started-reached-by-its-own-tool` | listed by Sessions core, filled by each agent; what `koloft session new` answers a caller whose own tool reaches the session it started, with the value `session-name`; empty for an agent whose sessions do not talk to each other with a tool of their own |
+| slot for each agent | `discord-setup-question-tool-note` | listed by Discord, filled by each agent; what `koloft discord setup` adds after "<question tool> in <product>" for that agent, with the value `question-tool`; empty for an agent that needs nothing more |
 | slot | `helper-rule-own-worktree` | Sessions core; the rule, in `session-helper-rules`, for work that needs a worktree of its own, up to where an agent may add to the sentence |
 | slot | `helper-rule-shared-checkout` | Sessions core; the sentences that end that rule: no branch change in a shared checkout, one session for each pull request |
 | slot | `helper-rule-watched-session` | Sessions core; the rule for work the owner should be able to watch |
@@ -525,6 +524,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `owners-ai-itself-koloft` | Sessions core, Discord; sentences in the butler's prompt about the `koloft` command that only the butler itself gets (its helpers' prompt gives this slot the value `''`) |
 | slot | `owners-ai-folder-koloft` | Sessions core, Scheduled tasks, GitHub, Discord, Todo; sentences in the butler's prompt that hold for every session in its folder, so its helpers get them too |
 | slot | `owners-ai-koloft` | Sessions core, GitHub, Discord, Todo; sentences in the butler's prompt about the `koloft` command |
+| slot | `owners-ai-discord-arrives-as` | Discord; half a sentence in its part of the butler's prompt, for an agent that answers yes to `passedOnMessageShowsAsFromAnotherSession` |
 | slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where the butler itself reads the reply (its own `koloft session answer`, and its report of what Koloft answered while the owner slept) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |
@@ -536,7 +536,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot any agent adds to | `koloft-help-session-new-examples` | listed by Sessions core; an example line under `koloft session new` that uses the agent's own model names |
 | slot any agent adds to | `koloft-help-own-message-tool` | listed by Sessions core; a line of "How to talk to a session you started" for an agent whose sessions reach each other with a tool of its own |
 | slot any agent adds to | `koloft-help-send-but-own-message-tool` | listed by Sessions core; the half sentence under `koloft session send` for the same tool |
-| slot any agent adds to | `koloft-help-new-conversation-also` | listed by Sessions core; a bracket under `koloft session command` for an agent's own command that starts a new conversation |
+| slot any agent adds to | `koloft-help-new-conversation-also` | listed by Sessions core; " or" and an agent's own command that starts a new conversation, after "/clear" under `koloft session command` |
 | slot any agent adds to | `koloft-help-command-arguments-example` | listed by Sessions core; a bracket there with an example of a command and its argument |
 | slot any agent adds to | `koloft-help-git-at-the-main-checkout-refused-by` | listed by Sessions core; a bracket under `koloft session close` for an agent that refuses git aimed at the main checkout from a worktree session |
 | slot any agent adds to | `koloft-help-secret-url-like` | listed by Passwords and sign-in; half a sentence under `koloft secret url` naming a command that signs in that way |
@@ -550,7 +550,8 @@ These are the slots, values, facts and agent flags in use today:
 | value | `the-question` | Sessions core; "it" or "this one" in `session-answered-by-keys` |
 | value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help`, the project's own rules first when it has some |
 | value | `project-rules` | the caller; the rules the owner wrote for the model and effort of sessions in a project |
-| value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest |
+| value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest. Discord's `koloft discord setup` gives it too, once for each agent |
+| value | `session-name` | Sessions core's `koloft session new`; the name of the session it started |
 | value | `session-model-tiers` | Sessions core's `koloftPrompt`; the model and effort that agent uses for each kind of task |
 | agent flag | `passedOnMessageShowsAsFromAnotherSession` | each agent's manifest; a message another program passes into the session shows there as a message from another session |
 | agent flag | `commandsItRunsCanHaveATerminalOfTheirOwn` | each agent's manifest; a command the model runs can have a terminal of its own, which is not the owner's. Passwords and sign-in names these agents in its sentence on when sudo asks |
@@ -871,8 +872,7 @@ announces.
   order it listened. A listener that must hear after a plugin later on the list passes that
   plugin's id in `listen`'s fourth argument, `afterPlugins`; an id there that is not on the
   list throws. Discord passes `passwords` for `tab-exited`, so a tab's password cards end
-  before its Discord room closes. (The Inbox and the butler pass `sessions` for `turn-ended`;
-  as Sessions core is first on the list, that changes nothing today.)
+  before its Discord room closes.
 - **Answers.** Every listener has heard the moment by the time `announce` settles. A listener
   may hand back a sentence; `announce` resolves to every sentence, in listener order.
 - **Failures.** A listener that throws or rejects does not stop the others. Once all have
@@ -1002,16 +1002,13 @@ export const start: PluginStart<
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls. Sessions core's gives back `tookTheTurn`, which the butler's and the Inbox's deps read
-  when a turn ends. It gives back four parts it builds first, as the app loads, because
-  they hold each other: the `SessionRuntime` (the run state of every agent's tabs), the
-  `SessionBackends`, and two parts of Claude Code's that live in `src/agents/claude/main`,
-  its `SessionTracker` and its `ClaudeBackend`.
-  The deps hand in the backends' `backendLifecycle` and the Claude backend's deps
-  (`claude`, all but the tracker), and the functions set on the run state (`runtime`), on
-  the tracker (`tracker`) and on
-  the backends (`backendHooks`), which the start sets right after it builds each part, in
-  the order the app wrote them. It registers the Claude backend before the app registers
-  Antigravity's and Codex's, and gives back `subscribeTabSubsystems`, which the app calls
+  when a turn ends. It gives back two parts it builds first, as the app loads, because
+  they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
+  `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions
+  set on the run state (`runtime`) and on the backends (`backendHooks`), which the start
+  sets right after it builds each part. It registers no agent's backend: each agent's own
+  start, in `src/agents/starts.ts`, registers its own. It gives back
+  `subscribeTabSubsystems`, which the app calls
   once Electron is ready to sign up the `TabLifecycle`'s listeners. It also gives back six
   parts it builds as the app loads, which the app's
   own code calls from then on: `StartedSessions`, `NewsJudge`, `SlashCommands`,
@@ -1021,18 +1018,16 @@ export const start: PluginStart<
   the `AttentionTracker` it builds as the app loads (from last run's marks,
   with the five functions its deps hand in set on it right after; the app sets a sixth,
   `turnTakenElsewhere`, once Electron is ready, from Discord's `turnTakenOnDiscord`), which
-  the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`,
-  `buildWorkspaces`, `buildClaudeStore`, `buildCodexSessions` and `buildAgySessions`,
-  which build its `SessionAsks`, `InstructionAsks`, `HandOver`, `WorkspaceManager`, Claude
-  Code's `ClaudeSessionStore`, `CodexSessions` and
-  `AgySessions` once Electron is ready (the last two take the file their sessions are saved
-  in as `file`, beside their deps). It builds the `koloft session` command's part from the
+  the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`
+  and `buildWorkspaces`,
+  which build its `SessionAsks`, `InstructionAsks`, `HandOver` and `WorkspaceManager` once
+  Electron is ready. It builds the `koloft session` command's part from the
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
-  and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
-  (`claudeDialog`, `codexDialog`, …), the steps of closing a session (`closingTree`,
-  `whatIsLeft`, …), the Antigravity and Codex backends (`agyBackend`, `codexBackend`) and
+  and files (`setupHooks`, …), the dialog readers
+  (`dialogView`), the steps of closing a session (`closingTree`,
+  `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
   `SitePermissions`, `PageDialogs`, `PageDownloads`, `PageRouting`, `PageTools`),
   `pagesInUse`, the `ReaderDocs` it builds, the two ways it pushes to the window (an
@@ -1081,14 +1076,10 @@ export const start: PluginStart<
   built those read it through one getter that answers `null` (a `MadeLater`, from
   `src/core/moment.ts`) and answer as the app did before the part existed. Scheduled tasks' `buildRunner` builds its
   `CronRunner` this way, Sessions core's `buildAsks` and `buildInstructionAsks` its
-  `SessionAsks` and `InstructionAsks` (its `buildHandOver`, `buildWorkspaces`,
-  `buildCodexSessions` and `buildAgySessions` build a `HandOver`, a `WorkspaceManager`, a
-  `CodexSessions` and an `AgySessions` and only hand them back, as nothing in the start
-  reads them; the app starts the `WorkspaceManager` itself, later in its ready code, and
-  registers the Antigravity and Codex backends itself once both are built; its
-  `buildClaudeStore` builds Claude Code's `ClaudeSessionStore`, which the start's
-  Claude Code backend reads through such a getter, and the app starts it just before the
-  `WorkspaceManager`), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the
+  `SessionAsks` and `InstructionAsks` (its `buildHandOver` and `buildWorkspaces`
+  build a `HandOver` and a `WorkspaceManager` and
+  only hand them back, as nothing in the start reads them; the app starts the
+  `WorkspaceManager` itself, later in its ready code), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the
   Butler's `buildButler` and `buildDigest` its `Butler` and `AwayDigest`, and Discord's ten
   its `DiscordBinding`, `DiscordLink`, `Rooms`, `OldThreads`, `ButlerTyping`, `AskButtons`,
   `SecretCards`, `InstructionCards`, `Interactions` and `DiscordRelay`, each called on a
@@ -1121,21 +1112,18 @@ A plugin's main-process code is a set of parts. A part is a class or function in
 that holds its own state. It takes what it needs from the rest of the app as a small `deps`
 object, which `src/main/index.ts` builds and hands in. A part built by the plugin's start
 function gets its deps through the start's `deps`, as Workbench's web-page parts,
-Browser control's `CdpOps`, Sessions core's `SessionRuntime`, `SessionBackends` (and Claude
-Code's `SessionTracker` and `ClaudeBackend`, which its start builds),
+Browser control's `CdpOps`, Sessions core's `SessionRuntime`, `SessionBackends`,
 `AttentionTracker`, `StartedSessions`,
 `NewsJudge`, `SlashCommands`, `SleepingTabs` and `SessionSync` (its `TabLifecycle` takes
 no deps), the Inbox's `Inbox` and
 `KoloftInbox`, the Butler's
 `OwnerAsleep` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
-`InstructionAsks`, `HandOver`, `WorkspaceManager`, `ClaudeSessionStore`, `CodexSessions` and `AgySessions`, Passwords and sign-in's `SecretAsks`, the
+`InstructionAsks`, `HandOver` and `WorkspaceManager`, Passwords and sign-in's `SecretAsks`, the
 Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
 do. `src/main/index.ts` imports no plugin's `main/` file: the parts and helpers its own
 code still calls, it reads from what each start gives back ([Starting](#starting)), and
-their types it works out from `PluginStartDeps` and `PluginsStarted`, all but Sessions core's
-`SessionsWithStore`, which it takes from that plugin's `api.ts`
-([The import rule](#the-import-rule)). A part never imports another plugin
+their types it works out from `PluginStartDeps` and `PluginsStarted`. A part never imports another plugin
 past its `api.ts`. When it needs something from a plugin that needs it in turn (Browser
 control needs Workbench), `src/main/index.ts` passes a function in. For example, Workbench's
 `PageRouting` gets `driverOf` and `openAsDrivingAgentsTab` as deps, which Browser control's
@@ -1241,21 +1229,20 @@ window, settings code and main process read the other four lists and hand them t
 Two kinds of import have no approved path yet. `src/main/index.ts` still imports four
 plugins' `api.ts`: Passwords and sign-in's `passwordsOn`, Docs writing's `docsWritingOn`,
 the Butler's prompts, folder, words and other helpers (`THIS_MAC`, `asPeerName`, …), and
-Sessions core's `SessionsWithStore` type. And
+Sessions core's `koloftPrompt`. And
 other app code, mostly the rest of `src/main/`, imports plugins' `main/` and `shared/`
 files directly. The check lists both as breaking the rule
 ([Not built or not decided](#not-built-or-not-decided)).
 
 `npm run check:plugin-imports` lists each import under `src/` that breaks the rule; it does
 not read the tests. It only reports and never fails the build. On `main` at the commit this
-page was last checked against, it listed 559 imports, in five kinds:
+page was last checked against, it listed 552 imports, in four kinds:
 
 | Kind | Count | What it is |
 |---|---|---|
 | names a plugin outside the lists | 50 | app code, mostly `src/main/`, that imports a plugin's `api.ts`, `main/` or `shared/` files directly |
 | imports `src/shared/` | 294 | plugin code that imports `src/shared/`, which is not core |
 | imports app code outside `src/core` | 204 | plugin code that imports the app's own code, such as `src/main/` modules or the window's store, icons and slots |
-| imports the `api.ts` of a plugin not in its needs | 7 | Discord's code using Sessions core's `api.ts`, and Sessions core's hook scripts using Discord's and the Butler's |
 | imports a plugin past its `api.ts` and `windowApi.ts` | 4 | Discord's code that imports Sessions core's `main/` files for its question cards |
 
 ## Not built or not decided

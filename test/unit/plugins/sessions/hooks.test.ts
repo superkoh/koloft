@@ -13,11 +13,11 @@ vi.mock('electron', async () => {
 })
 
 import {
-  markAnswerable,
   markOwnerAsleep,
-  opensAsOnlyKoloftSends,
-  quotedPrompt
+  opensAsOnlyKoloftSends
 } from '../../../../src/plugins/sessions/main/hooks'
+import { quotedPrompt } from '../../../../src/main/hookFiles'
+import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
 import {
@@ -43,7 +43,8 @@ import {
   handoverInOwnersLanguage,
   handoverPreamble
 } from '../../../../src/plugins/sessions/main/handoverPreamble'
-import { withHandover } from '../../../../src/core/handOver'
+import { RESULT_PLACEHOLDER, withHandover } from '../../../../src/core/handOver'
+import { appendTranscript, ownerTyped } from '../../helpers/agyStore'
 import {
   A_HELPER_HAS_IT,
   FROM_KOLOFT
@@ -426,6 +427,33 @@ esac
     expect(fire('tabStop', 'stop', { hook_event_name: 'Stop', stop_hook_active: true })).toBe('')
     expect(readStatusLog('tabStop')).toMatchObject([{ event: 'stop' }])
     expect(fs.existsSync(noticeFile(regDir, 'tabStop'))).toBe(true)
+  })
+
+  // CC§34
+  it('a turn the model API ends with an error, which fires StopFailure and no Stop, ends the turn as a Stop would, leaves a notice Koloft left unread for the next turn, and lets the next turn be pushed on again while the owner sleeps; a subagent’s StopFailure ends nothing', () => {
+    const settings = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabFail'), 'utf8')
+    )
+    const event = settings.hooks.StopFailure[0].hooks[0].command.split(' ').pop()
+    const failed = {
+      hook_event_name: 'StopFailure',
+      error: 'rate_limit',
+      last_assistant_message: 'API Error: Request rejected (429)'
+    }
+    const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
+    fs.writeFileSync(noticeFile(regDir, 'tabFail'), noticeLine(moved))
+    const pushedWhileAsleep = `${noticeFile(regDir, 'tabFail')}.asleep`
+    fs.writeFileSync(pushedWhileAsleep, '')
+
+    expect(
+      fire('tabFail', event, { ...failed, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
+    ).toBe('')
+    expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
+
+    expect(fire('tabFail', event, failed)).toBe('')
+    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+    expect(fs.existsSync(pushedWhileAsleep)).toBe(false)
   })
 
   describe('while the owner is asleep', () => {
@@ -856,6 +884,30 @@ esac
       expect(remindedQuote(tool('tabLangDc'), 'PostToolUse')).toBe('please look at the PR')
     })
 
+    // CC§13 ADR-0031
+    it('an empty Discord message, only the relay’s mark, is no words of the owner’s: a Claude or Codex tab quotes nothing for it', () => {
+      prompt('tabDcEmpty', '[Discord]')
+      expect(fs.existsSync(path.join(regDir, 'tabDcEmpty.said'))).toBe(false)
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-empty-discord-'))
+      try {
+        const said = path.join(dir, 'codex.said')
+        const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: '[Discord]'
+          }),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: said })
+        })
+        expect(res.status).toBe(0)
+        expect(fs.existsSync(said)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     // ADR-0028
     it('a [Discord] message Koloft did not send is flagged as not the owner’s words and does not replace the quote', () => {
       prompt('tabSpoof', 'look but do not change')
@@ -995,14 +1047,55 @@ esac
         expect(await notesOf(backend, 'merge it')).toEqual([])
     })
 
-    it('a task Koloft hands over is quoted without the English preamble in front of it', () => {
-      const task = withHandover(
-        handoverPreamble({ name: 'Global-conductor', id: 'abc-123', label: 'Claude' }),
-        'review what Assist may do'
+    // ADR-0031
+    it('a task Koloft hands over is judged from its own first word, without the English preamble in front of it, also when the task quotes a hand-back line; an Antigravity tab, which keeps no owner’s words, judges an English handover by the owner’s words in it', () => {
+      const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
+      const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
+      const agyScript = path.join(dir, 'hook')
+      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
+      const codexSaid = path.join(dir, 'said')
+      let fresh = 0
+      const firstPrompt: Record<string, (text: string) => string> = {
+        claude: (text) => reminder(prompt(`tabLangHO${++fresh}`, text), 'UserPromptSubmit'),
+        codex: (text) => {
+          fs.rmSync(codexSaid, { force: true })
+          return reminder(
+            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+              input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
+              encoding: 'utf8',
+              env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
+            }).stdout,
+            'UserPromptSubmit'
+          )
+        },
+        agy: (text) => {
+          const transcript = path.join(dir, `${++fresh}.jsonl`)
+          appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
+          const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
+            input: JSON.stringify({ transcriptPath: transcript }),
+            encoding: 'utf8',
+            env: hookEnv()
+          }).stdout
+          return JSON.parse(out).injectSteps[0].ephemeralMessage
+        }
+      }
+      for (const [agent, judge] of Object.entries(firstPrompt)) {
+        expect(
+          /«(.*)»/s.exec(
+            judge(withHandover(handoverPreamble(caller), 'review what Assist may do'))
+          )?.[1],
+          agent
+        ).toBe('review what Assist may do')
+        expect(judge(withHandover(handoverPreamble(caller), quotesAHandBack)), agent).toMatch(
+          writesIn('Chinese')
+        )
+      }
+      const ownersWordsIn = handoverPreamble({ ...caller, ownerWords: '先把侧栏修好' })
+      expect(firstPrompt.agy(withHandover(ownersWordsIn, 'Fix the sidebar.'))).toMatch(
+        writesIn('Chinese')
       )
-      expect(remindedQuote(prompt('tabLangHO', task), 'UserPromptSubmit')).toBe(
-        'review what Assist may do'
-      )
+      fs.rmSync(dir, { recursive: true, force: true })
     })
 
     // CODEX§27
@@ -1394,22 +1487,36 @@ esac
 
   // CC§13
   it('lets the koloft command run without asking only when agent tools are on, in a tab on this Mac and in one on a remote machine alike', () => {
-    const read = (file: string): Record<string, unknown> =>
-      JSON.parse(fs.readFileSync(file, 'utf8'))
+    const allowed = (file: string): string[] =>
+      JSON.parse(fs.readFileSync(file, 'utf8')).permissions.allow
     expect(
-      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG1', undefined, true))
-        .permissions
-    ).toEqual({ allow: ['Bash(koloft *)'] })
-    expect(
-      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG2'))
-    ).not.toHaveProperty('permissions')
-    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabAG3')).not.toHaveProperty('permissions')
-    expect(machineHookSettings('tabAG4', '$HOME/.koloft/m', false, true).permissions).toEqual({
-      allow: ['Bash(koloft *)']
-    })
-    expect(machineHookSettings('tabAG5', '$HOME/.koloft/m', false, false)).not.toHaveProperty(
-      'permissions'
+      allowed(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG1', undefined, true))
+    ).toContain('Bash(koloft *)')
+    expect(allowed(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG2'))).not.toContain(
+      'Bash(koloft *)'
     )
+    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabAG3')).not.toHaveProperty('permissions')
+    expect(machineHookSettings('tabAG4', '$HOME/.koloft/m', false, true).permissions).toEqual(
+      expect.objectContaining({ allow: expect.arrayContaining(['Bash(koloft *)']) })
+    )
+    expect(
+      (
+        machineHookSettings('tabAG5', '$HOME/.koloft/m', false, false).permissions as {
+          allow: string[]
+        }
+      ).allow
+    ).not.toContain('Bash(koloft *)')
+  })
+
+  // CC§33
+  it("lets Claude Code read its own tab's page snapshot folder, outside the project, with no ask: on this Mac the folder as TMPDIR spells it, on a machine under ~, and no other tab's", () => {
+    const local = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabRD1'), 'utf8')
+    ).permissions.allow
+    expect(local).toEqual([`Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabRD1')}/**)`])
+    expect(machineHookSettings('tabRD2', '$HOME/.koloft/m', false, false).permissions).toEqual({
+      allow: ['Read(~/.koloft/playwright-output/tabRD2/**)']
+    })
   })
 
   // ADR-0048 CC§24
@@ -1428,10 +1535,13 @@ esac
           'utf8'
         )
       ).permissions
+    const snapshots = `Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabMCP')}/**)`
     expect(permissionsOf(true, ['playwright', 'my.browser', 'pw é'])).toEqual({
-      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__']
+      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__', snapshots]
     })
-    expect(permissionsOf(false, ['play-wright'])).toEqual({ allow: ['mcp__play-wright'] })
+    expect(permissionsOf(false, ['play-wright'])).toEqual({
+      allow: ['mcp__play-wright', snapshots]
+    })
   })
 
   // CC§6

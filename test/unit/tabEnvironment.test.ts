@@ -263,7 +263,10 @@ const agyTab = (cwd: string): Promise<string> =>
     })
     stops.push(() => sessions.stopAll())
     await sessions.launch({ kind: 'agy', cwd, tabId: TAB, trustFolder: true })
-    return ofTheLastTerminalStarted()
+    return ofTheLastTerminalStarted().replace(
+      /(ANTIGRAVITY_SERVER_CSRF_TOKEN=)[0-9a-f]{48}/,
+      '$1<token>'
+    )
   })
 
 const codexTab = (cwd: string): Promise<{ tab: string; server: string }> =>
@@ -325,6 +328,20 @@ describe('the environment each kind of tab hands its process when Koloft itself 
     })
     await pin(plain, 'plain-terminal')
     await pin(workbench, 'workbench-terminal')
+  })
+
+  // AGY§6
+  it("what Antigravity's one-shots, model list and quota reads on this Mac start from, before the account's own variables go on top: never the user's own key, nor agy's switch to Application Default Credentials, which would replace the account", async () => {
+    inherited.AGY_ADC_AUTH = '1'
+    const env = await whileKoloftsOwnEnvironmentIsOnlyWhatItInherited(async () => {
+      const sessions = agySessionsIn(world, koloftsTerminals(), {
+        machine: { run: recordingSsh().run }
+      })
+      stops.push(() => sessions.stopAll())
+      await sessions.availability({ force: true })
+      return { ...sessions.defaultEnv }
+    })
+    expect([env.GEMINI_API_KEY, env.AGY_ADC_AUTH]).toEqual([undefined, undefined])
   })
 
   it("what Codex's version probe runs with", async () =>

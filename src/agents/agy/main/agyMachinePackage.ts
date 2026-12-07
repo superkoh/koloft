@@ -7,7 +7,7 @@ import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from './agyHooks'
 import { AGY_LIST_JS } from './agyStore'
 import { AGY_STATUSLINE_JS } from './agyStatusline'
 import { AGY_UTIL_TERMINAL_REFUSAL } from './agyShim'
-import { ENSURE_AGY_MINIMUM_FN } from './agyMinimum'
+import { AGY_VERSION_FILE, ENSURE_AGY_MINIMUM_FN } from './agyMinimum'
 import {
   AGY_HOOK_FILE,
   AGY_LIST_FILE,
@@ -34,7 +34,8 @@ export const agyMachinePackage: AgentMachinePackage = {
     functions: ENSURE_AGY_MINIMUM_FN,
     install: `  # AGY§3
   have ${agent.command} || official_install ${agent.command} ${AGY_INSTALLER_URL}
-  ensure_agy_minimum ${agent.command} || exit 4`,
+  ensure_agy_minimum ${agent.command} || exit 4
+  kmin_f="$(dirname "$0")/${AGY_VERSION_FILE}"; printf '%s\\n' "$kmin_v" > "$kmin_f.$$" && mv -f "$kmin_f.$$" "$kmin_f"`,
     whichNodeWillDo: `  # AGY§8
   [ "$program" = ${agent.command} ] && { node_runs; return; }`
   }

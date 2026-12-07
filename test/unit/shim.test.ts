@@ -809,6 +809,7 @@ describe('codex guard (Koloft terminal hard block — the same funnel as claude,
     [['explain this repo']],
     [['-m', 'gpt-5', 'fix the bug']],
     [['-C', 'exec']],
+    [['--env', 'exec']],
     [['resume', '--last']],
     [['fork']],
     [['agents']],
@@ -858,6 +859,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
   it.each([
     [['exec', 'say hi']],
     [['-m', 'gpt-5', 'exec', 'say hi']],
+    [['--env', 'env_1', 'exec', 'say hi']],
     [['e', 'say hi']],
     [['review', '--uncommitted']],
     [['mcp-server']]
@@ -926,11 +928,12 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     expect(r.realArgs).toBeNull()
   })
 
-  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported', async () => {
+  // AGY§6
+  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials', async () => {
     const r = await runShimPick(
       ['--model', 'x', '-p', 'say hi'],
       { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
-      { ...UTIL, GEMINI_API_KEY: 'from-a-profile' },
+      { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
       'agy'
     )
     expect(r.status).toBe(0)
@@ -943,6 +946,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     ])
     expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
     expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
+    expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('agy -p on a key account gets the key from this build’s Keychain, never on stdio', async () => {

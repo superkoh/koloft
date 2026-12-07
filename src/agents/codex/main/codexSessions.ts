@@ -58,8 +58,6 @@ import {
   machineTrustedFolderFlags,
   NO_UPDATE_NOTICE_AT_START,
   permissionConfig,
-  permissionFlags,
-  PERMISSIONS,
   playwrightCacheRootOverride,
   playwrightMcpOverrides,
   SANDBOX_NETWORK,
@@ -68,6 +66,7 @@ import {
   trustedInPlace,
   type KoloftHook
 } from './codexLaunchConfig'
+import { permissionFlags, PERMISSIONS } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
   CODEX_REPLY_LANGUAGE_HOOKS,
@@ -101,10 +100,10 @@ import { seedAssistMemory } from '../../../main/assistMemory'
 import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
-import { codexSessionKey } from '@agents/kit/main/sessionStore'
+import { codexSessionKey } from './codexSessionKey'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
-import { startToolShim } from '../../../main/toolShim'
+import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import {
@@ -117,7 +116,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
-import type { CodexApproval, CodexQuestion } from '@plugins/sessions/main/dialog'
+import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import {
   StoredSessions,
   hostOfKey,
@@ -213,6 +212,8 @@ async function* everyPage(
 
 const THREADS_CHECKED_AT_ONCE = 8
 
+export const MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS = 3000
+
 // CODEX§24
 const CODEX_OWN_BLOCK =
   /<\/?(environment_context|cwd|shell|current_date|timezone|INSTRUCTIONS)>|AGENTS\.md instructions for /
@@ -238,6 +239,40 @@ async function saidInThread(
   }
 }
 
+interface SaidHit {
+  id: string
+  snippet: string
+}
+
+// CODEX§15 CODEX§24
+async function searchThreads(
+  rpc: CodexRpc,
+  term: string,
+  signal: AbortSignal | undefined,
+  wantedKey: (threadId: string) => string | undefined
+): Promise<SaidHit[]> {
+  const found: (SaidHit & { key: string })[] = []
+  const params = { searchTerm: term, archived: false, sourceKinds }
+  for await (const value of everyPage(rpc, 'thread/search', params)) {
+    if (signal?.aborted) return []
+    const item = record(value)
+    const thread = userThread(item.thread)
+    const key = thread && wantedKey(thread.id)
+    if (key)
+      found.push({
+        id: thread.id,
+        key,
+        snippet: typeof item.snippet === 'string' ? item.snippet : ''
+      })
+  }
+  const said = await mapAtMost(found, THREADS_CHECKED_AT_ONCE, async (hit) => {
+    if (signal?.aborted) return undefined
+    const snippet = await saidInThread(rpc, hit, term)
+    return snippet === undefined ? undefined : { id: hit.key, snippet }
+  })
+  return said.flatMap((h) => h ?? [])
+}
+
 interface ListedThread {
   thread: CodexThread
   archived: boolean
@@ -255,7 +290,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
   return threads
 }
 
-type UnboundEvent = Exclude<CodexEvent, { type: 'bound' }>
+type UnboundEvent = Exclude<CodexEvent, { type: 'bound' | 'turn-failed' }>
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
   if (event.type !== 'files-changed') return event
@@ -273,6 +308,7 @@ class MachineOutOfReach extends Error {}
 export interface CodexMachineDeps {
   instance: string
   machine(name: string): Machine
+  connected(machine: string): boolean
   keyed(machine: string, onMachine: string): string
   mirrorDir(machine: string): string
   nextPull(machine: string): Promise<void>
@@ -316,12 +352,14 @@ export interface CodexSessionDeps extends StoredSessionDeps {
   pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  replyLanguageScript: string
+  replyLanguageScript(): string
   builtInStatusLine(): boolean
   browserEndpoint(tabId: string): string
   openShimRoot: string
   playwrightBin: string
+  startToolShim: KoloftSessions['startToolShim']
   docsSkillsFolder(): string | undefined
+  docsWritingOn(): boolean
   agent: {
     enabled(): boolean
     answer(tabId: string | undefined, dir: string, name: string, raw: unknown): void
@@ -619,10 +657,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return true
   }
 
-  async answer(): Promise<false> {
-    return false
-  }
-
   async deliver(): Promise<false> {
     return false
   }
@@ -795,39 +829,46 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // CODEX§24
-  async searchSnippets(
-    term: string,
-    signal?: AbortSignal
-  ): Promise<{ id: string; snippet: string }[]> {
+  async searchSnippets(term: string, signal?: AbortSignal): Promise<SaidHit[]> {
     if (!(await this.availability()).available) return []
-    return this.searchSharedHome(term, signal).catch(() => [])
+    return this.withRpc(undefined, (rpc) =>
+      searchThreads(rpc, term, signal, (id) => codexSessionKey(id))
+    ).catch(() => [])
   }
 
-  // CODEX§15 CODEX§24
-  private searchSharedHome(
+  // CODEX§16 CODEX§24
+  async searchMachines(
+    keys: string[],
     term: string,
-    signal?: AbortSignal
-  ): Promise<{ id: string; snippet: string }[]> {
-    return this.withRpc(undefined, async (rpc) => {
-      const found: { id: string; snippet: string }[] = []
-      const params = { searchTerm: term, archived: false, sourceKinds }
-      for await (const value of everyPage(rpc, 'thread/search', params)) {
-        if (signal?.aborted) return []
-        const item = record(value)
-        const thread = userThread(item.thread)
-        if (thread)
-          found.push({
-            id: thread.id,
-            snippet: typeof item.snippet === 'string' ? item.snippet : ''
-          })
-      }
-      const said = await mapAtMost(found, THREADS_CHECKED_AT_ONCE, async (hit) => {
-        if (signal?.aborted) return undefined
-        const snippet = await saidInThread(rpc, hit, term)
-        return snippet === undefined ? undefined : { id: codexSessionKey(hit.id), snippet }
+    signal: AbortSignal,
+    found: (hit: SaidHit) => void
+  ): Promise<void> {
+    const wanted = new Set(keys)
+    const machines = new Set(keys.flatMap((key) => hostOfKey(key) ?? []))
+    const searched = Promise.all(
+      [...machines]
+        .filter((machine) => !!this.deps.machine?.connected(machine))
+        .map(async (machine) => {
+          if (signal.aborted || this.shuttingDown) return
+          const wantedKey = (id: string): string | undefined => {
+            const key = codexSessionKey(id, machine)
+            return wanted.has(key) ? key : undefined
+          }
+          const hits = await this.withMachineRpc(machine, (rpc) =>
+            searchThreads(rpc, term, signal, wantedKey)
+          ).catch((): SaidHit[] => [])
+          if (!signal.aborted) hits.forEach(found)
+        })
+    )
+    let gaveUp: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      searched,
+      new Promise<void>((resolve) => {
+        gaveUp = setTimeout(resolve, MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS)
+        signal.addEventListener('abort', () => resolve(), { once: true })
       })
-      return said.filter((h): h is { id: string; snippet: string } => !!h)
-    })
+    ])
+    clearTimeout(gaveUp)
   }
 
   // CODEX§15
@@ -850,12 +891,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return found.includes(true)
   }
 
-  openApproval(tabId: string): CodexApproval | undefined {
+  openApproval(tabId: string): StoredApproval | undefined {
     return this.runs.get(tabId)?.observer.openApproval()
   }
 
-  openQuestion(tabId: string): CodexQuestion | undefined {
+  openQuestion(tabId: string): StoredQuestion | undefined {
     return this.runs.get(tabId)?.observer.openQuestion()
+  }
+
+  openAsk(tabId: string): StoredAsk | undefined {
+    return this.openApproval(tabId) ?? this.openQuestion(tabId)
+  }
+
+  asksStill(tabId: string, askId: string): boolean {
+    return !!this.runs.get(tabId)?.observer.asksStill(askId)
   }
 
   questionWentUnanswered(tabId: string): boolean {
@@ -959,6 +1008,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = (event: CodexEvent): void => {
+      if (event.type === 'turn-failed') {
+        if (bound && !bound.explicitStop && !bound.stopping) this.deps.error(event.message)
+        return
+      }
       if (event.type !== 'bound') {
         if (machine && event.type === 'open') return
         if (bound) this.deps.events(bound.tabId, machine ? keyedFiles(machine, event) : event)
@@ -1034,7 +1087,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(!machine && { [TAB_PASS_ENV]: passOf(tabId) }),
         ...(!machine && browserControlEnv(tabId, endpoint)),
         ...(said && {
-          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript,
+          [CODEX_REPLY_LANGUAGE_ENV]: this.deps.replyLanguageScript(),
           [CODEX_SAID_ENV]: said,
           ...(this.deps.hookRegDir && {
             [NOTICE_ENV]: noticeFile(this.deps.hookRegDir, tabId),
@@ -1142,7 +1195,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                 hookTrust: hookTrust.map((h) => ({ key: h.key, hash: h.currentHash })),
                 ownerWords: opts.ownerWords,
                 agentTools: !!agent,
-                loginPath
+                docsSkill: this.deps.docsWritingOn(),
+                loginPath,
+                browserControl: !!this.deps.browserEndpoint(tabId)
               })
             ]
           }
@@ -1236,12 +1291,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       machineCwd: () => barePath(cwdNow()),
       stopServer: async () => {
         if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
+        const title = this.shownTitleOf(this.runs.get(tabId)?.info)
         const r = await there.run(stopCodexServerCmd(instance, tabId))
         const sessionStartedThere = !!this.runs.get(tabId)?.info
         if (sshLinkBroke(r) && sessionStartedThere && !this.shuttingDown)
-          this.deps.error(
-            `Could not stop Codex on ${machine}: ${problemOf(r)}. It is still running there.`
-          )
+          this.stillRunningOn(machine, problemOf(r), title)
       },
       maxFrameBytes: DEFAULT_MAX_FRAME,
       report: (error) => this.deps.error(String(error))
@@ -1283,8 +1337,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     agent?: (dir: string, name: string, raw: unknown) => void,
     rules?: string
   ): { shimDir: string; zdotDir: string; release(): void } {
-    const { shim, release } = startToolShim(
-      { ...this.deps, ghWrapper: this.deps.gitAccounts.ghWrapper },
+    const { shim, release } = this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
       {
         backend: 'codex',
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
@@ -1366,7 +1425,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected runDetails(run: CodexRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { details: { codex: { observation: 'live' } }, pickedAccount: run.account }
+    return { details: { observation: 'live' }, pickedAccount: run.account }
   }
 
   // CODEX§12 CODEX§15
@@ -1377,7 +1436,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   protected degradedDetails(): BackendSessionInfo['details'] {
-    return { codex: { observation: 'degraded' } }
+    return { observation: 'degraded' }
   }
 
   // CODEX§2

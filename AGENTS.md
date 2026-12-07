@@ -102,17 +102,19 @@ Working principles:
   for a change include the other agents' and remote specs whenever the change reaches
   those tabs.
 - Code outside an agent's own folder never names an agent (ADR-0054). Code about one
-  agent goes in `src/agents/<id>/` — or, until issue #2410 moves them there, in that
-  agent's old files listed under `awaitingMove` in `scripts/agent-words-baseline.json`,
-  which are not checked; other code asks the agent list
+  agent goes in `src/agents/<id>/`; other code asks the agent list
   (`src/core/agent/registry.ts`). `npm run check:agent-words` (CI and the before-push
-  hook) fails on every new line that names one — the words each agent lists in its
-  `agent.ts` — and on a baseline line that is gone, so the baseline only shrinks. A
-  line that truly must stay, and any new `awaitingMove` or `allowed` entry, gets its
-  reason in the PR body (`npm run check:agent-words -- --accept-new` takes new lines
-  in and drops gone ones); removed lines leave with `-- --prune`.
-- Who may import whom around `src/agents` is checked the same way (ADR-0054):
-  `npm run check:agent-imports` (CI and the before-push hook).
+  hook) fails on every line that names one — the words each agent lists in its
+  `agent.ts` — unless the line is in `scripts/agent-words-allowed.json`. That file is
+  the only list of exceptions in the three agent checks. Each entry is the whole line, a
+  reason, and `namesAnAgent`: `false` for a false hit (the word means something else
+  there), `true` for a line kept naming an agent, whose reason cites the open issue it
+  waits for or the ADR that keeps it. A `true` entry also lets `check:agent-removal`
+  pass that line, so allow only a line you would keep with that agent gone, and say why
+  in the PR body. An entry whose line is gone fails the check; `-- --prune` drops it.
+- Who may import whom around `src/agents` is checked too (ADR-0054):
+  `npm run check:agent-imports` (CI and the before-push hook). It has no exceptions:
+  no import may cross, and allowing a line by name never lets one through.
 
   ```
   src/plugins, src/main, src/renderer,  ✗→ an agent's folder, src/agents/kit
@@ -128,7 +130,8 @@ Working principles:
   there, anything outside main/         ✗→ main-process code (src/main, the main/ of an
   (agent.ts, shared/, renderer/ …)          agent or of kit)
   its agent.ts, at run time             ✗→ a file that loads the list (use `import type`)
-  its main/                             ✓→ a src/main module that names no agent, when
+  its main/                             ✓→ a src/main module that names no agent (no line
+                                            of it allowed by name as naming one), when
                                             no chain of src/main modules from it imports
                                             anything under src/plugins, a list of agents
                                             or another agent's folder
@@ -136,28 +139,23 @@ Working principles:
 
   An import counts both at the file it names and where the name is really declared, so
   a re-export, another name, `import type` or `import()` changes nothing. The same
-  script fails on a new optional method on the run-time interfaces (`src/core/agent`
-  but not `manifest.ts`, and `src/agents/kit/main`; a caller never picks an agent's way
-  by whether a method is there) and on a new use of `messagingOf` outside the three
-  agents' own folders. It fails too, with no baseline, on a flag in a manifest that is
+  script fails on an optional method on the run-time interfaces (`src/core/agent`
+  but not `manifest.ts`, `src/agents/kit/main`, and `src/main/agentServices.ts`, what
+  Koloft hands each agent; a caller never picks an agent's way
+  by whether a method is there), on a flag in a manifest that is
   not yes-or-no (a field of `flags`: `boolean`, or one `boolean` each for `local` and
   `ssh`), and where common code, `kit` or a plugin compares a text from a manifest, or from a
   table built from one such as `BACKEND_LABEL`, with a text written in the code; and it
   prints each flag's answer for the six kinds of tab (`scripts/agent-facts.mjs`). A
   manifest field states the agent's own fact, never what Koloft does with it
-  (`ownLogFolderNames`, not `folderNamesNotWatched`). The script's `RULES` table is the full wording. What exists today is in
-  `scripts/agent-imports-baseline.json`, each entry with the step of issue #2410 that
-  removes it; the baseline only shrinks. An entry that truly must be added gets its
-  reason in the PR body (`npm run check:agent-imports -- --accept-new <step>`); removed
-  ones leave with `-- --prune`. A PR of issue #2410 reports the numbers the script
-  prints: what is left, by rule and by step.
-- `npm run check:agent-removal` deletes each agent in turn from a copy of the repo (its
-  folder and its entries in the list files) and runs the main-process and window
-  typechecks (not the tests'); it prints, per agent, each check's files and errors, the
-  files with an error by area, and the markers to its ledger left in `src` (`-- --files`
-  lists the files). It only reports: it fails only when the
-  copy with nothing deleted does not typecheck, and is not in CI or the before-push hook
-  until issue #2410 ends with it at 0. A PR of issue #2410 reports its table.
+  (`ownLogFolderNames`, not `folderNamesNotWatched`). The script's `RULES` table is the full wording.
+- `npm run check:agent-removal` (CI and the before-push hook) deletes each agent in turn
+  from a copy of the repo (its folder and its entries in the list files) and runs the
+  main-process and window typechecks (not the tests'). It fails on any error left,
+  except one on a line `scripts/agent-words-allowed.json` allows with `namesAnAgent:
+  true`; it prints, per agent, each check's files and errors, the files with an error by
+  area, each error it let through, and the markers to its ledger left in `src`
+  (`-- --files` lists the files).
 - Comments: none. In `.ts/.tsx/.js/.mjs/.cjs/.css` — and in the `#` lines of a
   `#!/` script written as a template string — `npm run check:comments` (CI, an
   after-edit hook, and the before-push hook) rejects every comment except two kinds,
@@ -222,9 +220,10 @@ Working principles:
   is unreviewed.
 - Finish the code, then review, then test. While writing code, only the fast checks
   run (`format`, typecheck, `check:comments`, `check:agent-words`, `check:agent-imports`,
-  `test:unit:changed`; there is no lint) — CI's first gate is `format:check`. No hook
-  rewrites files: every agent's `git push` or `gh pr create` waits for `format:check`,
-  `check:comments`, `check:agent-words`, `check:agent-imports` and typecheck
+  `check:agent-removal`, `test:unit:changed`; there is no lint) — CI's first gate is
+  `format:check`. No hook rewrites files: every agent's `git push` or `gh pr create` waits
+  for `format:check`, `check:comments`, `check:agent-words`, `check:agent-imports`,
+  `check:agent-removal` and typecheck
   (`scripts/push-checks.mjs`) and is stopped if one
   finds problems. Once the
   diff is final, commit it, `git fetch origin`, and start `node scripts/code-review.mjs`
@@ -372,8 +371,8 @@ Working principles:
     Unquoted, it never runs (zsh: "no matches found"); the tool may still
     report success.
   - Quote a spaced path: '/a b', never /a\ b.
-  - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> takes no path.
-  - A path no tool printed is a guess: grep -rl 'word' src.
+  - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> > f, no path.
+  - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
   - No gh api -o or --comments with --json; strings -o is offsets: use > file.
   - Read ends at 25,000 tokens (~50KB), not lines: wc -c, offset+limit.
   - {0,N} spans: /usr/bin/grep -o -E, never bare grep (ugrep); N ≤ 255.

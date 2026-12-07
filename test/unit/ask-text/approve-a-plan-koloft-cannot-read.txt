@@ -7,7 +7,7 @@ the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
     {}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: ExitPlanMode: {}
@@ -42,7 +42,7 @@ the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
     {}
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
 Inbox card: quote: ExitPlanMode: {}
@@ -63,12 +63,13 @@ what reached the agent: keys pressed: "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\
 Koloft said: (taken, no refusal)
 what reached the agent: keys pressed: "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[B" "\u0015" "\u001b[Z"
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
-handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+Discord said: (nothing)
+handed to the session as a message: [Discord] Add a step for the tests
+what reached the agent: keys pressed: "\u001b"
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: keys pressed: "\u001b"
+then sent to the session as the caller’s message: Add a step for the tests
 
 ## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
 never asks this: Codex never asks this through its app-server: “Implement this plan?” is a menu of its own screen (CODEX§19)
@@ -84,7 +85,7 @@ Discord card: body:
     Approve this plan?
     
     Open the session to read the plan.
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
 Inbox card: title: “Fix the docs” asks you to approve a plan
 Inbox card: quote: Plan: Open the session to read the plan.
@@ -105,12 +106,12 @@ what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3
 Koloft said: (taken, no refusal)
 what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Approved] plan.md"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Rejected] plan.md\nAdd a step for the tests"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: through its API, SendUserCascadeMessage: {"cascadeId":"3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d","items":[{"text":"[Rejected] plan.md\nAdd a step for the tests"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 the sample: a plan waiting for review whose `plan.md` is empty, so Koloft reads no text (AGY§19); constructed, not measured
@@ -122,7 +123,7 @@ Discord card: body:
     Approve this plan?
     
     Open the session to read the plan.
-Discord card: footnote: -# Reply yes or no.
+Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
 Inbox card: title: “Fix the docs” asks you to approve a plan
 Inbox card: quote: Plan: Open the session to read the plan.
@@ -143,9 +144,9 @@ what reached the agent: written to its terminal: "\u001b[200~[Approved] plan.md\
 Koloft said: (taken, no refusal)
 what reached the agent: written to its terminal: "\u001b[200~[Approved] plan.md\u001b[201~\r"
 --- replied "Add a step for the tests" in the session's Discord room ---
-Discord said: under the message: Reply yes or no.
+Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: (nothing)
+what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\nAdd a step for the tests\u001b[201~\r"
 --- answered "Add a step for the tests" with koloft session answer ---
-Koloft said: Reply yes or no.
-what reached the agent: (nothing)
+Koloft said: (taken, no refusal)
+what reached the agent: written to its terminal: "\u001b[200~[Rejected] plan.md\nAdd a step for the tests\u001b[201~\r"

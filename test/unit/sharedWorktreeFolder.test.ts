@@ -14,7 +14,8 @@ vi.mock('electron', async () => {
 })
 
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore } from '../../src/agents/kit/main/sessionStore'
+import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
+import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   SessionWorktrees,
   type WorktreesOfEveryAgent
@@ -30,6 +31,8 @@ import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import { barePath, formatRemoteKey, isRemoteKey } from '../../src/shared/remoteKey'
 import type { BackendId } from '../../src/shared/types'
+
+const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
 const MACHINE = 'lab'
 const SID = '5b0c7a52-3f1e-4d2a-9c8b-7e6f5d4c3b2a'
@@ -55,6 +58,7 @@ const machineIo: TreeIo = {
 const machineHost = {
   keyed: (p: string) => (isRemoteKey(p) ? p : formatRemoteKey(MACHINE, p)),
   dirExists: async (p: string) => fs.existsSync(barePath(p)),
+  dirExistsOrThrow: async (p: string) => fs.existsSync(barePath(p)),
   gitOut: (dir: string, args: string[]) => localGitOut(barePath(dir), args),
   gitRun: (dir: string, args: string[]) => localGitRun(barePath(dir), args)
 }
@@ -111,7 +115,10 @@ function sharedFolder(
   unboundIn?: string,
   anotherAgentIn: (dir: string) => string | null = () => null
 ) {
-  const store = new SessionStore(path.join(directory, `other-sessions-${Math.random()}.json`))
+  const store = new SessionStore(
+    path.join(directory, `other-sessions-${Math.random()}.json`),
+    storeKey
+  )
   const preparing = new Map<string, Promise<unknown>>()
   let theirs: SessionWorktrees
   const records = worktreeRecordsOfEveryAgent(() => [
@@ -164,7 +171,16 @@ function sharedFolder(
       workspaceOf: () => side.workspaceOf(claudeRepo),
       bucketDirOf: () => undefined
     }),
-    hosts: { of: () => host, machineOf: () => side.machine },
+    hosts: {
+      of: () => host,
+      machineOf: () =>
+        side.machine && {
+          name: MACHINE,
+          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
+          ...side.machine
+        }
+    },
+    machines: { connected: () => true, alive: () => new Set() },
     resumeProbes: {
       dirExists: dirExistsSync,
       occupantOf: (dir: string) => claude.occupantOf(dir) ?? anotherAgentIn(dir),
@@ -185,9 +201,32 @@ function sharedFolder(
     claudeResumesRenamed: (worktree: string) =>
       claude.resume({ sessionId: SID, cwd: side.at(tree), mode: 'renamed', worktree }),
     claudeStartsIn: (worktree: string, workspace = claudeRepo) =>
-      claude.create({ kind: 'claude', cwd: side.at(workspace), worktree })
+      claude.create({ kind: 'claude', cwd: side.at(workspace), worktree }),
+    claudeStartsInTheFolder: () => claude.create({ kind: 'claude', cwd: side.at(tree) })
   }
 }
+
+describe.each(SIDES)(
+  'a new Claude Code session in a worktree folder that is gone, $where',
+  (side) => {
+    it('is refused with the words the other agents use, and Claude Code is not started anywhere', async () => {
+      const s = sharedFolder(side)
+      git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+      await expect(s.claudeStartsInTheFolder()).resolves.toMatchObject({ ok: true })
+      git('worktree', 'remove', '--force', s.tree)
+      await expect(s.claudeStartsInTheFolder()).rejects.toThrow('The session folder is missing.')
+      expect(s.launched).toHaveLength(1)
+    })
+  }
+)
+
+it('a new Claude Code session in a worktree on a machine Koloft cannot reach says why, not that the folder is missing', async () => {
+  vi.spyOn(machineHost, 'dirExistsOrThrow').mockRejectedValue(new Error('ssh: connect refused'))
+  const s = sharedFolder(SIDES[1])
+  git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+  await expect(s.claudeStartsInTheFolder()).rejects.toThrow('ssh: connect refused')
+  expect(s.launched).toEqual([])
+})
 
 describe.each(SIDES)(
   'a new Claude Code session in a worktree name only another agent still records, $where',
@@ -330,6 +369,21 @@ describe.each(SIDES)(
       atWork = null
       await expect(s.claudePlan()).resolves.toMatchObject({ action: 'direct' })
     })
+
+    it('offers a new worktree name no agent keeps a recovery record for, and resuming there is not refused', async () => {
+      const s = sharedFolder(side, undefined, (dir) =>
+        dir === side.at(s.tree) ? 'A Codex session at work' : null
+      )
+      git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+      const made = await s.theirs.create(side.at(repo), 'foo-2')
+      git('worktree', 'remove', '--force', barePath(made.worktreePath))
+      git('branch', '-D', 'worktree-foo-2')
+      const plan = await s.claudePlan()
+      expect(plan).toMatchObject({ action: 'dialog', renamedName: 'foo-3' })
+      await expect(
+        s.claudeResumesRenamed((plan as { renamedName: string }).renamedName)
+      ).resolves.toMatchObject({ ok: true })
+    })
   }
 )
 
@@ -381,6 +435,17 @@ describe('a session closed for good while another agent wants its worktree, on t
       reason: new Error('The checkout is not a worktree of this repository')
     })
     expect(fs.existsSync(s.tree)).toBe(false)
+  })
+
+  it('a new Claude Code session started in the folder while the close removes it waits for the removal, and is refused instead of starting in a folder that is then deleted', async () => {
+    const s = sharedFolder(side)
+    await s.theirs.create(side.at(repo), 'foo')
+    const started = await whileTheCloseRemovesIt(s, s.claudeStartsInTheFolder)
+    expect(started).toMatchObject({
+      status: 'rejected',
+      reason: new Error('The session folder is missing.')
+    })
+    expect(s.launched).toEqual([])
   })
 
   it('a Claude Code resume into the folder while the close removes it waits for the removal, then makes the folder again and starts in it', async () => {

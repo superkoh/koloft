@@ -49,7 +49,7 @@ export function discordFollowsEachTurn<Ask>(
     relay: MadeLater<{
       turnEnded(tabId: string, turn: Turn): void
       stoppedAsking(tabId: string): void
-      codexAsked(tabId: string, ask: Ask): void
+      askedAtItsState(tabId: string, ask: Ask): void
     }>
     typing: MadeLater<{ refresh(tabId: string): void }>
     rooms: MadeLater<{
@@ -67,8 +67,14 @@ export function discordFollowsEachTurn<Ask>(
   moments.listen(
     plugin.id,
     SESSION_BOUND,
-    ({ tabId, key, idleCompaction }) =>
-      void d.rooms()?.bound(tabId, key, async () => !idleCompaction && (await d.noTurnsYet(key))),
+    ({ tabId, key, idleCompaction, startedOver }) =>
+      void d
+        .rooms()
+        ?.bound(
+          tabId,
+          key,
+          async () => !idleCompaction && (startedOver || (await d.noTurnsYet(key)))
+        ),
     [],
     ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF
   )
@@ -77,7 +83,7 @@ export function discordFollowsEachTurn<Ask>(
     if (next !== 'approval') d.relay()?.stoppedAsking(tabId)
     if (asksOnDiscord && (next === 'approval' || next === 'waiting'))
       void d.pendingAskOf(tabId).then((ask) => {
-        if (ask) return d.relay()?.codexAsked(tabId, ask)
+        if (ask) return d.relay()?.askedAtItsState(tabId, ask)
         if (next === 'approval') d.askUnreadablySoon(tabId)
       })
     if (asksOnDiscord) void d.buttons()?.check(tabId)
@@ -110,4 +116,4 @@ const ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF = true
 const RELAYED = `${DISCORD_PREFIX} `
 
 export const withoutTheRelayTag = (said: string): string =>
-  said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said
+  said.trim() === DISCORD_PREFIX ? '' : said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said

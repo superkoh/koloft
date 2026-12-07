@@ -50,7 +50,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { CreateTabOptions } from '@shared/types'
-import { agySessionKey } from '../../src/agents/kit/main/sessionStore'
+import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import {
@@ -207,7 +207,11 @@ interface AgyTab {
 function agyWith(
   machine: Partial<MachineSetup> = {},
   setup: Partial<AgySetup> = {},
-  ssh = recordingSsh()
+  ssh = recordingSsh((cmd) =>
+    cmd.includes('antigravity-cli/settings.json')
+      ? { stdout: Buffer.from('\u0001\u0001\u0001\u0001/home/me') }
+      : {}
+  )
 ): AgyTab {
   const { started, pty } = recordingPty(TAB)
   const sessions = agySessionsIn(world, pty, {
@@ -235,20 +239,27 @@ interface CodexTab {
   sessions: ReturnType<typeof codexSessionsIn>
 }
 
-function codexWith(agentTools = true): CodexTab {
+const BROWSER_CONTROL_ON = 'ws://127.0.0.1:9/cdp/pinned'
+
+function codexWith(agentTools = true, browserEndpoint = ''): CodexTab {
   const { started, pty } = recordingPty(TAB)
   const ran: string[] = []
   const sessions = codexSessionsIn(world, pty, {
     ranOnTheMachine: ran,
     run: () => ({ code: 1, stdout: '', stderr: '' }),
-    agentTools
+    agentTools,
+    browserEndpoint
   })
   stops.push(() => sessions.stopAll())
   return { ran, started, sessions }
 }
 
-async function codexOverSsh(spec: Partial<CreateTabOptions>, agentTools = true): Promise<string> {
-  const { ran, started, sessions } = codexWith(agentTools)
+async function codexOverSsh(
+  spec: Partial<CreateTabOptions>,
+  agentTools = true,
+  browserEndpoint = ''
+): Promise<string> {
+  const { ran, started, sessions } = codexWith(agentTools, browserEndpoint)
   await sessions.launch({ kind: 'codex', cwd: ON_THE_MACHINE, tabId: TAB, ...spec })
   const [tab] = started
   return [
@@ -364,7 +375,7 @@ describe('what Koloft sends to another machine for a tab of each agent and types
   describe('Codex over SSH', () => {
     it('a new session', async () => pin(await codexOverSsh({}), 'codex-over-ssh/new-session'))
 
-    it('a new session with everything a launch can carry, agent tools off', async () =>
+    it('a new session with everything a launch can carry, agent tools off, browser control on', async () =>
       pin(
         await codexOverSsh(
           {
@@ -376,7 +387,8 @@ describe('what Koloft sends to another machine for a tab of each agent and types
             ownerText: 'OWNER TEXT',
             trustFolder: true
           },
-          false
+          false,
+          BROWSER_CONTROL_ON
         ),
         'codex-over-ssh/new-session-with-everything'
       ))

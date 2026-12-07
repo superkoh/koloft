@@ -1,4 +1,5 @@
 import { mapAtMost } from '@core/mapAtMost'
+import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
 import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
 import {
@@ -6,13 +7,14 @@ import {
   hookBellCmd,
   HOOKS_CHANGED,
   parseHeartbeat,
-  type MachineTmp,
   NO_FILES_THERE,
   type MirrorStamps,
   type RemoteGitInfo,
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
+import type { HeartbeatPiece } from '@core/agent/agentsMain'
+import type { AgentId } from '@core/agent/registry'
 
 // PLATFORM§34
 const HOOK_FLAGS = ['-I', '--inplace', '--delete']
@@ -25,6 +27,7 @@ const STAY_FAST_AFTER_WORK_OR_INPUT_MS = 30_000
 const ROUNDS_FROM_THE_BELL_AT_LEAST_APART_MS = 300
 const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
+const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
 const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
 
 const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
@@ -53,20 +56,26 @@ export interface RemoteSyncDeps {
   rsync(host: string, remoteDir: string, localDir: string, extra: string[]): Promise<RunResult>
   listen(host: string, cmd: string, onLine: (line: string) => void, onEnd: () => void): () => void
   targets(): RemoteTarget[]
+  heartbeatPieces(): readonly HeartbeatPiece[]
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
   alive: Set<string>
   git: Map<string, RemoteGitInfo>
-  tmp?: MachineTmp
+  saidByAgent: Map<AgentId, string[]>
   gitAt: number
+  waitingForGit: (() => void)[]
   connected: boolean
   failures: number
   problem?: string
@@ -84,6 +93,8 @@ interface HostState {
   bellAfter: number
   rang: boolean
   endedAt: number
+  lookedAt: number
+  hookLinesPulledNowAreNewSince: number
 }
 
 interface Watch {
@@ -95,6 +106,10 @@ interface Watch {
 }
 
 const UNWATCHED_BEFORE_ITS_FIRST_STAMP = '\0'
+
+function letGo(waiting: (() => void)[]): void {
+  for (const done of waiting) done()
+}
 
 function gitKey(git: Map<string, RemoteGitInfo>): string {
   return JSON.stringify([...git])
@@ -120,6 +135,7 @@ export class RemoteSync {
       if (st.timer) clearTimeout(st.timer)
       this.silenceBell(st)
       this.roundOver(st)
+      letGo(st.waitingForGit.splice(0))
     }
     this.hosts.clear()
   }
@@ -132,8 +148,8 @@ export class RemoteSync {
     return this.hosts.get(host)?.git.get(path)
   }
 
-  machineTmp(host: string): MachineTmp | undefined {
-    return this.hosts.get(host)?.tmp
+  heartbeatSaid(host: string, agent: AgentId): readonly string[] {
+    return this.hosts.get(host)?.saidByAgent.get(agent) ?? []
   }
 
   connected(host: string): boolean {
@@ -204,6 +220,10 @@ export class RemoteSync {
     })
   }
 
+  newInTheMirrorSince(host: string): number {
+    return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
+  }
+
   nextPullDone(host: string): Promise<void> {
     return new Promise((done) => this.state(host).waitingForNextPull.push(done))
   }
@@ -233,6 +253,15 @@ export class RemoteSync {
       return
     }
     this.next(host, st, 0)
+  }
+
+  gitNow(host: string): Promise<void> {
+    const st = this.hosts.get(host)
+    if (this.stopped || !st?.connected) return Promise.resolve()
+    const answered = new Promise<void>((done) => st.waitingForGit.push(done))
+    if (st.running) st.again = true
+    else this.next(host, st, 0)
+    return within(answered, LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS, host).catch(() => undefined)
   }
 
   typedInto(host: string): void {
@@ -295,7 +324,9 @@ export class RemoteSync {
         (st = {
           alive: new Set(),
           git: new Map(),
+          saidByAgent: new Map(),
           gitAt: 0,
+          waitingForGit: [],
           connected: false,
           failures: 0,
           dueAt: 0,
@@ -309,7 +340,9 @@ export class RemoteSync {
           waitingForFirstRound: [],
           bellAfter: 0,
           rang: false,
-          endedAt: 0
+          endedAt: 0,
+          lookedAt: 0,
+          hookLinesPulledNowAreNewSince: 0
         })
       )
     return st
@@ -325,6 +358,7 @@ export class RemoteSync {
         if (st.timer) clearTimeout(st.timer)
         this.silenceBell(st)
         this.roundOver(st)
+        letGo(st.waitingForGit.splice(0))
         this.hosts.delete(host)
         this.stampsOfUnwatched.delete(host)
       }
@@ -342,9 +376,13 @@ export class RemoteSync {
     st.timer = undefined
     if (this.stopped || st.running) return
     const target = this.deps.targets().find((t) => t.host === host)
-    if (!target) return this.roundOver(st)
+    if (!target) {
+      letGo(st.waitingForGit.splice(0))
+      return this.roundOver(st)
+    }
     st.running = true
     const waiting = st.waitingForNextPull.splice(0)
+    const gitWanted = st.waitingForGit.splice(0)
     try {
       const before = {
         connected: st.connected,
@@ -352,15 +390,18 @@ export class RemoteSync {
         alive: [...st.alive].sort().join(','),
         git: gitKey(st.git)
       }
-      const askGit = Date.now() - st.gitAt >= GIT_INTERVAL_MS
+      const askGit = gitWanted.length > 0 || Date.now() - st.gitAt >= GIT_INTERVAL_MS
       const watched = [...(this.watches.get(host)?.keys() ?? [])]
       const subfoldersNow = (folder: FolderSplitByWorkspace): string[] =>
         target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
+      const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
           heartbeatCmd(
+            pieces,
             askGit ? target.paths : [],
             watched,
             target.byWorkspace.map((f) => ({ folder: f.from, subfolders: subfoldersNow(f) })),
@@ -373,12 +414,12 @@ export class RemoteSync {
       if (hb.code === 0) {
         st.connected = true
         st.failures = 0
-        const parsed = parseHeartbeat(hb.stdout)
+        const parsed = parseHeartbeat(hb.stdout, pieces)
         mirrors = parsed.mirrors
         this.noticeStamps(host, watched, parsed.stamps)
-        st.tmp = parsed.tmp
+        st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -390,11 +431,12 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
       }
+      letGo(gitWanted.splice(0))
       if (st.connected) {
         const pull = async (
           which: string,
@@ -436,6 +478,7 @@ export class RemoteSync {
           : pullExtras(EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
         const transcripts: (RunResult | undefined)[] = []
         for (const pulled of transcriptsPulled) transcripts.push(await pulled)
+        st.hookLinesPulledNowAreNewSince = st.lookedAt
         const hooks = await pull(
           'hooks',
           mirrors.hooks,
@@ -453,7 +496,10 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) this.deps.onHooksPulled?.(host)
+        if (!hooks || hooks.code === 0) {
+          st.lookedAt = askedAt
+          this.deps.onHooksPulled?.(host)
+        }
       }
       if (
         before.connected !== st.connected ||
@@ -468,6 +514,7 @@ export class RemoteSync {
     } finally {
       st.running = false
       st.endedAt = Date.now()
+      letGo(gitWanted)
       for (const done of waiting) done()
       this.roundOver(st)
       if (this.stopped) return

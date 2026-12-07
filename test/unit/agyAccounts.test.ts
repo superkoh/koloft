@@ -4,6 +4,7 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   agyHomeAccounts,
+  agyHomeOf,
   agySignedIn,
   agyTokenFile,
   agyTrustsFolder,
@@ -16,8 +17,11 @@ import {
   prepareAgyHome,
   setAgyApiKeyRoute
 } from '../../src/agents/agy/main/agyAccounts'
-import type { AccountMeta } from '../../src/shared/types'
+import type { AccountMeta, AccountView } from '../../src/shared/types'
+import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
+import type { AgySessions } from '../../src/agents/agy/main/agySessions'
+import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
 
 let root: string
 let home: string
@@ -90,7 +94,8 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     apiKey: false,
     allowKoloft: false,
     playwrightServers: [],
-    workbenchBrowser: false
+    workbenchBrowser: false,
+    foldersToReadWithoutAsking: []
   }
 
   it("starts from the owner's own settings and puts Koloft's title script, status line and trusted folders on top", () => {
@@ -106,6 +111,7 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home))).toEqual({
       altScreenMode: 'always',
       colorScheme: 'dark',
+      koloftPermissionsNotTheUsers: {},
       title: { type: 'command', command: '/bin/sh "/k/koloft-agy-title"' },
       statusLine: { type: 'command', command: '/k/status', stack_with_default: true },
       trustedWorkspaces: ['/w/own', '/w/owner', '/w/new']
@@ -140,21 +146,69 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home)).permissions).toBeUndefined()
   })
 
-  it("keeps the owner's own permissions whole on top, a koloft rule the owner wrote included", () => {
+  it("keeps the owner's own permissions whole on top, a koloft rule and a rule that is not text the owner wrote included; an account folder Koloft has kept no record in yet takes them in place of its own, as before", () => {
+    const notText = { tool: 'x' }
     writeJson(settingsOf(owners), {
-      permissions: { allow: ['command(gh pr list)', 'command(koloft)'], deny: ['command(curl)'] }
+      permissions: {
+        allow: ['command(gh pr list)', 'command(koloft)'],
+        deny: ['command(curl)', notText]
+      }
     })
     writeJson(settingsOf(home), { permissions: { allow: ['command(ls)'] } })
     mergeAgySettings(home, owners, koloft)
     expect(readJson(settingsOf(home)).permissions).toEqual({
       allow: ['command(gh pr list)', 'command(koloft)'],
-      deny: ['command(curl)']
+      deny: ['command(curl)', notText]
     })
     mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
     expect(readJson(settingsOf(home)).permissions).toEqual({
       allow: ['command(gh pr list)', 'command(koloft)'],
+      deny: ['command(curl)', notText]
+    })
+  })
+
+  const agySaves = (list: string, rule: string): void => {
+    const settings = readJson(settingsOf(home))
+    const permissions = (settings.permissions ?? {}) as Record<string, string[]>
+    writeJson(settingsOf(home), {
+      ...settings,
+      permissions: { ...permissions, [list]: [...(permissions[list] ?? []), rule] }
+    })
+  }
+
+  // AGY§26
+  it('keeps a rule agy saved in the account folder from an always-allow pick at every later launch, while a rule the owner takes out of ~/.gemini goes from it', () => {
+    writeJson(settingsOf(owners), {
+      permissions: { allow: ['command(gh pr list)'], deny: ['command(curl)'] }
+    })
+    mergeAgySettings(home, owners, koloft)
+    agySaves('allow', 'command(npm test)')
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({
+      allow: ['command(gh pr list)', 'command(npm test)'],
       deny: ['command(curl)']
     })
+    writeJson(settingsOf(owners), { permissions: { allow: ['command(git status)'] } })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({
+      allow: ['command(git status)', 'command(npm test)']
+    })
+    writeJson(settingsOf(owners), {})
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({ allow: ['command(npm test)'] })
+  })
+
+  // AGY§26
+  it('keeps a koloft rule the user saved while the koloft tools were off, and takes back the one Koloft added once they are off', () => {
+    mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toBeUndefined()
+    agySaves('allow', 'command(koloft)')
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, { ...koloft, allowKoloft: true })
+    mergeAgySettings(home, owners, koloft)
+    expect(readJson(settingsOf(home)).permissions).toEqual({ allow: ['command(koloft)'] })
   })
 
   // ADR-0048 AGY§26
@@ -391,6 +445,25 @@ describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
     ])
   })
 
+  it('reads a bucket agy prints as remaining_amount 0 with no remaining_fraction — what it prints when the server sent no fraction — as used up, so the account shows walled; a bucket with some amount left and no fraction stays unread', () => {
+    const out = JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                { name: 'Weekly Limit Remaining', window: 'weekly', remaining_amount: 0 },
+                { name: 'Five Hour Limit Remaining', window: '5h', remaining_amount: 500 }
+              ]
+            }
+          ]
+        }
+      }
+    })
+    expect(agyQuotaFrom(out)).toEqual([{ label: 'Gemini Models · 7d', used: 1, minutes: 10080 }])
+  })
+
   it('reads the empty list of the API-key route as no meters, and output that is not JSON as unknown', () => {
     expect(agyQuotaFrom(JSON.stringify({ command: { data: { groups: [] } } }))).toEqual([])
     expect(agyQuotaFrom('Loading quota summary...')).toBeUndefined()
@@ -476,17 +549,191 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     await probeAgyAccounts()
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
   })
+
+  it.each([
+    [AGY_NOT_INSTALLED, 'program-missing'],
+    ['Could not load the shell environment.', 'network']
+  ])(
+    'a Google sign-in whose agy cannot be run because %j is marked %s',
+    async (reason, probeError) => {
+      const acct: AccountMeta = {
+        name: 'work',
+        kind: 'agy-home',
+        enabled: true,
+        fable: 'unknown',
+        status: 'ok',
+        addedAt: 0
+      }
+      const userData = path.join(root, 'userData')
+      const signedInHome = agyHomeOf(userData, 'work')
+      writeJson(path.join(signedInHome, 'antigravity-cli', 'cache', 'onboarding.json'), {
+        onboardingComplete: true
+      })
+      fs.writeFileSync(agyTokenFile(signedInHome), '{}')
+      const usageViews = new Map<string, Partial<AccountView>>()
+      const { probeAgyAccounts } = agyHomeAccounts({
+        app: { getPath: () => userData },
+        accountViews: () => [],
+        allLimitedNotice: () => undefined,
+        findAccount: () => acct,
+        foldHomeSignIn: () => {},
+        listAccounts: () => [acct],
+        noteHomeAccount: () => {},
+        pushHomeAccount: () => {},
+        savedHomeUsageOf: () => undefined,
+        usageViews,
+        viewKey: (name, kind) => `${kind}:${name}`,
+        sessionAccounts: () => undefined,
+        keychainRead: async () => null,
+        keychainWrite: async () => true,
+        ownersGemini: () => owners,
+        agySessions: () =>
+          ({
+            availability: async () => ({ id: 'agy', available: false, reason })
+          }) as unknown as AgySessions,
+        signInInATab: async () => {
+          throw new Error('no sign-in here')
+        }
+      })
+      await probeAgyAccounts()
+      expect(usageViews.get('agy-home:work')?.probeError).toBe(probeError)
+    }
+  )
 })
 
-describe('signing in to an Antigravity account', () => {
-  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
-    const touched: string[] = []
-    const signInInATab = vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+describe('pickAgyHome (starting an Antigravity session)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const agyAccount = (name: string, over: Partial<AccountView> = {}): AccountView => ({
+    name,
+    kind: 'agy-home',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0,
+    ...over
+  })
+
+  const launcher = (...accts: AccountView[]) => {
+    const keychainRead = vi.fn(async (_kind: string, _name: string) => null)
+    const { pickAgyHome } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => accts,
+      allLimitedNotice: () => undefined,
+      findAccount: (name) => accts.find((a) => a.name === name),
+      foldHomeSignIn: () => {},
+      listAccounts: () => accts,
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    return { pickAgyHome, reads: () => keychainRead.mock.calls.map(([, name]) => name) }
+  }
+
+  const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('starting a session reads again 30 seconds after a read that failed, not only 5 minutes after it, and leaves an account whose last read did not fail', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickAgyHome, reads } = launcher(
+      agyAccount('failed', { probeError: 'network' }),
+      agyAccount('fine')
+    )
+    pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS + 1)
+    pickAgyHome()
+    expect(reads()).toEqual(['failed', 'fine', 'failed'])
+  })
+
+  it.each([
+    ['the shared folder itself', SHARED_FOLDERS[0]],
+    ['a folder above it, so the path asked for does not exist', path.dirname(SHARED_FOLDERS[0])]
+  ])(
+    'when a file in the owner’s ~/.gemini is in the way of the account’s folder (%s), starting a session is refused in words that name the account and that file, not with the raw file-system error',
+    async (_, blocked) => {
+      const blocker = path.join(owners, blocked)
+      fs.mkdirSync(path.dirname(blocker), { recursive: true })
+      fs.writeFileSync(blocker, '')
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { pickAgyHome } = launcher(agyAccount('work'))
+      let refusal = ''
+      try {
+        pickAgyHome()
+      } catch (e) {
+        refusal = (e as Error).message
+      }
+      expect(refusal).toContain('"work"')
+      expect(refusal).toContain(`at ${blocker}.`)
+      expect(refusal).not.toMatch(/EEXIST|ENOTDIR|file already exists/)
+      await roundEnds()
+      logged.mockRestore()
+    }
+  )
+
+  it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { pickAgyHome, reads } = launcher(agyAccount('work', { probeError: 'network' }))
+    pickAgyHome()
+    await roundEnds()
+    vi.advanceTimersByTime(FAILED_READ_RETRY_MS)
+    pickAgyHome()
+    await roundEnds()
+    expect(reads()).toEqual(['work'])
+  })
+
+  it('a read that finds the account signed out drops the failure of an earlier read, so it is not read again every 30 seconds', async () => {
+    const acct = agyAccount('work')
+    const usageViews = new Map([['agy-home:work', { probeError: 'network' as const }]])
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [acct],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead: async () => null,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeAgyAccounts()
+    expect(usageViews.get('agy-home:work')?.probeError).toBeUndefined()
+  })
+})
+
+describe('an Antigravity account', () => {
+  const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
+
+  const accountsTouching = (
+    touched: string[],
+    signInInATab: ReturnType<typeof signInFails>
+  ): AgentAccounts => {
     const touch = (dep: string) => (): undefined => {
       touched.push(dep)
       return undefined
     }
-    const { accounts }: { accounts: AgentAccounts } = agyHomeAccounts({
+    return agyHomeAccounts({
       app: { getPath: () => path.join(root, 'userData') },
       accountViews: () => [],
       allLimitedNotice: touch('allLimitedNotice'),
@@ -513,7 +760,13 @@ describe('signing in to an Antigravity account', () => {
         return null
       },
       signInInATab
-    })
+    }).accounts
+  }
+
+  it('signs in in a terminal tab, and has nothing running to cancel: the sign-in is that tab, which ends when the user closes it', async () => {
+    const touched: string[] = []
+    const signInInATab = signInFails()
+    const accounts = accountsTouching(touched, signInInATab)
 
     expect(await accounts.signIn('agy-home', 'work', false)).toEqual({
       ok: false,
@@ -524,6 +777,12 @@ describe('signing in to an Antigravity account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('agy-home', 'work')
+    expect(touched).toEqual([])
+  })
+
+  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
+    const touched: string[] = []
+    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

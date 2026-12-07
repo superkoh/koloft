@@ -23,7 +23,7 @@ export const SLASH_COMMANDS: SlashCommandSpec[] = [
       {
         type: STRING_OPTION,
         name: 'command',
-        description: `The command, like /context${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? ` or ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}`,
+        description: `The command, like /compact${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? ` or ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}`,
         required: true
       }
     ]

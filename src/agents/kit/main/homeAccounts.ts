@@ -1,39 +1,7 @@
-import type {
-  AccountAddResult,
-  AccountKind,
-  AccountMeta,
-  AccountView,
-  BackendId,
-  SignInCommand,
-  SignInFolderKind,
-  SignInStart
-} from '@shared/types'
-import type { SavedHomeUsageOf } from '../../../main/savedHomeUsage'
+import type { AccountAddResult, BackendId, SignInFolderKind } from '@shared/types'
+import type { HomeAccountsDeps } from '../../../main/agentServices'
 
-export interface HomeAccountsDeps {
-  app: { getPath(name: 'userData'): string }
-  accountViews(): AccountView[]
-  allLimitedNotice(a: AccountView, backend: BackendId): string | undefined
-  findAccount(name: string, kind: AccountKind): AccountMeta | undefined
-  foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void
-  listAccounts(): AccountMeta[]
-  noteHomeAccount(name: string, kind: SignInFolderKind): void
-  pushHomeAccount(name: string, kind: SignInFolderKind): void
-  savedHomeUsageOf: SavedHomeUsageOf
-  usageViews: Map<string, Omit<AccountView, keyof AccountMeta>>
-  viewKey(name: string, kind: AccountKind): string
-  sessionAccounts():
-    { of(backend: BackendId, sessionId: string | undefined): string | undefined } | undefined
-  signInInATab(
-    kind: SignInFolderKind,
-    name: string,
-    again: boolean,
-    own: {
-      homeLogin(name: string): Promise<SignInCommand>
-      probeHomeAccount(name: string): Promise<void>
-    }
-  ): Promise<SignInStart>
-}
+export type { HomeAccountsDeps }
 
 interface UtilTerminalPick {
   account: string

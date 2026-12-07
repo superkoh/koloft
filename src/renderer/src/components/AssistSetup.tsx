@@ -19,6 +19,7 @@ import {
   type PaneForm
 } from './settings/AccountsPane'
 import { useSettingsUpdate } from './settings/useSettingsUpdate'
+import { InstallChoice } from './InstallChoice'
 
 const PASTED_TOKEN = SESSION_BACKENDS.flatMap((agent) =>
   agentManifest(agent)
@@ -29,20 +30,6 @@ const PASTED_TOKEN = SESSION_BACKENDS.flatMap((agent) =>
 // CC§9 CODEX§15
 export const ASSIST_COST_LINE =
   'Each Assist job costs a little of that account’s plan or API balance: about a cent or less.'
-
-function InstallChoice({ backend }: { backend: BackendId }): JSX.Element {
-  const openSignInTab = useStore((s) => s.openSignInTab)
-  const install = async (): Promise<void> => {
-    const r = await window.api.sessions.installTool(backend)
-    if (r) openSignInTab(r, `Install ${BACKEND_LABEL[backend]}`)
-  }
-  return (
-    <button className="choice" onClick={() => void install()}>
-      <span className="choice-t">{BACKEND_LABEL[backend]}</span>
-      <span className="choice-d">Not on this Mac. Click to install.</span>
-    </button>
-  )
-}
 
 export const NO_AGENT_ON_THIS_MAC = `Koloft runs ${productList(SESSION_BACKENDS, 'or')}, and this Mac has none of them yet. Pick one to install: a terminal opens and runs its official installer. Nothing else to set up first.`
 
@@ -162,7 +149,7 @@ export function AssistSetup({
             <button className="choice" onClick={() => update({ skipPermissionsAgreed: true })}>
               <span className="choice-t">Yes, don’t ask</span>
               <span className="choice-d">
-                Koloft remembers your answer. Your own Claude settings stay as they are.
+                Koloft remembers your answer. Your own agent settings stay as they are.
               </span>
             </button>
             <button className="choice" onClick={() => update({ skipPermissions: false })}>

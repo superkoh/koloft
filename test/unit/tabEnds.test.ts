@@ -50,7 +50,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { SessionEvent } from '@shared/sessionEvent'
-import { PLACEHOLDER_SESSION_TITLE } from '@shared/types'
+import { PLACEHOLDER_SESSION_TITLE } from '../../src/agents/claude/main/titleSources'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
 import { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
 import { SessionTracker } from '../../src/agents/claude/main/sessionTracker'
@@ -224,13 +224,19 @@ async function aTabOfEveryAgent() {
   const whenTornDown: ((exit: TabEnded) => void)[] = []
   const lifecycle = new TabLifecycle()
   const backends = new SessionBackends(nothingListensToTheSessions())
-  const agyAsABackend = agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+  const agyAsABackend = agyBackend(
+    agy,
+    NO_RESUME_IS_PLANNED_HERE,
+    () => NO_RESUME_IS_PLANNED_HERE,
+    () => false
+  )
   const codexAsABackend = codexBackend(
     codex,
     NO_RESUME_IS_PLANNED_HERE,
     () => NO_RESUME_IS_PLANNED_HERE,
     async () => {},
-    async () => undefined
+    async () => undefined,
+    () => false
   )
   for (const backend of [claude, agyAsABackend, codexAsABackend]) backends.register(backend)
   subscribeTabSubsystems(lifecycle, {

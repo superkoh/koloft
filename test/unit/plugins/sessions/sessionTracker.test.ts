@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, onTestFinished, v
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { ClaudeSessionInfo as SessionInfo } from '@shared/types'
+import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
 
 vi.mock('electron', async () => {
@@ -2121,6 +2121,16 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       await expect
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small', 'Picked: Circle'])
+    })
+
+    it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
+      const tracker = await remoteTurnTab('12121212-1212-4121-8121-121212121212')
+      await stopBeforeAnyLine(tracker)
+      append(human('hello', 30), said(text('Hi.'), 31))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Hi.'])
+      expect(tracker.list().find((x) => x.tabId === 'tabRT')?.status).not.toBe('working')
     })
 
     it('lines written before the bind that reach the mirror after an early Stop are history: the Stop ends the live turn after them, not one of theirs', async () => {

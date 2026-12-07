@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { bracketedPaste, clicksTheMouse, pasteFor, pressesAKey } from '../../src/core/typeKeys'
+import {
+  bracketedPaste,
+  clicksTheMouse,
+  pasteFor,
+  pressesAKey,
+  typesWords
+} from '../../src/core/typeKeys'
 
 describe('what the owner sends a terminal', () => {
   it('counts as a key press for arrows, Shift+Tab, Esc and text, and not for mouse, focus or the terminal’s own replies', () => {
@@ -14,6 +20,12 @@ describe('what the owner sends a terminal', () => {
       ''
     ])
       expect(pressesAKey(report)).toBe(false)
+  })
+
+  it('counts as typing words only for keys that put a character in the box, not Enter, Backspace, Ctrl keys, Esc, arrows, Shift+Tab or PageUp', () => {
+    for (const key of ['hello', 'a', 'hello\r', '你好']) expect(typesWords(key)).toBe(true)
+    for (const key of ['\r', '\x7f', '\x15', '\x03', '\t', '\x1b', '\x1b[A', '\x1b[Z', '\x1b[5~'])
+      expect(typesWords(key)).toBe(false)
   })
 
   // CC§14

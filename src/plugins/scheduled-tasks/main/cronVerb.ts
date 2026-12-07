@@ -25,7 +25,7 @@ import {
   histIso,
   histText,
   lastRunOf,
-  liveOf,
+  liveRunsOf,
   liveWords,
   nextWords,
   oncePassed,
@@ -258,7 +258,9 @@ export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
 
 function lastText(job: CronJob, live: LiveRun[], now: Date): string {
   const last = lastRunOf(job, live, now)
-  return last ? `${last.lead}${last.words}` : 'never run'
+  if (!last) return 'never run'
+  const earlier = last.earlier ? ` · ${last.earlier.lead}${last.earlier.words}` : ''
+  return `${last.lead}${last.words}${earlier}`
 }
 
 function nextText(job: CronJob, live: LiveRun[], now: Date): string {
@@ -285,9 +287,10 @@ function runLine(when: string, sessionId: string | undefined, words: string): st
 }
 
 export function formatShow(job: CronJob, number: number, live: LiveRun[], now: Date): string {
-  const run = liveOf(live, job.id)
   const runs = [
-    ...(run ? [runLine(localIso(run.dueAt), run.sessionId, liveWords(job, run))] : []),
+    ...liveRunsOf(live, job.id).map((run) =>
+      runLine(localIso(run.dueAt), run.sessionId, liveWords(job, run))
+    ),
     ...job.history.map((h) => runLine(histIso(h), h.sessionId, histText(h)))
   ]
   const backend = cronBackend(job)

@@ -6,6 +6,10 @@ export function textItCannotHold(backend: BackendId, text: string): string | und
   return cannot !== undefined && text.includes(cannot) ? cannot : undefined
 }
 
+export function cannotHoldRefusal(cannotHold: string): string {
+  return `the message cannot hold the text ${cannotHold[0]} ${cannotHold.slice(1)} (shown here with a space after its first character).`
+}
+
 export function withoutBlankEdges(lines: string[]): string[] {
   const kept = [...lines]
   while (kept.length && !kept[kept.length - 1].trim()) kept.pop()

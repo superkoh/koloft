@@ -10,10 +10,31 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
   NO_OWN_WORDS,
+  NO_TAKEN_WORDS_NOT_SENT,
   ONE_LINE_PER_QUESTION,
   PICK_OR_OWN_WORDS,
-  type CodexQuestion
+  dialogView
 } from '../../../../src/plugins/sessions/main/dialog'
+import type { AskPayload } from '../../../../src/shared/sessionEvent'
+import { pendingAskOf, type StoredApproval } from '../../../../src/agents/kit/main/keyAnswers'
+import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
+
+const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
+const toolDone = (asks: SessionAsks, tab: string, call: ToolCall): void => {
+  for (const agent of agentsOf.get(asks)!.everyAgent()) agent.toolRan(tab, call)
+}
+const givenTo = new WeakMap<
+  SessionAsks,
+  (tab: string, payload: AskPayload, hook?: string) => void
+>()
+const onAsk = (asks: SessionAsks, tab: string, payload: AskPayload, hook?: string): void =>
+  givenTo.get(asks)!(tab, payload, hook)
+const dialogOf = (asks: SessionAsks, tab: string) => {
+  const ask = asks.askNow(tab)
+  return ask && dialogView(ask, 'Claude')
+}
+const codexAsked = (relay: DiscordRelay, tab: string, a: StoredApproval | CodexQuestion): void =>
+  relay.askedAtItsState(tab, pendingAskOf('questions' in a ? stored(a) : a))
 import {
   answerItFirst,
   butlerAsks,
@@ -26,6 +47,8 @@ import {
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
+import type { ToolCall } from '../../../../src/core/moment'
+import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { waitingForAnswer } from '../../../../src/shared/slashCommands'
 import { noteSent, opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
@@ -46,7 +69,11 @@ let dir: string
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-relay-'))
 })
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+const watching: (() => void)[] = []
+afterEach(() => {
+  for (const stop of watching.splice(0)) stop()
+  fs.rmSync(dir, { recursive: true, force: true })
+})
 
 function message(id: string, authorId = OWNER, content = `said ${id}`): DiscordMessage {
   return { id, channelId: CHANNEL, authorId, bot: false, content, attachments: [] }
@@ -55,7 +82,13 @@ function message(id: string, authorId = OWNER, content = `said ${id}`): DiscordM
 function setup(
   bound: { lastMessageId?: string } = {},
   history: DiscordMessage[] = [],
-  more: Partial<RelayDeps & SessionAskDeps & HandOverDeps & WhatEachAgentSendsThrough> = {},
+  more: Partial<
+    RelayDeps &
+      Omit<SessionAskDeps, 'agents'> &
+      HandOverDeps &
+      WhatEachAgentSendsThrough &
+      AgentSide
+  > = {},
   dest: Partial<Destination> = {}
 ) {
   const posts: { text: string; replyTo?: string }[] = []
@@ -79,7 +112,7 @@ function setup(
     ...dest
   }
   const deps: Omit<RelayDeps, 'asks' | 'handOver'> &
-    SessionAskDeps &
+    Omit<SessionAskDeps, 'agents'> &
     Omit<HandOverDeps, 'typable'> = {
     link: {
       post: async (_c, text, replyTo) => posts.push({ text, replyTo }),
@@ -110,7 +143,7 @@ function setup(
     opensAsOnlyKoloftSends,
     inRoom: () => false,
     helperTitle: () => undefined,
-    withButtons: (_t, view, card) => ({
+    withButtons: (_t, _askId, view, card) => ({
       ...card,
       buttons: view.choices.map((c, n) => ({ label: c.label, style: c.style, id: `b${n}` }))
     }),
@@ -136,9 +169,7 @@ function setup(
       if (typed && session.takesKeys) asks.dialogGone(t, false)
       return typed
     },
-    touchedSinceAsked: () => false,
     ownerTouchedSince: () => false,
-    queueDrained: () => true,
     send: everyAgentsMessages({
       sendLine: async (tab, line) =>
         void sent.push({ tab, content: JSON.parse(line).message.content }),
@@ -148,16 +179,14 @@ function setup(
       ...more
     }).send,
     modeOf: () => 'bypass',
-    pendingApproval: () => undefined,
-    pendingQuestion: () => undefined,
-    answerable: async () => undefined,
-    answerInPlace: async () => false,
-    showsDialogsClosing: () => false,
-    regDir: dir,
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
-  const asks = new SessionAsks(deps)
+  const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
+  const asks = new SessionAsks({ ...deps, agents })
+  givenTo.set(asks, given)
+  agentsOf.set(asks, agents)
+  watching.push(asks.watchAsks())
   asks.listen({
     asksChanged: (t) => void asksChanged.push(t),
     answered: (tab, reply) => void answered.push({ tab, reply })
@@ -201,17 +230,13 @@ const QUESTION = {
 // CC§14
 const TO_THE_EMPTIED_FIELD_OF_TWO = [...Array<string>(4).fill('\x1b[B'), '\x1b[A', '\x15']
 
-async function watchAsksOnceArmed(
-  asks: SessionAsks,
-  asksChanged: string[]
-): Promise<fs.FSWatcher | null> {
-  const watcher = asks.watchAsks()
+async function watchAsksOnceArmed(asks: SessionAsks, asksChanged: string[]): Promise<() => void> {
   await vi.waitFor(() => {
     drop(hookFile('armed', 'ask'), QUESTION)
     expect(asksChanged).toContain('armed')
   })
   asksChanged.length = 0
-  return watcher
+  return () => {}
 }
 
 describe('DiscordRelay: offline catch-up', () => {
@@ -393,7 +418,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     )
     expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(false)
     expect(commands).toEqual([])
-    watcher?.close()
+    watcher()
   })
 
   // CC§14
@@ -429,7 +454,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] after the question']), {
       timeout: 3000
     })
-    watcher?.close()
+    watcher()
   })
 
   // CC§14
@@ -443,8 +468,8 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() => expect(posts).toHaveLength(1))
     fs.rmSync(askFile)
     await vi.waitFor(() => expect(asksChanged).toEqual([TAB, TAB]))
-    asks.onAsk(TAB, QUESTION)
-    expect(asks.dialog(TAB)?.text).toBe('Which?\n1. A\n2. B')
+    onAsk(asks, TAB, QUESTION)
+    expect(dialogOf(asks, TAB)?.text).toBe('Which?\n1. A\n2. B')
     relay.onMessage(message('801', OWNER, 'neither, use C'))
     await vi.waitFor(() => expect(reactions).toContain('801 +✅'), { timeout: 8000 })
     expect(writes.map((w) => w.data)).toEqual([
@@ -455,7 +480,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(false)
     expect(posts).toHaveLength(2)
     expect(posts[1].text).toBe(posts[0].text)
-    watcher?.close()
+    watcher()
   })
 
   // CC§14
@@ -464,7 +489,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     const { relay, asks, posts, writes, reactions, bodies, answered } = setup({}, [], {
       status: () => status
     })
-    asks.onAsk(TAB, QUESTION)
+    onAsk(asks, TAB, QUESTION)
     await vi.waitFor(() => expect(posts.map((p) => p.text)[0]).toContain('Which?'))
     relay.onMessage(message('701', OWNER, '2'))
     await vi.waitFor(() => expect(writes).toHaveLength(1))
@@ -472,7 +497,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() => expect(reactions).toContain('701 +✅'), { timeout: 8000 })
     expect(writes.map((w) => w.data)).toEqual([...TO_THE_EMPTIED_FIELD_OF_TWO, '\x1b[A', '2'])
     expect(answered).toEqual([{ tab: TAB, reply: '2' }])
-    asks.onAsk(TAB, { tool_name: 'Bash', tool_input: { command: 'make' } })
+    onAsk(asks, TAB, { tool_name: 'Bash', tool_input: { command: 'make' } })
     status = 'waiting'
     relay.onMessage(message('702', OWNER, 'next'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] next']), { timeout: 3000 })
@@ -486,14 +511,14 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
     drop(askFile, { tool_name: 'ExitPlanMode', tool_input: { plan: 'p', planFilePath: '/p' } })
     await vi.waitFor(() => expect(posts).toHaveLength(1))
-    asks.toolDone(TAB, { name: 'ExitPlanMode', input: {} })
+    toolDone(asks, TAB, { name: 'ExitPlanMode', input: {} })
     expect(JSON.parse(fs.readFileSync(answerFile, 'utf8'))).toEqual({})
     fs.rmSync(answerFile)
     relay.onMessage(message('401', OWNER, 'yes'))
     await new Promise((r) => setTimeout(r, 100))
     expect(fs.existsSync(answerFile)).toBe(false)
     fs.rmSync(askFile)
-    watcher?.close()
+    watcher()
   })
 })
 
@@ -566,12 +591,12 @@ describe('DiscordRelay: a dialog of a session a conductor looks after', () => {
     drop(hookFile(MANAGED, 'ask'), QUESTION)
     await vi.waitFor(() => expect(asksChanged).toEqual([MANAGED]))
     expect(posts).toEqual([])
-    expect(asks.dialog(MANAGED)?.text).toBe('Which?\n1. A\n2. B')
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Which?\n1. A\n2. B')
     expect(await asks.answerSession(MANAGED, '2')).toBeUndefined()
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8'))).toMatchObject({
       hookSpecificOutput: { decision: { updatedInput: { answers: { 'Which?': 'B' } } } }
     })
-    watcher?.close()
+    watcher()
   })
 })
 
@@ -584,7 +609,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
   }
 
-  function codexAsking(more: Partial<RelayDeps & SessionAskDeps> = {}, approval?: { id: number }) {
+  function codexAsking(more: Parameters<typeof setup>[2] = {}, approval?: { id: number }) {
     const s = setup({}, [], {
       backendOf: () => 'codex',
       pendingApproval: () => approval,
@@ -598,7 +623,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
   it('a reply in Discord to a Codex card is marked delivered only once the session took it; one it did not take is answered that it still waits, and the turn its keys may still start still answers in Discord', async () => {
     let asked = COLOUR
     const { relay, posts, reactions, session } = codexAsking({ pendingQuestion: () => asked })
-    relay.codexAsked(TAB, asked)
+    codexAsked(relay, TAB, asked)
     relay.onMessage(message('601', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
     expect(posts.at(-1)).toEqual({ text: ANSWER_NOT_TAKEN, replyTo: '601' })
@@ -607,10 +632,72 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
 
     session.takesKeys = true
     asked = { ...COLOUR, id: 'q3' }
-    relay.codexAsked(TAB, asked)
+    codexAsked(relay, TAB, asked)
     relay.onMessage(message('602', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(0)
     expect(reactions).toContain('602 +✅')
+  })
+
+  // CODEX§3
+  it('other words in Discord to an approval whose turn goes on past the no are answered that the no went in without them, and what that turn says next still answers in Discord', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const { relay, asks, posts, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status
+    })
+    relay.onMessage(message('603', OWNER, 'use pnpm instead'))
+    await vi.advanceTimersByTimeAsync(0)
+    approval = undefined
+    status = 'working'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    expect(posts.at(-1)).toEqual({ text: NO_TAKEN_WORDS_NOT_SENT, replyTo: '603' })
+    expect(reactions).not.toContain('603 +✅')
+    expect(relay.answeringDiscord(TAB)).toBe(true)
+  })
+
+  // CODEX§3 CODEX§23
+  it('other words in Discord to an approval whose turn ends with the no reach the session as a [Discord] message of their own, never as keys, and are marked delivered; a message the owner sends before that turn is over reaches it after them', async () => {
+    let approval: { id: number } | undefined = { id: 7 }
+    let status: SessionStatus = 'approval'
+    const queued: string[] = []
+    const { relay, asks, writes, reactions } = codexAsking({
+      pendingApproval: () => approval,
+      pendingQuestion: () => undefined,
+      status: () => status,
+      queue: async (_tab, text) => void queued.push(text)
+    })
+    relay.onMessage(message('604', OWNER, '!npm is banned'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(queued).toEqual([])
+    approval = undefined
+    status = 'working'
+    asks.dialogGone(TAB, false)
+    await vi.advanceTimersByTimeAsync(0)
+    relay.onMessage(message('605', OWNER, 'and run the tests after'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued).toEqual([])
+    status = 'waiting'
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queued.map((text) => text.split('\n').at(-1))).toEqual([
+      '[Discord] !npm is banned',
+      '[Discord] and run the tests after'
+    ])
+    expect(writes.map((w) => w.data)).toEqual(['\x1b'])
+    expect(reactions).toContain('604 +✅')
+  })
+
+  it('a Discord message with no text to an open approval is answered how to reply, and no key is pressed', async () => {
+    const { relay, posts, writes } = codexAsking({}, { id: 7 })
+    relay.onMessage(message('606', OWNER, ''))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts.at(-1)).toEqual({
+      text: 'Reply yes or no, or say what to do instead.',
+      replyTo: '606'
+    })
+    expect(writes).toEqual([])
   })
 })
 
@@ -632,8 +719,8 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
       pendingQuestion: () => question,
       queue: async (_t, text) => void queued.push(text)
     })
-    relay.codexAsked(TAB, question!)
-    relay.codexAsked(TAB, question!)
+    codexAsked(relay, TAB, question!)
+    codexAsked(relay, TAB, question!)
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([
         `${butlerAsks('Assist')}\nWhich colour do you prefer?\n1. Red — Choose red.\n2. Green\n-# Reply with the number or the name of one option.`
@@ -646,7 +733,7 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
     await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['2']))
     await vi.waitFor(() => expect(answered).toEqual([{ tab: TAB, reply: 'green' }]))
 
-    relay.codexAsked(TAB, question!)
+    codexAsked(relay, TAB, question!)
     question = undefined
     relay.onMessage(message('503', OWNER, '1'))
     await vi.waitFor(() => expect(queued).toEqual(['[Discord] 1']))
@@ -669,7 +756,7 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
       backendOf: () => 'codex',
       pendingQuestion: () => question
     })
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([expect.stringContaining(`-# ${PICK_OR_OWN_WORDS}`)])
     )
@@ -708,7 +795,7 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
       backendOf: () => 'agy',
       pendingQuestion: () => question
     })
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([
         `${butlerAsks('Assist')}\nWhich colour?\n1. Red\n2. Green\n\nWhich size?\n1. Small\n2. Large\n-# ${ONE_LINE_PER_QUESTION}`
@@ -748,14 +835,14 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       pendingQuestion: (t) => (t === HELPER ? helperQuestion : undefined),
       type: async (t, keys) => !!writesTo.push(...keys.map((data) => ({ tab: t, data })))
     })
-    relay.codexAsked(HELPER, helperQuestion)
+    codexAsked(relay, HELPER, helperQuestion)
     expect(posts[0].text).toContain(butlerAsks("Sort out to-dos (Assist's helper)"))
     relay.onMessage(message('701', OWNER, '1'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] 1']))
     expect(writesTo).toEqual([])
 
     drop(hookFile(TAB, 'ask'), QUESTION)
-    asks.onAsk(TAB, QUESTION, HOOK)
+    onAsk(asks, TAB, QUESTION, HOOK)
     relay.onMessage(message('702', OWNER, 'B'))
     await vi.waitFor(() => expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(true))
     expect(writesTo).toEqual([])
@@ -780,7 +867,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       pendingQuestion: (t) => (t === HELPER ? helperQuestion : undefined),
       type: async () => true
     })
-    relay.codexAsked(HELPER, helperQuestion)
+    codexAsked(relay, HELPER, helperQuestion)
     expect(posts).toHaveLength(1)
     expect(await answerItTakes(asks, HELPER, '1')).toBeUndefined()
 
@@ -792,7 +879,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       id: 'h2',
       questions: [{ question: 'Delete the branch?', options: [{ label: 'Yes' }] }]
     }
-    relay.codexAsked(HELPER, helperQuestion)
+    codexAsked(relay, HELPER, helperQuestion)
     expect(posts).toHaveLength(1)
     away = true
     relay.checkHeld()
@@ -807,7 +894,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       helperTitle: (t) => (t === HELPER ? 'Sort out to-dos' : undefined)
     })
     drop(hookFile(HELPER, 'ask'), QUESTION)
-    asks.onAsk(HELPER, QUESTION, HOOK)
+    onAsk(asks, HELPER, QUESTION, HOOK)
     expect(posts).toHaveLength(1)
     expect(await asks.answerSession(HELPER, 'B')).toBeUndefined()
     expect(fs.existsSync(hookFile(HELPER, 'answer'))).toBe(true)
@@ -821,7 +908,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       tool_input: { questions: [{ question: 'Delete the branch?', options: [{ label: 'Yes' }] }] }
     }
     drop(hookFile(HELPER, 'ask', '4243'), next)
-    asks.onAsk(HELPER, next, '4243')
+    onAsk(asks, HELPER, next, '4243')
     expect(posts).toHaveLength(1)
     away = true
     relay.checkHeld()
@@ -910,7 +997,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       askChannelOf: (t) => (t === TAB || t === HELPER ? CHANNEL : undefined)
     })
     drop(hookFile(HELPER, 'ask'), QUESTION)
-    asks.onAsk(HELPER, QUESTION, HOOK)
+    onAsk(asks, HELPER, QUESTION, HOOK)
     expect(posts).toHaveLength(1)
     expect(await asks.answerSession(HELPER, 'A')).toBeUndefined()
     fs.rmSync(hookFile(HELPER, 'ask'))
@@ -918,7 +1005,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     away = false
     const later = '4343'
     drop(hookFile(HELPER, 'ask', later), QUESTION)
-    asks.onAsk(HELPER, QUESTION, later)
+    onAsk(asks, HELPER, QUESTION, later)
     relay.onMessage(message('704', OWNER, 'how is it going?'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] how is it going?']))
     expect(fs.existsSync(hookFile(HELPER, 'answer', later))).toBe(false)
@@ -932,13 +1019,13 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       askChannelOf: (t) => (t === TAB || t === HELPER ? CHANNEL : undefined)
     })
     drop(hookFile(HELPER, 'ask'), QUESTION)
-    asks.onAsk(HELPER, QUESTION, HOOK)
+    onAsk(asks, HELPER, QUESTION, HOOK)
     fs.rmSync(hookFile(HELPER, 'ask'))
 
     away = true
     const later = '4343'
     drop(hookFile(HELPER, 'ask', later), QUESTION)
-    asks.onAsk(HELPER, QUESTION, later)
+    onAsk(asks, HELPER, QUESTION, later)
     expect(posts).toHaveLength(1)
     relay.onMessage(message('705', OWNER, 'B'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] B']))
@@ -959,7 +1046,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       pendingQuestion: (t) => (t === HELPER ? question : undefined),
       type: async (_t, keys) => !!writesTo.push(...keys)
     })
-    relay.codexAsked(HELPER, question)
+    codexAsked(relay, HELPER, question)
     expect(posts).toHaveLength(1)
 
     away = false
@@ -967,7 +1054,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       id: 'h2',
       questions: [{ question: 'Delete the branch?', options: [{ label: 'Yes' }] }]
     }
-    relay.codexAsked(HELPER, question)
+    codexAsked(relay, HELPER, question)
     relay.onMessage(message('706', OWNER, '1'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] 1']))
     expect(writesTo).toEqual([])
@@ -1042,7 +1129,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     [
       'a Claude question',
       ({ asks }, n) =>
-        asks.onAsk(TAB, {
+        onAsk(asks, TAB, {
           tool_name: 'AskUserQuestion',
           tool_input: { questions: [{ question: `Which ${n}?`, options: [{ label: 'A' }] }] }
         })
@@ -1050,7 +1137,8 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     [
       'a Codex question',
       ({ relay }, n) =>
-        relay.codexAsked(
+        codexAsked(
+          relay,
           TAB,
           (codexOpen = {
             id: `q${n}`,
@@ -1079,6 +1167,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       codexOpen = undefined
       const s = setup({}, [], {
         inRoom: () => true,
+        backendOf: () => (codexOpen ? 'codex' : 'claude'),
         pendingQuestion: () => codexOpen
       })
       const { relay, posts } = s
@@ -1101,7 +1190,10 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
 
   it('a card that comes while the pictures are still being sent waits behind them, and one whose question was replaced by then is not posted', async () => {
     let open: CodexQuestion | undefined
-    const { relay, posts } = setup({}, [], { pendingQuestion: () => open })
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
     const shown = shownTo(posts)
     const asked = (n: number): CodexQuestion => ({
       id: `q${n}`,
@@ -1109,9 +1201,9 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     })
     relay.sendWithNextAsk(TAB, shown('shot.png'))
     open = asked(1)
-    relay.codexAsked(TAB, open)
+    codexAsked(relay, TAB, open)
     open = asked(2)
-    relay.codexAsked(TAB, open)
+    codexAsked(relay, TAB, open)
     await vi.waitFor(() => expect(posts).toHaveLength(2))
     expect(posts.map((p) => p.text.split('\n').slice(0, 2).join(' '))).toEqual([
       `shot.png in ${CHANNEL}`,
@@ -1124,14 +1216,17 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       id: 'q1',
       questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
     }
-    const { relay, posts } = setup({}, [], { pendingQuestion: () => open })
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
     let sent!: () => void
     relay.cardsWaitFor(
       TAB,
       new Promise<void>((done) => (sent = done)).then(() => void posts.push({ text: 'page.png' }))
     )
     relay.cardsWaitFor(TAB, Promise.reject(new Error('the upload broke')))
-    relay.codexAsked(TAB, open)
+    codexAsked(relay, TAB, open)
     const A_CARD_NOT_HELD_POSTS_WITHIN_MS = 20
     await new Promise((settle) => setTimeout(settle, A_CARD_NOT_HELD_POSTS_WITHIN_MS))
     expect(posts).toEqual([])
@@ -1145,11 +1240,14 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
 
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
-    const { relay, posts } = setup({}, [], { pendingQuestion: () => open })
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
     relay.cardsWaitFor(TAB, Promise.reject(new Error('the upload broke')))
     for (const n of [1, 2]) {
       open = { id: `q${n}`, questions: [{ question: `Which ${n}?`, options: [{ label: 'A' }] }] }
-      relay.codexAsked(TAB, open)
+      codexAsked(relay, TAB, open)
       await vi.waitFor(() => expect(posts).toHaveLength(n))
     }
   })
@@ -1213,7 +1311,7 @@ describe('DiscordRelay: the owner at the Mac', () => {
       ownerAway: () => away,
       pendingQuestion: () => question
     })
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     expect(posts).toEqual([])
     relay.checkHeld()
     expect(posts).toEqual([])
@@ -1225,7 +1323,7 @@ describe('DiscordRelay: the owner at the Mac', () => {
 
     away = false
     question = { id: 'q2', questions: [{ question: 'Again?', options: [{ label: 'Yes' }] }] }
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     question = undefined
     relay.checkHeld()
     away = true
@@ -1235,7 +1333,7 @@ describe('DiscordRelay: the owner at the Mac', () => {
 
   it('a Discord message while a question is held is not taken as its answer: the question is posted and the owner is asked to answer it first', async () => {
     const { relay, asks, posts, sent, writes } = setup({}, [], { ownerAway: () => false })
-    asks.onAsk(TAB, QUESTION)
+    onAsk(asks, TAB, QUESTION)
     relay.onMessage(message('602', OWNER, 'how is it going?'))
     await vi.waitFor(() => expect(posts).toHaveLength(2))
     expect(posts[0].text).toContain('Which?')
@@ -1256,10 +1354,59 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(relay.reaches(TAB)).toBe(false)
   })
 
+  it('a Discord message that could not be delivered keeps the mark of an earlier one whose turn still runs, so that turn’s reply still answers in Discord', async () => {
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: async (_tab: string, line: string) => {
+        if (line.includes('second')) throw new Error('The socket closed.')
+      }
+    })
+    relay.onMessage(message('604', OWNER, 'first'))
+    relay.onMessage(message('605', OWNER, 'second'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('605'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Done with the first.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Done with the first.')
+  })
+
+  it('a Discord message that fails after the earlier one’s turn already ended does not bring that turn’s mark back', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: (_tab: string, line: string) =>
+        line.includes('second')
+          ? new Promise<void>((_, reject) => (fail = reject))
+          : Promise.resolve()
+    })
+    relay.onMessage(message('606', OWNER, 'first'))
+    relay.onMessage(message('607', OWNER, 'second'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.turnEnded(TAB, turn('Done with the first.', '[Discord] first'))
+    expect(relay.reaches(TAB)).toBe(false)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('607'))
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message that fails after the turn a room was opened for already ended does not bring that room’s mark back', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: () => new Promise<void>((_, reject) => (fail = reject))
+    })
+    relay.roomOpened(TAB)
+    relay.onMessage(message('608', OWNER, 'second'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('608'))
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
   it('a Claude question held at the Mac is posted from what is still open when the owner leaves', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
-    asks.onAsk(TAB, QUESTION)
+    onAsk(asks, TAB, QUESTION)
     expect(posts).toEqual([])
     away = true
     relay.checkHeld()
@@ -1271,13 +1418,13 @@ describe('DiscordRelay: the owner at the Mac', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
     drop(hookFile(TAB, 'ask'), QUESTION)
-    asks.onAsk(TAB, QUESTION, HOOK)
+    onAsk(asks, TAB, QUESTION, HOOK)
     fs.rmSync(hookFile(TAB, 'ask'))
 
     away = true
     const later = '4343'
     drop(hookFile(TAB, 'ask', later), QUESTION)
-    asks.onAsk(TAB, QUESTION, later)
+    onAsk(asks, TAB, QUESTION, later)
     expect(posts).toHaveLength(1)
     relay.checkHeld()
     expect(posts).toHaveLength(1)
@@ -1294,12 +1441,12 @@ describe('DiscordRelay: the owner at the Mac', () => {
       ownerAway: () => away,
       pendingQuestion: () => question
     })
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     question = undefined
 
     away = true
     question = { id: 'q2', questions: [{ question: 'Again?', options: [{ label: 'Yes' }] }] }
-    relay.codexAsked(TAB, question)
+    codexAsked(relay, TAB, question)
     expect(posts).toHaveLength(1)
     relay.checkHeld()
     expect(posts).toHaveLength(1)
@@ -1363,7 +1510,7 @@ describe('DiscordRelay: an Antigravity butler that has no conversation yet', () 
 // AGY§19
 it('the card for a plan an Antigravity session waits on asks to approve that plan and quotes it whole, not as a command to run', async () => {
   const { relay, posts } = setup({}, [], { backendOf: () => 'agy' })
-  relay.codexAsked(TAB, {
+  codexAsked(relay, TAB, {
     id: 'plan:c1:implementation_plan.md',
     command: 'implementation_plan.md',
     reason: '# Plan\n\n1. Do the thing.',

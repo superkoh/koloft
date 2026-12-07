@@ -2,9 +2,18 @@ import fs from 'fs'
 import path from 'path'
 import type { AgentsMain } from '@core/agent/agentsMain'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from './statusRelay'
-import { ensureSh, TMUX_CONF, UTIL_BASH_LOGIN, UTIL_BASH_LOGIN_FILE, UTIL_SH } from './install'
+import {
+  ensureSh,
+  TMUX_CONF,
+  UTIL_BASH_LOGIN,
+  UTIL_BASH_LOGIN_FILE,
+  UTIL_SH,
+  UTIL_SH_LOGIN,
+  UTIL_SH_LOGIN_FILE
+} from './install'
 import { AGENT_PLUGIN_DIR, DOCS_PLUGIN_DIR } from './launch'
-import { SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
+import { BROWSER_BIN_DIR, SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
+import { MACHINE_PLAYWRIGHT_CLI } from './playwrightCli'
 import { machineGhWrapperScript } from '../gitCredentialScripts'
 import { REMOTE_AGENT_SHIM } from '../agentShim'
 import { REMOTE_OPEN_SHIM } from '../openShimScript'
@@ -19,18 +28,20 @@ export function machinePackageFiles(agents: AgentsMain): Record<string, string |
     'tmux.conf': TMUX_CONF,
     'util.sh': UTIL_SH,
     [UTIL_BASH_LOGIN_FILE]: UTIL_BASH_LOGIN,
+    [UTIL_SH_LOGIN_FILE]: UTIL_SH_LOGIN,
     [`${SESSION_BIN_DIR}koloft`]: REMOTE_AGENT_SHIM,
     [`${SESSION_BIN_DIR}open`]: REMOTE_OPEN_SHIM,
     [`${SESSION_BIN_DIR}gh`]: machineGhWrapperScript(),
     [`${UTIL_BIN_DIR}gh`]: machineGhWrapperScript(),
+    [`${BROWSER_BIN_DIR}playwright-cli`]: MACHINE_PLAYWRIGHT_CLI,
     [STATUS_RELAY_FILE]: STATUS_RELAY_PY
   }
   if (passwordsOn())
     for (const [name, text] of Object.entries(SUDO_SHIM_FILES))
       pkgFiles[`${SESSION_BIN_DIR}${name}`] = text
-  for (const [rel, text] of Object.entries(agentPluginFiles()))
+  for (const [rel, text] of Object.entries(agentPluginFiles(agents)))
     pkgFiles[`${AGENT_PLUGIN_DIR}${rel}`] = text
-  for (const [rel, text] of Object.entries(docsPluginFiles()))
+  for (const [rel, text] of Object.entries(docsPluginFiles(agents)))
     pkgFiles[`${DOCS_PLUGIN_DIR}${rel}`] = text
   let statusLineBundleRead = true
   try {

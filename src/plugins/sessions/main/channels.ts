@@ -40,6 +40,7 @@ export interface ChannelDeps {
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
+  endOnTheMachine(sessionKey: string): Promise<boolean>
   closingLoses(sessionId: string, tabId: string): Promise<string[]>
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
@@ -55,7 +56,7 @@ export interface ChannelDeps {
   saveEveryWorkspace(text: string, opened: string): InstructionsSaveResult
   instructionAsks(): Pick<InstructionAsks, 'views' | 'answer'>
   worktrees(workspacePath: string): Promise<WorktreeInfo[]>
-  dirExists(dir: string): Promise<boolean>
+  dirExistsOrThrow(dir: string): Promise<boolean>
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
@@ -86,8 +87,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<{ ok: boolean }> => {
     if (typeof id !== 'string' || !id) return { ok: false }
     const tabId = backends.aliveTabFor(id)
-    if (!tabId) return { ok: false }
-    return { ok: await deps.killTab(tabId) }
+    return { ok: await (tabId ? deps.killTab(tabId) : deps.endOnTheMachine(id)) }
   })
   const ids = (id: unknown, tabId: unknown): [string, string] | null =>
     typeof id === 'string' && id && typeof tabId === 'string' && tabId ? [id, tabId] : null
@@ -168,12 +168,23 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const trees = await deps.worktrees(p)
     const recorded = backends.worktreeRecords.of(p)
     const there = await Promise.all(
-      recorded.map(({ record }) => record.state === 'ready' && deps.dirExists(record.worktreePath))
+      recorded.map(
+        ({ record }) =>
+          record.state === 'ready' &&
+          deps.dirExistsOrThrow(record.worktreePath).catch(() => undefined)
+      )
     )
     for (const [i, { backendId, record }] of recorded.entries()) {
       if (there[i]) continue
       const existing = trees.find((t) => t.dir === record.worktreePath)
-      if (existing) {
+      if (there[i] === undefined) {
+        if (!existing)
+          trees.push({
+            name: record.worktreeName,
+            dir: record.worktreePath,
+            branch: record.worktreeBranch ?? undefined
+          })
+      } else if (existing) {
         existing.recoveryResourceId = record.id
         existing.recoveryBackend = backendId
       } else

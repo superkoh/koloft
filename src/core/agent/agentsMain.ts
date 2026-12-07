@@ -16,6 +16,7 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
+import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 
@@ -30,7 +31,6 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  sometimesAnswersLate: boolean
   saysItHasNoSuchModel: RegExp
 }
 
@@ -41,8 +41,15 @@ export interface AgentCatalog {
   oneShot: AgentOneShot
 }
 
+export interface SkillPackage {
+  name: string
+  description: string
+  koloftPromptFor: ((agent: AgentId) => string) | null
+}
+
 export interface AgentTools {
   shimScript(): string
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string>
 }
 
 export interface AgentShimScript {
@@ -60,6 +67,18 @@ export interface EnsureOnTheMachine {
 export interface AgentMachinePackage {
   filesForTheMachinePackage(): Record<string, string>
   ensureOnTheMachine: EnsureOnTheMachine | null
+}
+
+export const STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS = 'st'
+
+export interface AgentHeartbeat {
+  shell: string
+  shellAfterTheShellTabs: string
+  linesStartWith: readonly string[]
+}
+
+export interface HeartbeatPiece extends AgentHeartbeat {
+  id: AgentId
 }
 
 export const NO_SUCH_ACTION = 'noSuchAction'
@@ -83,6 +102,8 @@ export interface AgentAccounts {
   signIn(kind: AccountKindId, name: string, again: boolean): Promise<SignInStart>
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
+  takeWhyAStartFoundNoAccount(tabId: string): string | undefined
+  standInForTheVeryHardModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -93,9 +114,15 @@ export interface AgentMain {
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
+  heartbeat: AgentHeartbeat | null
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
+  terminalSaid(tabId: string, data: string): void
+  terminalEnded(tabId: string): void
+  hookSettingsInAnyTab(tabId: string): string | undefined
+  machineChanged(host: string): void
+  heartbeatAnswered(host: string, said: readonly string[] | null, at: number): void
 }
 
 export class AgentsMain {
@@ -107,6 +134,42 @@ export class AgentsMain {
 
   inListOrder(): AgentMain[] {
     return AGENT_IDS.flatMap((id) => this.built.get(id) ?? [])
+  }
+
+  terminalSaid(id: AgentId, tabId: string, data: string): void {
+    this.built.get(id)?.terminalSaid(tabId, data)
+  }
+
+  terminalEnded(tabId: string): void {
+    for (const agent of this.inListOrder()) agent.terminalEnded(tabId)
+  }
+
+  hookSettingsInAnyTab(tabId: string): string | undefined {
+    for (const agent of this.inListOrder()) {
+      const file = agent.hookSettingsInAnyTab(tabId)
+      if (file) return file
+    }
+    return undefined
+  }
+
+  machineChanged(host: string): void {
+    for (const agent of this.inListOrder()) agent.machineChanged(host)
+  }
+
+  heartbeatAnswered(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void {
+    for (const agent of this.inListOrder())
+      agent.heartbeatAnswered(host, saidByAgent && (saidByAgent.get(agent.id) ?? []), at)
+  }
+
+  takeWhyAStartFoundNoAccount(tabId: string): string | undefined {
+    let why: string | undefined
+    for (const agent of this.inListOrder())
+      why = agent.accounts.takeWhyAStartFoundNoAccount(tabId) ?? why
+    return why
   }
 
   async oneShotTarget(id: AgentId): Promise<OneShotTarget | null> {
@@ -132,9 +195,22 @@ export class AgentsMain {
     }))
   }
 
+  filesBesideTheSkills(pkg: SkillPackage): Record<string, string> {
+    return Object.assign(
+      {},
+      ...this.inListOrder().map((agent) => agent.tools.filesBesideTheSkills(pkg))
+    )
+  }
+
   filesForTheMachinePackage(): [string, string][] {
     return this.inListOrder().flatMap((agent) =>
       Object.entries(agent.machinePackage.filesForTheMachinePackage())
+    )
+  }
+
+  heartbeatPieces(): HeartbeatPiece[] {
+    return this.inListOrder().flatMap((agent) =>
+      agent.heartbeat ? [{ id: agent.id, ...agent.heartbeat }] : []
     )
   }
 
@@ -159,8 +235,20 @@ export class AgentsMain {
     return agent ? agent.accounts.pickForThisStart(ask) : {}
   }
 
+  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
+    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
+  }
+
   async probeAllAccounts(): Promise<void> {
     await Promise.all(this.inListOrder().map((agent) => agent.accounts.probeAll()))
+  }
+
+  async probeSignInFolderAccounts(): Promise<void> {
+    await Promise.all(
+      this.inListOrder()
+        .filter((agent) => agentManifest(agent.id).accountKinds.some((k) => k.isASignInFolder))
+        .map((agent) => agent.accounts.probeAll())
+    )
   }
 
   addSecret(

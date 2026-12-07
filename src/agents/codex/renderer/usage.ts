@@ -1,12 +1,11 @@
-import type { AccountView, CodexLimitWindow, CodexLimits } from '@shared/types'
+import type { AccountView, LimitWindow, WindowLimits } from '@shared/types'
 import {
   FIVE_HOUR_MINUTES,
   METERED_NOTE,
-  codexHeaviest,
-  codexPoolSnapshot,
-  codexResetOffered,
-  codexWalled,
+  homeWalled,
   meterLevel,
+  resetElapsed,
+  usableAccounts,
   windowLabel,
   type Subline
 } from '@shared/accountUsage'
@@ -19,12 +18,13 @@ import type {
   UsageGroup,
   UsageText
 } from '@core/agent/usageShape'
-import { API_KEY_BADGE, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
+import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/shared/usage'
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
+import { codexHeaviest, codexPoolSnapshot, codexResetOffered } from '../shared/usageMeters'
 
 // CODEX§15
-function balanceLabel(l: CodexLimits, nowMs: number): string {
+function balanceLabel(l: WindowLimits, nowMs: number): string {
   const parts: string[] = []
   if (l.credits?.unlimited) parts.push('unlimited credits')
   else if (l.credits?.balance !== undefined)
@@ -43,11 +43,12 @@ function balanceLabel(l: CodexLimits, nowMs: number): string {
   return parts.join(' · ')
 }
 
-function sublineOf(w: CodexLimitWindow): Subline {
+function sublineOf(w: LimitWindow, nowMs: number): Subline {
   if (w.resetsAt <= 0) return { kind: 'none', epoch: 0, tone: 'faint' }
-  return w.used >= 1
-    ? { kind: 'back', epoch: w.resetsAt, tone: 'red' }
-    : { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
+  if (w.used < 1) return { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
+  return resetElapsed(w.resetsAt, Math.floor(nowMs / 1000))
+    ? { kind: 'due', epoch: w.resetsAt, tone: 'faint' }
+    : { kind: 'back', epoch: w.resetsAt, tone: 'red' }
 }
 
 const RESET_OUTCOMES = {
@@ -58,10 +59,10 @@ const RESET_OUTCOMES = {
   failed: 'Could not reach Codex. Try again.'
 } satisfies Record<CodexResetOutcome, string | null>
 
-function resetAction(a: AccountView): UsageAction {
+function resetAction(a: AccountView, walled: boolean): UsageAction {
   return {
     id: USE_A_SAVED_RESET,
-    offered: codexResetOffered(a),
+    offered: walled && codexResetOffered(a),
     label: 'Use a reset',
     ask: {
       before: ['Use 1 of ', String(a.limits?.resets?.available ?? ''), ' saved resets on '],
@@ -107,10 +108,11 @@ function topBarOf(a: AccountView, nowMs: number): UsageBody {
 
 function account(a: AccountView, nowMs: number): UsageAccount {
   const l = a.limits
+  const walled = homeWalled(a, Math.floor(nowMs / 1000))
   return {
     metered: !!a.apiKey,
     badges: a.apiKey ? [API_KEY_BADGE] : [],
-    walled: !!l && codexWalled(l),
+    walled,
     ageShownFrom: l?.at ?? null,
     pill: l ? { used: codexHeaviest(l), second: null } : null,
     bars: (l?.windows ?? []).map((w) => {
@@ -120,23 +122,21 @@ function account(a: AccountView, nowMs: number): UsageAccount {
         label,
         used: w.used,
         closeness: meterLevel(w.used),
-        under: lineUnder(label, w.minutes === FIVE_HOUR_MINUTES, sublineOf(w), nowMs)
+        under: lineUnder(label, w.minutes === FIVE_HOUR_MINUTES, sublineOf(w, nowMs), nowMs)
       }
     }),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: null,
-    action: resetAction(a)
+    failureBesideBars: l && a.probeError ? probeErrorLabel(a.probeError) : null,
+    action: resetAction(a, walled)
   }
 }
 
 function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
-  const rows = accounts.filter((a) => a.enabled)
-  const subscriptions = rows.filter((a) => !a.apiKey)
+  const subscriptions = accounts.filter((a) => a.enabled && !a.apiKey)
   const p = codexPoolSnapshot(subscriptions, nowMs)
   return {
     columns: p.windows.map((w) => ({ id: windowLabel(w.minutes), label: windowLabel(w.minutes) })),
-    rows,
     total: {
       measured: p.measured,
       usable: p.usable,
@@ -147,14 +147,9 @@ function group(accounts: readonly AccountView[], nowMs: number): UsageGroup {
       earliestBack: p.earliestBack,
       oldestAt: p.oldestAt
     },
-    spoken: pillSpoken(
-      subscriptions.length,
-      agent.name,
-      subscriptions.filter((a) => a.status === 'ok' && a.limits && codexWalled(a.limits)).length
-    ),
-    fallbackBarLit: false,
-    pillBarsGrouped: true
+    spoken: pillSpoken(subscriptions.length, agent.name, p.walled),
+    fallbackBarLit: keyTakesOver(usableAccounts(accounts, ['codex-home']), Math.floor(nowMs / 1000))
   }
 }
 
-export const usage: AgentUsageUi = { account, group, costBadge: 'CODEX' }
+export const usage: AgentUsageUi = { account, group }

@@ -1,0 +1,120 @@
+--model sonnet --effort low · allowance left · unread → --model sonnet --effort low
+--model sonnet --effort low · allowance left · lists every named model → --model sonnet --effort low
+--model sonnet --effort low · allowance left · lacks the very hard model → --model sonnet --effort low
+--model sonnet --effort low · no allowance left · unread → --model sonnet --effort low
+--model sonnet --effort low · no allowance left · lists every named model → --model sonnet --effort low
+--model sonnet --effort low · no allowance left · lacks the very hard model → --model sonnet --effort low
+--model sonnet --effort medium · allowance left · unread → --model sonnet --effort medium
+--model sonnet --effort medium · allowance left · lists every named model → --model sonnet --effort medium
+--model sonnet --effort medium · allowance left · lacks the very hard model → --model sonnet --effort medium
+--model sonnet --effort medium · no allowance left · unread → --model sonnet --effort medium
+--model sonnet --effort medium · no allowance left · lists every named model → --model sonnet --effort medium
+--model sonnet --effort medium · no allowance left · lacks the very hard model → --model sonnet --effort medium
+--model sonnet --effort high · allowance left · unread → --model sonnet --effort high
+--model sonnet --effort high · allowance left · lists every named model → --model sonnet --effort high
+--model sonnet --effort high · allowance left · lacks the very hard model → --model sonnet --effort high
+--model sonnet --effort high · no allowance left · unread → --model sonnet --effort high
+--model sonnet --effort high · no allowance left · lists every named model → --model sonnet --effort high
+--model sonnet --effort high · no allowance left · lacks the very hard model → --model sonnet --effort high
+--model sonnet --effort xhigh · allowance left · unread → --model sonnet --effort xhigh
+--model sonnet --effort xhigh · allowance left · lists every named model → --model sonnet --effort xhigh
+--model sonnet --effort xhigh · allowance left · lacks the very hard model → --model sonnet --effort xhigh
+--model sonnet --effort xhigh · no allowance left · unread → --model sonnet --effort xhigh
+--model sonnet --effort xhigh · no allowance left · lists every named model → --model sonnet --effort xhigh
+--model sonnet --effort xhigh · no allowance left · lacks the very hard model → --model sonnet --effort xhigh
+--model sonnet --effort max · allowance left · unread → --model sonnet --effort max
+--model sonnet --effort max · allowance left · lists every named model → --model sonnet --effort max
+--model sonnet --effort max · allowance left · lacks the very hard model → --model sonnet --effort max
+--model sonnet --effort max · no allowance left · unread → --model sonnet --effort max
+--model sonnet --effort max · no allowance left · lists every named model → --model sonnet --effort max
+--model sonnet --effort max · no allowance left · lacks the very hard model → --model sonnet --effort max
+--model opus --effort low · allowance left · unread → --model opus --effort low
+--model opus --effort low · allowance left · lists every named model → --model opus --effort low
+--model opus --effort low · allowance left · lacks the very hard model → --model opus --effort low
+--model opus --effort low · no allowance left · unread → --model opus --effort low
+--model opus --effort low · no allowance left · lists every named model → --model opus --effort low
+--model opus --effort low · no allowance left · lacks the very hard model → --model opus --effort low
+--model opus --effort medium · allowance left · unread → --model opus --effort medium
+--model opus --effort medium · allowance left · lists every named model → --model opus --effort medium
+--model opus --effort medium · allowance left · lacks the very hard model → --model opus --effort medium
+--model opus --effort medium · no allowance left · unread → --model opus --effort medium
+--model opus --effort medium · no allowance left · lists every named model → --model opus --effort medium
+--model opus --effort medium · no allowance left · lacks the very hard model → --model opus --effort medium
+--model opus --effort high · allowance left · unread → --model opus --effort high
+--model opus --effort high · allowance left · lists every named model → --model opus --effort high
+--model opus --effort high · allowance left · lacks the very hard model → --model opus --effort high
+--model opus --effort high · no allowance left · unread → --model opus --effort high
+--model opus --effort high · no allowance left · lists every named model → --model opus --effort high
+--model opus --effort high · no allowance left · lacks the very hard model → --model opus --effort high
+--model opus --effort xhigh · allowance left · unread → --model opus --effort xhigh
+--model opus --effort xhigh · allowance left · lists every named model → --model opus --effort xhigh
+--model opus --effort xhigh · allowance left · lacks the very hard model → --model opus --effort xhigh
+--model opus --effort xhigh · no allowance left · unread → --model opus --effort xhigh
+--model opus --effort xhigh · no allowance left · lists every named model → --model opus --effort xhigh
+--model opus --effort xhigh · no allowance left · lacks the very hard model → --model opus --effort xhigh
+--model opus --effort max · allowance left · unread → --model opus --effort max
+--model opus --effort max · allowance left · lists every named model → --model opus --effort max
+--model opus --effort max · allowance left · lacks the very hard model → --model opus --effort max
+--model opus --effort max · no allowance left · unread → --model opus --effort max
+--model opus --effort max · no allowance left · lists every named model → --model opus --effort max
+--model opus --effort max · no allowance left · lacks the very hard model → --model opus --effort max
+--model fable --effort low · allowance left · unread → --model fable --effort low
+--model fable --effort low · allowance left · lists every named model → --model fable --effort low
+--model fable --effort low · allowance left · lacks the very hard model → --model fable --effort low
+--model fable --effort low · no allowance left · unread → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort low · no allowance left · lists every named model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort low · no allowance left · lacks the very hard model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort medium · allowance left · unread → --model fable --effort medium
+--model fable --effort medium · allowance left · lists every named model → --model fable --effort medium
+--model fable --effort medium · allowance left · lacks the very hard model → --model fable --effort medium
+--model fable --effort medium · no allowance left · unread → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort medium · no allowance left · lists every named model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort medium · no allowance left · lacks the very hard model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort high · allowance left · unread → --model fable --effort high
+--model fable --effort high · allowance left · lists every named model → --model fable --effort high
+--model fable --effort high · allowance left · lacks the very hard model → --model fable --effort high
+--model fable --effort high · no allowance left · unread → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort high · no allowance left · lists every named model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort high · no allowance left · lacks the very hard model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort xhigh · allowance left · unread → --model fable --effort xhigh
+--model fable --effort xhigh · allowance left · lists every named model → --model fable --effort xhigh
+--model fable --effort xhigh · allowance left · lacks the very hard model → --model fable --effort xhigh
+--model fable --effort xhigh · no allowance left · unread → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort xhigh · no allowance left · lists every named model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort xhigh · no allowance left · lacks the very hard model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort max · allowance left · unread → --model fable --effort max
+--model fable --effort max · allowance left · lists every named model → --model fable --effort max
+--model fable --effort max · allowance left · lacks the very hard model → --model fable --effort max
+--model fable --effort max · no allowance left · unread → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort max · no allowance left · lists every named model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model fable --effort max · no allowance left · lacks the very hard model → --model opus --effort xhigh · says: No Claude account has fable allowance left, so it runs on --model opus --effort xhigh.
+--model claude-fable-5 --effort low · allowance left · unread → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort low · allowance left · lists every named model → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort low · allowance left · lacks the very hard model → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort low · no allowance left · unread → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort low · no allowance left · lists every named model → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort low · no allowance left · lacks the very hard model → --model claude-fable-5 --effort low
+--model claude-fable-5 --effort medium · allowance left · unread → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort medium · allowance left · lists every named model → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort medium · allowance left · lacks the very hard model → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort medium · no allowance left · unread → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort medium · no allowance left · lists every named model → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort medium · no allowance left · lacks the very hard model → --model claude-fable-5 --effort medium
+--model claude-fable-5 --effort high · allowance left · unread → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort high · allowance left · lists every named model → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort high · allowance left · lacks the very hard model → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort high · no allowance left · unread → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort high · no allowance left · lists every named model → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort high · no allowance left · lacks the very hard model → --model claude-fable-5 --effort high
+--model claude-fable-5 --effort xhigh · allowance left · unread → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort xhigh · allowance left · lists every named model → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort xhigh · allowance left · lacks the very hard model → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort xhigh · no allowance left · unread → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort xhigh · no allowance left · lists every named model → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort xhigh · no allowance left · lacks the very hard model → --model claude-fable-5 --effort xhigh
+--model claude-fable-5 --effort max · allowance left · unread → --model claude-fable-5 --effort max
+--model claude-fable-5 --effort max · allowance left · lists every named model → --model claude-fable-5 --effort max
+--model claude-fable-5 --effort max · allowance left · lacks the very hard model → --model claude-fable-5 --effort max
+--model claude-fable-5 --effort max · no allowance left · unread → --model claude-fable-5 --effort max
+--model claude-fable-5 --effort max · no allowance left · lists every named model → --model claude-fable-5 --effort max
+--model claude-fable-5 --effort max · no allowance left · lacks the very hard model → --model claude-fable-5 --effort max

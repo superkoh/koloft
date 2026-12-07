@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ClaudeSessionInfo } from '../../../../src/shared/types'
+import type { ClaudeSessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
@@ -52,7 +52,8 @@ describe('whether a tab shows a menu or a panel, as each agent answers it', () =
       NO_RESUME_IS_PLANNED_HERE,
       () => NO_RESUME_IS_PLANNED_HERE,
       async () => {},
-      async (tabId) => (read.push(tabId), A_CODEX_PICKER)
+      async (tabId) => (read.push(tabId), A_CODEX_PICKER),
+      () => false
     )
     expect(await codex.showsAPanel(TAB)).toBe(true)
     expect(read).toEqual([TAB])
@@ -64,7 +65,8 @@ describe('whether a tab shows a menu or a panel, as each agent answers it', () =
     const agy = agyBackend(
       agySessionsIn(world, recordingPty(TAB).pty, { machine: nothingRuns }),
       NO_RESUME_IS_PLANNED_HERE,
-      () => NO_RESUME_IS_PLANNED_HERE
+      () => NO_RESUME_IS_PLANNED_HERE,
+      () => false
     )
     expect(await agy.showsAPanel(TAB, A_CODEX_PICKER)).toBeUndefined()
   })

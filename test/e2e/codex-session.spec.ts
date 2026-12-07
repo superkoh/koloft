@@ -43,7 +43,9 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
+  mentionPlanThenAsk,
   openInBrowse,
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
@@ -54,12 +56,17 @@ import {
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import {
+  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
+  ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
   codexCalls,
   codexRows,
   fakeCodexLog,
+  MCP_TOOL_APPROVAL_LINE,
+  pickOnItsInboxCard,
   startCodex,
+  toolApprovalAnswers,
   type CodexCall,
   type CodexWireLine
 } from './helpers/codex'
@@ -292,7 +299,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       expect(codexCalls(env)).toHaveLength(0)
       await expect(
         wsRows(page, 'ws-a').getByRole('img', { name: 'Claude', exact: true })
-      ).toHaveCount(0)
+      ).toHaveCount(1)
     } finally {
       await quitAndClose(app)
     }
@@ -401,16 +408,31 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('with no claude on this Mac the plain entrance starts Codex', async ({ env }) => {
+  test('with no claude on this Mac but a Claude account, Claude stays in the agent list shut as "Unavailable" (hover: "Not installed") under a line saying so, a digit cannot start it, and the workspace menu starts Codex first and shows "New Claude session" shut', async ({
+    env
+  }) => {
     installCodex(env)
     env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      const empty = page.locator('.w-empty')
+      await expect(empty.getByRole('button', { name: /New Codex session/ })).toBeEnabled()
+      await expect(empty.locator('.field-hint span')).toHaveText('Claude: Unavailable')
+      await empty.getByRole('button', { name: 'Pick an agent' }).click()
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('aria-disabled', 'true')
+      await expect(agentRow(page, 'Claude')).toContainText('Unavailable')
+      await expect(agentRow(page, 'Claude')).toHaveAttribute('title', 'Not installed')
+      await page.keyboard.press('1')
+      await expect(page.getByRole('listbox', { name: 'Agents' })).toBeVisible()
+      await page.keyboard.press('Escape')
+
       const menu = await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
-      await expect(menu.locator('.mi', { hasText: 'New Codex session' })).toHaveCount(0)
-      await menu.locator('.mi', { hasText: 'New session' }).click()
+      await expect(menu.locator('.mi', { hasText: /^New Claude session/ })).toHaveClass(
+        /\bdisabled\b/
+      )
+      await menu.locator('.mi', { hasText: /^New Codex session/ }).click()
       await expect.poll(() => codexCalls(env).length).toBe(1)
       await expect(page.locator('.modal')).toHaveCount(0)
       expect(readCalls(env)).toHaveLength(0)
@@ -1044,12 +1066,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       fs.copyFileSync(notes, path.join(env.workspaces.a, 'NOTES.md'))
 
       await codexRows(page).click()
+      await expect(codexRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await page.waitForTimeout(A_REMOVAL_WOULD_HAVE_FINISHED_MS)
       expect(fs.existsSync(tree)).toBe(true)
 
       await claudeRows(page).click()
+      await expect(claudeRows(page)).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(claudeRows(page)).toHaveClass(/cold/)
       await codexRows(page).click()
@@ -1219,7 +1243,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex turn that ends while its child agent still runs shows breathing green with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
+  test('a Codex turn that ends while its child agent still runs shows the working lamp with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
     env
   }) => {
     installCodex(env)
@@ -1238,7 +1262,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(row.locator('.ws-tab-act')).toHaveText(
         'Last: Started a helper: Check the lint config'
       )
-      await expect(row).toHaveClass(/st-waiting/)
+      await expect(row).toHaveClass(/st-working/)
       await expect(row).toHaveClass(/\bst-bg-run\b/)
       expect(await pendingAttention(page)).toHaveLength(0)
       expect((await osOutlets(app)).notifications).toHaveLength(notifiedBefore)
@@ -1383,6 +1407,35 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // CODEX§26
+  test('a Codex MCP tool approval shows its question and tool parameters on the row and as an Inbox card with Codex’s four choices; picking Always allow there gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const row = codexRows(page)
+      await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
+      await expect(row).toHaveClass(/st-approval/)
+      await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
+      await pickOnItsInboxCard(page, 'Always allow')
+      await expect
+        .poll(
+          () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
+          {
+            timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS
+          }
+        )
+        .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
+      await expect(row).toHaveClass(/st-waiting/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§2
   test('⇧⏎ in a Codex tab starts a new line in the prompt instead of sending it, and ⏎ then sends both lines as one prompt', async ({
     env
@@ -1442,9 +1495,9 @@ test.describe('Codex sessions through the real method chooser, process transport
         .poll(answers, { timeout: 30_000 })
         .toContain('Codex fixture answered: after the drop')
       const [codex] = (await page.evaluate(() => window.api.sessions.list())).filter(
-        (s) => s.alive && s.details?.codex
+        (s) => s.alive && s.details?.observation
       )
-      expect(codex.details?.codex?.observation).toBe('live')
+      expect(codex.details?.observation).toBe('live')
       expect(codexCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
@@ -1817,10 +1870,12 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('a Codex account signed in from Settings shows its weekly use back in Settings ▸ Accounts once the sign-in tab closes, and a new Codex session runs in its own sign-in folder', async ({
+  test('a Codex account signed in from Settings, whose codex login never sees the API keys the user’s own environment holds, shows its weekly use back in Settings ▸ Accounts once the sign-in tab closes, and a new Codex session runs in its own sign-in folder', async ({
     env
   }) => {
     installCodex(env)
+    env.launchEnv.CODEX_API_KEY = 'from-the-users-shell'
+    env.launchEnv.OPENAI_API_KEY = 'from-the-users-shell'
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
     try {
@@ -1830,12 +1885,18 @@ test.describe('Codex sessions through the real method chooser, process transport
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
       await page.getByRole('button', { name: 'Sign in to Codex' }).click()
       await page.getByPlaceholder('Name this account (e.g. work)').fill('work')
+      const loginHeld = path.join(env.home, 'fake-codex-login-waits')
+      fs.writeFileSync(loginHeld, '')
       await page.locator('.acct-add').getByRole('button', { name: 'Sign in', exact: true }).click()
       await expect(page.locator('.modal')).toHaveCount(0)
+      fs.rmSync(loginHeld)
       const home = path.join(env.userData, 'codex-homes', 'work')
       await expect
         .poll(() => fs.existsSync(path.join(home, 'auth.json')), { timeout: 30_000 })
         .toBe(true)
+      expect(
+        JSON.parse(fs.readFileSync(path.join(home, 'fake-codex-login-keys-seen.json'), 'utf8'))
+      ).toEqual([])
       await expect(page.getByRole('tab', { name: 'Accounts', exact: true })).toHaveAttribute(
         'aria-selected',
         'true',
@@ -2116,7 +2177,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('after Koloft is reopened, the first Codex session started before any limit read has answered runs in the account that had room when Koloft was last open, not the full one listed first', async ({
+  test('after Koloft is reopened while every limit read fails, the first Codex session runs in the account that had room when Koloft was last open, not the full one listed first, Settings ▸ Accounts shows the limits read when Koloft was last open, and opening the top-bar usage reads them again though they are under 5 minutes old', async ({
     env
   }) => {
     installCodex(env)
@@ -2143,7 +2204,32 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const weekly = (name: string): Locator =>
+        page.locator('.acct-row', { hasText: name }).locator('.acct-meter[data-win="7d"] .m-pct')
+      await expect(weekly('e2e-codex')).toHaveText('100%', { timeout: 30_000 })
+      await expect(weekly('roomy')).toHaveText('10%')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.acct-row')).toHaveCount(0)
+
       expect((await startCodex(page, env)).codexHome).toBe(homeOf('roomy'))
+
+      await expect
+        .poll(() =>
+          page.evaluate(async () =>
+            (await window.api.accounts.list()).filter((a) => a.probeError).map((a) => a.name)
+          )
+        )
+        .toEqual(expect.arrayContaining(['e2e-codex', 'roomy']))
+      fs.rmSync(path.join(env.home, 'fake-codex-account-read-fails'))
+      fs.writeFileSync(path.join(homeOf('roomy'), 'auth.json'), '{"usedPercent":20}')
+      await page.locator('.tbu').click()
+      await expect(
+        page
+          .locator('.tbu-pop .tbu-row', { hasText: 'roomy' })
+          .locator('.acct-meter[data-win="7d"] .m-pct')
+      ).toHaveText('20%')
     } finally {
       await quitAndClose(app)
     }
@@ -2333,6 +2419,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
+      await expect(codexRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
@@ -2401,6 +2488,27 @@ test.describe('Codex sessions through the real method chooser, process transport
       const note = 'Codex make it 5 tries'
       await commentOnPlan(page, note)
       await expectOnePromptFromThePassage(() => codexPrompts(env), note)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§25
+  test('a Browse row’s @ Inject into terminal puts @ and its path in the Codex composer, and the words typed after it go with it as one message', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const plan = writePlan(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+
+      const words = 'Codex summarize this file'
+      await mentionPlanThenAsk(page, plan, words)
+      await expectOnePromptFromTheMention(() => codexPrompts(env), words)
     } finally {
       await quitAndClose(app)
     }

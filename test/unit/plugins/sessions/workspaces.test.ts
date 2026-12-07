@@ -61,6 +61,7 @@ type AsTheEntryFileWiresThem = Omit<
     additionalRows?(workspacePath: string): (BackendSessionRow & { backendId: BackendId })[]
     additionalMembers?(): Set<string>
     additionalFolders?(): Promise<DiscoveredFolder[]>
+    additionalRunningOnTheMachine?(workspacePath: string): string[]
   }
 
 function managerAndStore({
@@ -73,6 +74,7 @@ function managerAndStore({
   additionalRows,
   additionalMembers,
   additionalFolders,
+  additionalRunningOnTheMachine,
   ...managers
 }: AsTheEntryFileWiresThem): WorkspaceManager {
   const OTHER_AGENTS: BackendId[] = ['codex', 'agy']
@@ -88,7 +90,10 @@ function managerAndStore({
   const manager: WorkspaceManager = new WorkspaceManager({
     ...managers,
     agents: rowsOfEveryAgent(() => [{ id: 'claude', rows: store }, ...others]),
-    sessionsRunningOnTheMachine: (ws) => store.sessionsRunningOnTheMachine(ws)
+    sessionsRunningOnTheMachine: (ws) => [
+      ...store.sessionsRunningOnTheMachine(ws),
+      ...(additionalRunningOnTheMachine?.(ws) ?? [])
+    ]
   })
   const store: ClaudeSessionStore = new ClaudeSessionStore({
     projectsRoot,
@@ -1981,6 +1986,34 @@ describe('remote workspace: reading the mirror', () => {
     expect(claude.historyRows(RKEY)).toEqual([])
   })
 
+  it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {
+    const key = 'agy:devbox:conv-1'
+    layout.workspaces = [{ path: RKEY }]
+    mgr = remoteMgr({
+      remoteRunning: () => new Set(['conv-1']),
+      remoteConnected: () => true,
+      additionalMembers: () => new Set([key]),
+      additionalRows: (ws: string) =>
+        ws === RKEY
+          ? [
+              {
+                id: key,
+                nativeSessionId: 'conv-1',
+                title: 'a remote session',
+                cwd: RPATH,
+                worktree: 'main',
+                running: false,
+                backendId: 'agy' as const
+              }
+            ]
+          : [],
+      additionalRunningOnTheMachine: (ws: string) => (ws === RKEY ? [key] : [])
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual([key]))
+    expect(latest(RKEY).rows[0].running).toBe(true)
+  })
+
   // CC§2
   it('takes isGit and the extra buckets from what the machine said', async () => {
     const wtPath = `${RPATH}/.claude/worktrees/feature`
@@ -2301,6 +2334,19 @@ describe('mixed session backends', () => {
     startRows()
     await mgr.firstScan
     expect(latest(RKEY).rows.map((r) => [r.id, r.running])).toEqual([['on-the-machine', true]])
+  })
+
+  it('gives another agent’s row in a remote workspace the folder as a path on the machine, as a Claude Code row has, so Copy path reads machine:/path', async () => {
+    layout.workspaces = [{ path: RKEY }]
+    mgr = mixedMgr(
+      (ws) => (ws === RKEY ? [otherAgentRow('codex', 'on-the-machine', { cwd: RKEY })] : []),
+      ['on-the-machine']
+    )
+    startRows()
+    await mgr.firstScan
+    expect(latest(RKEY).rows.map((r) => [r.id, r.revealDir])).toEqual([
+      ['on-the-machine', '/home/koh/api']
+    ])
   })
 })
 

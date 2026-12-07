@@ -55,9 +55,6 @@ export const BACKEND_OF_SIGN_IN_FOLDER = Object.fromEntries(
 
 export type AccountStatus = 'ok' | 'expired' | 'unverified'
 
-// CC§7
-export type FableCapability = 'yes' | 'no' | 'unknown'
-
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
 // PLATFORM§3
@@ -192,7 +189,8 @@ export interface AccountMeta {
   name: string
   kind: AccountKind
   enabled: boolean
-  fable: FableCapability
+  // CC§7
+  fable: 'yes' | 'no' | 'unknown'
   status: AccountStatus
   addedAt: number
   fableCheckedAt?: number
@@ -249,7 +247,8 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
+export type ProbeErrorKind =
+  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -270,14 +269,14 @@ export interface UsageSnapshot {
 }
 
 // CODEX§15
-export interface CodexLimitWindow {
+export interface LimitWindow {
   minutes: number
   used: number
   resetsAt: number
 }
 
-export interface CodexLimits {
-  windows: CodexLimitWindow[]
+export interface WindowLimits {
+  windows: LimitWindow[]
   at: number
   reached?: boolean
   credits?: { unlimited: boolean; balance?: number }
@@ -293,7 +292,7 @@ export interface QuotaBucket {
 
 export interface AccountView extends AccountMeta {
   usage?: UsageSnapshot
-  limits?: CodexLimits
+  limits?: WindowLimits
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
@@ -331,6 +330,7 @@ export interface SignInNews {
 export interface SignInCommand {
   binary?: string
   env: Record<string, string>
+  envThatWouldSignItInAsAnotherAccount: readonly string[]
   args?: string[]
 }
 
@@ -404,7 +404,7 @@ export type SessionDefaultsRead =
   | {
       ok: true
       defaults: SessionDefaults
-      familyEfforts: Record<string, CronEffort[]>
+      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
     }
   | { ok: false; error: string }
 
@@ -774,8 +774,6 @@ export interface SessionUsage {
 
 export const PLACEHOLDER_TITLES = ofEachAgent((id) => `${agentManifest(id).name} session`)
 
-export const PLACEHOLDER_SESSION_TITLE = PLACEHOLDER_TITLES.claude
-
 const PLACEHOLDER_TITLE_SET = new Set<string>(Object.values(PLACEHOLDER_TITLES))
 
 export function isPlaceholderSessionTitle(title: string | undefined): boolean {
@@ -801,7 +799,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string
@@ -842,11 +840,6 @@ export interface SessionInfo extends BackendSessionInfo, SessionSource {
 }
 
 export const PLAN_READY = 'Plan ready: implement it?'
-
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
 
 export interface ReleaseNotes {
   version: string
@@ -976,6 +969,12 @@ export interface BrowserPermissionAsk {
   id: string
   origin: string
   permission: string
+  guestId: number
+}
+
+export interface BrowserPageFullscreen {
+  guestId: number
+  on: boolean
 }
 
 export interface BrowserPermissionRefusal {
@@ -1000,6 +999,9 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserJsDialog {
@@ -1010,6 +1012,7 @@ export interface BrowserJsDialog {
   defaultValue: string
   guestId: number
   overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserStripTarget {
@@ -1338,6 +1341,8 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done'
+  letTheNextRunGo?: true
+  sessionsItStartedOpen?: number
 }
 
 export interface CronFile {
@@ -1357,7 +1362,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
+  letTheNextRunGo?: true
   note?: string
 }
 

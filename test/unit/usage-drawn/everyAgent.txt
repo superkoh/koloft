@@ -1,11 +1,12 @@
 == the pill
-<button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled; 12 Codex accounts, 3 walled; 6 Antigravity accounts, 1 walled" aria-expanded="true">
+<button class="tbu" aria-label="15 accounts, pool 79%, highest 100%, 10 usable, 2 walled; 12 Codex accounts, 3 walled; 10 Antigravity accounts, 1 walled" aria-expanded="true">
+<span class="tbu-group">
 <span class="tbu-bar total stale">
 <i class="tbu-fill warn" style="height: 79%;">
 </i>
 </span>
 <span class="tbu-bar">
-<i class="tbu-fable" style="height: 90%;">
+<i class="tbu-second" style="height: 90%;">
 </i>
 <i class="tbu-fill" style="height: 60%;">
 </i>
@@ -64,6 +65,7 @@
 <i class="tbu-fill" style="height: 60%;">
 </i>
 </span>
+</span>
 <span class="tbu-group">
 <span class="tbu-bar total stale">
 <i class="tbu-fill" style="height: 65%;">
@@ -115,7 +117,7 @@
 </span>
 </span>
 <span class="tbu-group">
-<span class="tbu-bar">
+<span class="tbu-bar stale">
 <i class="tbu-fill" style="height: 42%;">
 </i>
 </span>
@@ -131,6 +133,16 @@
 </span>
 <span class="tbu-bar">
 <i class="tbu-fill" style="height: 42%;">
+</i>
+</span>
+<span class="tbu-bar">
+</span>
+<span class="tbu-bar">
+</span>
+<span class="tbu-bar">
+</span>
+<span class="tbu-bar">
+<i class="tbu-fill cold" style="height: 100%;">
 </i>
 </span>
 <span class="tbu-bar">
@@ -846,6 +858,9 @@
 </span>
 <span class="tbu-cell-sub" aria-hidden="true">⟨3-8 10:30⟩</span>
 </div>
+<div class="tbu-cell span">
+<span class="tbu-cell-sub">⟨Probe failed: network⟩</span>
+</div>
 </div>
 </div>
 <div class="tbu-row">
@@ -910,6 +925,7 @@
 <div class="tbu-row">
 <div class="tbu-row-head">
 <span class="acct-name" title="google">⟨google⟩</span>
+<span class="tbu-age">⟨cached 60m⟩</span>
 </div>
 <div class="acct-meters">
 <span class="acct-meter" data-win="">
@@ -975,7 +991,8 @@
 <div class="tbu-row-head">
 <span class="acct-name" title="empty">⟨empty⟩</span>
 </div>
-<div class="acct-meters">
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="tbu-row">
@@ -1000,6 +1017,40 @@
 <span class="m-pct">⟨10⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨Gemini Models · 7d⟩⟨ resets ⟩⟨3-9 09:30⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
+</div>
+</div>
+<div class="tbu-row">
+<div class="tbu-row-head">
+<span class="acct-name" title="offline">⟨offline⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Probe failed: network⟩</span>
+</div>
+</div>
+<div class="tbu-row">
+<div class="tbu-row-head">
+<span class="acct-name" title="no-agy">⟨no-agy⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Install the Antigravity CLI to start Antigravity sessions.⟩</span>
+</div>
+</div>
+<div class="tbu-row">
+<div class="tbu-row-head">
+<span class="acct-name" title="new">⟨new⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not probed yet⟩</span>
+</div>
+</div>
+<div class="tbu-row dim">
+<div class="tbu-row-head">
+<span class="acct-name" title="logged-off">⟨logged-off⟩</span>
+<span class="acct-status expired">⟨EXPIRED⟩</span>
+</div>
+<div class="tbu-row-note">
+<span class="acct-note">⟨Not signed in — sign in again from Settings⟩</span>
 </div>
 </div>
 <div class="tbu-row dim">
@@ -1026,7 +1077,7 @@
 <span class="acct-badge api">⟨API KEY⟩</span>
 </div>
 <div class="tbu-row-note">
-<span class="acct-note">⟨Metered — used only when every subscription is rate-limited⟩</span>
+<span class="acct-note">⟨Probe failed: credential rejected⟩</span>
 </div>
 </div>
 </div>
@@ -1089,7 +1140,7 @@
 <div class="acct-main">
 <input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
 <span class="acct-name">⟨garden⟩</span>
-<span class="acct-badge nofable">⟨FABLE⟩</span>
+<span class="acct-badge plan-lacks">⟨FABLE⟩</span>
 <button class="acct-x" title="Delete account">
 <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
 <path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd">
@@ -1542,7 +1593,7 @@
 <div class="acct-main">
 <input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
 <span class="acct-name">⟨gateway⟩</span>
-<span class="acct-badge custom">⟨ENDPOINT⟩</span>
+<span class="acct-badge endpoint">⟨ENDPOINT⟩</span>
 <button class="acct-x" title="Delete account">
 <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
 <path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd">
@@ -1558,7 +1609,7 @@
 <div class="acct-main">
 <input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
 <span class="acct-name">⟨plain⟩</span>
-<span class="acct-badge custom">⟨ENDPOINT⟩</span>
+<span class="acct-badge endpoint">⟨ENDPOINT⟩</span>
 <button class="acct-x" title="Delete account">
 <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
 <path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd">
@@ -1913,6 +1964,7 @@
 <div class="acct-main">
 <input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
 <span class="acct-name">⟨google⟩</span>
+<span class="acct-status stale">⟨cached 60m⟩</span>
 <button class="acct-x" title="Delete account">
 <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
 <path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd">
@@ -2005,7 +2057,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -2057,6 +2109,21 @@
 <div class="acct-row">
 <div class="acct-main">
 <input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
+<span class="acct-name">⟨no-agy⟩</span>
+<button class="acct-x" title="Delete account">
+<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+<path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd">
+</path>
+</svg>
+</button>
+</div>
+<div class="acct-meters">
+<span class="acct-note">⟨Install the Antigravity CLI to start Antigravity sessions.⟩</span>
+</div>
+</div>
+<div class="acct-row">
+<div class="acct-main">
+<input role="switch" aria-checked="true" class="switch sm" title="In the pool" type="checkbox" checked="">
 <span class="acct-name">⟨new⟩</span>
 <button class="acct-x" title="Delete account">
 <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
@@ -2066,7 +2133,7 @@
 </button>
 </div>
 <div class="acct-meters">
-<span class="acct-note">⟨Signed in⟩</span>
+<span class="acct-note">⟨Not probed yet⟩</span>
 </div>
 </div>
 <div class="acct-row">

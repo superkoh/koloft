@@ -1,24 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import {
-  codexPoolSnapshot,
-  codexResetOffered,
   hardLimited,
   meterLevel,
-  capsuleGlyph,
-  meteredArmed,
   oldestAt,
   autoProbeDue,
-  capsuleAria,
   popoverX,
   windowTone,
   accountWalled,
-  poolSnapshot,
-  sublineFor,
   AUTO_PROBE_MS,
   STALE_MS,
   GRACE,
-  FABLE_STOP,
   CAP,
   hasUsableAccount,
   noUsableAccountLead,
@@ -27,6 +19,15 @@ import {
   launchLine,
   launchUsageProbe
 } from '../../src/shared/accountUsage'
+import {
+  FABLE_STOP,
+  capsuleAria,
+  capsuleGlyph,
+  meteredArmed,
+  poolSnapshot,
+  sublineFor
+} from '../../src/agents/claude/shared/usageMeters'
+import { codexPoolSnapshot, codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { meta } from './helpers/accounts'
 
 // ADR-0030
@@ -350,7 +351,7 @@ describe('launchLine — the account line a Codex or Antigravity tab prints befo
 
 // CODEX§15
 describe('a saved reset of a Codex account', () => {
-  const codex = (limits: Partial<CodexLimits>, p: Partial<AccountView> = {}): AccountView =>
+  const codex = (limits: Partial<WindowLimits>, p: Partial<AccountView> = {}): AccountView =>
     view({ kind: 'codex-home', limits: { windows: [], at: NOW_MS, ...limits }, ...p })
   const week = (used: number) => [{ minutes: 10080, used, resetsAt: 0 }]
 
@@ -479,6 +480,29 @@ describe('autoProbeDue', () => {
     expect(autoProbeDue([aged('alpha', 1_000), codex()], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 60 * M })], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 1_000 })], null, NOW_MS)).toBe(false)
+  })
+  it('an Antigravity sign-in counts by its quota reading, and an API-key account, which never gets a reading, is no reason to probe', () => {
+    const agy = (quotaAt?: number): AccountView =>
+      view({ name: 'agy', kind: 'agy-home', quota: [], ...(quotaAt && { quotaAt }) })
+    const codexKey = view({ name: 'codex-key', kind: 'codex-home', apiKey: true })
+    const agyKey = view({ name: 'agy-key', kind: 'agy-home', apiKey: true })
+    expect(
+      autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 1_000), codexKey, agyKey], null, NOW_MS)
+    ).toBe(false)
+    expect(autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 60 * M)], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([aged('alpha', 1_000), agy()], null, NOW_MS)).toBe(true)
+  })
+  it('a row whose last read failed is a reason to probe however fresh the usage it still shows', () => {
+    const failed = view({ name: 'a', usage: snap({ at: NOW_MS - 1_000 }), probeError: 'network' })
+    expect(autoProbeDue([failed], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([failed], NOW_MS - M, NOW_MS)).toBe(false)
+    const failedKey = view({
+      name: 'k',
+      kind: 'codex-home',
+      apiKey: true,
+      probeError: 'network'
+    })
+    expect(autoProbeDue([aged('alpha', 1_000), failedKey], null, NOW_MS)).toBe(true)
   })
   it('rows that can never carry a number are not a reason to probe', () => {
     const rows = [
@@ -817,7 +841,7 @@ describe('poolSnapshot — an equal-weight mean over the live rows that have a r
 
 // CODEX§15
 describe('codexPoolSnapshot — the Codex pool reads like the Claude one', () => {
-  const codex = (name: string, limits?: Partial<CodexLimits>, p: Partial<AccountView> = {}) =>
+  const codex = (name: string, limits?: Partial<WindowLimits>, p: Partial<AccountView> = {}) =>
     view({
       name,
       kind: 'codex-home',

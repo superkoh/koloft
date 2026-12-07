@@ -180,8 +180,8 @@ describe('rowStateClass (C2 lightbar)', () => {
     expect(rowStateClass(true, undefined)).toBe('st-idle')
   })
 
-  it('a session still working only in the background after its turn ended reads green like a finished turn, and breathes', () => {
-    expect(rowStateClass(true, 'working', false, true)).toBe('st-waiting st-bg-run')
+  it('a session still working only in the background after its turn ended shows the same working lamp as a turn in progress', () => {
+    expect(rowStateClass(true, 'working', false, true)).toBe('st-working st-bg-run')
     expect(rowStateClass(true, 'approval', false, true)).toBe('st-approval')
   })
 
@@ -211,7 +211,7 @@ describe('rowActivityLine (C2 the line under a live row)', () => {
   })
   it('says Last: once the turn is over, background work still running included', () => {
     expect(rowActivityLine('st-waiting', s)).toBe('Last: Edited foo.ts')
-    expect(rowActivityLine('st-waiting st-bg-run', s)).toBe('Last: Edited foo.ts')
+    expect(rowActivityLine('st-working st-bg-run', s)).toBe('Last: Edited foo.ts')
     expect(rowActivityLine('st-idle', s)).toBe('Last: Edited foo.ts')
   })
   it('a ready Codex plan reads as itself, never as Last:', () => {
@@ -544,7 +544,7 @@ describe('session background activity', () => {
   it('reports unavailable observation without presenting stale background work as current', () => {
     const badge = sessionActivityBadge({
       backendId: 'codex',
-      details: { codex: { observation: 'degraded' } },
+      details: { observation: 'degraded' },
       background: [{ id: 'a1', kind: 'agent', label: 'Review', state: 'working' }]
     })!
     expect(badge.heading).toBe('Status unavailable')

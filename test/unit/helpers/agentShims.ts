@@ -1,5 +1,6 @@
 import {
   AgentsMain,
+  type AgentHeartbeat,
   type AgentMachinePackage,
   type AgentShimScript,
   type AgentTools
@@ -12,6 +13,7 @@ import { agyTools } from '../../../src/agents/agy/main/agyShim'
 import { claudeMachinePackage } from '../../../src/agents/claude/main/claudeMachinePackage'
 import { codexMachinePackage } from '../../../src/agents/codex/main/codexMachine'
 import { agyMachinePackage } from '../../../src/agents/agy/main/agyMachinePackage'
+import { claudeHeartbeat } from '../../../src/agents/claude/main/machineTmp'
 import { accountsThatAreNeverAsked } from './agentAccounts'
 import { EVERY_AGENTS_ONE_SHOT } from './agentOneShots'
 import { PARTS_THE_TEST_DOES_NOT_USE } from './agentMainParts'
@@ -26,6 +28,12 @@ export const EVERY_AGENTS_MACHINE_PACKAGE: Record<AgentId, AgentMachinePackage> 
   claude: claudeMachinePackage,
   codex: codexMachinePackage,
   agy: agyMachinePackage
+}
+
+export const EVERY_AGENTS_HEARTBEAT: Record<AgentId, AgentHeartbeat | null> = {
+  claude: claudeHeartbeat,
+  codex: null,
+  agy: null
 }
 
 export const CANNOT_WRITE_THE_REQUEST = {
@@ -48,7 +56,8 @@ export function everyAgentWithItsOwnToolsAndMachinePackage(): AgentsMain {
       tools: EVERY_AGENTS_TOOLS[id],
       accounts: accountsThatAreNeverAsked,
       ...PARTS_THE_TEST_DOES_NOT_USE,
-      machinePackage: EVERY_AGENTS_MACHINE_PACKAGE[id]
+      machinePackage: EVERY_AGENTS_MACHINE_PACKAGE[id],
+      heartbeat: EVERY_AGENTS_HEARTBEAT[id]
     })
   return agents
 }

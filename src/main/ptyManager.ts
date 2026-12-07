@@ -204,6 +204,7 @@ export class PtyManager extends EventEmitter {
   private running = new Set<pty.IPty>()
   private readyWaiters = new Map<string, Set<() => void>>()
   private typing = new Map<string, Promise<void>>()
+  private timesReached = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
   private instanceTag = `${process.pid.toString(36)}-${randomRunPart()}`
@@ -337,8 +338,6 @@ export class PtyManager extends EventEmitter {
 
     let titlePoll: ReturnType<typeof setInterval> | undefined
 
-    const launchCommand =
-      typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
       if (Buffer.byteLength(command) <= LONGEST_LINE_A_BUSY_TTY_KEEPS) return command
@@ -347,17 +346,24 @@ export class PtyManager extends EventEmitter {
       sourcedFiles.push(file)
       return `. ${shq(file)}`
     }
-    const lines = typeOnceTheShellReads(
-      (text) => {
-        try {
-          proc.write(text)
-        } catch {}
-      },
-      [args.setupCommand, launchCommand]
+    let toType: string
+    try {
+      const launchCommand =
+        typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+      toType = [args.setupCommand, launchCommand]
         .filter((command): command is string => !!command)
         .map((command) => shortEnoughToType(command) + '\r')
         .join('')
-    )
+    } catch (err) {
+      this.kill(id)
+      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
+      throw err
+    }
+    const lines = typeOnceTheShellReads((text) => {
+      try {
+        proc.write(text)
+      } catch {}
+    }, toType)
     this.linesToType.set(handle, lines)
 
     const followsThisMac = args.util && !args.utilMachine
@@ -435,7 +441,21 @@ export class PtyManager extends EventEmitter {
   }
 
   type(id: string, keys: string[], stillWanted?: () => boolean): Promise<boolean> {
-    return this.exclusive(id, () => typeKeys((data) => this.write(id, data), keys, stillWanted))
+    const typeOne = (data: string): void => {
+      this.koloftReached(id)
+      this.write(id, data)
+    }
+    return this.exclusive(id, () => typeKeys(typeOne, keys, stillWanted))
+  }
+
+  koloftReached(id: string): void {
+    const handle = this.ptys.get(id)
+    if (handle) this.timesReached.set(handle, this.timesKoloftReached(id) + 1)
+  }
+
+  timesKoloftReached(id: string): number {
+    const handle = this.ptys.get(id)
+    return (handle && this.timesReached.get(handle)) ?? 0
   }
 
   async paste(id: string, text: string, typedAfter = ''): Promise<void> {

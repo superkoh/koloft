@@ -3,6 +3,7 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
+  ASLEEP_PUSHED_SUFFIX,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -22,6 +23,7 @@ import {
   STATUS_LOG_SUFFIX,
   statusLogOf
 } from '../../../main/hookFiles'
+import { playwrightOutputDir } from '../../../main/browserControlEnv'
 
 export interface ClaudeHookPaths {
   hookScript: string
@@ -184,8 +186,14 @@ case "$event" in
     wrote="$(shell_wrote "$where" "$key")"
     [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
     ;;
-  prompt|stop|notify)
+  prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
+    # CC§34
+    if [ "$event" = "stop-failed" ]; then
+      case "$input" in *'"agent_id"'*) exit 0 ;; esac
+      rm -f "$notice${ASLEEP_PUSHED_SUFFIX}"
+      event="stop"
+    fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
@@ -352,6 +360,8 @@ export function hookSettings(
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
       Stop: [{ hooks: [{ type: 'command', command: cmd('stop') }] }],
+      // CC§34
+      StopFailure: [{ hooks: [{ type: 'command', command: cmd('stop-failed') }] }],
       Notification: [
         {
           matcher: NOTIFICATIONS_WAITING_ON_THE_PERSON,
@@ -404,6 +414,10 @@ export function removeConductorMarker(regDir: string, tabId: string): void {
 
 export const KOLOFT_ALLOW_RULE = { allow: ['Bash(koloft *)'] }
 
+// CC§33
+export const readAnythingIn = (folderAsTheRuleSpellsIt: string): string =>
+  `Read(${folderAsTheRuleSpellsIt}/**)`
+
 // CC§24
 const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-]/g, '_')
 // ADR-0048 CC§24
@@ -421,12 +435,14 @@ export function writeTabHookSettings(
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
-  // CC§13 ADR-0048 CC§24
-  const allow = [
-    ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
-    ...playwrightServers.map(allowEveryToolOf)
-  ]
-  if (allow.length) settings.permissions = { allow }
+  // CC§13 ADR-0048 CC§24 CC§33
+  settings.permissions = {
+    allow: [
+      ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
+      ...playwrightServers.map(allowEveryToolOf),
+      readAnythingIn(`/${playwrightOutputDir(tabId)}`)
+    ]
+  }
   // CC§13 ADR-0028
   if (conductor) settings.crossSessionInbound = 'accept'
   const out = path.join(paths.settingsDir, `${tabId}.json`)

@@ -14,7 +14,8 @@ import type {
   SessionResumeResult,
   SessionRow
 } from '@shared/types'
-import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
+import type { SessionEvent } from '@shared/sessionEvent'
+import type { AgentAsks } from './ask'
 import type { Turn } from '@shared/turns'
 import {
   worktreeRecordsOfEveryAgent,
@@ -55,18 +56,23 @@ export type HandOverLaunch = { role: string; firstPrompt: string } | { firstProm
 
 export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
 
+export interface QuotedOwnerWords {
+  words: string | undefined
+}
+
 export interface WorktreeExitWatch {
   startedRemoving(printed: string): boolean
   terminalEnded(): string | undefined
   koloftQuits(): void
 }
 
-export interface SessionBackend extends SessionRowsSource, SessionMessages {
+export interface SessionBackend extends SessionRowsSource, SessionMessages, AgentAsks {
   id: BackendId
   recoversWorktrees?: true
   availability(): Promise<BackendAvailability>
   forgetAvailability(): void
   list(): BackendSessionInfo[]
+  runningBindings(): Map<string, string>
   historyRows(workspacePath: string): Promise<BackendSessionRow[]>
   create(spec: CreateTabOptions): Promise<CreateTabResult>
   handOverLaunch(handOver: string, task: string): HandOverLaunch
@@ -86,6 +92,8 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages {
   turns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
+  ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
+  accountItPicked(tabId: string): string | undefined
   peerNames(): (key: string) => Promise<string | null>
   runningElsewhere(key: string): boolean | Promise<boolean>
   workStillRunning(tabId: string): Promise<boolean>
@@ -97,6 +105,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages {
   flushSync(): void
   beforeWorkspaceRemoved(workspace: string): Promise<void>
   showsPromptBeforeBind(tabId: string): boolean
+  queueDrained(tabId: string): boolean
   sessionGone(key: string): boolean
   noticeRemoteExits(host: string, sessionIds: string[]): void
   mirrorPulled(host: string): void
@@ -122,15 +131,17 @@ const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
   prompted(tabId: string): void
-  bound(tabId: string, key: string, idleCompaction: boolean): void
+  bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
   clearAttention(tabId: string): void
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn): void
-  asked(tabId: string, ask: AskPayload, id: string): void
+  asked(tabId: string, id: string): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
+
+const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
 
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
@@ -164,7 +175,7 @@ export class SessionBackends {
       case 'bound':
         this.cleanExitAt.delete(tabId)
         if (!event.idleCompaction) this.lifecycle.clearAttention(tabId)
-        return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction)
+        return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction, !!event.startedOver)
       case 'exited':
         return this.exited(tabId, event.clean, { title: event.title, sessionId: event.sessionId })
       case 'open':
@@ -172,7 +183,7 @@ export class SessionBackends {
       case 'turn-ended':
         return this.lifecycle.turnEnded(tabId, event.turn)
       case 'asked':
-        return this.lifecycle.asked(tabId, event.ask, String(++this.questionsAsked))
+        return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
     }
@@ -198,13 +209,13 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(`Session backend is unavailable: ${id}`)
+    if (!backend) throw new Error(unavailable(id))
     return backend
   }
 
   private ownerOfSession(key: string): SessionBackend | undefined {
     const identity = identityOf(key)
-    return identity && this.get(identity.backendId)
+    return identity && this.adapters.get(identity.backendId)
   }
 
   aliveTabFor(key: string): string | undefined {
@@ -239,15 +250,23 @@ export class SessionBackends {
   }
 
   occupantOf(dir: string): string | null {
-    for (const backend of this.adapters.values()) {
+    for (const backend of this.builtInListOrder()) {
       const occupant = backend.occupantOf(dir)
       if (occupant) return occupant
     }
     return null
   }
 
+  everyAgent(): SessionBackend[] {
+    return this.builtInListOrder()
+  }
+
+  runningBindings(): Map<string, string> {
+    return new Map(this.everyAgent().flatMap((backend) => [...backend.runningBindings()]))
+  }
+
   ownerOfTab(tabId: string): SessionBackend | undefined {
-    return [...this.adapters.values()].find((backend) => backend.hasTab(tabId))
+    return this.builtInListOrder().find((backend) => backend.hasTab(tabId))
   }
 
   workspaceOfTab(tabId: string): string | undefined {
@@ -273,11 +292,11 @@ export class SessionBackends {
   }
 
   forgetAvailability(): void {
-    for (const backend of this.adapters.values()) backend.forgetAvailability()
+    for (const backend of this.builtInListOrder()) backend.forgetAvailability()
   }
 
   list(): SessionInfo[] {
-    return [...this.adapters.values()].flatMap((backend) =>
+    return this.builtInListOrder().flatMap((backend) =>
       backend.list().map((s): SessionInfo => ({
         ...s,
         backendId: backend.id,
@@ -301,6 +320,10 @@ export class SessionBackends {
 
   permissionClass(tabId: string): ModeClass {
     return this.ownerOfTab(tabId)?.permissionClass(tabId) ?? 'prompting'
+  }
+
+  ownerWordsItQuotes(backend: BackendId, tabId: string | undefined): QuotedOwnerWords | null {
+    return this.adapters.get(backend)?.ownerWordsItQuotes(tabId) ?? null
   }
 
   send(backend: BackendId, tabId: string, m: MessageToSend): Promise<SendOutcome> {
@@ -373,6 +396,10 @@ export class SessionBackends {
     return this.builtInListOrder().some((backend) => backend.showsPromptBeforeBind(tabId))
   }
 
+  queueDrained(tabId: string): boolean {
+    return this.ownerOfTab(tabId)?.queueDrained(tabId) ?? true
+  }
+
   sessionStillThere(key: string, foundOrRunning: ReadonlySet<string>): boolean {
     if (foundOrRunning.has(key)) return true
     const identity = identityOf(key)
@@ -429,13 +456,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  private builtOwnerOf(key: string): SessionBackend | undefined {
-    const identity = identityOf(key)
-    return identity && this.adapters.get(identity.backendId)
-  }
-
   endOnTheMachine(host: string, key: string): void {
-    this.builtOwnerOf(key)?.endOnTheMachine(host, key)
+    this.ownerOfSession(key)?.endOnTheMachine(host, key)
   }
 
   async waitGoneFromTheMachine(
@@ -443,7 +465,7 @@ export class SessionBackends {
     key: string,
     machine: MachineReach
   ): Promise<LeftTheMachine> {
-    const owner = this.builtOwnerOf(key)
+    const owner = this.ownerOfSession(key)
     const gone = (): boolean =>
       machine.connected(host) && (!owner || owner.goneFromTheMachine(host, key))
     machine.poke(host)
@@ -459,7 +481,7 @@ export class SessionBackends {
     workspacePath: string,
     partlyUnread: (backend: BackendId, error: unknown) => void
   ): Promise<SessionRow[]> {
-    const backends = [...this.adapters.values()]
+    const backends = this.builtInListOrder()
     const answers = await Promise.allSettled(backends.map((b) => b.historyRows(workspacePath)))
     const rows: SessionRow[] = []
     const failures: { id: BackendId; error: unknown }[] = []
@@ -476,7 +498,7 @@ export class SessionBackends {
   }
 
   adopt(rows: readonly Pick<SessionRow, 'id' | 'backendId'>[]): void {
-    for (const backend of this.adapters.values())
+    for (const backend of this.builtInListOrder())
       backend.adopt(rows.filter((r) => r.backendId === backend.id).map((r) => r.id))
   }
 
@@ -498,6 +520,8 @@ export class SessionBackends {
 
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
-    return this.get(kind).accountUsable() ? null : this.noAccountMessage(kind)
+    const backend = this.adapters.get(kind)
+    if (!backend) return unavailable(kind)
+    return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }

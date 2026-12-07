@@ -34,10 +34,11 @@ function rig(repos: Record<string, string>) {
     notice: (tabId) => ({
       leave: async (fresh, merged) => {
         const kept = merged !== undefined && left.has(tabId) ? 'merged' : 'fresh'
-        const text = kept === 'merged' ? merged! : fresh
+        const unread = kept === 'fresh' && left.has(tabId) ? `${left.get(tabId)}\n\n` : ''
+        const text = kept === 'merged' ? merged! : `${unread}${fresh}`
         left.set(tabId, text)
         got.push({ tabId, text })
-        return kept
+        return { kept, unread }
       },
       drop: async () => void left.delete(tabId)
     })
@@ -106,6 +107,24 @@ describe('telling open sessions what changed around them', () => {
     expect(left.get('a')).toContain(
       'origin/main moved from ccccccc to ddddddd, with 1 new commit: "feat: z".'
     )
+  })
+
+  it('what a session had not read when Koloft restarted stays in front of every notice left for it after, until it reads them', async () => {
+    const { sync, left } = rig({ '/r/ws': 'repo', '/r/a': 'repo' })
+    const all = [session('a', '/r/a')]
+    left.set('a', 'left before the restart')
+    await sync.defaultMoved(MOVE, all)
+    await settled()
+    await sync.defaultMoved({ ...MOVE, from: B, to: C }, all)
+    await settled()
+    expect(left.get('a')).toMatch(
+      /^left before the restart\n\n.*origin\/main moved from aaaaaaa to ccccccc, with 2 new commits/
+    )
+
+    left.delete('a')
+    await sync.defaultMoved({ ...MOVE, from: C, to: D }, all)
+    await settled()
+    expect(left.get('a')).not.toContain('left before the restart')
   })
 
   it('a write made while open tells each other open session of the same repository that changed the same file, both ways and once; writes a resumed session brings back from its history never count', async () => {

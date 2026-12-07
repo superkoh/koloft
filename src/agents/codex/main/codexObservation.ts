@@ -17,12 +17,9 @@ import {
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
 import { TurnLog, type SaidLine } from '@shared/turns'
-import {
-  codexQuestionOf,
-  type Asked,
-  type CodexApproval,
-  type CodexQuestion
-} from '@plugins/sessions/main/dialog'
+import type { Question } from '@core/agent/ask'
+import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import { codexQuestionOf } from './codexAsk'
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
@@ -77,6 +74,7 @@ export function userThread(value: unknown): CodexThread | null {
 export type CodexEvent =
   | Exclude<SessionEvent, { type: 'bound' }>
   | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | { type: 'turn-failed'; message: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -233,7 +231,7 @@ export class CodexObservation {
   private approvalThreads = new Map<string | number, string>()
   private approvalAsks = new Map<
     string | number,
-    { command?: string; reason?: string; question?: Asked }
+    { command?: string; reason?: string; question?: { questions: Question[]; shownBy: number } }
   >()
   private generation = 0
   private threadId?: string
@@ -332,10 +330,15 @@ export class CodexObservation {
   }
 
   // CODEX§3
-  openApproval(): CodexApproval | undefined {
+  openApproval(): StoredApproval | undefined {
     for (const [id, method] of this.approvals)
       if (method.endsWith('/requestApproval')) return { id, ...this.approvalAsks.get(id) }
     return undefined
+  }
+
+  // CODEX§3
+  asksStill(id: string): boolean {
+    return [...this.approvals.keys()].some((open) => String(open) === id)
   }
 
   // CODEX§20
@@ -344,7 +347,7 @@ export class CodexObservation {
   }
 
   // CODEX§20
-  openQuestion(): CodexQuestion | undefined {
+  openQuestion(): StoredQuestion | undefined {
     for (const id of this.approvals.keys()) {
       const question = this.approvalAsks.get(id)?.question
       if (question) return { id, ...question }
@@ -489,7 +492,7 @@ export class CodexObservation {
         ...(typeof p.command === 'string' ? { command: p.command } : {}),
         ...(file ? { file } : {}),
         ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
-        ...(question ? { question } : {})
+        ...(question ? { question: { ...question, shownBy: Date.now() } } : {})
       })
       this.mainTurn = method.endsWith('/requestApproval') ? 'approval' : 'input'
       this.publishActivity()
@@ -570,8 +573,12 @@ export class CodexObservation {
           model: this.model
         }
       })
-    } else if (method === 'error') {
-      this.degraded(String(record(p.error).message ?? 'Codex reported an error.'))
+    } else if (method === 'error' && p.willRetry !== true) {
+      // CODEX§39
+      this.emit({
+        type: 'turn-failed',
+        message: String(record(p.error).message ?? 'Codex reported an error.')
+      })
     }
   }
 
@@ -644,6 +651,7 @@ export class CodexObservation {
     this.emit({ type: 'degraded', message })
   }
 
+  // CODEX§39
   private status(raw: unknown): void {
     const s = record(raw),
       flags = Array.isArray(s.activeFlags) ? s.activeFlags : []
@@ -655,11 +663,8 @@ export class CodexObservation {
       this.mainTurn = 'approval'
     else if (this.approvals.size || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
     else if (s.type === 'active') this.mainTurn = 'working'
-    else if (s.type === 'idle' || s.type === 'notLoaded') this.mainTurn = 'ended'
-    else if (s.type === 'systemError') {
-      this.degraded('Codex session state is unavailable.')
-      return
-    }
+    else if (s.type === 'idle' || s.type === 'notLoaded' || s.type === 'systemError')
+      this.mainTurn = 'ended'
     this.publishActivity()
   }
 
@@ -778,7 +783,7 @@ export class CodexObservation {
             ? flags.length
               ? 'unknown'
               : 'working'
-            : status.type === 'idle' || status.type === 'notLoaded'
+            : status.type === 'idle' || status.type === 'notLoaded' || status.type === 'systemError'
               ? 'waiting'
               : 'unknown'
         changed = true

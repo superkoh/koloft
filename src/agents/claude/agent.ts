@@ -44,14 +44,22 @@ export const agent = {
     inTheWorkspace: { skills: ['.claude/skills'], commands: ['.claude/commands'] },
     inTheHome: { skills: ['.claude/skills'], commands: ['.claude/commands'] }
   },
+  // CC§9
+  subagentFolders: ['.claude/agents'],
+  // CC§2
+  memoryFoldersItsFileToolsWrite: ['.claude/projects/*/memory'],
   questionToolName: 'AskUserQuestion',
   // CC§30
-  instructionFileNames: ['CLAUDE.md', 'AGENTS.md'],
+  instructionFileNames: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md'],
+  // CC§30
+  instructionFolders: ['.claude/rules'],
   // CC§9
-  trustQuestion: 'do you trust this project?',
+  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
+  // CC§5
+  tabFilesItsLaterProcessesRead: ['.json'],
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
@@ -63,6 +71,8 @@ export const agent = {
     named: ['CLAUDECODE', 'CLAUDE_EFFORT', 'CLAUDE_JOB_DIR', 'CLAUDE_PID', 'AI_AGENT'],
     startingWith: ['CLAUDE_CODE_']
   },
+  // CC§9
+  envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   namedModels: [
     { id: 'fable', label: 'Fable' },
@@ -93,6 +103,8 @@ export const agent = {
   commandWithItsChoiceAfterIt: '/model haiku',
   howToStopItsBackgroundTasks:
     'Stop them in the session (ctrl+b lists background tasks) to free the resources.',
+  // CC§9
+  flagsThatSkipItsPermissionPrompts: ['--dangerously-skip-permissions'],
   flags: {
     resumeCanWaitOnAQuestionBeforeAnySign: false,
     conversationStartsAtFirstPrompt: false,
@@ -103,6 +115,8 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: true,
     // CC§13
     mightNotTakeAMessageWhileItsTurnRuns: false,
+    // CC§13
+    aMessageSentDuringATurnWaitsForATurnOfItsOwn: false,
     // PLATFORM§58
     commandsItRunsCanHaveATerminalOfTheirOwn: false,
     // PLATFORM§58
@@ -113,16 +127,26 @@ export const agent = {
     removesItsWorktreeAsItExits: true,
     // CC§2
     turnEndCanComeBeforeItsReplyIsWritten: true,
+    // CC§2
+    writesWhatASlashCommandPrintsToItsTranscript: true,
     // CC§9
     typesASkillOnlyByTheNameInItsFile: false,
     // CC§20
     refusesATypedSkillMarkedNotUserInvocable: true,
     // CC§31
-    listsTheModelsAnAccountCanRun: false
+    listsTheModelsAnAccountCanRun: false,
+    // CC§14
+    aMouseClickCanAnswerItsDialog: true,
+    itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    aOneShotRunSometimesAnswersLate: false,
+    // CC§32
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,
     draftInItsInputBox: inputBoxDraft,
+    // CC§12
+    refusedTheCommandLeftInItsBox: () => false,
     priceOf: claudePriceOf
   },
   // CC§7 CC§10
@@ -135,7 +159,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: true
+      isATokenItsSignInPrints: true,
+      canHaveAnAllowanceThatFillsAndResets: true
     },
     {
       id: 'apikey',
@@ -145,7 +170,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: false,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     },
     {
       id: 'custom',
@@ -155,7 +181,8 @@ export const agent = {
       storesAPastedKeyItself: false,
       takesAnEndpoint: true,
       asksItsFirstRunQuestionsForEachAccount: false,
-      isATokenItsSignInPrints: false
+      isATokenItsSignInPrints: false,
+      canHaveAnAllowanceThatFillsAndResets: false
     }
   ]
 } as const satisfies AgentManifest

@@ -15,6 +15,8 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   '--ignore-rules',
   '-s',
   'read-only',
+  '-c',
+  'approval_policy="never"',
   ...(launch.model ? ['-m', launch.model] : []),
   ...(launch.effort ? ['-c', `model_reasoning_effort="${launch.effort}"`] : []),
   '-C',
@@ -27,7 +29,6 @@ export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
   answerFrom: (stdout) => stdout,
-  sometimesAnswersLate: true,
   saysItHasNoSuchModel: /model is not supported/
 }
 

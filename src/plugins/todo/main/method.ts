@@ -1,10 +1,7 @@
-import { AGENT_MANIFESTS, agentsThatSay } from '@core/agent/registry'
+import { AGENT_MANIFESTS, INSTRUCTION_FILES, agentsThatSay } from '@core/agent/registry'
 import { inWords, kindsOf, whenAny } from '@shared/sessionBackend'
 import { PICKED_FLAGS } from '@plugins/sessions/api'
 
-export const INSTRUCTION_FILES = [
-  ...new Set(AGENT_MANIFESTS.flatMap((agent) => agent.instructionFileNames))
-]
 const THE_FILE_EACH_AGENT_READS_FIRST = [
   ...new Set(AGENT_MANIFESTS.map((agent) => agent.instructionFileNames[0]))
 ]

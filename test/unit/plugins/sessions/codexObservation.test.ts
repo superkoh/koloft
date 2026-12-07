@@ -29,6 +29,7 @@ function fixture() {
   const observer = new CodexObservation((event) => {
     events.push(event)
     if (event.type === 'bound') return runtime.forget(TAB)
+    if (event.type === 'turn-failed') return
     const turn = turnOf(event)
     if (turn) runtime.recordTurn(TAB, turn)
     else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
@@ -324,7 +325,11 @@ describe('CodexObservation', () => {
       },
       0
     )
-    expect(f.observer.openQuestion()).toEqual({ id: 0, questions: [{ ...asked, ownWords: true }] })
+    expect(f.observer.openQuestion()).toEqual({
+      id: 0,
+      questions: [{ ...asked, takesOwnWords: true, picksSeveral: false }],
+      shownBy: expect.any(Number)
+    })
     f.observer.receive('client', { id: 0, result: { answers: { colour: { answers: ['Green'] } } } })
     expect(f.observer.openQuestion()).toBeUndefined()
 
@@ -339,7 +344,15 @@ describe('CodexObservation', () => {
     )
     expect(f.observer.openQuestion()).toEqual({
       id: 1,
-      questions: [{ question: 'Which?', options: [{ label: 'Red' }, { label: 'Green' }] }]
+      questions: [
+        {
+          question: 'Which?',
+          options: [{ label: 'Red' }, { label: 'Green' }],
+          takesOwnWords: false,
+          picksSeveral: false
+        }
+      ],
+      shownBy: expect.any(Number)
     })
     f.observer.receive('client', {
       id: 1,
@@ -359,9 +372,10 @@ describe('CodexObservation', () => {
     expect(f.observer.openQuestion()).toEqual({
       id: 2,
       questions: [
-        { question: 'A?', options: colours, ownWords: true },
-        { question: 'B?', options: colours }
-      ]
+        { question: 'A?', options: colours, takesOwnWords: true, picksSeveral: false },
+        { question: 'B?', options: colours, takesOwnWords: false, picksSeveral: false }
+      ],
+      shownBy: expect.any(Number)
     })
     f.observer.receive('client', {
       id: 2,
@@ -388,6 +402,83 @@ describe('CodexObservation', () => {
     )
     expect(f.observer.openQuestion()).toBeUndefined()
     expect(f.status()).toBe('approval')
+  })
+
+  // CODEX§26
+  it('reads an MCP tool approval as one question with the choices Codex draws for it, and every parameter whole, laid out as Codex shows the first three', () => {
+    const f = fixture()
+    f.bind()
+    const approval = (persist: unknown, params: { name: string; value: unknown }[]) => ({
+      serverName: 'probe',
+      mode: 'form',
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        ...(persist === undefined ? {} : { persist }),
+        tool_name: 'ping',
+        tool_params_display: params.map((p) => ({ ...p, display_name: p.name }))
+      },
+      message: 'Allow the probe MCP server to run tool "ping"?',
+      requestedSchema: { type: 'object', properties: {} }
+    })
+    const asked = () => {
+      const open = f.observer.openQuestion()
+      return (
+        open && {
+          id: open.id,
+          questions: open.questions.map((q) => ({ ...q, options: q.options.map((o) => o.label) }))
+        }
+      )
+    }
+
+    f.server(
+      'mcpServer/elicitation/request',
+      approval(
+        ['session', 'always'],
+        [
+          { name: 'a_long', value: `start-${'a'.repeat(200)}` },
+          { name: 'b_nested', value: { deep: [1, { x: 'y' }] } },
+          { name: 'c_note', value: 'line one\nline two' },
+          { name: 'd_host', value: 'example.com' }
+        ]
+      ),
+      0
+    )
+    expect(asked()).toEqual({
+      id: 0,
+      questions: [
+        {
+          question: [
+            'Allow the probe MCP server to run tool "ping"?',
+            '',
+            `a_long: start-${'a'.repeat(200)}`,
+            'b_nested: {"deep": [1, {"x": "y"}]}',
+            'c_note: line one line two',
+            'd_host: example.com'
+          ].join('\n'),
+          options: ['Allow', 'Allow for this session', 'Always allow', 'Cancel'],
+          takesOwnWords: false,
+          picksSeveral: false
+        }
+      ]
+    })
+    f.observer.receive('client', { id: 0, result: { action: 'cancel', content: null } })
+
+    f.server('mcpServer/elicitation/request', approval(undefined, []), 1)
+    expect(asked()).toEqual({
+      id: 1,
+      questions: [
+        {
+          question: 'Allow the probe MCP server to run tool "ping"?',
+          options: ['Allow', 'Cancel'],
+          takesOwnWords: false,
+          picksSeveral: false
+        }
+      ]
+    })
+    f.observer.receive('client', { id: 1, result: { action: 'accept', content: null } })
+
+    f.server('mcpServer/elicitation/request', approval(['session'], []), 2)
+    expect(f.observer.openQuestion()).toBeUndefined()
   })
 
   it('notifies once per live turn that ends, interrupted or completed, and never for a replayed completion', () => {
@@ -626,6 +717,49 @@ describe('CodexObservation', () => {
     f.bind(A, 3, 'thread/resume')
     expect(f.background()).toEqual([expect.objectContaining({ state: 'waiting' })])
     expect(f.turnDone()).toBe(0)
+  })
+
+  // CODEX§39
+  it('keeps the run-state through a model error: a turn Codex retries is still working, a failed turn ends and the next one works, a child whose turn failed waits, none marks the status unavailable, and only the failed main turn is told', () => {
+    const f = fixture()
+    const degraded = () => f.events.filter((e) => e.type === 'degraded')
+    const told = () => f.events.flatMap((e) => (e.type === 'turn-failed' ? [e.message] : []))
+    const error = (turnId: string, willRetry: boolean) =>
+      f.server('error', {
+        error: { message: willRetry ? 'Reconnecting... 1/2' : 'quota used up' },
+        willRetry,
+        turnId
+      })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'retried' } })
+    error('retried', true)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'retried', status: 'completed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    error('failed', false)
+    expect(f.status()).toBe('working')
+    f.server('turn/completed', { turn: { id: 'failed', status: 'failed' } })
+    expect(f.status()).toBe('waiting')
+    f.server('thread/status/changed', { status: { type: 'active', activeFlags: [] } })
+    f.server('turn/started', { turn: { id: 'next' } })
+    expect(f.status()).toBe('working')
+    f.server('item/completed', {
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'spawn',
+        tool: 'spawnAgent',
+        status: 'completed',
+        senderThreadId: A,
+        receiverThreadIds: [B],
+        agentsStates: { [B]: { status: 'running' } }
+      }
+    })
+    f.server('thread/status/changed', { threadId: B, status: { type: 'systemError' } })
+    expect(f.background()).toEqual([expect.objectContaining({ kind: 'agent', state: 'waiting' })])
+    expect(degraded()).toEqual([])
+    expect(told()).toEqual(['quota used up'])
   })
 
   it('does not misreport a snapshot waiting for user input as work in progress', () => {

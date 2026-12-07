@@ -3,17 +3,14 @@ import { SessionBackends, type SessionBackend } from '../../../../src/core/agent
 import { rowsKeptInMemory } from '../../../../src/agents/kit/main/rowsKeptInMemory'
 import { sessionEventFromHook } from '../../../../src/agents/claude/main/sessionTracker'
 import {
-  capabilitiesFor,
   effectiveBackend,
   identityOf,
   launchMenus,
-  messagingOf,
   SESSION_BACKENDS,
   sessionKey,
   shownAsInstalled,
   talksWithItsOwnTool,
-  turnedOffLine,
-  type Capabilities
+  turnedOffLine
 } from '@shared/sessionBackend'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { codexBackend } from '../../../../src/agents/codex/main/backend'
@@ -22,7 +19,7 @@ import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import type { AgySessions } from '../../../../src/agents/agy/main/agySessions'
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { KEEPS_NO_WORKTREE_RECORDS } from '../../../../src/core/agent/worktreeRecords'
-import type { BackendId, BackendSessionInfo, BackendSessionRow, HostId } from '@shared/types'
+import type { BackendId, BackendSessionInfo, BackendSessionRow } from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
 import { coversTerminalWhileResuming } from '../../../../src/renderer/src/agentUi'
@@ -78,6 +75,55 @@ describe('session backend boundary', () => {
       ['b', 'codex', 'ssh'],
       ['a', 'claude', 'ssh']
     ])
+  })
+
+  it('lists sessions, finds the folder occupant and the tab owner, forgets availability, adopts rows and reads history in the order of the list of agents, whatever order they were registered in', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const walked: string[] = []
+    for (const id of [...SESSION_BACKENDS].reverse())
+      registry.register({
+        ...stubBackend(id, async () => {
+          throw new Error(`${id} history unreadable`)
+        }, [
+          {
+            tabId: `${id}-tab`,
+            sessionId: `${id}-tab`,
+            title: id,
+            cwd: '/repo',
+            treeRoot: '/repo',
+            alive: true,
+            updatedAt: 1
+          }
+        ]),
+        occupantOf: () => `${id}-session`,
+        hasTab: () => true,
+        forgetAvailability: () => walked.push(`forget ${id}`),
+        adopt: () => walked.push(`adopt ${id}`)
+      })
+    expect(registry.list().map((s) => s.backendId)).toEqual(SESSION_BACKENDS)
+    expect(registry.occupantOf('/repo')).toBe(`${SESSION_BACKENDS[0]}-session`)
+    expect(registry.ownerOfTab('any-tab')?.id).toBe(SESSION_BACKENDS[0])
+    registry.forgetAvailability()
+    registry.adopt([])
+    expect(walked).toEqual([
+      ...SESSION_BACKENDS.map((id) => `forget ${id}`),
+      ...SESSION_BACKENDS.map((id) => `adopt ${id}`)
+    ])
+    await expect(registry.historyRows('/repo', () => {})).rejects.toThrow(
+      `${SESSION_BACKENDS[0]} history unreadable`
+    )
+
+    const lastReadable = new SessionBackends(lifecycle())
+    for (const id of [...SESSION_BACKENDS].reverse())
+      lastReadable.register(
+        stubBackend(id, async () => {
+          if (id !== SESSION_BACKENDS[0]) throw new Error('unreadable')
+          return [row(`${id}-row`, 1)]
+        })
+      )
+    const unread: BackendId[] = []
+    await lastReadable.historyRows('/repo', (id) => unread.push(id))
+    expect(unread).toEqual(SESSION_BACKENDS.slice(1))
   })
 
   it('marks the butler’s session, by its tab or its session id, and never offers the butler’s session from history', async () => {
@@ -194,6 +240,20 @@ describe('session backend boundary', () => {
     expect(await registry.showsAPanel('tab-starting')).toBeUndefined()
     expect(asked).toEqual(['codex tab-x a screen', 'claude tab-c no screen'])
   })
+
+  it('holds a tab back from the next command only while the agent running it has a message from Koloft that has not started, and never a tab no agent runs', () => {
+    const registry = new SessionBackends(lifecycle())
+    const running = (id: BackendId, tabId: string, drained: boolean): SessionBackend => ({
+      ...stubBackend(id),
+      hasTab: (tab) => tab === tabId,
+      queueDrained: (tab) => tab !== tabId || drained
+    })
+    registry.register(running('claude', 'tab-c', true))
+    registry.register(running('codex', 'tab-x', false))
+    expect(registry.queueDrained('tab-x')).toBe(false)
+    expect(registry.queueDrained('tab-c')).toBe(true)
+    expect(registry.queueDrained('a-shell-tab')).toBe(true)
+  })
 })
 
 describe('session lifecycle tap (one place turns a bind or an exit into attention)', () => {
@@ -229,12 +289,12 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
   })
 
   // CC§14
-  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle with its whole question', () => {
+  it('a dialog recorded in the status log of a session on another machine reaches the lifecycle', () => {
     const sink = lifecycle()
     const registry = new SessionBackends(sink)
     const ask = { tool_name: 'Bash', tool_input: { command: 'make' } }
     registry.observe('tab', sessionEventFromHook('ask', undefined, undefined, ask)!)
-    expect(sink.asked).toHaveBeenCalledWith('tab', ask, expect.any(String))
+    expect(sink.asked).toHaveBeenCalledWith('tab', expect.any(String))
     expect(sessionEventFromHook('ask', undefined, undefined, undefined)).toBeNull()
   })
 
@@ -244,46 +304,10 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     const ask = { tool_name: 'Bash', tool_input: { command: 'make' } }
     for (const tab of ['tab', 'tab', 'other', 'tab'])
       registry.observe(tab, { type: 'asked', ask: { ...ask } })
-    const ids = sink.asked.mock.calls.map((call): unknown => call[2])
+    const ids = sink.asked.mock.calls.map((call): unknown => call[1])
     expect(ids).toHaveLength(4)
     expect(new Set(ids).size).toBe(4)
     expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true)
-  })
-})
-
-describe('capabilitiesFor (what one session can do, from its method and the machine it runs on)', () => {
-  it('gives a Claude session on this Mac every capability', () => {
-    expect(Object.values(capabilitiesFor('claude', 'local')).every((c) => c === true)).toBe(true)
-  })
-
-  const ROWS_ONLY_SOME_TABS_HAVE: [string, keyof Capabilities, string[]][] = [
-    [
-      "Koloft's ask hook holds a question until Discord answers it only in a Claude Code tab on this Mac; on a machine the hook only records it and a Discord button presses the key, and other agents have no such hook",
-      'askHookWaitsForDiscord',
-      ['claude/local']
-    ],
-    [
-      'every tab on this Mac drives the Workbench browser, and on a machine only Claude Code does, through a tunnel on its ssh connection and the playwright-cli Koloft installs there; the other agents there are not probed yet',
-      'browserControl',
-      ['claude/local', 'claude/ssh', 'codex/local', 'agy/local']
-    ]
-  ]
-  const HOSTS: HostId[] = ['local', 'ssh']
-
-  it('holds no row that every kind of tab has: each row is listed above with the reason some tabs lack it', () => {
-    expect(Object.keys(capabilitiesFor('claude', 'local')).sort()).toEqual(
-      ROWS_ONLY_SOME_TABS_HAVE.map(([, row]) => row).sort()
-    )
-  })
-
-  // CC§11 CC§14
-  it.each(ROWS_ONLY_SOME_TABS_HAVE)('%s', (_rule, row, on) => {
-    const tabsWithIt = SESSION_BACKENDS.flatMap((backend) =>
-      HOSTS.filter((host) => capabilitiesFor(backend, host)[row] === true).map(
-        (host) => `${backend}/${host}`
-      )
-    )
-    expect(tabsWithIt).toEqual(on)
   })
 })
 
@@ -295,20 +319,9 @@ describe('coversTerminalWhileResuming (which resuming tabs get the "Resuming" co
   })
 })
 
-describe('passedOnMessageShowsAsFromAnotherSession (the flag in each agent’s manifest that picks a half sentence of its prompt)', () => {
-  // CC§13 CODEX§17 AGY§15 AGY§16
-  it('is yes for exactly the agents Koloft reaches through their own channel for messages between sessions, on this Mac and on a machine', () => {
-    const saysYes = SESSION_BACKENDS.filter(
-      (b) => agentManifest(b).flags.passedOnMessageShowsAsFromAnotherSession
-    )
-    for (const remote of [false, true])
-      expect(SESSION_BACKENDS.filter((b) => messagingOf(b, remote) === 'peerLine')).toEqual(saysYes)
-  })
-})
-
 describe('koloft help on how sessions talk to each other', () => {
   // CC§13
-  it('gets its line on an agent’s own message tool from exactly the agents whose sessions Koloft leaves to that tool, so the line and the names beside it cannot part', () => {
+  it('gets its line on an agent’s own message tool, and koloft session send and session new their replies about it, from exactly the agents whose sessions Koloft leaves to that tool, so the line and the names beside it cannot part', () => {
     const addsTheLine = SESSION_BACKENDS.filter((b) =>
       Object.hasOwn(agentManifest(b).slotAdditions, 'koloft-help-own-message-tool')
     )
@@ -318,10 +331,23 @@ describe('koloft help on how sessions talk to each other', () => {
     const fillsTheRefusal = SESSION_BACKENDS.filter(
       (b) => agentManifest(b).slotFills['session-send-left-to-its-own-tool'] !== ''
     )
+    const fillsTheStartedReply = SESSION_BACKENDS.filter(
+      (b) => agentManifest(b).slotFills['session-started-reached-by-its-own-tool'] !== ''
+    )
     const leftToItsOwnTool = SESSION_BACKENDS.filter(talksWithItsOwnTool)
     expect(addsTheLine).toEqual(leftToItsOwnTool)
     expect(addsTheExcept).toEqual(leftToItsOwnTool)
     expect(fillsTheRefusal).toEqual(leftToItsOwnTool)
+    expect(fillsTheStartedReply).toEqual(leftToItsOwnTool)
+  })
+
+  // CC§13 CODEX§17 AGY§15 AGY§16
+  it('says a passed-on message shows as from another session for exactly the agents whose sessions talk with their own tool, the channel Koloft passes a message through too', () => {
+    expect(
+      SESSION_BACKENDS.filter(
+        (b) => agentManifest(b).flags.passedOnMessageShowsAsFromAnotherSession
+      )
+    ).toEqual(SESSION_BACKENDS.filter(talksWithItsOwnTool))
   })
 })
 
@@ -337,12 +363,14 @@ describe('mightNotTakeAMessageWhileItsTurnRuns (the flag that picks the names th
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         async () => {},
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
       agy: agyBackend(
         sessionsOf<AgySessions>('agy'),
         NO_RESUME_IS_PLANNED_HERE,
-        () => NO_RESUME_IS_PLANNED_HERE
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
       )
     }
     const theTurnRuns = async () => false
@@ -406,28 +434,64 @@ describe('launchMenus (the agents a New session menu offers, by where the worksp
     (...ids: BackendId[]) =>
     (b: BackendId): boolean =>
       ids.includes(b)
+  const every = (): boolean => true
 
-  it('with only Codex on this Mac, a local workspace offers Codex alone while a remote one offers Claude Code first, then Codex', () => {
-    const menus = launchMenus(methods('claude'), only('codex'))
-    expect(menus.local).toEqual({ listed: ['codex'], named: null, sole: 'codex' })
+  it('with only Codex on this Mac and an account of every agent, a local workspace starts Codex and still lists Claude Code and Antigravity as not installed, while a remote one offers Claude Code first, then Codex and Antigravity', () => {
+    const menus = launchMenus(methods('claude'), only('codex'), every)
+    expect(menus.local).toEqual({
+      listed: ['claude', 'codex', 'agy'],
+      named: ['codex', 'claude', 'agy'],
+      sole: 'codex',
+      unavailable: ['claude', 'agy']
+    })
     expect(menus.ssh).toEqual({
-      listed: ['claude', 'codex'],
-      named: ['claude', 'codex'],
-      sole: 'claude'
+      listed: ['claude', 'codex', 'agy'],
+      named: ['claude', 'codex', 'agy'],
+      sole: 'claude',
+      unavailable: []
     })
   })
 
-  it('a remote workspace offers Codex and Antigravity only when this Mac has them, as their tabs need this Mac', () => {
-    expect(launchMenus(methods('agy'), only()).ssh).toEqual({
-      listed: ['claude'],
-      named: null,
-      sole: 'claude'
+  it('with the default agent turned off, the menu names each agent it lists, the one that can start first', () => {
+    expect(launchMenus(methods('codex', false), only('agy'), every).local).toEqual({
+      listed: ['claude', 'agy'],
+      named: ['agy', 'claude'],
+      sole: 'agy',
+      unavailable: ['claude']
     })
-    expect(launchMenus(methods('claude'), only('codex', 'agy')).ssh.listed).toEqual([
-      'claude',
+  })
+
+  it('an agent whose program is not on this Mac and that has no account is not listed, locally or for a remote Codex', () => {
+    expect(launchMenus(methods('claude'), only('claude'), only()).local.listed).toEqual(['claude'])
+    expect(launchMenus(methods('claude'), only('codex', 'agy'), only()).ssh.listed).toEqual([
       'codex',
       'agy'
     ])
+  })
+
+  it('a remote workspace lists Codex with an account but not on this Mac as not installed, as its tab runs codex on this Mac, and offers Claude Code and Antigravity when they have an account', () => {
+    expect(launchMenus(methods('agy'), only(), every).ssh).toEqual({
+      listed: ['claude', 'codex', 'agy'],
+      named: ['agy', 'claude', 'codex'],
+      sole: 'agy',
+      unavailable: ['codex']
+    })
+  })
+
+  it('with none of their programs on this Mac, a remote workspace offers only the agents that have an account, and the default one when none has', () => {
+    expect(launchMenus(methods('claude'), only(), only('claude')).ssh.listed).toEqual(['claude'])
+    expect(launchMenus(methods('claude'), only(), only('agy')).ssh).toEqual({
+      listed: ['agy'],
+      named: null,
+      sole: 'agy',
+      unavailable: []
+    })
+    expect(launchMenus(methods('claude'), only(), only()).ssh).toEqual({
+      listed: ['claude'],
+      named: null,
+      sole: 'claude',
+      unavailable: []
+    })
   })
 })
 
@@ -443,6 +507,39 @@ describe('whether work a session started still runs after its turn ended', () =>
     expect(await registry.workStillRunning('busy')).toBe(true)
     expect(await registry.workStillRunning('done')).toBe(false)
     expect(await registry.workStillRunning('nobodys')).toBe(false)
+  })
+})
+
+describe("the owner's words an agent's hooks quote", () => {
+  it('are asked of that agent alone, and an agent whose sessions could not load quotes none instead of failing the message', () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register({
+      ...stubBackend(SESSION_BACKENDS[0]),
+      ownerWordsItQuotes: (tabId) => ({ words: `said in ${tabId}` })
+    })
+    expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[0], 't1')).toEqual({ words: 'said in t1' })
+    expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[1], 't1')).toBeNull()
+  })
+})
+
+describe('an agent whose sessions could not load at startup', () => {
+  it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register(stubBackend(SESSION_BACKENDS[0]))
+    const unloaded = SESSION_BACKENDS[1]
+    const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
+    await expect(registry.resumePlan(key)).resolves.toEqual({
+      action: 'unavailable',
+      reason: 'not-found'
+    })
+    expect(registry.aliveTabFor(key)).toBeUndefined()
+    expect(registry.noAccountToResume(key)).toBeNull()
+    expect(registry.noUsableAccount(unloaded)).toBe(`Session backend is unavailable: ${unloaded}`)
+    let started: Promise<unknown> | undefined
+    expect(() => {
+      started = registry.create({ kind: unloaded, cwd: '/repo' })
+    }).not.toThrow()
+    await expect(started).rejects.toThrow(`Session backend is unavailable: ${unloaded}`)
   })
 })
 

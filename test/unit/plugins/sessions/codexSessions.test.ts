@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import {
   CodexSessions,
+  MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS,
   machineImagesDir,
   type CodexSessionDeps
 } from '../../../../src/agents/codex/main/codexSessions'
@@ -16,7 +17,7 @@ import { worktreeRecordsOfEveryAgent } from '../../../../src/core/agent/worktree
 import { TreeRemovals } from '../../../../src/main/treeRemovals'
 import { anotherSessionIn, removeTree } from '../../../../src/plugins/sessions/main/sessionClose'
 import { removingTheWorktree } from '../../../../src/main/worktreesBeingPrepared'
-import { codexSessionKey } from '../../../../src/agents/kit/main/sessionStore'
+import { codexSessionKey } from '../../../../src/agents/codex/main/codexSessionKey'
 import type { WorktreeResource } from '../../../../src/core/agent/worktreeRecords'
 import type {
   CodexProcessOptions,
@@ -36,14 +37,18 @@ import {
 import { execFileSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
+import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
+import { startToolShim } from '../../../../src/main/toolShim'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
+import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
+import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 
@@ -175,9 +180,13 @@ const historyOrTrustedHooks = async (method: string) =>
 
 type MachineDeps = NonNullable<CodexSessionDeps['machine']>
 
-function fakeMachine(standIn: StandInSetup = {}): MachineDeps {
+function fakeMachine(
+  standIn: StandInSetup = {},
+  connected: (machine: string) => boolean = () => true
+): MachineDeps {
   return {
     instance: 'test',
+    connected,
     machine: (name) =>
       standInMachine(name, {
         tabFiles: () => ({ dir: directory, pushedLine: () => '' }),
@@ -231,6 +240,7 @@ beforeEach(() => {
   })
   let tab = 0
   deps = {
+    ...STORED_SESSIONS_UNWIRED,
     pty: {
       nextId: vi.fn(() => 'pty-reserved'),
       create: vi.fn(() => ({ id: `pty-${++tab}` })),
@@ -250,12 +260,14 @@ beforeEach(() => {
     pickHome: vi.fn(() => ({ account: 'work', home: '/homes/work' })),
     homeOf: vi.fn(() => undefined),
     assistOf: () => undefined,
-    replyLanguageScript: '/koloft/codex-reply-language.sh',
+    replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
     playwrightBin: path.join(directory, 'commands', 'bin'),
+    startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
+    docsWritingOn,
     agent: { enabled: () => false, answer: vi.fn(), skillsFolder: () => '/koloft/plugin/skills' },
     gitAccounts: {
       configEnv: (env) => env,
@@ -333,6 +345,19 @@ describe('CodexSessions', () => {
     expect(deps.replaced).toHaveBeenCalledWith(codexSessionKey(A), codexSessionKey(B))
     bind(0, A, repo, 3, 'thread/resume')
     expect(deps.replaced).toHaveBeenCalledTimes(1)
+  })
+
+  it('says a native new started the tab over, so a room follows it even once its first turn is in; the first bind and a switch do not', async () => {
+    const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+    const startedOver = (): unknown[] =>
+      vi
+        .mocked(deps.events)
+        .mock.calls.filter(([tab, e]) => tab === id && e.type === 'bound')
+        .map(([, e]) => e.type === 'bound' && e.startedOver)
+    bind()
+    bind(0, B, repo, 2)
+    bind(0, A, repo, 3, 'thread/resume')
+    expect(startedOver()).toEqual([undefined, true, undefined])
   })
 
   it('keeps a bound run visible if saving its member fails', async () => {
@@ -717,6 +742,15 @@ describe('CodexSessions', () => {
     await closing
   })
 
+  it('a Codex tab says which account it was launched on, and none once it is gone', async () => {
+    vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
+    const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+
+    expect(sessions.accountPickedFor(id)).toBe('work')
+    await sessions.stop(id)
+    expect(sessions.accountPickedFor(id)).toBeUndefined()
+  })
+
   // CODEX§15
   it('lists history from the default home every account home shares, tells a thread has a transcript from the file its listing named without asking Codex, and reads a thread whose listed file is not written yet on that same app-server', async () => {
     const written = path.join(directory, 'rollout-a.jsonl')
@@ -925,6 +959,78 @@ describe('CodexSessions', () => {
     expect(await sessions.searchSnippets('parser')).toEqual([])
   })
 
+  // CODEX§16 CODEX§24
+  it('a search asks thread/search on each connected machine holding a thread not yet found, keys its hits with that machine, checks no other thread there, and never reaches a machine Koloft is not connected to', async () => {
+    const C = '33333333-3333-4333-8333-333333333333'
+    deps.machine = fakeMachine({}, (machine) => machine === 'box')
+    mocks.request.mockImplementation(async (method) =>
+      method === 'thread/search'
+        ? {
+            data: [
+              { snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } },
+              { snippet: 'parser in a workspace not searched', thread: { id: C, cwd: '/srv/x' } }
+            ],
+            nextCursor: null
+          }
+        : { data: [] }
+    )
+    const found: { id: string; snippet: string }[] = []
+    await sessions.searchMachines(
+      [codexSessionKey(A), codexSessionKey(B, 'box'), codexSessionKey(A, 'far')],
+      'parser',
+      new AbortController().signal,
+      (hit) => found.push(hit)
+    )
+    expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
+    expect(
+      mocks.request.mock.calls
+        .filter(([method]) => method === 'thread/searchOccurrences')
+        .map(([, params]) => params.threadId)
+    ).toEqual([B])
+    const reached = mocks.rpcOptions.map((o) => o.args ?? [])
+    expect(reached.some((args) => args.includes('box'))).toBe(true)
+    expect(reached.some((args) => args.includes('far'))).toBe(false)
+  })
+
+  // CODEX§16
+  it('a machine slow to answer a search holds its end back no longer than MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS, and its hits still come after', async () => {
+    deps.machine = fakeMachine()
+    const answer = deferred<unknown>()
+    mocks.request.mockImplementation(async (method) =>
+      method === 'thread/search' ? answer.promise : { data: [] }
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const found: { id: string; snippet: string }[] = []
+      let ended = false
+      const searching = sessions
+        .searchMachines(
+          [codexSessionKey(B, 'box')],
+          'parser',
+          new AbortController().signal,
+          (hit) => found.push(hit)
+        )
+        .then(() => {
+          ended = true
+        })
+      await vi.advanceTimersByTimeAsync(MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS - 1)
+      expect(ended).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await searching
+      expect(found).toEqual([])
+
+      answer.resolve({
+        data: [{ snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } }],
+        nextCursor: null
+      })
+      await vi.waitFor(() =>
+        expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // CODEX§24
   it("a thread found only by the environment block Codex adds itself is left out, a thread where the person or the model said the term shows that line, and a thread Codex has not indexed yet, or could not check, keeps its thread/search hit unless that hit is one of Codex's own blocks", async () => {
     const C = '33333333-3333-4333-8333-333333333333'
@@ -1087,7 +1193,7 @@ describe('CodexSessions', () => {
     bind(0, A, worktree)
     await sessions.stop(launched.id, undefined, true)
     fs.rmSync(worktree, { recursive: true })
-    const backend = storedBackend(sessions, {} as never, {} as never)
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
     const key = codexSessionKey(A)
 
     await expect(
@@ -1245,6 +1351,34 @@ describe('CodexSessions', () => {
   )
 
   it.each([
+    {
+      how: 'in a subfolder of it',
+      folderIn: (tree: string): string => {
+        fs.mkdirSync(path.join(tree, 'pkg'))
+        return path.join(tree, 'pkg')
+      }
+    },
+    {
+      how: 'through a symlink to it',
+      folderIn: (tree: string): string => {
+        fs.symlinkSync(tree, path.join(directory, 'link-to-foo'))
+        return path.join(directory, 'link-to-foo')
+      }
+    }
+  ])(
+    'closing a tab whose untouched worktree a second session of the same agent was started $how keeps the folder before that session binds',
+    async ({ folderIn }) => {
+      const made = await untouchedWorktreeFoo()
+      deps.projectInfo = projectInfoFor
+      await sessions.launch({ kind: 'codex', cwd: folderIn(made.worktreePath) })
+      await closeTheOtherTabIn(made)
+
+      expect(fs.existsSync(path.join(made.worktreePath, 'file.txt'))).toBe(true)
+      expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).not.toBe('')
+    }
+  )
+
+  it.each([
     { where: 'on this Mac', machine: undefined },
     { where: 'on another machine', machine: 'box' }
   ])(
@@ -1299,6 +1433,7 @@ describe('CodexSessions', () => {
         sessions,
         probes,
         { runningElsewhere: async () => false } as never,
+        () => false,
         () => probes
       )
 
@@ -1330,7 +1465,8 @@ describe('CodexSessions', () => {
     const backend = storedBackend(
       sessions,
       { dirExists: dirExistsSync, occupantOf: () => null, ...gitProbes(localGitOut) },
-      { runningElsewhere: async () => false } as never
+      { runningElsewhere: async () => false } as never,
+      () => false
     )
     const key = codexSessionKey(A)
 
