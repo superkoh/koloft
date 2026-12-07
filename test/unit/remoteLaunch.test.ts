@@ -620,7 +620,7 @@ describe('the Workbench shell of a remote session', () => {
   })
 
   // PLATFORM§35
-  it('sending a tab removes a hook-folder file named for a tmux session that no longer runs once it is a week old, and keeps one whose session still runs, one less than a week old, and every one while tmux cannot be found or cannot say which sessions run', () => {
+  it('sending a tab removes a hook-folder file named for a tmux session that no longer runs once it is a week old, and keeps one whose session still runs, one less than a week old, and every one while tmux cannot be found, cannot say which sessions run, or says no server runs while a Koloft tmux server is running', async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
@@ -637,9 +637,12 @@ describe('the Workbench shell of a remote session', () => {
     const fresh = leave('k-fresh.agy-log', new Date(Date.now() - 24 * 60 * 60_000))
     const left = (): string[] =>
       [gone, live, fresh].filter((f) => fs.existsSync(f)).map((f) => path.basename(f))
+    const machineBin = path.join(r.machineHome, '.local', 'bin')
+    fs.mkdirSync(machineBin, { recursive: true })
+    fs.writeFileSync(path.join(machineBin, 'timeout'), '#!/bin/sh\nshift\nexec "$@"\n', {
+      mode: 0o755
+    })
     const sendWhileMachineTmux = (says: string, exit = 1): void => {
-      const machineBin = path.join(r.machineHome, '.local', 'bin')
-      fs.mkdirSync(machineBin, { recursive: true })
       fs.writeFileSync(
         path.join(machineBin, 'tmux'),
         `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(says)} >&2\nexit ${exit}\n`,
@@ -651,19 +654,30 @@ describe('the Workbench shell of a remote session', () => {
 
     sendWhileMachineTmux('sh: tmux: not found', COMMAND_NOT_FOUND_EXIT)
     expect(left()).toEqual(all)
-    sendWhileMachineTmux(
-      'protocol version mismatch (client 8, server 7)\nerror connecting to /tmp/tmux-1000/koloft'
-    )
+    sendWhileMachineTmux('protocol version mismatch (client 8, server 7)')
     expect(left()).toEqual(all)
 
-    const machineBin = path.join(r.machineHome, '.local', 'bin')
     fs.writeFileSync(path.join(machineBin, 'tmux'), `#!/bin/sh\nprintf 'k-other\\nk-live\\n'\n`, {
       mode: 0o755
     })
     typeLine(r, shellLine(r))
     expect(left()).toEqual(['k-live.agy-log', 'k-fresh.agy-log'])
 
-    sendWhileMachineTmux('no server running on /tmp/tmux-1000/koloft')
+    const serverUp = path.join(r.dir, 'koloft-tmux-up')
+    const koloftTmuxServer = spawn('/bin/sh', ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30`], {
+      argv0: 'tmux -L koloft new-session',
+      detached: true,
+      stdio: 'ignore'
+    })
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(serverUp)).toBe(true))
+      sendWhileMachineTmux('no server running on /tmp/tmux-1000/koloft')
+    } finally {
+      process.kill(-koloftTmuxServer.pid!)
+    }
+    expect(left()).toEqual(['k-live.agy-log', 'k-fresh.agy-log'])
+
+    sendWhileMachineTmux('error connecting to /tmp/tmux-1000/koloft (No such file or directory)')
     expect(left()).toEqual(['k-fresh.agy-log'])
   })
 

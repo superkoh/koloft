@@ -2720,10 +2720,11 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   0. With no socket folder yet (as after a reboot) it prints `error connecting to
   /tmp/tmux-<uid>/<socket> (No such file or directory)`; after the server ended, by
   `kill-server` or by `kill -9`, its socket file stays and it prints `no server running
-  on /tmp/tmux-<uid>/<socket>`. Both exit 1 — as does a client of another tmux version
-  (`protocol version mismatch`, not run here) and `has-session` for a name that is not
-  there, so an exit code alone cannot say a session is gone. (2026-12-07, Debian's tmux
-  3.3a in the e2e lab image in Docker, `docker exec`, 1 run each.)
+  on /tmp/tmux-<uid>/<socket>`. Both exit 1, as `has-session` does for a name that is
+  not there (§78), so an exit code alone cannot say a session is gone. A client of
+  another tmux version (`protocol version mismatch`) is inferred, not checked, to fail
+  with other words. (2026-12-07, Debian's tmux 3.3a in the e2e lab image in Docker,
+  `docker exec`, 1 run each.)
 
 ## §36 ccstatusline
 
