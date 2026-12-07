@@ -2397,12 +2397,23 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
     expect(launched.map((l) => [l.kind, l.cwd, l.worktree])).toEqual([
       ['codex', WS, 'session-261013-2321-2'],
-      ['claude', WS, 'session-261013-2321-2'],
+      ['claude', WS, 'session-261013-2321-3'],
       ['claude', WS, 'links'],
       ['claude', WS, 'docs-2'],
       ['claude', WS, undefined],
-      ['claude', WS, 'docs-2']
+      ['claude', WS, 'docs-3']
     ])
+  })
+
+  it('two sessions started at once with the same worktree name get different worktrees; a name is free again once its session closed before making it', async () => {
+    const { verb, launched, closeTab } = harness(live, {}, [], conducting({ worktrees: [] }))
+    await Promise.all([
+      verb(['new', ...PICKED, '--workspace', WS, '-w', 'tests', '--', 'a'], from('butler')),
+      verb(['new', ...PICKED, '--workspace', WS, '-w', 'tests', '--', 'b'], from('butler'))
+    ])
+    closeTab('new-tab')
+    await verb(['new', ...PICKED, '--workspace', WS, '-w', 'tests', '--', 'c'], from('butler'))
+    expect(launched.map((l) => l.worktree)).toEqual(['tests', 'tests-2', 'tests'])
   })
 
   it.each([
