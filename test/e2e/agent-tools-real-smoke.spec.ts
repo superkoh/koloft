@@ -219,7 +219,11 @@ function refusedThenClosedForGood(
     await ask(page, rows, ASK_FOR_THE_CLOSE)
     await expect(rows).toHaveCount(0, { timeout: A_REAL_MODEL_TURN_MS })
     await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-    expect(runGit(repo, 'branch', '--list', `worktree-${WORKTREE}`).trim()).toBe('')
+    await expect
+      .poll(() => runGit(repo, 'branch', '--list', `worktree-${WORKTREE}`).trim(), {
+        timeout: 30_000
+      })
+      .toBe('')
   })
 }
 
@@ -305,7 +309,11 @@ function closesTheSessionItStarted(
       expect(childTitles.join('\n')).not.toMatch(TITLE_DRAWN_FROM_THE_HANDOVER)
       await expect(rows).toHaveAttribute('data-tab-id', parentTabId!)
       await expect.poll(() => fs.existsSync(childTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(repo, 'branch', '--list', `worktree-${CHILD}`).trim()).toBe('')
+      await expect
+        .poll(() => runGit(repo, 'branch', '--list', `worktree-${CHILD}`).trim(), {
+          timeout: 30_000
+        })
+        .toBe('')
       expect(fs.existsSync(tree)).toBe(true)
     }
   )

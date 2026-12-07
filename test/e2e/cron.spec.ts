@@ -988,7 +988,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toHaveLength(0)
       await expect(row).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(env.workspaces.a, 'branch', '--list', `worktree-${wt}`).trim()).toBe('')
+      await expect
+        .poll(() => runGit(env.workspaces.a, 'branch', '--list', `worktree-${wt}`).trim(), {
+          timeout: 30_000
+        })
+        .toBe('')
       await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
       expect((await histLines(page))[0]).toMatchObject({
         state: 'Done — closed itself',
@@ -1127,7 +1131,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toHaveLength(0)
       await expect(row).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(env.workspaces.a, 'branch', '--list', branch).trim()).toBe('')
+      await expect
+        .poll(() => runGit(env.workspaces.a, 'branch', '--list', branch).trim(), {
+          timeout: 30_000
+        })
+        .toBe('')
     } finally {
       await quitAndClose(app)
     }
