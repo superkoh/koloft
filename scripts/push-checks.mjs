@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { depsState, failureNote, worktreeOf } from './worktree-deps-state.mjs'
-import { PUSH_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
+import { CI_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
+import { checkMerges, mergeTarget } from './merge-gate.mjs'
 
 const CHECK_TIMEOUT_MS = 100_000
 const OUTPUT_TAIL_LINES = 30
@@ -9,8 +10,7 @@ const NODE_CANNOT_LOAD_A_PACKAGE = /ERR_MODULE_NOT_FOUND|^Error: Cannot find (mo
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
 const GH_OPTIONS_WITH_VALUE = new Set(['-R', '--repo'])
 
-function startsPushOrPr(segment) {
-  const words = segment.trim().split(/\s+/)
+function startsPushOrPr(words) {
   let i = 0
   while (/^\w+=/.test(words[i] ?? '')) i++
   if (words[i] === 'koloft') i++
@@ -22,13 +22,22 @@ function startsPushOrPr(segment) {
   return words[i] === 'pr' && (words[i + 1] === 'create' || words[i + 1] === 'new')
 }
 
-function isPushOrPr(command) {
-  const unquoted = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'Q')
-  return unquoted.split(/&&|\|\||[;|&()\n]/).some(startsPushOrPr)
+function commandsIn(line) {
+  const unquoted = line.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'Q')
+  return unquoted.split(/&&|\|\||[;|&()\n]/).map((segment) => segment.trim().split(/\s+/))
 }
 
+let notes = []
+
 function pass(reason) {
-  if (reason) console.log(JSON.stringify({ systemMessage: `Push checks skipped: ${reason}` }))
+  const said = [...notes, ...(reason ? [`Push checks skipped: ${reason}`] : [])].join('\n')
+  if (said)
+    console.log(
+      JSON.stringify({
+        systemMessage: said,
+        hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: said }
+      })
+    )
   process.exit(0)
 }
 
@@ -39,11 +48,20 @@ function stop(why, lines) {
 const UNTIL_INSTALLED = "until this worktree's node_modules is installed"
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
-if (!isPushOrPr(input.tool_input?.command ?? '')) pass()
+const commands = commandsIn(input.tool_input?.command ?? '')
+const merges = commands.map(mergeTarget).filter(Boolean)
+const pushes = commands.some(startsPushOrPr)
+if (!pushes && merges.length === 0) pass()
 
 const worktree = worktreeOf(input.cwd ?? process.cwd())
 const checkout = worktree.root
 if (!checkout || !fs.existsSync(path.join(checkout, 'scripts', 'push-checks.mjs'))) pass()
+if (merges.length > 0) {
+  const checked = await checkMerges(merges, checkout)
+  if (checked.stops.length > 0) stop('because no local verification covers it', checked.stops)
+  notes = checked.notes
+}
+if (!pushes) pass()
 const deps = depsState(worktree)
 if (deps === 'installing')
   stop(UNTIL_INSTALLED, [
@@ -80,8 +98,8 @@ for (const [i, r] of results.entries()) {
   failures.push(`\`npm run ${check.script}\` failed: ${check.fix}.\n${tail}`)
 }
 if (failures.length > 0)
-  stop('because CI would fail on this (the files on disk were checked, uncommitted ones too)', [
-    ...failures,
-    ...skipped
-  ])
+  stop(
+    'because these checks fail, and the local verification before the merge runs them again (the files on disk were checked, uncommitted ones too)',
+    [...failures, ...skipped]
+  )
 pass(skipped.join(' '))

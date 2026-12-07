@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 
-export const PUSH_CHECKS = [
+export const CI_CHECKS = [
   {
     script: 'format:check',
     findsProblemsWith: [1, 2],
@@ -30,11 +30,7 @@ export const PUSH_CHECKS = [
     script: 'typecheck',
     findsProblemsWith: [1, 2],
     fix: 'fix the type errors it lists, commit, and try again'
-  }
-]
-
-export const CI_CHECKS = [
-  ...PUSH_CHECKS,
+  },
   {
     script: 'check:plugin-imports',
     findsProblemsWith: [1, 2],
