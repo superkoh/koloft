@@ -7,6 +7,7 @@ import {
   takenAfterTheNoKey,
   yesOrNo,
   type AgentAsks,
+  type AskEvents,
   type AnswerKeys,
   type AnswerOutcome,
   type AskReadings,
@@ -23,6 +24,8 @@ export interface StoredApproval {
   file?: string
   read?: true
   plan?: true
+  tool?: { name: string; nameWithoutItsServer: string }
+  input?: string
 }
 
 export interface StoredQuestion {
@@ -41,7 +44,9 @@ export function pendingAskOf(a: StoredAsk): PendingAsk {
     ? { file: { path: a.file, reads: !!a.read } }
     : a.command
       ? { command: a.command }
-      : {}
+      : a.tool
+        ? { tool: a.tool, ...(a.input !== undefined && { input: a.input }) }
+        : {}
   return {
     id,
     what: {
@@ -175,10 +180,43 @@ export interface StoredAskDeps {
   keys: AnswerKeys
   answerInPlace(tabId: string, reply: string): Promise<AnsweredInPlace | false>
   askWentUnanswered(tabId: string): boolean
+  watchAsks(mayHaveChanged: (tabId: string) => void): () => void
+  asksStill(tabId: string, askId: string): boolean
+}
+
+// CODEX§3 AGY§10
+function askSwaps(d: Pick<StoredAskDeps, 'openAsk' | 'asksStill'>): {
+  listen(events: AskEvents): () => boolean
+  check(tabId: string): void
+  forget(tabId?: string): void
+} {
+  const listeners = new Set<AskEvents>()
+  const shown = new Map<string, string>()
+  return {
+    listen: (events) => {
+      listeners.add(events)
+      return () => listeners.delete(events) && !listeners.size
+    },
+    check: (tabId) => {
+      const ask = d.openAsk(tabId)
+      const id = ask && String(ask.id)
+      const before = shown.get(tabId)
+      if (id === before) return
+      if (id === undefined) shown.delete(tabId)
+      else shown.set(tabId, id)
+      if (before !== undefined && !d.asksStill(tabId, before))
+        for (const l of listeners) l.gone(tabId)
+      for (const l of listeners) l.changed(tabId)
+      if (ask) for (const l of listeners) l.asked(tabId, pendingAskOf(ask))
+    },
+    forget: (tabId) => (tabId === undefined ? shown.clear() : void shown.delete(tabId))
+  }
 }
 
 export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
   const keys = new KeyAnswers(d.keys)
+  const swaps = askSwaps(d)
+  let stopWatching: (() => void) | undefined
   const now = (tabId: string): PendingAsk | undefined => {
     const ask = d.openAsk(tabId)
     return ask && pendingAskOf(ask)
@@ -203,9 +241,21 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
     waitsOnAnAnswerItsHookHolds: () => false,
     askGone: (tabId) => keys.gone(tabId),
     toolRan: () => false,
-    forgetAsks: (tabId) => keys.gone(tabId),
+    forgetAsks: (tabId) => {
+      keys.gone(tabId)
+      swaps.forget(tabId)
+    },
     answersMayComeFromElsewhere: () => {},
     askWentUnanswered: (tabId) => d.askWentUnanswered(tabId),
-    listenToAsks: () => () => {}
+    listenToAsks: (events) => {
+      const leave = swaps.listen(events)
+      stopWatching ??= d.watchAsks(swaps.check)
+      return () => {
+        if (!leave()) return
+        stopWatching?.()
+        stopWatching = undefined
+        swaps.forget()
+      }
+    }
   }
 }

@@ -463,11 +463,11 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
-  bound: (tabId, key, idleCompaction) => {
+  bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
-    announceNow(SESSION_BOUND, { tabId, key, idleCompaction })
+    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
@@ -2169,6 +2169,9 @@ function rendererTeardown(): void {
   closeAllDirWatchers()
   closeAllFileWatchers()
   remoteSync?.unwatchAll()
+  const isShown = (id: string): boolean => terminalOutput.isAttached(id)
+  for (const id of signInsWithoutATab.noteShownBeforeReloadAndListTheLeftBehind(isShown))
+    ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
@@ -3668,6 +3671,7 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
+    if (!restarting) sessionCommand.tabClosed(tabId)
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -3676,7 +3680,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
       resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
     ).then(() => true)
   }
-  return stopTabProcess(tabId, restarting)
+  return stopTabProcess(tabId, restarting).then((stopped) => {
+    if (stopped && !restarting) sessionCommand.tabClosed(tabId)
+    return stopped
+  })
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
@@ -4636,7 +4643,7 @@ function registerIpc(): void {
     // CC§7
     const ptys = ptyMgr
       .list()
-      .filter((h) => !signInsWithoutATab.isSigningIn(h.id) && !sleepers.has(h.id))
+      .filter((h) => !signInsWithoutATab.staysHiddenOnReload(h.id) && !sleepers.has(h.id))
     const tracked = allSessions()
     const cwdByTab = new Map(tracked.map((s) => [s.tabId, s.cwd]))
     const tabs = adoptableTabs(
@@ -5107,7 +5114,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           if (host) await remoteSync?.gitNow(host)
           return (await workspaceMgr?.worktrees(p)) ?? []
         },
-        dirExists: (dir) => hosts.of(dir).dirExists(dir)
+        dirExistsOrThrow: (dir) => hosts.of(dir).dirExistsOrThrow(dir)
       }
     },
     workbench: {

@@ -2,7 +2,6 @@ import type { AttentionEvent, BackendId } from '@shared/types'
 import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
-  OPEN_STATES,
   type InboxAction,
   type InboxAnswers,
   type InboxBlock,
@@ -25,6 +24,7 @@ import {
 export const KOLOFT_SOURCE = { id: 'koloft', name: 'Koloft' }
 const KOLOFT: InboxCaller = { source: KOLOFT_SOURCE.id }
 const DETAILS_RETRY_MS = 1500
+const AFTER_THE_PRESS_RECHECK_MS = 300
 export const ANSWER_NOT_TAKEN_ON_A_CARD = `${ANSWER_NOT_TAKEN} Open the session and answer it there.`
 
 export const CARRY_ON =
@@ -412,7 +412,7 @@ export class KoloftInbox {
   private finished = new Map<string, { reply: string; forTheOwner: boolean }>()
   private planAskedAgain = new Set<string>()
   private askIdOfCard = new Map<string, string>()
-  private postAgain = new Set<string>()
+  private postAgain = new Map<string, boolean>()
 
   constructor(private d: KoloftInboxDeps) {
     d.inbox.register(KOLOFT_SOURCE)
@@ -514,9 +514,10 @@ export class KoloftInbox {
     } catch {}
   }
 
-  private async post(m: AttentionEvent, retry: boolean): Promise<void> {
+  private async post(m: AttentionEvent, retry: boolean, askedAnew = false): Promise<void> {
     const key = signalKey(m)
-    if (this.building.has(key)) return void this.postAgain.add(key)
+    if (this.building.has(key))
+      return void this.postAgain.set(key, askedAnew || !!this.postAgain.get(key))
     this.building.add(key)
     try {
       const s = this.d.sessionOfTab(m.tabId)
@@ -524,7 +525,13 @@ export class KoloftInbox {
       const ask = m.kind === 'approval' ? await this.d.askOf(m.tabId) : undefined
       if (!this.d.marks().some((x) => signalKey(x) === key)) return
       const existing = this.d.inbox.find(KOLOFT, key)
-      if (existing?.state === 'closed') return
+      const shownAsk = this.askIdOfCard.get(key)
+      const anotherAsk = !!ask && shownAsk !== undefined && shownAsk !== ask.id
+      if (existing?.state === 'closed' && !(askedAnew && anotherAsk)) return
+      if (existing?.press?.step === 'working' && anotherAsk) {
+        setTimeout(() => void this.post(m, false, askedAnew), AFTER_THE_PRESS_RECHECK_MS)
+        return
+      }
       const keepsItsAnswerByMessage = !ask && existing && answeredByMessage(existing)
       if (keepsItsAnswerByMessage) {
         if (retry) setTimeout(() => void this.post(m, false), DETAILS_RETRY_MS)
@@ -546,22 +553,21 @@ export class KoloftInbox {
       return
     } finally {
       this.building.delete(key)
-      if (this.postAgain.delete(key)) void this.post(m, false)
+      const again = this.postAgain.get(key)
+      if (this.postAgain.delete(key)) void this.post(m, false, again)
     }
   }
 
   private rememberAskOf(key: string, askId: string | undefined): void {
-    for (const k of this.askIdOfCard.keys()) {
-      const state = this.d.inbox.find(KOLOFT, k)?.state
-      if (!state || !OPEN_STATES.includes(state)) this.askIdOfCard.delete(k)
-    }
+    for (const k of this.askIdOfCard.keys())
+      if (!this.d.inbox.find(KOLOFT, k)) this.askIdOfCard.delete(k)
     if (askId === undefined) this.askIdOfCard.delete(key)
     else this.askIdOfCard.set(key, askId)
   }
 
   asked(tabId: string): void {
     for (const m of this.d.marks())
-      if (m.tabId === tabId && m.kind === 'approval') void this.post(m, false)
+      if (m.tabId === tabId && m.kind === 'approval') void this.post(m, false, true)
   }
 
   sessionGone(sessionId: string, why: string): void {

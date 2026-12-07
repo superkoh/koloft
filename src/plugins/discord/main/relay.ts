@@ -120,6 +120,7 @@ export class DiscordRelay {
   private quietTexts = new Map<string, string[]>()
   private quietTurns = new Set<string>()
   private answering = new Map<string, DiscordAnswer>()
+  private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
@@ -147,6 +148,26 @@ export class DiscordRelay {
 
   private answersDiscord(tab: string, answer: DiscordAnswer): void {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
+  }
+
+  private answerMarks(answer: DiscordAnswer): HandingMarks {
+    let before: DiscordAnswer | undefined
+    let set: DiscordAnswer | undefined
+    let turnsEnded = 0
+    return {
+      handing: (tab) => {
+        before = this.answering.get(tab)
+        this.answersDiscord(tab, answer)
+        set = this.answering.get(tab)
+        turnsEnded = this.turnsEnded.get(tab) ?? 0
+      },
+      notHanded: (tab) => {
+        if (this.answering.get(tab) !== set) return
+        const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
+        if (before && !turnUsedUp) this.answering.set(tab, before)
+        else this.answering.delete(tab)
+      }
+    }
   }
 
   private holds(tab: string): boolean {
@@ -266,8 +287,7 @@ export class DiscordRelay {
       clientId,
       text: command === undefined ? () => this.textOf(m) : async () => command,
       ...(command !== undefined && { typeAsCommand: (t, c) => dest.typeCommand(t, c) }),
-      handing: (t) => this.answersDiscord(t, answer),
-      notHanded: (t) => void this.answering.delete(t),
+      ...this.answerMarks(answer),
       settle: (failed) => {
         if (waits) this.react(m, QUEUED, false)
         if (failed)
@@ -332,6 +352,7 @@ export class DiscordRelay {
   }
 
   turnEnded(tabId: string, turn: Turn): void {
+    this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
     this.quietTurns.delete(tabId)
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
@@ -485,8 +506,7 @@ export class DiscordRelay {
       this.d.handOver.hand(dest, {
         clientId: `koloft-discord-${m.id}`,
         text: () => this.textOf(m),
-        handing: (t) => this.answersDiscord(t, 'message'),
-        notHanded: (t) => void this.answering.delete(t),
+        ...this.answerMarks('message'),
         settle: resolve
       })
     )
@@ -496,6 +516,7 @@ export class DiscordRelay {
     this.posted.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
+    this.turnsEnded.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
     this.quietTurns.delete(tab)
