@@ -94,7 +94,7 @@ interface HostState {
   rang: boolean
   endedAt: number
   lookedAt: number
-  lookedBeforeAt: number
+  hookLinesPulledNowAreNewSince: number
 }
 
 interface Watch {
@@ -221,7 +221,7 @@ export class RemoteSync {
   }
 
   newInTheMirrorSince(host: string): number {
-    return this.hosts.get(host)?.lookedBeforeAt ?? 0
+    return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
   }
 
   nextPullDone(host: string): Promise<void> {
@@ -342,7 +342,7 @@ export class RemoteSync {
           rang: false,
           endedAt: 0,
           lookedAt: 0,
-          lookedBeforeAt: 0
+          hookLinesPulledNowAreNewSince: 0
         })
       )
     return st
@@ -478,6 +478,7 @@ export class RemoteSync {
           : pullExtras(EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
         const transcripts: (RunResult | undefined)[] = []
         for (const pulled of transcriptsPulled) transcripts.push(await pulled)
+        st.hookLinesPulledNowAreNewSince = st.lookedAt
         const hooks = await pull(
           'hooks',
           mirrors.hooks,
@@ -496,7 +497,6 @@ export class RemoteSync {
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
         if (!hooks || hooks.code === 0) {
-          st.lookedBeforeAt = st.lookedAt
           st.lookedAt = askedAt
           this.deps.onHooksPulled?.(host)
         }

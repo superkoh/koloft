@@ -64,7 +64,8 @@ export function agentsAsking(
   const claude = new ClaudeAsks({
     regDir: () => regDir,
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
-    onThisMac: () => true
+    onThisMac: () => true,
+    onScreenNoSoonerThan: () => Date.now()
   })
   const storedAgent = (keys: AnswerKeys): AgentAsks =>
     storedAgentAsks({

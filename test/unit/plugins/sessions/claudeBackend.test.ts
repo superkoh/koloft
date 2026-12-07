@@ -111,11 +111,13 @@ const MACHINE_TABS = {
 function machineBackend(): {
   boundTo: Map<string, string>
   binds: [string, string][]
+  events: unknown[]
   appendLog(name: string, lines: unknown[]): void
 } {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-machine-'))
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
+  const events: unknown[] = []
   const backend = new ClaudeBackend({
     pty: {
       get: (id: string) => (MACHINE_TABS[id] ? { alive: true } : undefined),
@@ -139,13 +141,14 @@ function machineBackend(): {
       dropOwnership: () => {}
     }),
     userData: () => userData,
-    events: () => {}
+    events: (id: string, event: unknown) => events.push([id, event])
   } as unknown as ClaudeBackendDeps)
   backend.watchRemoteHookMirrors()
   const mirrorDir = mirrorHookDir(userData, 'devbox')
   return {
     boundTo,
     binds,
+    events,
     appendLog: (name, lines) =>
       fs.appendFileSync(
         path.join(mirrorDir, name),
@@ -170,6 +173,19 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     ])
     await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
     expect(m.binds).toEqual([['pty-a', 'sid-new']])
+  })
+
+  it('says a /clear started the tab over, so a room follows it even when its first turn came in the same pull; a resume does not', async () => {
+    const m = machineBackend()
+    m.appendLog('pty-a.status.jsonl', [
+      { tabId: 'pty-a', event: 'start', source: 'clear', sessionId: 'sid-new', tmux: 'k-sa' },
+      { tabId: 'pty-a', event: 'start', source: 'resume', sessionId: 'sid-old', tmux: 'k-sa' }
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-old'), { timeout: 5000 })
+    expect(m.events).toEqual([
+      ['pty-a', { type: 'bound', key: 'sid-new', startedOver: true }],
+      ['pty-a', { type: 'bound', key: 'sid-old' }]
+    ])
   })
 })
 
@@ -352,8 +368,10 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
         of: () => ({
           dirExists: async () => true,
           keyed: (p: string) => `ssh://lab${p}`
-        })
-      }
+        }),
+        machineOf: () => ({ name: 'lab', sh: async () => ({ code: 0, stdout: Buffer.from('') }) })
+      },
+      machines: { connected: () => true, alive: () => new Set() }
     } as unknown as ClaudeBackendDeps)
     return backend.resumePlan(SID)
   }
@@ -369,6 +387,51 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
     await expect(
       planWith({ cwd: `${TREE}/src`, treeRoot: TREE, alive: false })
     ).resolves.toMatchObject({ action: 'direct' })
+  })
+})
+
+// CC§11
+describe('ClaudeBackend: resuming a remote session that a claude Koloft did not start still runs on the machine', () => {
+  const SID = '5a2e9c10-3b4d-4f6e-8a7b-1c2d3e4f5a6b'
+  const startedOutsideKoloft = `${JSON.stringify({ sessionId: SID, procStart: '157478034' })}\u0000157478034\u0000`
+
+  function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
+    const asked = vi.fn(async () => ({ code: 0, stdout: Buffer.from(startedOutsideKoloft) }))
+    const backend = new ClaudeBackend({
+      tracker: { list: () => [], remoteOf: () => undefined },
+      store: () => ({
+        findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
+        workspaceOf: () => 'ssh://lab/srv/repo'
+      }),
+      hosts: {
+        of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
+        machineOf: () => ({ name: 'lab', sh: asked })
+      },
+      machines: {
+        connected: () => machine.connected,
+        alive: () => new Set(machine.koloftsTmuxLives ? [SID] : [])
+      }
+    } as unknown as ClaudeBackendDeps)
+    return { plan: backend.resumePlan(SID), asked }
+  }
+
+  it('is refused as still running, as on this Mac', async () => {
+    await expect(planWith({ connected: true, koloftsTmuxLives: false }).plan).resolves.toEqual({
+      action: 'unavailable',
+      reason: 'running'
+    })
+  })
+
+  it('resumes into Koloft’s own tmux for it when that still runs there, without asking the machine', async () => {
+    const { plan, asked } = planWith({ connected: true, koloftsTmuxLives: true })
+    await expect(plan).resolves.toMatchObject({ action: 'direct' })
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('does not wait on a machine Koloft is not connected to, whose resume fails on its own', async () => {
+    const { plan, asked } = planWith({ connected: false, koloftsTmuxLives: false })
+    await expect(plan).resolves.toMatchObject({ action: 'direct' })
+    expect(asked).not.toHaveBeenCalled()
   })
 })
 

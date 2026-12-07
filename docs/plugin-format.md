@@ -872,8 +872,7 @@ announces.
   order it listened. A listener that must hear after a plugin later on the list passes that
   plugin's id in `listen`'s fourth argument, `afterPlugins`; an id there that is not on the
   list throws. Discord passes `passwords` for `tab-exited`, so a tab's password cards end
-  before its Discord room closes. (The Inbox and the butler pass `sessions` for `turn-ended`;
-  as Sessions core is first on the list, that changes nothing today.)
+  before its Discord room closes.
 - **Answers.** Every listener has heard the moment by the time `announce` settles. A listener
   may hand back a sentence; `announce` resolves to every sentence, in listener order.
 - **Failures.** A listener that throws or rejects does not stop the others. Once all have
@@ -1026,7 +1025,7 @@ export const start: PluginStart<
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
-  and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
+  and files (`setupHooks`, …), the dialog readers
   (`dialogView`), the steps of closing a session (`closingTree`,
   `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
@@ -1237,14 +1236,13 @@ files directly. The check lists both as breaking the rule
 
 `npm run check:plugin-imports` lists each import under `src/` that breaks the rule; it does
 not read the tests. It only reports and never fails the build. On `main` at the commit this
-page was last checked against, it listed 559 imports, in five kinds:
+page was last checked against, it listed 552 imports, in four kinds:
 
 | Kind | Count | What it is |
 |---|---|---|
 | names a plugin outside the lists | 50 | app code, mostly `src/main/`, that imports a plugin's `api.ts`, `main/` or `shared/` files directly |
 | imports `src/shared/` | 294 | plugin code that imports `src/shared/`, which is not core |
 | imports app code outside `src/core` | 204 | plugin code that imports the app's own code, such as `src/main/` modules or the window's store, icons and slots |
-| imports the `api.ts` of a plugin not in its needs | 7 | Discord's code using Sessions core's `api.ts`, and Sessions core's hook scripts using Discord's and the Butler's |
 | imports a plugin past its `api.ts` and `windowApi.ts` | 4 | Discord's code that imports Sessions core's `main/` files for its question cards |
 
 ## Not built or not decided

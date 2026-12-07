@@ -232,6 +232,7 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
     machine: {
       instance: 'table-instance',
+      connected: () => true,
       machine: (name) =>
         standInMachine(name, {
           run: () => ({ code: 1 }),
