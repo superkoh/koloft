@@ -76,6 +76,8 @@ export function writeSummaries(geminiDir: string, rows: SummaryFixture[]): void 
 
 export interface StepFixture {
   type: string
+  status?: string
+  tool_calls?: { name: string; args: Record<string, string> }[]
   content?: string
   created_at?: string
   input_tokens?: number

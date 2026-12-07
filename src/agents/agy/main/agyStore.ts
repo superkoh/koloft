@@ -360,13 +360,20 @@ export function ownersWords(content: string): string {
   return (USER_REQUEST.exec(content)?.[1] ?? content).trim()
 }
 
+export interface TranscriptToolCall {
+  name: string
+  args: Record<string, unknown>
+}
+
 export interface TranscriptStep {
   type: string
+  status: string
   content: string
   at: number
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
+  toolCalls: TranscriptToolCall[]
 }
 
 export function stepOf(line: string): TranscriptStep | undefined {
@@ -380,11 +387,18 @@ export function stepOf(line: string): TranscriptStep | undefined {
   const num = (v: unknown): number => (typeof v === 'number' ? v : 0)
   return {
     type: r.type,
+    status: typeof r.status === 'string' ? r.status : '',
     content: typeof r.content === 'string' ? r.content : '',
     at: (timeOf(r.created_at) ?? 0) * 1000,
     inputTokens: num(r.input_tokens),
     outputTokens: num(r.output_tokens),
-    cacheReadTokens: num(r.cache_read_tokens)
+    cacheReadTokens: num(r.cache_read_tokens),
+    toolCalls: Array.isArray(r.tool_calls)
+      ? r.tool_calls.map((raw) => {
+          const call = record(raw)
+          return { name: String(call.name ?? ''), args: record(call.args) }
+        })
+      : []
   }
 }
 
@@ -466,6 +480,30 @@ export async function lastDiffFor(file: string, target: string): Promise<string 
       found = step.content
   })
   return found
+}
+
+export interface FinishedToolCall extends TranscriptToolCall {
+  worked: boolean
+  result: string
+  at: number
+}
+
+// AGY§8
+export async function finishedToolCalls(file: string): Promise<FinishedToolCall[]> {
+  const finished: FinishedToolCall[] = []
+  let open: TranscriptToolCall[] = []
+  let at = 0
+  await eachTranscriptStep(file, (step) => {
+    if (step.type === 'PLANNER_RESPONSE') {
+      open = [...step.toolCalls]
+      at = step.at
+    } else if (step.type === 'USER_INPUT') open = []
+    else if (step.type === 'GENERIC') {
+      const call = open.shift()
+      if (call) finished.push({ ...call, worked: step.status === 'DONE', result: step.content, at })
+    }
+  })
+  return finished
 }
 
 export interface TokenTotals {

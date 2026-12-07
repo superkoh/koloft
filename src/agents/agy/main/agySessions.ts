@@ -51,6 +51,7 @@ import {
   agyBrain,
   ancestryOfAgyConversation,
   diffCounts,
+  finishedToolCalls,
   historyEntries,
   lastDiffFor,
   listAgyConversations,
@@ -511,6 +512,25 @@ function argOf(args: Record<string, unknown>, name: string): string | undefined 
   } catch {
     return value
   }
+}
+
+// AGY§13
+function countsFromArgs(
+  name: string,
+  args: Record<string, unknown>
+): { added: number; removed: number } | undefined {
+  if (name === 'write_to_file')
+    return { added: lineCount(argOf(args, 'CodeContent') ?? ''), removed: 0 }
+  if (name === 'write_file') return { added: lineCount(argOf(args, 'Content') ?? ''), removed: 0 }
+  if (name === 'edit_file')
+    return replacementCounts(argOf(args, 'Target') ?? '', argOf(args, 'Replacement') ?? '')
+  return undefined
+}
+
+function writtenFile(cwd: string, target: string): { written: string; file: string } {
+  const where = parseRemoteKey(cwd)
+  const written = where ? path.posix.resolve(where.path, target) : path.resolve(cwd, target)
+  return { written, file: where ? formatRemoteKey(where.host, written) : written }
 }
 
 function lineCount(text: string): number {
@@ -2106,6 +2126,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       historyReadable
     )
     this.bind(run, known ?? { id: conversationId, cwd: run.cwd }, switched ? 'switch' : 'replace')
+    if (historyReadable)
+      void this.listWritesFromBefore(run, conversationId, historyReadable).catch(() => undefined)
     this.watchApiState(run)
     if (earlyHooks?.length) {
       for (const hook of earlyHooks) {
@@ -2670,16 +2692,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.publishWrite(run, shellWrote[shellWrote.length - 1])
     }
     if (!WRITING_TOOLS.has(name) || !target || input.error) return
-    const written = where ? path.posix.resolve(where.path, target) : path.resolve(run.cwd, target)
-    const file = where ? formatRemoteKey(where.host, written) : written
-    let counts = { added: 0, removed: 0 }
-    if (name === 'write_to_file')
-      counts = { added: lineCount(argOf(args, 'CodeContent') ?? ''), removed: 0 }
-    else if (name === 'write_file')
-      counts = { added: lineCount(argOf(args, 'Content') ?? ''), removed: 0 }
-    else if (name === 'edit_file')
-      counts = replacementCounts(argOf(args, 'Target') ?? '', argOf(args, 'Replacement') ?? '')
-    else if (run.info) {
+    const { written, file } = writtenFile(run.cwd, target)
+    const fromArgs = countsFromArgs(name, args)
+    let counts = fromArgs ?? { added: 0, removed: 0 }
+    if (!fromArgs && run.info) {
       if (run.remote) await this.deps.remote.nextPull(run.remote.host)
       const transcript = agyTranscript(this.geminiOf(run.cwd), run.info.nativeSessionId!)
       const diff = await lastDiffFor(transcript, written)
@@ -2687,6 +2703,30 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
     this.publishWrite(run, file)
+  }
+
+  // AGY§8
+  private async listWritesFromBefore(
+    run: AgyRun,
+    conversationId: string,
+    readable: Promise<void>
+  ): Promise<void> {
+    const boundTo = run.transcript
+    await readable
+    const calls = await finishedToolCalls(agyTranscript(this.geminiOf(run.cwd), conversationId))
+    if (run.transcript !== boundTo) return
+    const before = new Map<string, FileAcc>()
+    let last: string | undefined
+    for (const call of calls) {
+      const target = argOf(call.args, 'TargetFile') ?? argOf(call.args, 'Path')
+      if (!call.worked || !WRITING_TOOLS.has(call.name) || !target) continue
+      const { file } = writtenFile(run.cwd, target)
+      const counts = countsFromArgs(call.name, call.args) ?? diffCounts(call.result)
+      noteWrite(before, file, counts.added, counts.removed, call.at)
+      last = file
+    }
+    for (const [file, acc] of before) if (!run.touched.has(file)) run.touched.set(file, acc)
+    if (last) this.deps.events(run.tabId, wroteEvent(run.touched, last, run.liveWrites))
   }
 
   private publishWrite(run: AgyRun, last: string): void {
