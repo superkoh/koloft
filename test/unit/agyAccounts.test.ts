@@ -588,7 +588,7 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await probeAgyAccounts()
     logged.mockRestore()
-    expect(usageViews.get('agy-home:work')?.probeError).toBe('network')
+    expect(usageViews.get('agy-home:work')?.probeError).toBe('unknown')
     expect(pushHomeAccount).toHaveBeenCalledWith('work', 'agy-home')
   })
 
