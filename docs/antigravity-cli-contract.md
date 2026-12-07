@@ -1645,6 +1645,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   Koloft dependent: a message handed to an Antigravity tab (a Discord message, Koloft's
   notice to the butler) goes through the API once the tab has a conversation, and is typed
   only before that or when the API does not take it.
+- **After `/clear`, the old conversation still takes a send, out of sight.** Same build and
+  setup, title and status-line scripts logging their stdin, 2026-12-07, 1 run each. After
+  the first turn, `/clear` and Enter: both scripts ran at about +20 ms and +320 ms with the
+  old `conversation_id`, then at about +330 ms with the new one (never `""`); the new
+  conversation's `.db` was there at once, and `GetCascadeTrajectory` on it gave 0 steps and
+  no `userConfig`. `SendUserCascadeMessage` to the old id with its `userConfig` → `200 {}`:
+  the model got the old history plus the text, the old transcript gained the turn, and the
+  screen, 7501 and the scripts showed nothing. Sent instead to the new id (with the old
+  `userConfig`), it ran on screen as the new conversation's first turn, `working` then
+  `done`. Koloft dependent: a tab moves to the new id at the first script run that names it,
+  and until then a message Koloft sends through the API lands in the old conversation; the
+  new one has no `userConfig`, so its first message is typed.
 - **Renaming over ssh works the same way.** The same lookup, then
   `UpdateConversationAnnotations` with the title, sent from the Mac through one
   `ssh host node …` call after the first turn ended, on the agy Google's installer put on
