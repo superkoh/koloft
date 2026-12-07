@@ -488,20 +488,34 @@ export async function doneToolCalls(
   wanted: ReadonlySet<string>
 ): Promise<DoneToolCall[]> {
   const done: DoneToolCall[] = []
-  let open: unknown[] = []
-  let at = 0
+  let calls: unknown[] = []
+  let results: TranscriptStep[] = []
+  const pairWhenEveryCallHasItsResult = (): void => {
+    if (results.length === calls.length)
+      calls.forEach((raw, i) => {
+        const call = record(raw)
+        const name = String(call.name ?? '')
+        const result = results[i]
+        if (result.status === 'DONE' && wanted.has(name))
+          done.push({
+            name,
+            args: record(call.args),
+            result: result.content,
+            at: result.at,
+            step: result.index
+          })
+      })
+    calls = []
+    results = []
+  }
   await eachTranscriptStep(file, (step) => {
-    if (step.type === 'PLANNER_RESPONSE') {
-      open = Array.isArray(step.toolCalls) ? [...step.toolCalls] : []
-      at = step.at
-    } else if (step.type !== 'GENERIC') open = []
-    else {
-      const call = record(open.shift())
-      const name = String(call.name ?? '')
-      if (step.status === 'DONE' && wanted.has(name))
-        done.push({ name, args: record(call.args), result: step.content, at, step: step.index })
+    if (step.type === 'GENERIC') results.push(step)
+    else if (step.type === 'PLANNER_RESPONSE' || step.type === 'USER_INPUT') {
+      pairWhenEveryCallHasItsResult()
+      if (Array.isArray(step.toolCalls)) calls = step.toolCalls
     }
   })
+  pairWhenEveryCallHasItsResult()
   return done
 }
 

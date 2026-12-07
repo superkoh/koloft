@@ -576,8 +576,8 @@ only downloaded the public release.
       `write_to_file` / `replace_file_content` names, macOS.
 
     Koloft dependent: a resumed tab lists the files its conversation wrote before from
-    these lines, pairing each call with its result by position and counting only
-    `DONE`. A write is counted once by its result's `step_index`, whether the
+    these lines, pairing each call with its result by position (a response with fewer
+    result lines than calls pairs none) and counting only `DONE`. A write is counted once by its result's `step_index`, whether the
     transcript or the live `PostToolUse` hook brings it first. A file a shell command
     wrote is known only from the hook's `wrote` field (§12), which the transcript does
     not hold, so it is not read back.

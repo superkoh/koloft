@@ -529,12 +529,13 @@ function countsFromArgs(
   return undefined
 }
 
-// AGY§12
+// AGY§8
 function listedFirstTime(run: AgyRun, step: unknown): boolean {
-  if (typeof step !== 'number') return true
+  const index = typeof step === 'string' && step !== '' ? Number(step) : step
+  if (typeof index !== 'number' || !Number.isInteger(index)) return true
   const listed = (run.writeStepsListed ??= new Set())
-  if (listed.has(step)) return false
-  listed.add(step)
+  if (listed.has(index)) return false
+  listed.add(index)
   return true
 }
 
@@ -2709,9 +2710,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const fromArgs = countsFromArgs(name, args)
     let counts = fromArgs ?? { added: 0, removed: 0 }
     if (!fromArgs && run.info) {
+      const boundTo = run.transcript
       if (run.remote) await this.deps.remote.nextPull(run.remote.host)
       const transcript = agyTranscript(this.geminiOf(run.cwd), run.info.nativeSessionId!)
       const diff = await lastDiffFor(transcript, written)
+      if (run.transcript !== boundTo) return
       if (diff) counts = diffCounts(diff)
     }
     if (listedFirstTime(run, input.stepIdx))
