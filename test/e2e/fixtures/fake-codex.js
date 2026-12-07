@@ -530,7 +530,27 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         })
         return
       }
-      if (text.includes('approve')) {
+      if (text.includes('approve both')) {
+        const asked = [
+          ['first', 'echo first'],
+          ['second', 'echo second']
+        ]
+        pendingApproval = { ids: asked.map(([n]) => `approval-${n}-${turn.id}`), thread, turn }
+        status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
+        // CODEX§3
+        for (const [n, command] of asked)
+          emit({
+            id: `approval-${n}-${turn.id}`,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              threadId: thread.id,
+              turnId: turn.id,
+              itemId: `command-${n}`,
+              command,
+              cwd: thread.cwd
+            }
+          })
+      } else if (text.includes('approve')) {
         pendingApproval = { id: 'approval-' + turn.id, thread, turn }
         status(thread, { type: 'active', activeFlags: ['waitingOnApproval'] })
         emit({
@@ -659,7 +679,20 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         error(id, 'Not initialized')
         return
       }
-      if (!method && pendingApproval && id === pendingApproval.id) {
+      if (!method && pendingApproval?.ids?.includes(id) && frame.result?.decision !== 'cancel') {
+        pendingApproval.ids = pendingApproval.ids.filter((x) => x !== id)
+        if (pendingApproval.ids.length) return
+        const { thread, turn } = pendingApproval
+        pendingApproval = undefined
+        status(thread, { type: 'active', activeFlags: [] })
+        complete(thread, turn)
+        return
+      }
+      if (
+        !method &&
+        pendingApproval &&
+        (id === pendingApproval.id || pendingApproval.ids?.includes(id))
+      ) {
         const { thread, turn } = pendingApproval
         pendingApproval = undefined
         status(thread, { type: 'active', activeFlags: [] })
@@ -1053,6 +1086,7 @@ async function startTui() {
   let turnId
   let working = false
   let approval
+  const laterApprovals = []
   let toolApproval
   let question
   let typed = ''
@@ -1108,7 +1142,7 @@ async function startTui() {
           result: { decision: text.toLowerCase().startsWith('y') ? 'accept' : 'decline' }
         })
       )
-      approval = undefined
+      approval = laterApprovals.shift()
     } else if (text === '/exit' || text === '/quit') await exit()
     else if (text === '/drop') ws.terminate()
     else if (text === '/new' || text === '/clear') await open('thread/start', { cwd })
@@ -1123,7 +1157,8 @@ async function startTui() {
   const onMessage = (bytes) => {
     const frame = JSON.parse(bytes.toString())
     if (frame.method === 'item/commandExecution/requestApproval') {
-      approval = frame.id
+      if (approval) laterApprovals.push(frame.id)
+      else approval = frame.id
       process.stdout.write('\r\nApprove command? [y/n] ')
     } else if (
       frame.method === 'mcpServer/elicitation/request' &&
@@ -1238,6 +1273,7 @@ async function startTui() {
         } else if (approval) {
           ws.send(JSON.stringify({ id: approval, result: { decision: 'cancel' } }))
           approval = undefined
+          laterApprovals.length = 0
         } else if (question?.note !== undefined) question.note = undefined
         else if (working) {
           question = undefined
@@ -1264,7 +1300,7 @@ async function startTui() {
           // CODEX§3
           if (approval && ['y', '1', 'p'].includes(ch)) {
             ws.send(JSON.stringify({ id: approval, result: { decision: 'accept' } }))
-            approval = undefined
+            approval = laterApprovals.shift()
             continue
           }
           // CODEX§20
