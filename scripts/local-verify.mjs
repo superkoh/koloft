@@ -25,7 +25,8 @@ import {
   releaseHeldLock,
   releaseHoldCommand,
   releaseStampCommand,
-  stop
+  stop,
+  stopCopies
 } from './local-verify/commands.mjs'
 
 const USAGE = `Usage:
@@ -62,7 +63,7 @@ const TAKES_BASE = new Set([
   'release-end',
   'batch'
 ])
-const RUNS_FROM_COPY = new Set(['merge', 'audit', 'release-hold', 'release-stamp', 'release-end'])
+const RUNS_FROM_COPY = new Set(['merge'])
 const SELF = fileURLToPath(import.meta.url)
 
 function valueAfter(argv, i, flag) {
@@ -101,6 +102,7 @@ function parseArgs(argv) {
     } else if (a === '--e2e') {
       if (args.mode !== 'merge') args.mode = 'e2e'
       listing = 'specs'
+      args.e2eGiven = true
     } else if (a === '--no-e2e') {
       if (args.mode !== 'merge') args.mode = 'no-e2e'
       args.reason = valueAfter(argv, i++, a)
@@ -127,6 +129,10 @@ function parseArgs(argv) {
     stop(`--base goes only with --e2e-status, --merge, --audit and --release-*.\n${USAGE}`)
   if (args.specs.length > 0 && args.reason !== null)
     stop(`Give --e2e or --no-e2e, not both.\n${USAGE}`)
+  if (args.mode === 'merge' && args.e2eGiven && args.specs.length === 0)
+    stop(`--e2e needs at least one spec file.\n${USAGE}`)
+  if (args.mode === 'merge' && args.reason !== null && !args.reason.trim())
+    stop(`--no-e2e needs a reason.\n${USAGE}`)
   return args
 }
 
@@ -231,6 +237,7 @@ async function main(argv) {
 }
 
 function stopChildren() {
+  stopCopies()
   stopRunningScripts()
   stopExecChildren()
   releaseHeldLock()

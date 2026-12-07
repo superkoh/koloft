@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { exec, git } from './exec.mjs'
 import { githubVia } from './github.mjs'
 import { makeBatch } from './batch.mjs'
@@ -41,13 +42,27 @@ function sameFile(a, b) {
   }
 }
 
-async function runCopy(copy, argv, cwd) {
-  const r = await exec(process.execPath, [copy, ...argv], {
-    cwd,
-    inherit: true,
-    env: { [FROM_COPY_ENV]: '1' }
+const copies = new Set()
+
+export function stopCopies() {
+  for (const child of copies) child.kill('SIGTERM')
+}
+
+function runCopy(copy, argv, cwd) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [copy, ...argv], {
+      cwd,
+      stdio: 'inherit',
+      env: { ...process.env, [FROM_COPY_ENV]: '1' }
+    })
+    copies.add(child)
+    const settle = (status) => {
+      copies.delete(child)
+      resolve(status ?? 1)
+    }
+    child.on('error', () => settle(1))
+    child.on('close', settle)
   })
-  return r.status ?? 1
 }
 
 // ADR-0056
@@ -73,7 +88,7 @@ function holderLine(holder) {
 }
 
 async function handIn({ root, prs, base, label, specs, reason, github, folder }) {
-  await github.ensureLabel(label)
+  const checked = []
   for (const n of prs) {
     const p = await github.pr(n)
     if (p.state !== 'OPEN') stop(`#${n} is ${p.state.toLowerCase()}, so it cannot be merged.`)
@@ -81,13 +96,19 @@ async function handIn({ root, prs, base, label, specs, reason, github, folder })
       stop(`#${n} goes into ${p.baseRefName}, not ${base}. Pass --base ${p.baseRefName}.`)
     if (p.isCrossRepository)
       stop(`#${n} comes from a fork, whose branch the merger cannot push to.`)
-    if (specs.length > 0 || reason) {
+    checked.push(p)
+  }
+  await github.ensureLabel(label)
+  for (const p of checked) {
+    if (specs.length > 0 || reason !== null) {
       const listed = await git(exec, root, ['ls-remote', 'origin', `refs/heads/${p.headRefName}`])
       const head = listed.split(/\s/)[0]
-      writeHanded(folder, specs.length > 0 ? { pr: n, head, specs } : { pr: n, head, reason })
+      if (!head) stop(`#${p.number}'s branch ${p.headRefName} is not on origin.`)
+      const pr = p.number
+      writeHanded(folder, specs.length > 0 ? { pr, head, specs } : { pr, head, reason })
     }
-    await github.addLabel(n, label)
-    console.log(`#${n} handed in to ${label} (${base}).`)
+    await github.addLabel(p.number, label)
+    console.log(`#${p.number} handed in to ${label} (${base}).`)
   }
 }
 
@@ -133,7 +154,10 @@ function report(prs, outcomes) {
     if (o.outcome === OUTCOME.merged) console.log(`✓ #${prs[i]} merged.`)
     else {
       failed = true
-      console.log(`✗ #${prs[i]} not merged (${o.outcome}):\n${o.why}`)
+      const queued = o.outcome === OUTCOME.left || o.outcome === OUTCOME.stopped
+      console.log(
+        `✗ #${prs[i]} not merged (${o.outcome}${queued ? ', still queued for the next batch' : ''}):\n${o.why}`
+      )
     }
   }
   if (failed) process.exitCode = 1
@@ -148,12 +172,14 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
   const given = specs.length > 0 ? normalizeSpecs(root, specs) : []
   if (prs.length > 0) await handIn({ root, prs, base, label, specs: given, reason, github, folder })
   let said = 0
+  let waiting = prs
   for (;;) {
     if (prs.length > 0) {
       const outcomes = await Promise.all(
         prs.map((pr) => outcomeOf({ pr, label, since: handedAt, folder, github }))
       )
       if (outcomes.every(Boolean)) return report(prs, outcomes)
+      waiting = prs.filter((_, i) => !outcomes[i])
     }
     if (tryLock(lockFile, { kind: LOCK_KIND.batch })) {
       heldLock = lockFile
@@ -171,7 +197,7 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
     }
     if (Date.now() - said >= PROGRESS_MS) {
       said = Date.now()
-      const mine = prs.length > 0 ? `#${prs.join(' #')} waiting` : 'waiting to merge the queue'
+      const mine = prs.length > 0 ? `#${waiting.join(' #')} waiting` : 'waiting to merge the queue'
       console.log(
         `… ${mine} since ${since(Date.parse(handedAt))} ago: ${holderLine(lockHolder(lockFile))}`
       )
@@ -222,7 +248,7 @@ export async function releaseEndCommand({ root }) {
   const { lockFile } = await places(root)
   const holder = lockHolder(lockFile)
   if (holder?.kind !== LOCK_KIND.release)
-    stop(`No release holds the merge lock: ${holderLine(holder)}.`)
+    return console.log(`No release holds the merge lock, so nothing to end: ${holderLine(holder)}.`)
   process.kill(holder.pid, 'SIGTERM')
   const deadline = Date.now() + RELEASE_END_WAIT_MS
   while (lockHolder(lockFile) && Date.now() < deadline) await pause(200)

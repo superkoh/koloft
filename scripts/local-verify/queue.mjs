@@ -13,6 +13,7 @@ const FINAL = new Set([
   OUTCOME.merged,
   OUTCOME.rejected,
   OUTCOME.stopped,
+  OUTCOME.left,
   OUTCOME.closed,
   OUTCOME.unlabelled
 ])

@@ -36,6 +36,7 @@ moved on by clean merges of `main` alone.
   merges again, the very gap this closes.
 - Stamping a failure too: a false failure would cover a success on the same commit,
   and a failing status shows as failed CI in Koloft.
+
 **The merger** (`--merge`):
 - One merger per Mac, held by a lock that names its process, so a dead merger frees it
   and the next one first verifies `main` and closes the unfinished batch in the ledger,

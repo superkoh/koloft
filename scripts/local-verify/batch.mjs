@@ -4,7 +4,7 @@ import { verify, formatVerify } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
 import { e2eRecordHolds, runE2eSpecs } from './e2e.mjs'
-import { OUTCOME, dropHanded, readHanded, recordResult } from './queue.mjs'
+import { OUTCOME, dropHanded, readHanded, recordResult, writeHanded } from './queue.mjs'
 
 export const SKIP_CI = '[skip ci]'
 const FAILURE_LINES_IN_A_COMMENT = 60
@@ -93,7 +93,7 @@ export function makeBatch({
   function settle(p, outcome, why = null) {
     resolved.set(p.number, outcome)
     recordResult(folder, { pr: p.number, outcome, why, batch: batchId }, now())
-    if (outcome !== OUTCOME.left) dropHanded(folder, p.number)
+    if (outcome === OUTCOME.merged || outcome === OUTCOME.rejected) dropHanded(folder, p.number)
   }
 
   async function reject(p, why) {
@@ -119,6 +119,7 @@ export function makeBatch({
   }
 
   async function recoverOpenBatches() {
+    let broken = null
     for (const open of openBatches(await readLedger({ cwd: dir, run }))) {
       log(
         `A batch started at ${open.at} (${open.batch}) never finished. Verifying ${base} as it stands now, before anything else:`
@@ -127,7 +128,10 @@ export function makeBatch({
       await checkOut(head)
       const result = await verifyHere(`verifying ${base} after the unfinished batch`)
       log(formatVerify(result))
-      if (!result.ok) log(`!!! ${base} at ${head} FAILS local-verify after an unfinished batch.`)
+      if (!result.ok) {
+        log(`!!! ${base} at ${head} FAILS local-verify after an unfinished batch.`)
+        broken = `${base} at ${head} fails local-verify after a batch that never finished; fix ${base} first.`
+      }
       await ledger({
         kind: LEDGER_KIND.batchEnd,
         batch: open.batch,
@@ -136,6 +140,7 @@ export function makeBatch({
         baseVerified: { head, ok: result.ok }
       })
     }
+    return broken
   }
 
   async function fetchPrs(prs) {
@@ -245,6 +250,8 @@ export function makeBatch({
           `Merge ${base} into #${s.number} for local-verify ${SKIP_CI}`
         ])
         await g(['push', '--quiet', 'origin', `${commit}:refs/heads/${s.headRefName}`])
+        const handed = readHanded(folder, s.number)
+        if (handed) writeHanded(folder, { ...handed, pr: s.number, head: commit })
         await stamp({
           sha: commit,
           verified,
@@ -282,15 +289,15 @@ export function makeBatch({
         throw new Halt(new Error(`#${s.number}: ${error.message}`))
       }
     }
-    const now = await fetchBase()
-    const [nowTree, verifiedTree] = await Promise.all([
-      g(['rev-parse', `${now}^{tree}`]),
+    const tip = await fetchBase()
+    const [tipTree, verifiedTree] = await Promise.all([
+      g(['rev-parse', `${tip}^{tree}`]),
       g(['rev-parse', `${steps.at(-1).tip}^{tree}`])
     ])
-    if (nowTree !== verifiedTree)
+    if (tipTree !== verifiedTree)
       throw new Halt(
         new Error(
-          `${base} at ${now} does not hold the files that were verified (${steps.at(-1).tip}); expected ${base} to be ${expected}`
+          `${base} at ${tip} does not hold the files that were verified (${steps.at(-1).tip}); expected ${base} to be ${expected}`
         )
       )
     return expected
@@ -337,15 +344,16 @@ export function makeBatch({
 
   return async function runBatch({ id }) {
     batchId = id
-    await recoverOpenBatches()
+    const broken = await recoverOpenBatches()
     const queued = await github.queued({ label, base })
     if (queued.length === 0) {
       log(`Nothing is queued with ${label} for ${base}.`)
-      return { ok: true, merged: [] }
+      return { ok: !broken, merged: [] }
     }
-    const ci = await github.lastFinishedCi(base)
-    if (ci?.conclusion === 'failure') {
-      const why = `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
+    const ci = broken ? null : await github.lastFinishedCi(base)
+    if (broken || ci?.conclusion === 'failure') {
+      const why =
+        broken ?? `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
       log(`!!! ${why}`)
       for (const p of queued) settle(p, OUTCOME.stopped, why)
       return { ok: false, why }

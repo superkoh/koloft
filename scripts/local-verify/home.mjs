@@ -1,6 +1,5 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { SETUP_STEPS } from '../worktree-deps-state.mjs'
 import { exec, git } from './exec.mjs'
@@ -80,21 +79,21 @@ export async function refreshScriptCopy({ folder, base, cwd, run = exec }) {
   const copies = copiesFolder(folder)
   const dest = path.join(copies, sha)
   if (!fs.existsSync(dest)) {
-    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-script-'))
+    fs.mkdirSync(copies, { recursive: true })
+    const staging = fs.mkdtempSync(path.join(copies, '.staging-'))
     const tar = path.join(staging, 'scripts.tar')
     await git(run, cwd, ['archive', '--format=tar', '-o', tar, sha, 'scripts'])
     const unpacked = path.join(staging, 'copy')
     fs.mkdirSync(unpacked)
     const r = await run('tar', ['-xf', tar, '-C', unpacked], {})
     if (r.status !== 0) throw new Error(`unpacking the script copy failed: ${r.stderr.trim()}`)
-    fs.mkdirSync(copies, { recursive: true })
     fs.renameSync(unpacked, dest)
     fs.rmSync(staging, { recursive: true, force: true })
   }
   fs.writeFileSync(path.join(copies, 'current'), sha)
   const old = fs
     .readdirSync(copies)
-    .filter((n) => n !== 'current' && n !== sha)
+    .filter((n) => n !== 'current' && n !== sha && !n.startsWith('.staging-'))
     .map((n) => ({ n, t: fs.statSync(path.join(copies, n)).mtimeMs }))
     .sort((a, b) => b.t - a.t)
     .slice(SCRIPT_COPIES_KEPT - 1)

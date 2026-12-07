@@ -75,9 +75,12 @@ const lv = untyped as {
     folder: string,
     h: { pr: number; head: string; specs?: string[]; reason?: string }
   ) => void
+  readHanded: (folder: string, pr: number) => { head: string; specs?: string[] } | null
   latestResult: (folder: string, pr: number, since: string) => { outcome: string } | null
   SKIP_CI: string
 }
+
+const cli = path.resolve(__dirname, '../../scripts/local-verify.mjs')
 
 const LABEL = 'merge-queue'
 const GIT_ENV = {
@@ -414,6 +417,34 @@ describe('a batch merged one PR at a time (way A)', () => {
     expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
   })
 
+  it('stitches nothing when the base fails after a batch that never finished, and keeps the PRs queued', async () => {
+    const r = rig()
+    await lv.appendLedger(
+      { kind: 'batch-start', batch: 'old', pid: deadPid(), base: r.originHead(), prs: [9] },
+      { cwd: r.dir }
+    )
+    r.pushToMain({ 'broken.txt': 'half a batch\n' })
+    r.openPr(1, { 'a.txt': 'a\n' })
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.verifies).toHaveLength(1)
+    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
+    expect(r.prs.get(1)!.labels.map((l) => l.name)).toEqual([LABEL])
+  })
+
+  it('keeps an e2e list handed in for a PR left by a stop, moved onto the merge-in commit it pushed', async () => {
+    const r = rig()
+    const head = r.openPr(1, { 'a.txt': 'a\n' })
+    lv.writeHanded(r.folder, { pr: 1, head, specs: ['test/e2e/x.spec.ts'] })
+    r.onMerge(() => 'HTTP 502: Bad Gateway')
+    await r.runBatch()
+    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'left' })
+    expect(lv.readHanded(r.folder, 1)).toEqual({
+      head: r.branchHead(1),
+      specs: ['test/e2e/x.spec.ts']
+    })
+  })
+
   it('verifies the base first when the ledger holds a batch that never finished, closes it, and stitches anew', async () => {
     const r = rig()
     const head = r.originHead()
@@ -537,6 +568,28 @@ describe('a release commit', () => {
     })
     expect(result.why).toMatch(/must sit right on top of main/)
     expect(r.stamps.has(sha)).toBe(false)
+  })
+})
+
+describe('scripts/local-verify.mjs', () => {
+  const runCli = (cwd: string, ...args: string[]): ReturnType<typeof spawnSync> =>
+    spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
+
+  it('ends --release-end without an error when no release holds the lock any more', () => {
+    const r = rig()
+    const ended = runCli(r.dir, '--release-end')
+    expect(ended.status).toBe(0)
+    expect(ended.stdout).toMatch(/nothing to end/)
+  })
+
+  it.each([
+    ['--e2e with no spec', ['--merge', '12', '--e2e'], /--e2e needs at least one spec/],
+    ['--no-e2e with an empty reason', ['--merge', '12', '--no-e2e', ' '], /--no-e2e needs a reason/]
+  ])('refuses --merge with %s before handing anything in', (_, args, said) => {
+    const r = rig()
+    const refused = runCli(r.dir, ...args)
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(said)
   })
 })
 

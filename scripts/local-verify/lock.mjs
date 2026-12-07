@@ -46,20 +46,30 @@ export function tryLock(file, { pid = process.pid, kind, until = null, now = Dat
   const mine = `${file}.${pid}`
   fs.writeFileSync(mine, text)
   try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        fs.linkSync(mine, file)
-        return true
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e
-      }
-      const there = readText(file)
-      if (holderIn(there, now)) return false
-      if (there !== undefined && readText(file) === there) fs.rmSync(file, { force: true })
+    if (linked(mine, file)) return true
+    if (holderIn(readText(file), now)) return false
+    const takeover = `${file}.takeover`
+    if (!holderIn(readText(takeover), -Infinity)) fs.rmSync(takeover, { force: true })
+    if (!linked(mine, takeover)) return false
+    try {
+      if (holderIn(readText(file), now)) return false
+      fs.rmSync(file, { force: true })
+      return linked(mine, file)
+    } finally {
+      fs.rmSync(takeover, { force: true })
     }
-    return false
   } finally {
     fs.rmSync(mine, { force: true })
+  }
+}
+
+function linked(from, to) {
+  try {
+    fs.linkSync(from, to)
+    return true
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e
+    return false
   }
 }
 

@@ -155,6 +155,10 @@ export function githubVia({ cwd, run = exec, wait = pause }) {
         '--match-head-commit',
         head
       ]
+      for (let i = 0; i < MERGE_COMMIT_POLLS; i++) {
+        if ((await pr(number)).headRefOid === head) break
+        await wait(MERGE_COMMIT_POLL_MS)
+      } // PLATFORM§32
       let r = await run('gh', args, { cwd })
       if (r.status !== 0 && BASE_MOVED.test(r.stderr)) {
         await wait(MERGE_RETRY_PAUSE_MS)
