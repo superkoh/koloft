@@ -925,6 +925,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
         const row = wsRows(page, 'ws-a').first()
         const old = await sessionInRow(page, row)
         const oldNative = await nativeIdInRow(page, row)
+        expect(oldNative).toBeTruthy()
         await runIn(page, centerTerm(page), '/clear')
         await untilTheRowHoldsANewSession(page, row, old)
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual([])

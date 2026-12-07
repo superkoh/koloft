@@ -561,13 +561,26 @@ only downloaded the public release.
       your subagents and background tasks have been stopped due to server restart")
       before its reply.
     - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`).
-    - Not probed: the TUI, an in-TUI `/resume`, a call the owner declined or one left
-      `RUNNING`, the older `write_to_file` / `replace_file_content` names, macOS.
+    - The TUI writes the same lines (same day and build, the TUI in tmux 160×50 in its
+      default mode, a `PreToolUse` and `PostToolUse` hook logging every input; one
+      run): a `write_file` the owner allowed with `1` on "Allow creation of this
+      file?" has its one `GENERIC` line `DONE`, written once after the answer
+      ("Completed At" 8 s after "Created At"), never `RUNNING` first; one declined with
+      Esc is `"CANCELED"`, content "Step was canceled", with a `PreToolUse` and no
+      `PostToolUse`. After `/exit`, `agy --conversation=<id>` (the way Koloft resumes)
+      appended steps 7–11 to the same file and left steps 0–6 byte for byte.
+    - **A hook's `stepIdx` is the `step_index` of the call's `GENERIC` result line**,
+      not of its `PLANNER_RESPONSE`: the three writes above had `PreToolUse` and
+      `PostToolUse` `stepIdx` 2, 6 and 10, their results' lines 2, 6 and 10.
+    - Not probed: an in-TUI `/resume`, a call cut off by a crash, the older
+      `write_to_file` / `replace_file_content` names, macOS.
 
     Koloft dependent: a resumed tab lists the files its conversation wrote before from
     these lines, pairing each call with its result by position and counting only
-    `DONE`. A file a shell command wrote is known only from the hook's `wrote` field
-    (§12), which the transcript does not hold, so it is not read back.
+    `DONE`. A write is counted once by its result's `step_index`, whether the
+    transcript or the live `PostToolUse` hook brings it first. A file a shell command
+    wrote is known only from the hook's `wrote` field (§12), which the transcript does
+    not hold, so it is not read back.
   - `!cmd` (a shell command the user types) and slash commands other than `/compact`
     are not recorded.
   - Lines are only ever appended, each written once (2026-11-10, agy 1.5.0, 46 real

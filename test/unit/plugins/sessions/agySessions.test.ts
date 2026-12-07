@@ -409,8 +409,10 @@ async function boundTab(): Promise<string> {
 const encoded = (args: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
 
+const MADE_AT_STEP = 2
+
 function writesBeforeTheResume(made: string, edited: string, missing: string): StepFixture[] {
-  return [
+  const steps: StepFixture[] = [
     { type: 'USER_INPUT', content: ownerTyped('make the files') },
     {
       type: 'PLANNER_RESPONSE',
@@ -437,6 +439,7 @@ function writesBeforeTheResume(made: string, edited: string, missing: string): S
     { type: 'GENERIC', status: 'DONE', content: 'one\ntwo\n' },
     { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Made them.' }
   ]
+  return steps.map((step, i) => ({ step_index: i, ...step }))
 }
 
 function storedMember(id: string, permission?: 'bypass'): void {
@@ -1397,7 +1400,39 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
     expect(files[made]).toMatchObject({ access: 'wrote', added: 2 })
     expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
-    expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
+    expect(sessions.list()[0]).toMatchObject({ liveWrites: 0, lastWritten: undefined })
+  })
+
+  // AGY§8 AGY§12
+  it('a write the resumed tab makes while its transcript is read is counted once, by the step agy gives it, and adds to the lines the file had before; the last file written is the live one', async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nW\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    hook(id, 'PostToolUse', {
+      stepIdx: MADE_AT_STEP,
+      error: '',
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 12,
+      error: '',
+      toolCall: { name: 'edit_file', args: { Path: edited, Target: 'w', Replacement: 'W' } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0]).toMatchObject({ liveWrites: 2 }))
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].files?.find((f) => f.src === edited)).toMatchObject({
+        added: 3,
+        removed: 2
+      })
+    )
+    expect(sessions.list()[0].files?.find((f) => f.src === made)).toMatchObject({ added: 2 })
+    expect(sessions.list()[0].lastWritten).toBe(edited)
   })
 
   it('shows work agy keeps doing after its turn, such as a subagent, until a Stop says it is fully idle', async () => {

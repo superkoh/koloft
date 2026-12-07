@@ -360,12 +360,8 @@ export function ownersWords(content: string): string {
   return (USER_REQUEST.exec(content)?.[1] ?? content).trim()
 }
 
-export interface TranscriptToolCall {
-  name: string
-  args: Record<string, unknown>
-}
-
 export interface TranscriptStep {
+  index: number | undefined
   type: string
   status: string
   content: string
@@ -373,7 +369,7 @@ export interface TranscriptStep {
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
-  toolCalls: TranscriptToolCall[]
+  toolCalls: unknown
 }
 
 export function stepOf(line: string): TranscriptStep | undefined {
@@ -386,6 +382,7 @@ export function stepOf(line: string): TranscriptStep | undefined {
   if (typeof r.type !== 'string') return undefined
   const num = (v: unknown): number => (typeof v === 'number' ? v : 0)
   return {
+    index: typeof r.step_index === 'number' ? r.step_index : undefined,
     type: r.type,
     status: typeof r.status === 'string' ? r.status : '',
     content: typeof r.content === 'string' ? r.content : '',
@@ -393,12 +390,7 @@ export function stepOf(line: string): TranscriptStep | undefined {
     inputTokens: num(r.input_tokens),
     outputTokens: num(r.output_tokens),
     cacheReadTokens: num(r.cache_read_tokens),
-    toolCalls: Array.isArray(r.tool_calls)
-      ? r.tool_calls.map((raw) => {
-          const call = record(raw)
-          return { name: String(call.name ?? ''), args: record(call.args) }
-        })
-      : []
+    toolCalls: r.tool_calls
   }
 }
 
@@ -482,28 +474,35 @@ export async function lastDiffFor(file: string, target: string): Promise<string 
   return found
 }
 
-export interface FinishedToolCall extends TranscriptToolCall {
-  worked: boolean
+export interface DoneToolCall {
+  name: string
+  args: Record<string, unknown>
   result: string
   at: number
+  step: number | undefined
 }
 
 // AGY§8
-export async function finishedToolCalls(file: string): Promise<FinishedToolCall[]> {
-  const finished: FinishedToolCall[] = []
-  let open: TranscriptToolCall[] = []
+export async function doneToolCalls(
+  file: string,
+  wanted: ReadonlySet<string>
+): Promise<DoneToolCall[]> {
+  const done: DoneToolCall[] = []
+  let open: unknown[] = []
   let at = 0
   await eachTranscriptStep(file, (step) => {
     if (step.type === 'PLANNER_RESPONSE') {
-      open = [...step.toolCalls]
+      open = Array.isArray(step.toolCalls) ? [...step.toolCalls] : []
       at = step.at
-    } else if (step.type === 'USER_INPUT') open = []
-    else if (step.type === 'GENERIC') {
-      const call = open.shift()
-      if (call) finished.push({ ...call, worked: step.status === 'DONE', result: step.content, at })
+    } else if (step.type !== 'GENERIC') open = []
+    else {
+      const call = record(open.shift())
+      const name = String(call.name ?? '')
+      if (step.status === 'DONE' && wanted.has(name))
+        done.push({ name, args: record(call.args), result: step.content, at, step: step.index })
     }
   })
-  return finished
+  return done
 }
 
 export interface TokenTotals {
