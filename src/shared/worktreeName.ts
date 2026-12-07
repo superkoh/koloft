@@ -11,8 +11,19 @@ export const NEW_WORKTREE_NAME_MAX_CHARS = 30
 // CC§3
 export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'
 
-export function isUsableNewWorktreeName(name: string): boolean {
-  return isValidWorktreeName(name) && name.toLowerCase() !== 'main'
+function isUsableNewWorktreeName(name: string): boolean {
+  return isValidWorktreeName(name) && name !== 'main'
+}
+
+export function newWorktreeNameFrom(written: string): string | null {
+  const name = written
+    .trim()
+    .toLowerCase()
+    .replace(/_+/g, '-')
+    .replace(/^[-.]+/, '')
+    .slice(0, NEW_WORKTREE_NAME_MAX_CHARS)
+    .replace(/[-.]+$/, '')
+  return isUsableNewWorktreeName(name) ? name : null
 }
 
 import { fnv1a32 } from './fnv1a'
