@@ -247,7 +247,8 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
+export type ProbeErrorKind =
+  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -968,6 +969,12 @@ export interface BrowserPermissionAsk {
   id: string
   origin: string
   permission: string
+  guestId: number
+}
+
+export interface BrowserPageFullscreen {
+  guestId: number
+  on: boolean
 }
 
 export interface BrowserPermissionRefusal {

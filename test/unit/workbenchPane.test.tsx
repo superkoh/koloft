@@ -9,7 +9,7 @@ const { lagReactTasks, stopLaggingReactTasks, expectReactTasksLagged } =
 const drawn: Record<string, number> = {}
 const guests: Record<string, { onLoading(loading: boolean): void }> = {}
 const ranInPage: string[] = []
-let pageFullscreen: (on: boolean) => void = () => {}
+let pageFullscreen: (f: { guestId: number; on: boolean }) => void = () => {}
 const guestIds = new Map<string, number>()
 const guestIdOfUrl = (url: string): number => {
   if (!guestIds.has(url)) guestIds.set(url, guestIds.size + 1)
@@ -95,7 +95,7 @@ const api = anyApi() as Record<string, unknown>
 const browserApi = new Proxy(api.browser as Record<string, unknown>, {
   get: (b, k) =>
     k === 'onFullscreen'
-      ? (cb: (on: boolean) => void) => {
+      ? (cb: typeof pageFullscreen) => {
           pageFullscreen = cb
           return () => {}
         }
@@ -334,10 +334,22 @@ describe('WorkbenchPane page full screen', () => {
     const container = await panelOnFirstPage('wbfull')
     lagReactTasks()
     ranInPage.length = 0
-    await Promise.resolve().then(() => pageFullscreen(true))
+    await Promise.resolve().then(() =>
+      pageFullscreen({ guestId: guestIdOfUrl('http://wbfull.test/one'), on: true })
+    )
     await waitFor(() => expect(container.querySelector('.wb-panel.pagefull')).not.toBeNull())
     expectReactTasksLagged()
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(ranInPage).toEqual([expect.stringContaining('exitFullscreen')])
+  })
+
+  it('a page not on screen going full screen is told to leave it, and the panel stays as it is', async () => {
+    const container = await panelOnFirstPage('wbfullother')
+    ranInPage.length = 0
+    await act(async () =>
+      pageFullscreen({ guestId: guestIdOfUrl('http://wbfullother.test/two'), on: true })
+    )
+    expect(ranInPage).toEqual([expect.stringContaining('exitFullscreen')])
+    expect(container.querySelector('.wb-panel.pagefull')).toBeNull()
   })
 })

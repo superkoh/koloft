@@ -817,7 +817,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     const claude = new ClaudeAsks({
       regDir: () => dir,
       showsDialogsClosing: () => false,
-      onThisMac: (tab) => tab === 'here'
+      onThisMac: (tab) => tab === 'here',
+      onScreenNoSoonerThan: () => Date.now()
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
     claude.answersMayComeFromElsewhere('here', true)
@@ -833,12 +834,73 @@ describe('Claude Code: an ask read from its transcript', () => {
     const claude = new ClaudeAsks({
       regDir: () => dir,
       showsDialogsClosing: () => false,
-      onThisMac: () => true
+      onThisMac: () => true,
+      onScreenNoSoonerThan: () => Date.now()
     })
     const ask = QUESTION as AskPayload
     claude.heard(TAB, { type: 'asked', ask })
     expect(claude.askShown(TAB)).toBeUndefined()
     claude.onAsk(TAB, ask)
     expect(claude.askShown(TAB)?.id).toBe(claude.askNow(TAB)?.id)
+  })
+})
+
+// CC§14
+describe('Claude Code: a question in a tab on another machine', () => {
+  const question = (text: string, labels: string[], multiSelect = false) => ({
+    question: text,
+    options: labels.map((label) => ({ label })),
+    multiSelect
+  })
+  const TWO_QUESTIONS = {
+    tool_name: 'AskUserQuestion',
+    tool_input: {
+      questions: [
+        question('Which colour?', ['Red', 'Green']),
+        question('Which size?', ['Small', 'Large'])
+      ]
+    }
+  }
+  const MANY_PICKS = {
+    tool_name: 'AskUserQuestion',
+    tool_input: { questions: [question('Which fruits?', ['Apple', 'Banana'], true)] }
+  }
+  const SHIFT_TAB_SENT = '\x1b[Z'
+
+  it('counts a key the owner pressed since the time its machine gives as no later than the question showed, though before Koloft read it, as started there: a many-pick question is left to the owner, two questions are answered from the first one back; a key pressed before that time does not count', async () => {
+    const readAt = Date.now()
+    const pullBefore = readAt - 2000
+    const claude = new ClaudeAsks({
+      regDir: () => dir,
+      showsDialogsClosing: () => false,
+      onThisMac: () => false,
+      onScreenNoSoonerThan: () => pullBefore
+    })
+    let tabs = 0
+    const answer = async (ask: unknown, reply: string, keyAt: number) => {
+      const tab = `there-${++tabs}`
+      claude.onAsk(tab, ask as AskPayload)
+      const typed: string[] = []
+      const outcome = await claude.answer(tab, undefined, reply, {
+        status: () => 'approval',
+        awaitsInput: () => false,
+        turnOver: () => false,
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      return { outcome, typed }
+    }
+    const sinceThePull = readAt - 1500
+    const beforeThePull = readAt - 2500
+
+    expect(await answer(MANY_PICKS, 'Apple', sinceThePull)).toEqual({
+      outcome: { refused: 'started-in-the-terminal' },
+      typed: []
+    })
+    expect((await answer(MANY_PICKS, 'Apple', beforeThePull)).outcome).toEqual({ taken: 'watch' })
+    expect((await answer(TWO_QUESTIONS, '2\n2', sinceThePull)).typed).toContain(SHIFT_TAB_SENT)
+    expect((await answer(TWO_QUESTIONS, '2\n2', beforeThePull)).typed).not.toContain(SHIFT_TAB_SENT)
   })
 })

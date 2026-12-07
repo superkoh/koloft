@@ -32,7 +32,8 @@ export const AGY_ANSWER_KEYS: AnswerKeys = {
 export function agyBackend(
   sessions: AgySessions,
   resumeProbes: ResumeProbes,
-  machineProbes: (cwd: string) => ResumeProbes
+  machineProbes: (cwd: string) => ResumeProbes,
+  leftBehind: (sessionId: string) => boolean
 ): SessionBackend {
   return storedBackend(
     sessions,
@@ -56,6 +57,7 @@ export function agyBackend(
       }),
       ...agyMessages((tabId, text) => sessions.deliver(tabId, text))
     },
+    leftBehind,
     machineProbes
   )
 }

@@ -171,7 +171,16 @@ function sharedFolder(
       workspaceOf: () => side.workspaceOf(claudeRepo),
       bucketDirOf: () => undefined
     }),
-    hosts: { of: () => host, machineOf: () => side.machine },
+    hosts: {
+      of: () => host,
+      machineOf: () =>
+        side.machine && {
+          name: MACHINE,
+          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
+          ...side.machine
+        }
+    },
+    machines: { connected: () => true, alive: () => new Set() },
     resumeProbes: {
       dirExists: dirExistsSync,
       occupantOf: (dir: string) => claude.occupantOf(dir) ?? anotherAgentIn(dir),

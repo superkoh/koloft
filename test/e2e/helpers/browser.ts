@@ -487,6 +487,35 @@ export async function connectCdp(_page: Page, url: string): Promise<Browser> {
   return await chromium.connectOverCDP(url)
 }
 
+// PLATFORM§10
+export async function inputMethodIn(
+  guest: Page
+): Promise<{ openAWord(): Promise<void>; pickTheWord(): Promise<void> }> {
+  const cdp = await guest.context().newCDPSession(guest)
+  return {
+    openAWord: async () => {
+      await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+    },
+    pickTheWord: async () => {
+      await cdp.send('Input.insertText', { text: '你' })
+    }
+  }
+}
+
+// PLATFORM§10
+export async function countHandBacksInTheWindow(page: Page): Promise<() => Promise<number>> {
+  type Counting = Window & { __handBacks: number }
+  await page.evaluate(() => {
+    const w = window as unknown as Counting
+    w.__handBacks = 0
+    new MutationObserver((changes) => {
+      for (const change of changes)
+        for (const added of change.addedNodes) if (added.nodeName === 'TEXTAREA') w.__handBacks++
+    }).observe(document.body, { childList: true })
+  })
+  return () => page.evaluate(() => (window as unknown as Counting).__handBacks)
+}
+
 // PLATFORM§17
 export async function cdpRefusal(url: string): Promise<{ code: number; reason: string }> {
   return await new Promise((resolve, reject) => {

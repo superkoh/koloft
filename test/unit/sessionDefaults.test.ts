@@ -3,6 +3,7 @@ import type { CronEffort, SessionDefaults } from '../../src/shared/types'
 import { cronPickFor, ownPickModels, takesOwnDefaults } from '../../src/shared/sessionDefaults'
 import {
   aFamilyNameTakesOtherEffortsThanItsModel,
+  effortsOfAPick,
   familyEfforts,
   needsTheAccountsModels,
   resolveOwnPick,
@@ -222,6 +223,14 @@ describe('the model and thinking a session the owner starts runs on', () => {
       neon: [...LMH, 'xhigh'],
       carbon: LMH
     })
+  })
+
+  it('a typed model named like a property every object has, such as constructor, gets the agent’s own thinking levels, not that property', () => {
+    const byFamily = { agy: familyEfforts('agy', undefined) }
+    for (const typed of ['constructor', 'toString', '__proto__']) {
+      expect(effortsOfAPick(byFamily, 'agy', typed)).toEqual(['low', 'high'])
+    }
+    expect(effortsOfAPick(byFamily, 'agy', 'carbon')).toEqual(LMH)
   })
 
   it('reads an agent’s family thinking levels from its accounts only when a family name takes other levels than the model it runs on — today Antigravity alone', () => {
