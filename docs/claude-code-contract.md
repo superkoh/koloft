@@ -3389,6 +3389,16 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   "default", "fullscreen"" on 2.1.325 and 2.1.327 alike. With no `tui` setting both
   started fullscreen (`ESC[?1049h`); `"default"` gave the classic renderer on 2.1.327.
   2026-11-18, a Mac pty, one run each; `/tui classic` typed as a command not run.
+- **On Linux, offline with a fake key, 2.1.337 with no `tui` setting drew classic, not
+  fullscreen, in a tmux pane and in a plain pty alike: a line printed before `claude`
+  starts stayed above its screen until the terminal was resized.** In tmux,
+  `#{alternate_on}` read `0` with no `tui` and with `"default"`, `1` with `"fullscreen"`
+  (the line then out of sight); in a plain pty no `ESC[?1049h` came. After one resize,
+  wider (69 to 107 columns) or narrower (107 to 69), claude went to the first row
+  (`ESC[H`) and erased every row (`ESC[2K` per row) before drawing again, so the line was
+  gone. Signed in and online not checked, which may be why the Mac runs above started
+  fullscreen. 2026-12-06, linux-arm64 build in the e2e sshd image, tmux 3.3a,
+  `TERM=xterm-256color`, an `apiKeyHelper` with a fake key, no network, one run each.
 - **Scrolling a fullscreen session still does not tear on 2.1.333 and 2.1.334.** The tear
   measurement of the synchronized-output bullet above (hidden Koloft window at 72×49, a
   resumed 600-turn fullscreen session, wheel, trackpad and 14-tab runs), darwin-arm64:

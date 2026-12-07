@@ -2583,6 +2583,11 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   own screen (2026-10-25, tmux 3.3a in the `koloft-muse-probe` Docker image and in the agy
   probe image, a python pty answering the terminal's queries, its output replayed into
   `@xterm/headless`). So a remote tab's account line goes in the pane's run lines.
+  Narrowing the pane can still push it up into tmux's history: with a line longer than
+  the new width below it, 107 to 69 columns left `history_size` at 1 and the account line
+  off the screen (2026-12-06,
+  tmux 3.3a in the e2e sshd image, `printf` of the line and a 90-character line, then
+  `resize-window`).
 - **The tmux client exits 0 however the program in the pane ends** — exit 1, SIGKILL, or
   the session killed from outside — and prints `[exited]`. To pass the program's code on,
   the pane's shell runs it in a subshell, writes `$?` to a file, and the script that ran
