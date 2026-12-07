@@ -522,6 +522,27 @@ describe("the owner's words an agent's hooks quote", () => {
   })
 })
 
+describe('an agent whose sessions could not load at startup', () => {
+  it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
+    const registry = new SessionBackends(lifecycle())
+    registry.register(stubBackend(SESSION_BACKENDS[0]))
+    const unloaded = SESSION_BACKENDS[1]
+    const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
+    await expect(registry.resumePlan(key)).resolves.toEqual({
+      action: 'unavailable',
+      reason: 'not-found'
+    })
+    expect(registry.aliveTabFor(key)).toBeUndefined()
+    expect(registry.noAccountToResume(key)).toBeNull()
+    expect(registry.noUsableAccount(unloaded)).toBe(`Session backend is unavailable: ${unloaded}`)
+    let started: Promise<unknown> | undefined
+    expect(() => {
+      started = registry.create({ kind: unloaded, cwd: '/repo' })
+    }).not.toThrow()
+    await expect(started).rejects.toThrow(`Session backend is unavailable: ${unloaded}`)
+  })
+})
+
 describe('the rows every agent gives for a workspace', () => {
   const rowsOf = (id: BackendId): Pick<SessionBackend, 'rowsPass' | 'members' | 'usedFolders'> =>
     rowsKeptInMemory({
