@@ -122,18 +122,41 @@ describe('when the shared connection to a machine has no room for another comman
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
   })
 
-  it('a command started on the shared connection that drops after another was refused there does not move the machine back', async () => {
+  describe('a command that drops late does not move the machine back after a newer refusal', () => {
+    const go = path.join(tmp, 'spill-go')
     const opts = { controlDir: tmp }
-    sshThat(
-      [
-        'case "$*" in *drops-later*) /bin/sleep 0.3; exit 255;; esac',
-        'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
-      ].join('\n')
-    )
-    await Promise.all([runSsh('busy-box', 'drops-later', opts), runSsh('busy-box', 'true', opts)])
-    sshThat('exit 0')
-    await runSsh('busy-box', 'true', opts)
-    expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill'])
+    beforeEach(() => {
+      fs.rmSync(go, { force: true })
+      sshThat(
+        [
+          'case "$*" in',
+          `  *drops-late*) while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done; exit 255;;`,
+          '  *drops-now*) exit 255;;',
+          '  *refused*) echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255;;',
+          'esac'
+        ].join('\n')
+      )
+    })
+
+    it('one started on the shared connection before another was refused there', async () => {
+      const late = runSsh('late-on-shared', 'drops-late', opts)
+      await runSsh('late-on-shared', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-shared', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill'])
+    })
+
+    it('one started on the connection of its own before that one failed and the shared one refused again', async () => {
+      await runSsh('late-on-spill', 'refused', opts)
+      const late = runSsh('late-on-spill', 'drops-late', opts)
+      await runSsh('late-on-spill', 'drops-now', opts)
+      await runSsh('late-on-spill', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-spill', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill', '%C', '%C-spill'])
+    })
   })
 })
 
