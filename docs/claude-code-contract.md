@@ -2825,6 +2825,27 @@ other bullets of §9 were not re-measured on this build.
   (`CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT` still turns it off). Koloft runs the TUI
   in a pty and sets no `CLAUDE_CODE_ENTRYPOINT`, so its tabs are never taken for the
   Desktop app or VS Code.
+- **Since 2.1.337 a `-p` run in auto mode ends with exit 1 and `is_error: true` when the
+  safety check could not judge an action, though its answer is whole.** 2026-12-05,
+  darwin-arm64, a stand-in Messages API that answers the classifier with no verdict,
+  `-p --output-format stream-json --verbose --permission-mode auto` (and, the same, user
+  settings `permissions.defaultMode: "auto"` with no permission flag plus `--allowedTools
+  Bash(git:*) Read Grep Glob Agent`), the model asking for `rm -rf ../<missing dir>`; one
+  run per cell. 2.1.337: exit 1, result `subtype: "success"`, `is_error: true`, `result`
+  the model's reply, `errors: ["Auto mode could not check some actions Claude tried, so
+  they did not run: Bash. … [auto_mode_unchecked]"]`, the denial tagged
+  `auto_mode_unchecked: "no_verdict"`. With `--output-format json` (no `--verbose`) and
+  that `--allowedTools` list, stdout was that one result object, `errors` and
+  `permission_denials` in it, every such error ending `[auto_mode_unchecked]`; stderr
+  repeated the error after `Error: `. 2.1.336: exit 0, `is_error: false`.
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` gives 2.1.337 exit 0 and `is_error:
+  false`. A `-p` with no permission flag and no `defaultMode` started in `default` on
+  both. Assist's argv (`--tools ''`, `--setting-sources ''`) cannot reach it: on 2.1.337,
+  prompt on stdin and an `ANTHROPIC_API_KEY`, it exited 0 with the answer alone on stdout
+  and a request with `tools: []`; with the stand-in refusing the model (404
+  `not_found_error`) stdout was `There's an issue with the selected model
+  (no-such-model). …` and exit 1 — the same as 2.1.336. A real review hitting this needs
+  the live safety check to fail (an outage, a limit); that is inferred, not checked.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
 branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
