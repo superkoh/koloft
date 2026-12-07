@@ -155,6 +155,18 @@ describe('check-comments', () => {
     expect(hook(dir, path.join(nested, 'b.ts')).code).toBe(0)
   })
 
+  it('the hook, like the full check, passes a comment in a git-ignored file but not in a tracked one', () => {
+    const dir = fixtureRepo({ '.gitignore': lines('node_modules', 'out') })
+    write(dir, { 'out/probe.mjs': lines('// prose', 'export {}') })
+    expect(check(dir).code).toBe(0)
+    expect(hook(dir, path.join(dir, 'out/probe.mjs')).code).toBe(0)
+
+    write(dir, { 'out/kept.mjs': lines('// prose', 'export {}') })
+    execFileSync('git', ['-C', dir, 'add', '-f', 'out/kept.mjs'], { env: GIT_ENV })
+    expect(check(dir).code).toBe(1)
+    expect(hook(dir, path.join(dir, 'out/kept.mjs')).code).toBe(2)
+  })
+
   it('the hook blocks a comment in a root-level file whose name starts with two dots', () => {
     const dir = fixtureRepo({ '..scratch.ts': lines('// prose', 'export {}') })
     const r = hook(dir, path.join(dir, '..scratch.ts'))
