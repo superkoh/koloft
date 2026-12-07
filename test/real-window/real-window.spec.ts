@@ -658,11 +658,12 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
           '<body><input id="name"><button type="button" id="go">go</button></body>'
         )
       )
+      server.page('/another-sites-field', '<input>')
       const url = server.page(
         '/own',
         '<body><input id="line"><br><textarea id="lines"></textarea>' +
           '<div id="block" contenteditable style="min-height:2em;border:1px solid"></div>' +
-          '<iframe id="framed" srcdoc="&lt;input&gt;"></iframe></body>'
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
       )
       await newWebTab(page)
       await typeInAddressBar(page, url)
