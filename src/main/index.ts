@@ -3427,7 +3427,6 @@ function agentTabIds(): string[] {
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   anotherLiveKoloftOwns: (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
   sessionForTab: (tabId) => sessionOfTab(tabId)?.sessionId ?? null,
-  windowReady: () => rendererReady,
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
     return port !== null && pageForwards.carries(guestId, port)
@@ -4633,6 +4632,7 @@ function registerIpc(): void {
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
     rendererReady = true
+    cdpOps.windowGone()
     if (probeOnceTheRendererIsUp) {
       void LAUNCH_PROBES[probeOnceTheRendererIsUp]().catch(() => {})
       probeOnceTheRendererIsUp = null

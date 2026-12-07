@@ -14,7 +14,6 @@ export interface CdpOpsDeps extends Pick<
   'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward'
 > {
   push(channel: string, ...args: unknown[]): boolean
-  windowReady(): boolean
 }
 
 export class CdpOps {
@@ -68,7 +67,7 @@ export class CdpOps {
         resolve(res)
       })
       const payload: BrowserCdpOp = { opId, kind, sessionId, ...extra }
-      if (!this.d.windowReady() || !this.d.push(CHANNELS.cdpOp, payload))
+      if (!this.d.push(CHANNELS.cdpOp, payload))
         this.done({ opId, ok: false, error: 'could not reach the Koloft window' })
     })
   }
