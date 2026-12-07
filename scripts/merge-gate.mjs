@@ -23,6 +23,7 @@ const MERGE_OPTIONS_WITH_VALUE = new Set([
   '--author-email',
   '--match-head-commit'
 ])
+const MERGES_NOTHING = new Set(['--help', '-h', '--disable-auto'])
 const GITHUB_REPO_IN_URL = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/
 const REPO_OF_PR_URL = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/
 
@@ -36,15 +37,17 @@ function repoIn(words, i) {
 
 export function mergeTarget(words) {
   let i = 0
-  while (/^\w+=/.test(words[i] ?? '')) i++
+  let repo
+  for (; /^\w+=/.test(words[i] ?? ''); i++)
+    if (words[i].startsWith('GH_REPO=')) repo = words[i].slice('GH_REPO='.length)
   if (words[i] === 'koloft') i++
   if (words[i++] !== 'gh') return null
-  let repo
   while (words[i]?.startsWith('-')) {
     repo = repoIn(words, i) ?? repo
     i += GH_REPO_OPTIONS.has(words[i]) ? 2 : 1
   }
   if (words[i] !== 'pr' || words[i + 1] !== 'merge') return null
+  if (words.some((w) => MERGES_NOTHING.has(w))) return null
   let selector
   for (i += 2; i < words.length; i++) {
     const word = words[i]
@@ -132,7 +135,7 @@ async function checkOne({ selector, repo }, thisRepo, cwd, deadline) {
       cwd,
       deadline
     ),
-    lastFinishedMainRun(prRepo, cwd, deadline)
+    lastFinishedMainRun(prRepo, cwd, deadline).catch(() => undefined)
   ])
   const n = pr.number
   const missing = []

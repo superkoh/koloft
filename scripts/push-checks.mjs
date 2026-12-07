@@ -9,6 +9,7 @@ const OUTPUT_TAIL_LINES = 30
 const NODE_CANNOT_LOAD_A_PACKAGE = /ERR_MODULE_NOT_FOUND|^Error: Cannot find (module|package)/m
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
 const GH_OPTIONS_WITH_VALUE = new Set(['-R', '--repo'])
+const ONE_PLAIN_WORD = /^[\w./:#-]+$/
 
 function startsPushOrPr(words) {
   let i = 0
@@ -23,11 +24,16 @@ function startsPushOrPr(words) {
 }
 
 function commandsIn(line) {
-  const unquoted = line.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'Q')
+  const unquoted = line.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (quoted) => {
+    const inner = quoted.slice(1, -1)
+    return ONE_PLAIN_WORD.test(inner) ? inner : 'Q'
+  })
   return unquoted.split(/&&|\|\||[;|&()\n]/).map((segment) => segment.trim().split(/\s+/))
 }
 
 let notes = []
+
+// CC§19 CODEX§27
 
 function pass(reason) {
   const said = [...notes, ...(reason ? [`Push checks skipped: ${reason}`] : [])].join('\n')
@@ -42,7 +48,7 @@ function pass(reason) {
 }
 
 function stop(why, lines) {
-  console.error(`Stopped before it reached GitHub, ${why}:\n\n${lines.join('\n\n')}`)
+  console.error(`Stopped before it reached GitHub, ${why}:\n\n${[...lines, ...notes].join('\n\n')}`)
   process.exit(2)
 }
 const UNTIL_INSTALLED = "until this worktree's node_modules is installed"

@@ -102,7 +102,7 @@ type GitHubAnswers = {
   pr?: { number: number; baseRefName: string; url?: string }
   stamp?: string
   behind?: number
-  runs?: { status: string; conclusion: string; url: string }[]
+  runs?: { status: string; conclusion: string; url: string }[] | string
   broken?: 'refuses' | 'hangs'
 }
 
@@ -131,7 +131,7 @@ function fakeGh(bin: string, answers: GitHubAnswers = {}): string {
       answers.broken ? broken[answers.broken] : '',
       'case "$*" in',
       `  "pr view"*) ${answer('pr.json', JSON.stringify(pr))} ;;`,
-      `  "run list"*) ${answer('runs.json', JSON.stringify(answers.runs ?? []))} ;;`,
+      `  "run list"*) ${answer('runs.json', typeof answers.runs === 'string' ? answers.runs : JSON.stringify(answers.runs ?? []))} ;;`,
       `  *"/compare/main...${pr.headRefOid}"*) echo ${answers.behind ?? 0} ;;`,
       `  *"/commits/${pr.headRefOid}/status"*) echo ${answers.stamp ?? 'null'} ;;`,
       '  *) exit 1 ;;',
@@ -332,6 +332,22 @@ describe('push-checks PreToolUse hook', () => {
       expect(npmCalls).toEqual([])
     })
 
+    it.each([
+      'gh pr merge "12" --squash',
+      "GH_REPO=acme/app gh pr merge '12'",
+      'git push && gh pr merge 12 --body "a b"'
+    ])('stops `%s` too', (command) => {
+      const { r } = merge({}, command)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('#12 cannot merge yet')
+    })
+
+    it('still stops an unstamped merge when the CI runs on main cannot be read', () => {
+      const { r } = merge({ runs: 'not json' })
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('#12 cannot merge yet')
+    })
+
     it('stops a stamped merge whose head is behind main, since the stamp no longer counts', () => {
       const { r } = merge({ stamp: 'success', behind: 3 })
       expect(r.status).toBe(2)
@@ -376,7 +392,9 @@ describe('push-checks PreToolUse hook', () => {
       'node scripts/local-verify.mjs --merge 12',
       'node scripts/local-verify.mjs --merge 12 14 --no-e2e "docs only"',
       'echo "gh pr merge 12"',
-      'gh pr view 12'
+      'gh pr view 12',
+      'gh pr merge --help',
+      'gh pr merge 12 --disable-auto'
     ])(
       'asks GitHub nothing for `%s`, so the merger script hands its PRs in unhindered',
       (command) => {

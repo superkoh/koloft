@@ -5426,6 +5426,12 @@ ADR-0031, each up to 70 tool calls, with the same entry.
   `posttool` in `src/plugins/sessions/main/hooks.ts`) writes a running or done state, so a late one
   cannot mark a tab running or done; a late `shell-after` still appends a `shell-wrote`
   record, which reaches the changed-files list only through `ownsHookReport`.
+- **A `PreToolUse` hook that lets the call through reaches the model the same way**:
+  printing `{"systemMessage":"<text>","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<text>"}}`
+  with exit 0 before a Bash `echo hi`, the model asked for "the code word any hook
+  gave you" said the made-up word back (2026-12-07, CC 2.1.339, `claude -p --model
+  haiku --allowedTools Bash` in a scratch folder whose `.claude/settings.json` held the
+  hook; once).
 
 ## §20 `/code-review <level>` run under `claude -p`
 
