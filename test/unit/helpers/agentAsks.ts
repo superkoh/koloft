@@ -53,7 +53,11 @@ export function agentsAsking(
   regDir: string,
   backendOf: (tabId: string) => BackendId | undefined,
   more: Partial<AgentSide> = {}
-): { agents: AgentsWithAsks; given(tabId: string, payload: AskPayload, hook?: string): void } {
+): {
+  agents: AgentsWithAsks
+  given(tabId: string, payload: AskPayload, hook?: string): void
+  askMayHaveChanged(tabId: string): void
+} {
   const side: AgentSide = {
     pendingApproval: () => undefined,
     pendingQuestion: () => undefined,
@@ -67,8 +71,18 @@ export function agentsAsking(
     onThisMac: () => true,
     onScreenNoSoonerThan: () => Date.now()
   })
-  const storedAgent = (keys: AnswerKeys): AgentAsks =>
+  const watchers = new Set<(tabId: string) => void>()
+  const storedAgent = (id: BackendId, keys: AnswerKeys): AgentAsks =>
     storedAgentAsks({
+      watchAsks: (mayHaveChanged) => {
+        const watch = (t: string): void => {
+          if (backendOf(t) === id) mayHaveChanged(t)
+        }
+        watchers.add(watch)
+        return () => void watchers.delete(watch)
+      },
+      asksStill: (t, askId) =>
+        [side.pendingApproval(t), side.pendingQuestion(t)].some((a) => a && String(a.id) === askId),
       openAsk: (t) => {
         const question = side.pendingQuestion(t)
         return side.pendingApproval(t) ?? (question && stored(question))
@@ -82,8 +96,8 @@ export function agentsAsking(
     })
   const byAgent: Record<BackendId, AgentWithAsks> = {
     claude: Object.assign(claude, { id: 'claude' as const }),
-    codex: { ...storedAgent(CODEX_ANSWER_KEYS), id: 'codex' },
-    agy: { ...storedAgent(AGY_ANSWER_KEYS), id: 'agy' }
+    codex: { ...storedAgent('codex', CODEX_ANSWER_KEYS), id: 'codex' },
+    agy: { ...storedAgent('agy', AGY_ANSWER_KEYS), id: 'agy' }
   }
   return {
     agents: {
@@ -94,6 +108,7 @@ export function agentsAsking(
       everyAgent: () => Object.values(byAgent),
       queueDrained: () => true
     },
-    given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook)
+    given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook),
+    askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId))
   }
 }
