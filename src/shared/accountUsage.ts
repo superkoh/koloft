@@ -246,7 +246,8 @@ export function autoProbeDue(
   if (rows.length === 0) return false
   let oldest = Infinity
   for (const a of rows) {
-    const at = measuredAt(a)
+    if (a.apiKey && !a.probeError) continue
+    const at = measuredAt(a) ?? a.quotaAt
     if (at === undefined || a.probeError) return true
     if (at < oldest) oldest = at
   }

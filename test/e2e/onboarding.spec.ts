@@ -677,6 +677,49 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
+  test('T-OB-14f: Install Claude and sign in clicked again from a replayed welcome while the first one still installs Claude in the background keeps that install running and starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+    env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = FAKE_INSTALLER
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(welcome(page)).toContainText('Installing Claude Code, then your browser opens…')
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      const installer = Number(fs.readFileSync(stalls, 'utf8'))
+
+      await page.keyboard.press('Escape')
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await page.locator('.tb-ico[title="Settings"]').click()
+      await page.locator('.set-ni', { hasText: 'Welcome' }).click()
+      await page
+        .locator('.settings-modal .set-row button.mini', { hasText: 'Show welcome again' })
+        .click()
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(welcome(page)).toContainText('Installing Claude Code, then your browser opens…')
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(isRunning(installer)).toBe(true)
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
+        'claude\n'
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, Install runs it again', async ({
     env
   }) => {

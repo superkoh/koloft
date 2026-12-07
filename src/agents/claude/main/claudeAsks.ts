@@ -12,9 +12,9 @@ import {
   ESC,
   labelsOf,
   linesPerQuestion,
-  NO,
   picksFor,
   refusesTheQuestions,
+  takenAfterTheNoKey,
   YES,
   type AgentAsks,
   type AnswerOutcome,
@@ -53,12 +53,12 @@ function planOf(p: AskPayload): string | undefined {
 
 const CLAUDE_READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob'])
 
-export function whatOf(p: AskPayload, held: boolean): AskWhat {
+export function whatOf(p: AskPayload): AskWhat {
   if (p.tool_name === 'AskUserQuestion') return { kind: 'questions', questions: questionsOf(p) }
   const plan = planOf(p)
-  if (plan !== undefined) return { kind: 'plan', plan, refusalTakesWords: held }
+  if (plan !== undefined) return { kind: 'plan', plan }
   const command = str(p.tool_input?.command)
-  const approval = { kind: 'approval', refusalTakesWords: held } as const
+  const approval = { kind: 'approval' } as const
   if (command) return { ...approval, command }
   const file = toolFilePath(p.tool_input)
   const tool = p.tool_name ?? ''
@@ -213,9 +213,7 @@ export function claudeKeysFor(
   }
   if (p.tool_name === 'ExitPlanMode' && YES.test(text))
     return { keys: [...emptyThePlanFeedbackRowFromAnyRow(), ...keysFor([SHIFT_TAB])] }
-  if (YES.test(text)) return { keys: ['1'] }
-  if (NO.test(text)) return { keys: [ESC] }
-  return { refused: 'needs-yes-or-no' }
+  return { keys: [YES.test(text) ? '1' : ESC] }
 }
 
 const ANSWERED_WITHOUT_RUNNING = new Set(['AskUserQuestion', 'ExitPlanMode'])
@@ -253,6 +251,7 @@ export interface ClaudeAskDeps {
   regDir(): string
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
+  onScreenNoSoonerThan(tabId: string): number
 }
 
 export class ClaudeAsks implements AgentAsks {
@@ -296,7 +295,7 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   private pending(ask: OpenClaudeAsk): PendingAsk {
-    return { id: ask.id, what: whatOf(ask.payload, !!ask.hook) }
+    return { id: ask.id, what: whatOf(ask.payload) }
   }
 
   askNow(tab: string): PendingAsk | undefined {
@@ -308,9 +307,7 @@ export class ClaudeAsks implements AgentAsks {
     const open = this.openAsk(tab)
     if (open?.hook) return this.pending(open)
     const given = this.given.get(tab)
-    return given?.id === undefined
-      ? undefined
-      : { id: given.id, what: whatOf(given.payload, false) }
+    return given?.id === undefined ? undefined : { id: given.id, what: whatOf(given.payload) }
   }
 
   // CC§14
@@ -358,7 +355,8 @@ export class ClaudeAsks implements AgentAsks {
       return
     }
     if (before?.hook && before.hook !== hook) this.release(tab, before.hook)
-    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at: Date.now() }
+    const at = this.d.onScreenNoSoonerThan(tab)
+    const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at }
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
@@ -448,8 +446,11 @@ export class ClaudeAsks implements AgentAsks {
     } finally {
       ask.typing = false
     }
-    if (watch) ask.typedAt = Date.now()
-    return { taken: watch ? 'watch' : 'now' }
+    if (!watch) return { taken: 'now' }
+    ask.typedAt = Date.now()
+    return ask.payload.tool_name === 'AskUserQuestion'
+      ? { taken: 'watch' }
+      : takenAfterTheNoKey(reply)
   }
 
   askGone(tab: string, closed: boolean): void {

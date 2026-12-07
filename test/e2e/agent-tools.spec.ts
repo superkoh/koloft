@@ -17,7 +17,13 @@ import {
 } from './helpers/env'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { installHalfWayWorktreeRemoval, installStallingGit } from './helpers/gitSpawnLog'
-import { codexAnswers, fakeCodexLog, startLocalSession, type CodexWireLine } from './helpers/codex'
+import {
+  codexAnswers,
+  codexCalls,
+  fakeCodexLog,
+  startLocalSession,
+  type CodexWireLine
+} from './helpers/codex'
 import { setupChangeFixture } from './helpers/filesFixture'
 import {
   sessionPromptsHandedOut,
@@ -72,6 +78,7 @@ const MEMORY_READ_TWICE_PLUS_ROOM_MS = 40_000
 const ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS = 45_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const SEVERAL_IDLE_TABS_WOULD_HAVE_SLEPT_MS = 4 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
 
 function shownTermText(page: Page, box: string): Promise<string> {
   return page.evaluate((sel) => {
@@ -154,6 +161,32 @@ async function startAgentTab(page: Page, env: E2EEnv, backend: BackendId): Promi
   await runIn(page, centerTerm(page), 'warm up')
   await agyConversationOnceFirstTurnEnded(page)
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+function agentProcessOf(env: E2EEnv, backend: BackendId): number {
+  return backend === 'codex' ? codexCalls(env)[0].pid : agySessionCalls(env)[0].pid
+}
+
+async function leaveAProgramRunning(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  pidFile: string
+): Promise<number> {
+  const toolCall = backend === 'codex' ? '/sh' : '/bash'
+  await runIn(
+    page,
+    centerTerm(page),
+    `${toolCall} perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; open F, ">", "${pidFile}"; print F $$; close F; open STDIN, "</dev/null"; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; exec "${process.execPath}", "-e", "setTimeout(()=>{},6e5)", "${env.home}"'`
+  )
+  await expect
+    .poll(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim(), {
+      timeout: 30_000
+    })
+    .toBeTruthy()
+  const leftRunning = Number(fs.readFileSync(pidFile, 'utf8'))
+  expect(processAlive(leftRunning)).toBe(true)
+  return leftRunning
 }
 
 function processOf(env: E2EEnv, backend: BackendId, sessionId: string): number | undefined {
@@ -1087,19 +1120,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         const row = wsRows(page, 'ws-a')
         await expect(row).toHaveCount(1)
 
-        const toolCall = backend === 'codex' ? '/sh' : '/bash'
-        await runIn(
-          page,
-          centerTerm(page),
-          `${toolCall} perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; open F, ">", "${pidFile}"; print F $$; close F; open STDIN, "</dev/null"; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; exec "${process.execPath}", "-e", "setTimeout(()=>{},6e5)", "${env.home}"'`
-        )
-        await expect
-          .poll(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim(), {
-            timeout: 30_000
-          })
-          .toBeTruthy()
-        const leftRunning = Number(fs.readFileSync(pidFile, 'utf8'))
-        expect(processAlive(leftRunning)).toBe(true)
+        const leftRunning = await leaveAProgramRunning(page, env, backend, pidFile)
 
         const badge = row.locator('.ws-tab-parked')
         await expect(badge).toHaveText('⏸ 1', { timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS })
@@ -1112,6 +1133,46 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await runIn(page, centerTerm(page), '/koloft session close')
         await expect(row).toHaveCount(0, { timeout: 30_000 })
         await expect.poll(() => processAlive(leftRunning), { timeout: 30_000 }).toBe(false)
+      } finally {
+        if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
+    test(`an idle ${backend} tab whose command left a program running on its own does not go to sleep, and sleeps once that program ends`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installAgent(env, backend)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+      seedSettings(env, { hintsOff: true })
+      const pidFile = path.join(env.home, 'left-running.pid')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const agent = agentProcessOf(env, backend)
+        const row = wsRows(page, 'ws-a')
+        const leftRunning = await leaveAProgramRunning(page, env, backend, pidFile)
+        await expect(row.locator('.ws-tab-parked')).toHaveText('⏸ 1', {
+          timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS
+        })
+
+        await startSessionIn(page, 'ws-b', { method: 'Claude' })
+        await row.click()
+        await wsRows(page, 'ws-b').first().click()
+        await expect(row).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+        await page.waitForTimeout(SEVERAL_IDLE_TABS_WOULD_HAVE_SLEPT_MS)
+        expect(processAlive(agent)).toBe(true)
+
+        killSession(leftRunning, env)
+        await expect
+          .poll(() => processAlive(agent), { timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS })
+          .toBe(false)
+        expect(await termIds(page)).toContain(await row.getAttribute('data-tab-id'))
       } finally {
         if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
         await quitAndClose(app)

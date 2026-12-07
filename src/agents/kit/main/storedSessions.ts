@@ -57,6 +57,7 @@ import {
   type TurnOverEdge
 } from '@core/agent/sessionRuntime'
 import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
+import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
 
 const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
@@ -184,6 +185,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private probed?: { at: number; reply: BackendAvailability }
   private probing?: Promise<BackendAvailability>
   protected binary?: string
+  protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
   private warnedVersion?: string
   private refreshing?: Promise<void>
@@ -290,10 +292,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     try {
       const runtime = await this.resolveRuntime()
       this.binary = runtime.binary
+      this.binaryVersion = runtime.version
       this.processEnv = this.withShippedTools(runtime.env)
       return { id: this.id, available: true, version: runtime.version, verified: runtime.verified }
     } catch (error) {
       this.binary = undefined
+      this.binaryVersion = undefined
       this.processEnv = undefined
       return {
         id: this.id,
@@ -374,6 +378,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected forgetProbe(): void {
     this.forgetAvailability()
     this.binary = undefined
+    this.binaryVersion = undefined
     this.processEnv = undefined
   }
 
@@ -460,6 +465,15 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const entry = this.history.get(key)
     const workspace = member?.workspacePath ?? (entry ? this.workspaceFor(entry.cwd) : undefined)
     return workspace ? this.rows(workspace).find((row) => row.id === key) : undefined
+  }
+  protected shownTitleOf(
+    info: { sessionId: string; title?: string } | undefined
+  ): string | undefined {
+    if (!info) return undefined
+    return isStandInTitle(info.title) ? this.findRow(info.sessionId)?.title : info.title
+  }
+  protected stillRunningOn(host: string, problem: string, title: string | undefined): void {
+    this.deps.error(couldNotStopThere(host, problem, title))
   }
   hasHistoryOn(host: string): boolean {
     for (const key of this.history.keys()) if (hostOfKey(key) === host) return true
@@ -1035,7 +1049,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.history.set(key, { ...entry, cwd: run.cwd })
     this.deps.pty.clearResumeIntent(run.tabId)
     this.changed()
-    this.deps.events(run.tabId, { type: 'bound', key })
+    this.deps.events(run.tabId, {
+      type: 'bound',
+      key,
+      ...(change === 'replace' && old && old !== key && { startedOver: true })
+    })
   }
 
   protected retitle(info: BackendSessionInfo, title: string, named?: true): void {

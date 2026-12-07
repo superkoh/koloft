@@ -1,4 +1,4 @@
-import { session } from 'electron'
+import { session, webContents } from 'electron'
 import type { MainIpc } from '@core/ipc'
 import {
   BROWSER_PARTITION,
@@ -19,7 +19,7 @@ import {
   setExtensionEnabled,
   uninstallExtension
 } from './extensionManager'
-import { hostComposing } from './hostComposition'
+import { userComposing } from './userComposition'
 import type { PageDialogs } from './pageDialogs'
 import type { PageDownloads } from './pageDownloads'
 import type { PageRouting } from './pageRouting'
@@ -50,11 +50,17 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
     webPages.recordOwner(guestId, ownerTabId)
   })
   ipc.on(CHANNELS.overlayReady, () => pageRouting.overlayReady())
-  ipc.on(CHANNELS.hostComposing, (on: unknown) => hostComposing(on === true))
+  ipc.on(CHANNELS.userComposing, (on: unknown) => userComposing(on === true))
   // PLATFORM§10
-  ipc.onEvent(CHANNELS.pageFieldLeft, (e) => {
+  ipc.onEvent(CHANNELS.inputMethodBackNeeded, (e) => {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     ipc.push(CHANNELS.takeInputMethodBack)
+  })
+  // PLATFORM§10
+  ipc.on(CHANNELS.takeInputMethodBackInPage, (guestId: unknown) => {
+    const page = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
+    if (page?.session !== session.fromPartition(BROWSER_PARTITION) || page.isCrashed()) return
+    for (const frame of page.mainFrame.framesInSubtree) frame.send(CHANNELS.takeInputMethodBack)
   })
   ipc.on(CHANNELS.openExternal, (url: string) => {
     if (typeof url === 'string') deps.openExternal(url)

@@ -579,6 +579,13 @@ promise nobody handled to the same log, with no toast.
   - `disableHtmlFullscreenWindowResize` changes nothing, set on the guest or on the
     host window.
   - A hidden window that is allowed to follow the guest shows itself.
+  - **The `<webview>` itself becomes the host document's `fullscreenElement`, even while it
+    is `visibility: hidden`, and the rest of the host page then takes no clicks**:
+    `elementFromPoint` on a sidebar row answers `<html>`, and Playwright's click on it waits
+    forever on "`<html>` intercepts pointer events". A guest not on screen can enter
+    fullscreen (here with the user gesture of a CDP evaluate) and its `requestFullscreen()`
+    resolves. Measured 2026-12-04, Electron 43.8.7, the e2e suite's hidden window, with a
+    probe in BB-C74.
 - **Taking a `<webview>` out of the DOM ends its renderer process and gives its memory
   back; one that is only `visibility: hidden` keeps both.** With three hidden-or-shown
   pages on three origins (a title and about 100 KB of text each), `app.getAppMetrics()`
@@ -673,7 +680,9 @@ promise nobody handled to the same log, with no toast.
   text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
   form sent with Enter that reloads the page — the next "nihao" typed in the host
   terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
-  in the same session's tab and in another's. Moving the caret field to field, a
+  in the same session's tab and in another's. A host `<textarea>` that is no terminal
+  breaks the same way: with "你好" already typed in the workspace note, the next word
+  left it as "你好n i好". Moving the caret field to field, a
   screenshot, a new tab, and typing into the already-focused field left it whole.
   What gave the word back, 3 of 3 each: in the host, focusing another hidden
   `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
@@ -683,6 +692,86 @@ promise nobody handled to the same log, with no toast.
   guest nor the host gets an event at that moment, so the guest's own `focusout` is
   the only signal. In Claude Code's fullscreen mode the terminal reports focus
   (`ESC[I`/`ESC[O`, CC§12), so a focus swap there types those unless dropped.
+  The swap gives the word back even when no listener in the host hears it (same day and
+  setup): with its `blur`, `focusout`, `focus` and `focusin` stopped at `window` in the
+  capture phase (`stopImmediatePropagation`), the next word came out whole in the
+  terminal, in the note's `<textarea>` and in the Workbench address bar's `<input>`,
+  and each field kept its caret after the text already there (a React `onBlur` or
+  `onFocus` on the field does not run). xterm then sends no focus report: in the hidden
+  e2e window a terminal with `?1004h` on wrote `ESC[O` `ESC[I` for a plain blur and
+  click, and nothing for the swap. What else the swap does to the field (Chrome
+  158.0.8127.108 headless, the same day): a selected range stays selected in an
+  `<input>` and in a `<textarea>`; a `<textarea>` scrolled 3000 px away from its caret
+  stays there; a mouse drag that is selecting text goes on selecting; and a field whose
+  text changed since it got the caret fires `change` at the swap, after which the real
+  blur fires none.
+- **The same break reaches a word typed inside another guest, and only that guest's own
+  page gives it back.** Measured 2026-12-04, Electron 43.8.7, macOS 27 Pinyin (the same
+  tart image) through real keys: with the caret in a field of a visible `<webview>` page
+  — an `<input>`, a `<textarea>`, a `contenteditable` block — another session's hidden
+  guest moving its caret from a field to a button made the next "nihao" come out as
+  "n i好" in that field, every time (10 of 10). The host's active element is then the
+  `<webview>`, so the host's swap has no field to work on. What gave the word back, 3
+  of 3 each, run inside the page that holds the caret: `blur()` then `focus()` of the
+  field in one go (in the host that does nothing) or a `setTimeout(0)` apart, and
+  focusing a hidden `<textarea>` then the field again, in one go or a frame apart. What
+  did not: main's `webContents.focus()` on that guest; and the host focusing a hidden
+  `<textarea>` and then the `<webview>` again, which also moved the caret inside the
+  page. A session preload script (`type: 'frame'`) runs in the guest's `srcdoc` iframe
+  too, and `frame.send` to each of `mainFrame.framesInSubtree` reaches its
+  `ipcRenderer.on`: with the preload doing `blur(); focus()` in whichever frame has
+  `document.hasFocus()` and a text field as its active element, the next word came out
+  whole in all three kinds of field and in an `<input>` inside the iframe. A guest the
+  caret has left for the host terminal still answers `document.hasFocus()` true, keeps
+  its field as active element and hears no `blur`, so only the host's active element —
+  that `<webview>` or not — says which page holds the caret (such a page swapped anyway
+  fired `change`; the word typed in the terminal still came out whole, 3 of 3). Inside
+  one guest the frames do tell: a cross-site iframe (its own process) the caret has left
+  for a field of the top frame answers `hasFocus()` false with `<body>` active, and the
+  swap works in a field inside such an iframe too (hidden e2e window, the same day). A
+  `<webview>` whose page crashed while it held the caret stays the host's active
+  element, and sending to its frames (`mainFrame.framesInSubtree`, then `frame.send`)
+  throws "Render frame was disposed before WebFrameMain could be accessed". A
+  cross-site iframe whose own process was killed while its page lives on is another
+  matter: it stays in `framesInSubtree`, `detached` and `isDestroyed()` both true, and
+  `send` to it does nothing and throws nothing (reading its `url` or `osProcessId`
+  throws that error; hidden e2e window, the same day). With the
+  app in the background (Finder in front) the guest that held the caret hears no `blur`
+  either and still answers `hasFocus()` true; the swap done then gave the word back
+  once the app was in front again, 3 of 3, as the host's swap did for the terminal. The
+  preload's isolated world can keep the swap from the page:
+  `stopImmediatePropagation` in its own capture-phase `window` listeners for `blur`,
+  `focusout`, `focus` and `focusin` stops the page's listeners for them, on the field
+  and on `document` in the capture phase (hidden e2e window, the same day). The page
+  then hears only `change`, when the field's text changed since it got the caret; a
+  selected range in an `<input>` and the caret in the middle of a `contenteditable`
+  stay where they were, and no `selectionchange` fires (the hidden-`<textarea>` swap
+  fires one). A mouse drag that is selecting text in the field when the swap runs goes
+  on to its end (CDP mouse, hidden e2e window, 2 of 2).
+- **A word half typed inside a guest ends when any other guest moves its focus.** Same
+  day and setup: with "nihao" open in a page's `<input>`, another session's hidden
+  guest getting a Playwright `click` on a field, or a `focus()` from a field to a
+  button or back, left raw "ni hao" in the field and the Space typed a space; with no
+  focus move in the other guest the word was picked, 3 of 3. Holding the other guest's
+  focus move until the word is picked keeps it (measured 2026-12-05, the same image and
+  Electron): with the Playwright `click` on the other guest's field held from the
+  word's `compositionstart` to its `compositionend`, as a session preload script hears
+  them in an `<input>` of the top frame and of an iframe on another site, Space picked
+  你好 and the click then landed, 30 of 30, where the same case without the hold left
+  "ni hao ". With a `srcdoc` iframe in that place 9 of 30 left "ni hao " in it: main
+  heard no word from the frame, though a listener in the frame's own page heard its
+  `compositionstart` (the preload missing from the frame as in §14, with Playwright
+  attached to the guest as the early reader: inferred, not checked).
+  For that Pinyin word a listener in the page hears `compositionstart` and a
+  `compositionupdate` per key (and one more at Space) with `isTrusted` true, then
+  `compositionend` with `isTrusted` false, 2 of 2; a word made by CDP's
+  `Input.imeSetComposition` and ended by `Input.insertText` reads the same (hidden e2e
+  window, the same day). So `isTrusted` tells a word's start and keys from an event the
+  page's own script dispatches (`new CompositionEvent`, always false), and cannot tell
+  its end. A page that navigates away with such a word open fires no `compositionend`
+  for it, and its `pagehide` listener still runs and its `ipcRenderer.send` from there
+  reaches main (same window, same day: a hold ended only by `compositionend` lasted
+  its full 8 s after the navigation, one ended in `pagehide` too was over at once).
 
 ## §11 `<webview>` guests: permissions
 
@@ -836,6 +925,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   names were identical to flag-off, and `require`/`process`/`Buffer`/`electron` stayed
   undefined. Before the fix, Discord's developer portal kept refusing its hCaptcha in the
   guest (owner report); after it, the captcha passed by hand.
+- **Even with that flag, the preload never runs in a same-origin iframe whose window a
+  script of the parent touched before the frame's document loaded, nor in one a script
+  filled with `document.write`.** Measured 2026-12-05, Electron 43.8.7, hidden e2e
+  window, 6 of 6 loads of a page served from `127.0.0.1`: an `<iframe src>` to the same
+  origin whose `contentWindow.document` the parent read while still parsing, and an
+  `<iframe>` with no `src` filled by `contentWindow.document.open()`, `write()`,
+  `close()`. In both, no `ipcRenderer.send` from the frame reached main (the probe
+  build's preload sent one on its first line), a `frame.send` from main to it got no
+  answer though `framesInSubtree` listed it, and `chrome.loadTimes`, which the preload
+  sets in the page's world, was `undefined` there. The preload did run in a `srcdoc`
+  iframe (untouched, or read first and then given its `srcdoc`), in an untouched
+  same-origin `<iframe src>`, and in an `<iframe src>` to another site (`localhost`)
+  whether or not the parent read it early. A CDP client attached to the guest can be
+  that early reader: see §10 for a `srcdoc` iframe under Playwright.
 - **Real Chrome's built-ins read as native**: `Function.prototype.toString` of `alert`,
   `confirm`, `prompt` gives `function alert() { [native code] }` (name = the key,
   length 0, no `prototype`); `getHighEntropyValues` length 1; the `brands` and
@@ -4432,3 +4535,25 @@ read those files; otherwise it ends with the error tmux printed.
 
 Koloft dependents: `installThen` (`src/main/toolInstall.ts`) runs an agent's
 installer in the tab's shell and needs its end mark to print however the installer ends.
+
+## §80 A process started in a removed folder pays for listing that folder's parent
+
+- **Every lookup of the current folder from inside a removed one reads the whole parent
+  folder, so its cost grows with the number of names in the parent.** `/bin/bash -c true`
+  started from a removed folder (`cd d && rmdir d`) took 0.32–0.75 s when the parent was
+  the user's `$TMPDIR` holding 232,365 names, 0.03–0.04 s when it was a folder of 60,000
+  empty files, and 0.012–0.014 s when it was a fresh folder holding nothing else. A bare
+  `ls -f "$TMPDIR"` took 0.34–0.63 s, the same as that penalty. Each `pwd -P` in such a
+  shell pays it again; node started there pays it too (0.36–0.68 s against 0.03 s); a
+  `cd /` before the start does not.
+- **Under load it grows to seconds.** The Antigravity statusline wrapper run from a removed
+  folder in that `$TMPDIR` (a `/bin/sh` that starts `/bin/bash`, which runs
+  `pwd -P` before it starts node) took 1.0–1.6 s idle, 8.8 s on the first run of a cold cache, and 1.7–6.0 s
+  next to a full `vitest run` and six `yes` processes; the same run from a removed folder in
+  a fresh parent took 0.13–0.18 s under that load, like a run from a folder still there.
+  The Claude Code wrapper measured the same (1.3–3.8 s against 0.14–0.17 s).
+- Measured 2026-12-05, macOS 27.2.1, bash 3.2.57, Node 24.22.3, three to six runs of each.
+
+Koloft dependents: the statusline tests that start a statusline from a removed folder
+(`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
+since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.

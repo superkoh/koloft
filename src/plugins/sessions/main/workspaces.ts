@@ -30,7 +30,7 @@ import { dirExists } from '../../../main/fileTree'
 import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
 import { replacesTheConversation } from '../../../main/hookRouting'
-import { isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
+import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import {
   isWorkspaceWorkbenchKey,
   workspaceOfWorkbenchKey,
@@ -477,7 +477,7 @@ export class WorkspaceManager {
     dirOk: Map<string, boolean>
   ): string | undefined {
     if (!dir) return undefined
-    if (remote) return dir
+    if (remote) return barePath(dir)
     let ok = dirOk.get(dir)
     if (ok === undefined) dirOk.set(dir, (ok = dirExistsSync(dir)))
     return ok ? dir : undefined

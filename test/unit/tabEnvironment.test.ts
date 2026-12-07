@@ -263,7 +263,10 @@ const agyTab = (cwd: string): Promise<string> =>
     })
     stops.push(() => sessions.stopAll())
     await sessions.launch({ kind: 'agy', cwd, tabId: TAB, trustFolder: true })
-    return ofTheLastTerminalStarted()
+    return ofTheLastTerminalStarted().replace(
+      /(ANTIGRAVITY_SERVER_CSRF_TOKEN=)[0-9a-f]{48}/,
+      '$1<token>'
+    )
   })
 
 const codexTab = (cwd: string): Promise<{ tab: string; server: string }> =>

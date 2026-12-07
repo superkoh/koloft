@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { shq } from '../../../src/shared/shellQuote'
 import { seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
@@ -442,6 +443,24 @@ export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string)
       name,
       value
     ])
+  )
+}
+
+// AGY§5 AGY§8
+export function agyTrustsTheProjectAndFindsKoloftsNode(
+  lab: SshLab,
+  user: string,
+  ownersOtherSettings: Record<string, unknown> = {}
+): void {
+  const settings = { trustedWorkspaces: [`/home/${user}/proj`], ...ownersOtherSettings }
+  runOnTarget(
+    lab,
+    user,
+    [
+      'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
+      `printf '%s' ${shq(JSON.stringify(settings))} > .gemini/antigravity-cli/settings.json`,
+      'ln -s "$(command -v node)" .koloft/node/bin/node'
+    ].join(' && ')
   )
 }
 

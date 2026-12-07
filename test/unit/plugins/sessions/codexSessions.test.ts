@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import {
   CodexSessions,
+  MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS,
   machineImagesDir,
   type CodexSessionDeps
 } from '../../../../src/agents/codex/main/codexSessions'
@@ -179,9 +180,13 @@ const historyOrTrustedHooks = async (method: string) =>
 
 type MachineDeps = NonNullable<CodexSessionDeps['machine']>
 
-function fakeMachine(standIn: StandInSetup = {}): MachineDeps {
+function fakeMachine(
+  standIn: StandInSetup = {},
+  connected: (machine: string) => boolean = () => true
+): MachineDeps {
   return {
     instance: 'test',
+    connected,
     machine: (name) =>
       standInMachine(name, {
         tabFiles: () => ({ dir: directory, pushedLine: () => '' }),
@@ -340,6 +345,19 @@ describe('CodexSessions', () => {
     expect(deps.replaced).toHaveBeenCalledWith(codexSessionKey(A), codexSessionKey(B))
     bind(0, A, repo, 3, 'thread/resume')
     expect(deps.replaced).toHaveBeenCalledTimes(1)
+  })
+
+  it('says a native new started the tab over, so a room follows it even once its first turn is in; the first bind and a switch do not', async () => {
+    const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+    const startedOver = (): unknown[] =>
+      vi
+        .mocked(deps.events)
+        .mock.calls.filter(([tab, e]) => tab === id && e.type === 'bound')
+        .map(([, e]) => e.type === 'bound' && e.startedOver)
+    bind()
+    bind(0, B, repo, 2)
+    bind(0, A, repo, 3, 'thread/resume')
+    expect(startedOver()).toEqual([undefined, true, undefined])
   })
 
   it('keeps a bound run visible if saving its member fails', async () => {
@@ -941,6 +959,78 @@ describe('CodexSessions', () => {
     expect(await sessions.searchSnippets('parser')).toEqual([])
   })
 
+  // CODEX§16 CODEX§24
+  it('a search asks thread/search on each connected machine holding a thread not yet found, keys its hits with that machine, checks no other thread there, and never reaches a machine Koloft is not connected to', async () => {
+    const C = '33333333-3333-4333-8333-333333333333'
+    deps.machine = fakeMachine({}, (machine) => machine === 'box')
+    mocks.request.mockImplementation(async (method) =>
+      method === 'thread/search'
+        ? {
+            data: [
+              { snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } },
+              { snippet: 'parser in a workspace not searched', thread: { id: C, cwd: '/srv/x' } }
+            ],
+            nextCursor: null
+          }
+        : { data: [] }
+    )
+    const found: { id: string; snippet: string }[] = []
+    await sessions.searchMachines(
+      [codexSessionKey(A), codexSessionKey(B, 'box'), codexSessionKey(A, 'far')],
+      'parser',
+      new AbortController().signal,
+      (hit) => found.push(hit)
+    )
+    expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
+    expect(
+      mocks.request.mock.calls
+        .filter(([method]) => method === 'thread/searchOccurrences')
+        .map(([, params]) => params.threadId)
+    ).toEqual([B])
+    const reached = mocks.rpcOptions.map((o) => o.args ?? [])
+    expect(reached.some((args) => args.includes('box'))).toBe(true)
+    expect(reached.some((args) => args.includes('far'))).toBe(false)
+  })
+
+  // CODEX§16
+  it('a machine slow to answer a search holds its end back no longer than MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS, and its hits still come after', async () => {
+    deps.machine = fakeMachine()
+    const answer = deferred<unknown>()
+    mocks.request.mockImplementation(async (method) =>
+      method === 'thread/search' ? answer.promise : { data: [] }
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const found: { id: string; snippet: string }[] = []
+      let ended = false
+      const searching = sessions
+        .searchMachines(
+          [codexSessionKey(B, 'box')],
+          'parser',
+          new AbortController().signal,
+          (hit) => found.push(hit)
+        )
+        .then(() => {
+          ended = true
+        })
+      await vi.advanceTimersByTimeAsync(MACHINES_HOLD_A_SEARCH_OPEN_AT_MOST_MS - 1)
+      expect(ended).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await searching
+      expect(found).toEqual([])
+
+      answer.resolve({
+        data: [{ snippet: 'the parser crashed', thread: { id: B, cwd: '/srv/repo' } }],
+        nextCursor: null
+      })
+      await vi.waitFor(() =>
+        expect(found).toEqual([{ id: codexSessionKey(B, 'box'), snippet: 'the parser crashed' }])
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // CODEX§24
   it("a thread found only by the environment block Codex adds itself is left out, a thread where the person or the model said the term shows that line, and a thread Codex has not indexed yet, or could not check, keeps its thread/search hit unless that hit is one of Codex's own blocks", async () => {
     const C = '33333333-3333-4333-8333-333333333333'
@@ -1103,7 +1193,7 @@ describe('CodexSessions', () => {
     bind(0, A, worktree)
     await sessions.stop(launched.id, undefined, true)
     fs.rmSync(worktree, { recursive: true })
-    const backend = storedBackend(sessions, {} as never, {} as never)
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
     const key = codexSessionKey(A)
 
     await expect(
@@ -1343,6 +1433,7 @@ describe('CodexSessions', () => {
         sessions,
         probes,
         { runningElsewhere: async () => false } as never,
+        () => false,
         () => probes
       )
 
@@ -1374,7 +1465,8 @@ describe('CodexSessions', () => {
     const backend = storedBackend(
       sessions,
       { dirExists: dirExistsSync, occupantOf: () => null, ...gitProbes(localGitOut) },
-      { runningElsewhere: async () => false } as never
+      { runningElsewhere: async () => false } as never,
+      () => false
     )
     const key = codexSessionKey(A)
 
