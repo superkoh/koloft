@@ -953,16 +953,17 @@ const KOLOFT_ENVELOPES = [
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
-  const line = turns
+  const words = turns
     .flatMap((t) => t.said)
-    .findLast(
+    .filter(
       (l) =>
         l.who === 'owner' &&
         !KOLOFT_ENVELOPES.some((e) => l.text.startsWith(e)) &&
         !d.overseer.wrote(l.text)
     )
-  if (!line) return undefined
-  return d.ownersWords(line.text).slice(0, OWNER_WORDS_QUOTED_CHARS)
+    .map((l) => d.ownersWords(l.text).trim())
+    .findLast(Boolean)
+  return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
 }
 
 function isMe(
