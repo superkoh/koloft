@@ -32,6 +32,7 @@ import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { AGY_APP_DIR } from './agyStore'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 
 const AGY_HOMES = 'agy-homes'
@@ -572,10 +573,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     if (apiKey) usageViews.set(key, { apiKey: true })
     else if (signedIn) {
       const quota = await agyUsage(home)
-      if (!quota) agyProbedAt.set(name, Date.now())
+      if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
       usageViews.set(
         key,
-        quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
+        Array.isArray(quota)
+          ? { quota, quotaAt: Date.now() }
+          : { ...usageViews.get(key), probeError: quota }
       )
     } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
     pushHomeAccount(name, 'agy-home')
@@ -586,11 +589,17 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
   }
 
-  async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
+  async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
     const agySessions = deps.agySessions()
-    const binary = await agyBinary()
-    if (!binary) return undefined
-    return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
+    const availability = await agySessions?.availability()
+    if (availability?.available === false && availability.reason === AGY_NOT_INSTALLED)
+      return 'program-missing'
+    const binary = availability?.available && agySessions?.cliBinary
+    if (!binary) return 'network'
+    return (
+      (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
+      'network'
+    )
   }
 
   let agyProbeRound: Promise<void> | null = null

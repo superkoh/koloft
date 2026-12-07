@@ -18,6 +18,7 @@ import { costUsdOf } from '@shared/pricing'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { COULD_NOT_REACH_KOLOFT } from '@core/command'
 import { browserControlEnv } from '../../../main/browserControlEnv'
@@ -351,7 +352,7 @@ const AGY: CliSpec = {
   testCommandEnv: 'KOLOFT_AGY_CMD',
   name: 'Antigravity',
   cliName: 'Antigravity CLI',
-  notInstalled: 'Install the Antigravity CLI to start Antigravity sessions.',
+  notInstalled: AGY_NOT_INSTALLED,
   environment: withoutAnotherAccountsSignIn,
   version: /^(\d+)\.(\d+)\.(\d+)/m,
   testedLine: TESTED_AGY_LINE,
