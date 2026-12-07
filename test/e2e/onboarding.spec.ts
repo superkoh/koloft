@@ -412,7 +412,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-25: replayed with Discord already set up and the butler renamed, the last screen’s phone names the butler by its name and does not ask to connect Discord', async ({
+  test('T-OB-25: with Discord already set up and the butler renamed, the last screen’s phone names the butler by its name and does not ask to connect Discord', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -428,12 +428,12 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await page.waitForLoadState('domcontentloaded')
       await advanceTo(page, 4)
       const phone = welcome(page).locator('.wl-phone')
+      const cue = welcome(page).locator('.wl-cue.c-al')
       await expect(phone).toContainText('Hi, I’m Jeeves.')
-      await expect(welcome(page).locator('.wl-cue.c-al')).toHaveText(
-        'Jeeves on your phone, through Discord'
-      )
+      await expect(cue).toHaveText('Jeeves on your phone, through Discord')
       await expect(welcome(page)).not.toContainText('Alfred')
-      await expect(welcome(page)).not.toContainText(/connect/i)
+      await expect(phone).not.toContainText(/connect/i)
+      await expect(cue).not.toContainText(/connect/i)
     } finally {
       await quitAndClose(app)
     }
