@@ -1237,14 +1237,13 @@ files directly. The check lists both as breaking the rule
 
 `npm run check:plugin-imports` lists each import under `src/` that breaks the rule; it does
 not read the tests. It only reports and never fails the build. On `main` at the commit this
-page was last checked against, it listed 559 imports, in five kinds:
+page was last checked against, it listed 552 imports, in four kinds:
 
 | Kind | Count | What it is |
 |---|---|---|
 | names a plugin outside the lists | 50 | app code, mostly `src/main/`, that imports a plugin's `api.ts`, `main/` or `shared/` files directly |
 | imports `src/shared/` | 294 | plugin code that imports `src/shared/`, which is not core |
 | imports app code outside `src/core` | 204 | plugin code that imports the app's own code, such as `src/main/` modules or the window's store, icons and slots |
-| imports the `api.ts` of a plugin not in its needs | 7 | Discord's code using Sessions core's `api.ts`, and Sessions core's hook scripts using Discord's and the Butler's |
 | imports a plugin past its `api.ts` and `windowApi.ts` | 4 | Discord's code that imports Sessions core's `main/` files for its question cards |
 
 ## Not built or not decided
