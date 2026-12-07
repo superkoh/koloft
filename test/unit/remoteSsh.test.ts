@@ -121,6 +121,20 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
   })
+
+  it('a command started on the shared connection that drops after another was refused there does not move the machine back', async () => {
+    const opts = { controlDir: tmp }
+    sshThat(
+      [
+        'case "$*" in *drops-later*) /bin/sleep 0.3; exit 255;; esac',
+        'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
+      ].join('\n')
+    )
+    await Promise.all([runSsh('busy-box', 'drops-later', opts), runSsh('busy-box', 'true', opts)])
+    sshThat('exit 0')
+    await runSsh('busy-box', 'true', opts)
+    expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill'])
+  })
 })
 
 describe('what the sidebar says when a machine cannot be reached', () => {

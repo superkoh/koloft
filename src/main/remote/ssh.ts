@@ -58,9 +58,13 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
 }
 
 // PLATFORM§33
-function noteMasterRoom<R extends { code: number | null; stderr: string }>(host: string, r: R): R {
+function noteMasterRoom<R extends { code: number | null; stderr: string }>(
+  host: string,
+  ranOnSpill: boolean,
+  r: R
+): R {
   if (refusedByAFullMaster(r)) spilledHosts.add(host)
-  else if (r.code === SSH_LINK_BROKE_EXIT) spilledHosts.delete(host)
+  else if (ranOnSpill && r.code === SSH_LINK_BROKE_EXIT) spilledHosts.delete(host)
   return r
 }
 
@@ -208,6 +212,7 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
+  const ranOnSpill = spilledHosts.has(host)
   const args = [
     ...(opts.input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
@@ -218,7 +223,7 @@ export function runSshBytes(
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input: opts.input
-  }).then((r) => noteMasterRoom(host, { ...r, stdout: answerOf(sent, r.stdout) }))
+  }).then((r) => noteMasterRoom(host, ranOnSpill, { ...r, stdout: answerOf(sent, r.stdout) }))
 }
 
 // PLATFORM§33
@@ -236,6 +241,7 @@ export function listenOverSsh(
   onEnd: () => void
 ): () => void {
   const sent = markedFirst(remoteCmd)
+  const ranOnSpill = spilledHosts.has(host)
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -250,7 +256,7 @@ export function listenOverSsh(
     .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
   child.on('close', (code) => {
-    noteMasterRoom(host, { code, stderr })
+    noteMasterRoom(host, ranOnSpill, { code, stderr })
     onEnd()
   })
   return () => child.kill()
@@ -283,6 +289,7 @@ export function rsyncPull(
   opts: { controlDir: string; timeoutMs?: number }
 ): Promise<RunResult> {
   fs.mkdirSync(localDir, { recursive: true })
+  const ranOnSpill = spilledHosts.has(host)
   return run(
     'rsync',
     [
@@ -295,5 +302,5 @@ export function rsyncPull(
       `${localDir}/`
     ],
     opts.timeoutMs ?? 12_000
-  ).then((r) => noteMasterRoom(host, r))
+  ).then((r) => noteMasterRoom(host, ranOnSpill, r))
 }
