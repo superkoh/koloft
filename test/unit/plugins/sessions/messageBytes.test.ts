@@ -576,9 +576,17 @@ async function stage(kind: Kind): Promise<Stage> {
         NO_RESUME_IS_PLANNED_HERE,
         () => NO_RESUME_IS_PLANNED_HERE,
         noteKoloftSent,
-        async () => undefined
+        async () => undefined,
+        () => false
       ),
-    agy: agy && agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+    agy:
+      agy &&
+      agyBackend(
+        agy,
+        NO_RESUME_IS_PLANNED_HERE,
+        () => NO_RESUME_IS_PLANNED_HERE,
+        () => false
+      )
   } as Record<BackendId, SessionMessages>
   const messaging = sessionMessaging({
     hosts: {

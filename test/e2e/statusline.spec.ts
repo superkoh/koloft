@@ -9,6 +9,7 @@ import {
   gitCommitAll,
   runIn,
   gitInit,
+  newSessionInWith,
   openWorktreeSession,
   startSessionIn,
   waitBooted,
@@ -18,6 +19,7 @@ import { fakeCodexLog, startCodex } from './helpers/codex'
 import { agyReady } from './helpers/remote'
 import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
+  agyStatusLineShowsTheSessionCostOnTheNextTurn,
   CACHE_SEGMENT,
   FAKE_CLAUDES_EFFORT,
   promptCacheAfterAReply,
@@ -276,6 +278,24 @@ test.describe('built-in statusline', () => {
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyStatusLineDrawnAgainAfterItsFolderIsRemoved(page, tabId!, tree)
       expect(agySessionCalls(env)).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§11
+  test('an Antigravity session’s status line shows what its turns cost so far', async ({ env }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, 'ws-a', 'Antigravity')
+      await agyReady(page)
+      const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, env.home)
     } finally {
       await quitAndClose(app)
     }

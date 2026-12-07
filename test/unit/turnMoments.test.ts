@@ -19,7 +19,9 @@ import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHo
 
 const turn = { reply: 'done', said: [] } as unknown as Turn
 
-function wired(o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean } = {}): {
+function wired(
+  o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean; turnsYet?: boolean } = {}
+): {
   moments: Moments
   calls: string[]
   settle: () => Promise<void>
@@ -86,7 +88,7 @@ function wired(o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean 
     rooms: () => ({
       bound: async (tabId, _key, fresh) => say('rooms.bound')(tabId, await fresh())
     }),
-    noTurnsYet: async () => true,
+    noTurnsYet: async () => !o.turnsYet,
     buttons: () => null,
     askChannelOf: () => undefined,
     pendingAskOf: async () => undefined,
@@ -166,7 +168,12 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
   it('a bind reaches slash commands, the butler, the Inbox, scheduled runs and Discord; the butler’s own tab also wakes the asleep watch and the answerable marks', async () => {
     for (const butlerTab of [false, true]) {
       const { moments, calls, settle } = wired({ butlerTab })
-      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: false })
+      void moments.announce(SESSION_BOUND, {
+        tabId: 't1',
+        key: 'k1',
+        idleCompaction: false,
+        startedOver: false
+      })
       await settle()
       expect(calls).toEqual([
         'slash.bound t1 k1',
@@ -180,18 +187,30 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a room counts a bind as a new conversation only when it is no idle compaction and the session has no turn yet', async () => {
-    const { moments, calls, settle } = wired()
-    void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: true })
-    await settle()
-    expect(calls).toContain('rooms.bound t1 false')
+  it('a room counts a bind as a new conversation when it is no idle compaction and the agent says the tab started over, or the session has no turn yet', async () => {
+    for (const [bind, turnsYet, fresh] of [
+      [{ idleCompaction: true, startedOver: false }, false, false],
+      [{ idleCompaction: false, startedOver: false }, false, true],
+      [{ idleCompaction: false, startedOver: false }, true, false],
+      [{ idleCompaction: false, startedOver: true }, true, true]
+    ] as const) {
+      const { moments, calls, settle } = wired({ turnsYet })
+      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', ...bind })
+      await settle()
+      expect(calls).toContain(`rooms.bound t1 ${fresh}`)
+    }
   })
 
   it('while Discord is off a bind still reaches its rooms, so a room follows a new conversation started then, but not its typing', async () => {
     const { moments, calls, settle } = wired()
     try {
       knowPluginStates({ discord: { on: false } })
-      void moments.announce(SESSION_BOUND, { tabId: 't1', key: 'k1', idleCompaction: false })
+      void moments.announce(SESSION_BOUND, {
+        tabId: 't1',
+        key: 'k1',
+        idleCompaction: false,
+        startedOver: false
+      })
       await settle()
     } finally {
       knowPluginStates({})

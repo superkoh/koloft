@@ -29,6 +29,7 @@ import {
   killFakeRemote,
   liveTmuxSessions,
   machineAgyCalls,
+  machineCodexLog,
   machineHome,
   mirrorProjectDir,
   REMOTE_HOST,
@@ -425,7 +426,7 @@ test.describe('Search conversations (⌘P, then ⌥⏎) · finds a session by it
       }
     })
 
-    test('a cold Codex thread on an ssh machine is found by its title, named with its host, and resumes there', async ({
+    test("a cold Codex thread on an ssh machine is found by its title, and by what the model said through that machine's app-server, named with its host, and resumes there", async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -450,6 +451,24 @@ test.describe('Search conversations (⌘P, then ⌥⏎) · finds a session by it
         const [{ sessionId: thread }] = codexCalls(env)
         await closeActiveTab(app, page)
         await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+
+        const said = await remoteHit(
+          app,
+          page,
+          'fixture ANSWERED',
+          'Codex plans on the build machine',
+          'Codex'
+        )
+        await expect(said.locator('.restore-snippet b')).toHaveText('fixture answered')
+        expect(
+          machineCodexLog<{ frame: { method?: string; params?: { searchTerm?: string } } }>(
+            env,
+            'fake-codex-wire.jsonl'
+          ).some(
+            ({ frame }) =>
+              frame.method === 'thread/search' && frame.params?.searchTerm === 'fixture ANSWERED'
+          )
+        ).toBe(true)
 
         const found = await remoteHit(
           app,

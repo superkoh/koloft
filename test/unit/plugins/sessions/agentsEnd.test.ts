@@ -78,7 +78,8 @@ function backendsOf(
       storedBackend(
         sessions as unknown as Parameters<typeof storedBackend>[0],
         NO_RESUME_IS_PLANNED_HERE,
-        ITS_OWN_ANSWERS
+        ITS_OWN_ANSWERS,
+        () => false
       )
     )
   ]
