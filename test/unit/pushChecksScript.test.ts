@@ -6,6 +6,7 @@ import path from 'path'
 
 const script = path.resolve(__dirname, '../../scripts/push-checks.mjs')
 const depsStateScript = path.resolve(__dirname, '../../scripts/worktree-deps-state.mjs')
+const devChecksScript = path.resolve(__dirname, '../../scripts/dev-checks.mjs')
 const GIT_ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Test',
@@ -31,6 +32,7 @@ function repo({ nodeModules = true } = {}): string {
   fs.mkdirSync(path.join(root, 'scripts'))
   fs.copyFileSync(script, path.join(root, 'scripts', 'push-checks.mjs'))
   fs.copyFileSync(depsStateScript, path.join(root, 'scripts', 'worktree-deps-state.mjs'))
+  fs.copyFileSync(devChecksScript, path.join(root, 'scripts', 'dev-checks.mjs'))
   if (nodeModules) fs.mkdirSync(path.join(root, 'node_modules'))
   return root
 }

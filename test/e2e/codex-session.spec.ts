@@ -55,6 +55,7 @@ import {
   writePlan
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
+import { expectBranchGone } from './helpers/gitFixture'
 import {
   AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
@@ -954,7 +955,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/cold/)
       await expect.poll(() => fs.existsSync(first.cwd)).toBe(false)
-      expect(branches()).toBe('')
+      await expectBranchGone(env.workspaces.a, 'worktree-codex-clean')
 
       await codexRows(page).click()
       await expect.poll(() => codexCalls(env).length).toBe(2)
@@ -2404,11 +2405,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       const tree = first.cwd
       expect(path.basename(path.dirname(tree))).toBe('worktrees')
       const branch = `worktree-${path.basename(tree)}`
-      const branchListed = (): string =>
-        execFileSync('git', ['branch', '--list', branch], {
-          cwd: env.workspaces.a,
-          encoding: 'utf8'
-        }).trim()
       fs.mkdirSync(path.join(tree, 'build'))
       fs.writeFileSync(path.join(tree, 'build', 'out.txt'), 'made by the run')
       await expect(dlg.locator('.job-last')).toContainText('done — waiting for you', {
@@ -2423,7 +2419,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(codexRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(branchListed()).toBe('')
+      await expectBranchGone(env.workspaces.a, branch)
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
