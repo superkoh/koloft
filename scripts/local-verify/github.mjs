@@ -94,13 +94,17 @@ export function githubVia({ cwd, run = exec, wait = pause }) {
             '--limit',
             '200',
             '--json',
-            'number,headRefOid,headRefName,isCrossRepository'
+            'number'
           ],
           `listing PRs labelled ${label}`
         )
       )
+      const stillQueued = (await Promise.all(prs.map((p) => pr(p.number)))).filter(
+        (p) =>
+          p.state === 'OPEN' && p.baseRefName === base && p.labels.some((l) => l.name === label)
+      ) // PLATFORM§32
       const withTimes = await Promise.all(
-        prs.map(async (p) => {
+        stillQueued.map(async (p) => {
           const events = jsonLines(
             await gh(
               [

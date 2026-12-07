@@ -395,6 +395,15 @@ describe('a batch merged one PR at a time (way A)', () => {
     expect(r.prs.get(2)!.labels).toEqual([])
   })
 
+  it('sends back a PR whose branch is gone and merges the rest', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    git(r.origin, 'update-ref', '-d', 'refs/heads/pr-1')
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [2], rejected: [1] })
+  })
+
   it('stops before stitching anything when the last finished CI run on the base failed', async () => {
     const r = rig()
     r.openPr(1, { 'a.txt': 'a\n' })

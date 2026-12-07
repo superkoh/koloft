@@ -84,8 +84,10 @@ export function makeBatch({
   }
 
   async function verifyHere(what) {
-    await ensureDeps(dir)
-    return withHeartbeat(log, what, () => verifyDir(dir))
+    return withHeartbeat(log, what, async () => {
+      await ensureDeps(dir)
+      return verifyDir(dir)
+    })
   }
 
   function settle(p, outcome, why = null) {
@@ -137,18 +139,18 @@ export function makeBatch({
   }
 
   async function fetchPrs(prs) {
-    await g([
-      'fetch',
-      '--quiet',
-      'origin',
-      ...prs.map((p) => `+refs/heads/${p.headRefName}:refs/local-verify/pr/${p.number}`)
-    ])
-    return Promise.all(
-      prs.map(async (p) => ({
-        ...p,
-        head: await g(['rev-parse', `refs/local-verify/pr/${p.number}`])
-      }))
-    )
+    const fetched = []
+    for (const p of prs) {
+      const ref = `refs/local-verify/pr/${p.number}`
+      const r = await run(
+        'git',
+        ['fetch', '--quiet', 'origin', `+refs/heads/${p.headRefName}:${ref}`],
+        { cwd: dir }
+      )
+      if (r.status === 0) fetched.push({ ...p, head: await g(['rev-parse', ref]) })
+      else await reject(p, `Its branch ${p.headRefName} could not be fetched: ${r.stderr.trim()}`)
+    }
+    return fetched
   }
 
   async function e2eOf(p) {
@@ -358,21 +360,28 @@ export function makeBatch({
     })
     log(`Batch ${id}: ${queued.map((p) => `#${p.number}`).join(' ')} onto ${base} ${baseHead}`)
     const ready = []
-    for (const p of queued.filter((q) => q.isCrossRepository))
-      await reject(p, 'It comes from a fork, whose branch the merger cannot push to.')
-    for (const p of await fetchPrs(queued.filter((q) => !q.isCrossRepository))) {
-      const e2e = await e2eOf(p)
-      if (e2e.reject) await reject(p, e2e.reject)
-      else ready.push({ ...p, e2e })
-    }
     let outcome = 'done'
     let halted = null
     try {
+      for (const p of queued.filter((q) => q.isCrossRepository))
+        await reject(p, 'It comes from a fork, whose branch the merger cannot push to.')
+      for (const p of await fetchPrs(queued.filter((q) => !q.isCrossRepository))) {
+        const e2e = await e2eOf(p)
+        if (e2e.reject) await reject(p, e2e.reject)
+        else ready.push({ ...p, e2e })
+      }
       await attempt(ready, baseHead)
     } catch (error) {
-      if (!(error instanceof Halt)) throw error
-      outcome = 'halted'
-      halted = await haltReport(error.cause, ready)
+      if (error instanceof Halt) {
+        outcome = 'halted'
+        halted = await haltReport(error.cause, ready)
+      } else {
+        outcome = 'crashed'
+        log(`!!! The batch broke off before merging anything more: ${error.stack ?? error}`)
+        for (const p of queued.filter((q) => !resolved.has(q.number)))
+          settle(p, OUTCOME.stopped, `the merger broke off: ${error.message}`)
+        halted = { error: error.message }
+      }
     }
     const merged = queued
       .filter((p) => resolved.get(p.number) === OUTCOME.merged)
