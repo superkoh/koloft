@@ -1574,6 +1574,22 @@ the removal if Koloft quits first.
   - The tab's hooks got a SessionStart `source=startup` carrying a third
     `session_id`, which never wrote a transcript, at the same second. Every later
     Stop / UserPromptSubmit carried the new id.
+- **← on an empty prompt moves the conversation into the background service while the
+  window's claude stays up as the agents view, and the conversation's tool shells are
+  children of the service's process, not of the window's claude.** 2026-12-07, CC
+  2.1.339 darwin-arm64, a Koloft tab on the dev Mac, 1 run: one finished turn, then a
+  single Left key. The screen became the agents view ("Your session moved to the
+  background · enter to open"); the tab's own claude kept running. The tab's hooks got a
+  SessionStart `source=startup` with an id that wrote no transcript, and nothing for
+  the moved conversation until its next prompt. The conversation ran as `…/versions/2.1.339
+  --session-id <new> --fork-session --resume <old transcript> --settings <the tab's
+  file>` under a `claude --bg-pty-host …` whose parent is not the tab, listed by
+  `claude agents --json` as `kind: "background"`. A prompt sent to it (SendMessage) came
+  to the tab's hooks under `<new>`; it started `perl -e 'sleep 900'` with
+  `run_in_background`, whose `zsh -c … eval` shell was a direct child of that process
+  with fd 1 on `<scratch>/<new>/tasks/<id>.output`, and the Stop listed it
+  (`bgl` `<id>:shell`). Enter in the agents view (bringing it back) was not driven, so
+  where its shells sit after that is inferred, not checked.
 - **After `/background` the background process reads the `--settings` file by its path
   once the window's claude has already exited; with the file gone it never starts.**
   2026-11-25, CC 2.1.332 linux-arm64 in the e2e SSH lab image (Docker, `--network none`,
