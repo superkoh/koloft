@@ -87,6 +87,7 @@ const BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S = 15
 const MODEL_CALL_THAT_NEVER_ANSWERS_ON_ITS_OWN_MS = '600000'
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
 
 const accountFolder = (env: E2EEnv, name = E2E_AGY_ACCOUNT): string =>
   path.join(machineHome(env), '.koloft', 'agy', name)
@@ -596,6 +597,36 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       )
       await page.keyboard.press('Escape')
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§10 AGY§11
+  test('agy on the machine answering while a command it started still runs in the background, then carrying on by itself once that command ends, shows the row working again until its last answer', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const command = `sleep ${BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S}`
+      await runIn(page, centerTerm(page), `/bg-carry-on ${command}`)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+        .toContain(`Carrying on after ${command}`)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      await page.waitForTimeout(A_LATER_MIRROR_PULL_HAS_LANDED_MS)
+      expect(await row.getAttribute('class')).toMatch(/\bst-working\b/)
+      fs.writeFileSync(path.join(machineHome(env), 'fake-agy-carry-on-go'), '')
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
     } finally {
       await quitAndClose(app)
