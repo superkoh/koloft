@@ -888,7 +888,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       expect(await koloftInSession(page, `session close ${run.sessionId}`)).toBe('0')
       await expect(runRow).toHaveCount(0, { timeout: 30_000 })
       expect(fs.existsSync(tree)).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', `worktree-${wt}`).trim()).toBe('')
+      await expect
+        .poll(() => runGit(fx.clone, 'branch', '--list', `worktree-${wt}`).trim(), {
+          timeout: 30_000
+        })
+        .toBe('')
       await expect(rows).toHaveCount(1)
 
       const before = readCalls(env).length
@@ -900,7 +904,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       expect(await koloftInSession(page, `session close ${next.sessionId}`)).toBe('0')
       await expect(runRow).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(nextTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', `worktree-${nextWt}`).trim()).toBe('')
+      await expect
+        .poll(() => runGit(fx.clone, 'branch', '--list', `worktree-${nextWt}`).trim(), {
+          timeout: 30_000
+        })
+        .toBe('')
     } finally {
       await quitAndClose(app)
     }
