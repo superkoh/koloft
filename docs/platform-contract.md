@@ -4604,3 +4604,27 @@ installer in the tab's shell and needs its end mark to print however the install
 Koloft dependents: the statusline tests that start a statusline from a removed folder
 (`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
 since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.
+
+## §81 macOS bash 3.2: a TERM trap that exits during `read -t` can leave the shell spinning for good
+
+- **If a trap runs `exit` while `read -t N` waits, and the EXIT trap then takes longer than
+  what is left of N, the shell never ends: it spins one CPU core at ~98% inside
+  `_sigtramp`, and TERM no longer ends it (only SIGKILL does).** The `read`'s own timer
+  still fires after the `read` is gone. A script of
+  `trap 'sleep 2; rm -f "$t"' EXIT; trap 'exit 143' TERM; while :; do read -t 1 <> "$t"; done`
+  (with `$t` a FIFO) given SIGTERM at a random moment: 10 of 10 stuck. The same with
+  `trap 'ended=1' TERM` and the loop ending on `$ended` before it exits: 0 of 10.
+- **With a fast EXIT trap it is rare, not gone.** Koloft's Claude Code ask hook as it was
+  (`trap 'exit 143' TERM`, an EXIT trap of one `rm -f`, `read -t 1` on a FIFO) given SIGTERM
+  at a random moment, eight at a time next to a running e2e suite: 2 of 300 stuck with its
+  folder kept, 1 of 300 with its folder removed first. `sample` of each stuck one showed
+  only `_sigtramp`/`__sigreturn`; one left behind by a unit test ran for 12 days. The hook
+  with `trap 'ended=1' TERM`, under the same runs: 0 of 300 each way.
+- **When the folder a `read -t 1 <> "$fifo"` redirects from is removed, the redirection
+  fails at once,** so a loop around it no longer waits a second per turn: it spins at
+  96–100% CPU (`sample`: `open` failing in a loop) until something else ends it.
+- Measured 2026-12-07, macOS 27.2.1, `/bin/bash` 3.2.57, Node 24.22.3.
+
+Koloft dependents: the Claude Code ask hook (`src/agents/claude/main/claudeHooks.ts`)
+only notes a TERM and exits at the top of its wait loop, and leaves that loop at once
+when its FIFO is gone.
