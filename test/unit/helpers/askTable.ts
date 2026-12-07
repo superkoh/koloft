@@ -491,8 +491,11 @@ const SITUATIONS: Situation[] = [
       }
     },
     agy: {
-      tool: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } },
-      status: { kind: 'permission', msg: 'Approve Schedule' }
+      tool: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'probe', ToolName: 'ping', Arguments: { host: 'example.com' } }
+      },
+      status: { kind: 'permission', msg: 'Approve McpTool: probe/ping' }
     },
     replies: ['yes', 'no', 'maybe']
   },
@@ -536,8 +539,6 @@ const SAMPLES_NOT_MEASURED: Record<string, string> = {
     '`item/commandExecution/requestApproval` with no params, the sample of codexObservation.test.ts; other `…/requestApproval` kinds are not probed yet (CODEX§3)',
   'use-another-tool-nothing-said/agy':
     'a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured',
-  'use-another-tool-named/agy':
-    'the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger',
   'use-another-tool-named/codex':
     'the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta'
 }
