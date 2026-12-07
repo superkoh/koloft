@@ -236,28 +236,24 @@ describe('session-level traffic', () => {
   })
 
   // PLATFORM§14
-  it('the colour scheme a client sets by itself on attach never reaches the page; one it asks for does, and so does every later one on that session', async () => {
+  it('the page keeps the system colour scheme until a client asks for one other than light; the rest of each media call goes through', async () => {
     const sid = await attached()
-    const unasked = {
+    const media = (scheme: string, motion = 'no-preference'): Record<string, unknown> => ({
       media: '',
       features: [
-        { name: 'prefers-color-scheme', value: 'light' },
-        { name: 'prefers-reduced-motion', value: 'no-preference' },
+        { name: 'prefers-color-scheme', value: scheme },
+        { name: 'prefers-reduced-motion', value: motion },
         { name: 'forced-colors', value: 'none' },
         { name: 'prefers-contrast', value: 'no-preference' }
       ]
-    }
-    const dark = {
-      media: '',
-      features: [{ ...unasked.features[0], value: 'dark' }, ...unasked.features.slice(1)]
-    }
-    await cmd(2, 'Emulation.setEmulatedMedia', unasked, sid)
-    await cmd(3, 'Emulation.setEmulatedMedia', dark, sid)
-    await cmd(4, 'Emulation.setEmulatedMedia', unasked, sid)
+    })
+    await cmd(2, 'Emulation.setEmulatedMedia', media('light'), sid)
+    await cmd(3, 'Emulation.setEmulatedMedia', media('light', 'reduce'), sid)
+    await cmd(4, 'Emulation.setEmulatedMedia', media('dark'), sid)
+    await cmd(5, 'Emulation.setEmulatedMedia', media('light'), sid)
 
-    expect(reply(2)).toEqual({ id: 2, sessionId: sid, result: {} })
     const sentToThePage = vi.mocked(backend.forward).mock.calls.map((c) => c[3])
-    expect(sentToThePage).toEqual([dark, unasked])
+    expect(sentToThePage).toEqual([media(''), media('', 'reduce'), media('dark'), media('light')])
   })
 
   // PLATFORM§16

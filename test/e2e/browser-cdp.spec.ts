@@ -567,7 +567,8 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
             .pages()
             .find((p) => p.url().endsWith('/seen'))
         await expect.poll(driven, { timeout: 30_000 }).toBeDefined()
-        expect(await driven()!.evaluate('1 + 1')).toBe(2)
+        await expect.poll(() => driven()!.frames().length, { timeout: 30_000 }).toBe(3)
+        for (const f of driven()!.frames()) expect(await f.evaluate('1 + 1')).toBe(2)
         expect(await whatEachFrameReads()).toEqual(nobodyAttached)
       } finally {
         await again?.close().catch(() => {})

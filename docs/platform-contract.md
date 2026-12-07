@@ -970,18 +970,19 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   {enabled: true}` to the page's session and `Emulation.setEmulatedMedia` with
   `prefers-color-scheme: light` to the page's and to each cross-site iframe's session.
   Forwarded, every frame read `prefers-color-scheme: dark` false, and the top frame's
-  `document.hasFocus()` turned from false to true (the iframes stayed false). With the
-  attach-time media call answered by the relay and not sent on, every frame read dark
-  as it did with no client (4 of 4). A call that asks for anything else
-  (`emulateMedia({colorScheme: 'dark'})`, `{media: 'print'}`) carries other values,
-  while `emulateMedia({colorScheme: 'light'})` sends exactly the attach call's.
+  `document.hasFocus()` turned from false to true (the iframes stayed false). With
+  `prefers-color-scheme` sent on as `''` (no override), every frame read dark as it did
+  with no client. Every later `emulateMedia` call (`{reducedMotion: 'reduce'}`,
+  `{media: 'print'}`) sends all four features again, `light` among them unless it asks
+  for another scheme, so `emulateMedia({colorScheme: 'light'})` cannot be told from the
+  attach call.
 - **Focus emulation is what lets a hidden driven page hear focus events.** Same day and
   setup, a form page in a Workbench page nobody is looking at, Playwright `fill` on two
   fields then `click` on a button: with focus emulation off the page heard only
   `change` on each field and one `blur` on `window` — no `focus`, `blur`, `focusin` or
   `focusout` on a field, so an `onblur` check never ran; with it on the page heard every
-  one of them, in order. The person in rounds 3 and 5 clicked in the page they saw, so
-  its top frame had focus either way (inferred, not checked).
+  one of them, in order. A page a person has clicked in has top-frame focus with or
+  without emulation (inferred, not checked).
 
 ## §15 Chrome extensions in Electron (electron-chrome-extensions)
 

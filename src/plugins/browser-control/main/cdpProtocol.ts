@@ -40,26 +40,23 @@ function raceBudget(work: Promise<unknown>, ms: number): Promise<void> {
 
 export const RELAY_BROWSER_TARGET_ID = 'KOLOFT-BROWSER'
 
+const COLOR_SCHEME = 'prefers-color-scheme'
 // PLATFORM§14
-const MEDIA_A_CLIENT_ASKS_FOR_UNASKED: Record<string, string> = {
-  'prefers-color-scheme': 'light',
-  'prefers-reduced-motion': 'no-preference',
-  'forced-colors': 'none',
-  'prefers-contrast': 'no-preference'
+const SCHEME_A_CLIENT_SETS_UNASKED = 'light'
+const NO_OVERRIDE = ''
+
+type MediaFeature = { name?: unknown; value?: unknown }
+
+function schemesIn(params: Record<string, unknown>): MediaFeature[] {
+  const features = Array.isArray(params.features) ? (params.features as MediaFeature[]) : []
+  return features.filter((f) => f?.name === COLOR_SCHEME)
 }
 
-function asksOnlyForWhatAClientSetsUnasked(params: Record<string, unknown>): boolean {
-  const features = Array.isArray(params.features) ? params.features : []
-  return (
-    !params.media &&
-    features.every((f: { name?: unknown; value?: unknown }) => {
-      const name = String(f?.name ?? '')
-      return (
-        name in MEDIA_A_CLIENT_ASKS_FOR_UNASKED &&
-        MEDIA_A_CLIENT_ASKS_FOR_UNASKED[name] === f?.value
-      )
-    })
+function withTheSystemScheme(params: Record<string, unknown>): Record<string, unknown> {
+  const features = (params.features as MediaFeature[]).map((f) =>
+    f?.name === COLOR_SCHEME ? { ...f, value: NO_OVERRIDE } : f
   )
+  return { ...params, features }
 }
 
 interface Incoming {
@@ -109,7 +106,7 @@ export class CdpProtocol {
   private readonly owners = new Map<string, string>()
   private readonly attaching = new Map<string, Promise<string>>()
   private readonly destroyCountsNeverPruned = new Map<string, number>()
-  private readonly sessionsThatAskedForMedia = new Set<string>()
+  private readonly sessionsThatAskedForAScheme = new Set<string>()
   private autoAttach = false
   private discovering = false
   private nextSession = 1
@@ -232,13 +229,19 @@ export class CdpProtocol {
     const targetId = this.owners.get(sessionId)
     if (!targetId) throw new Error(`no session ${sessionId}`)
     if (method === 'Page.bringToFront') return {}
-    if (method === 'Emulation.setEmulatedMedia' && !this.sessionsThatAskedForMedia.has(sessionId)) {
-      if (asksOnlyForWhatAClientSetsUnasked(params)) return {}
-      this.sessionsThatAskedForMedia.add(sessionId)
-    }
     const guestId = this.guestFor(targetId)
     const sub = this.sessions.get(targetId) === sessionId ? undefined : sessionId
-    return await this.backend.forward(targetId, guestId, method, params, sub)
+    const sent =
+      method === 'Emulation.setEmulatedMedia' ? this.mediaToSend(sessionId, params) : params
+    return await this.backend.forward(targetId, guestId, method, sent, sub)
+  }
+
+  private mediaToSend(sessionId: string, params: Record<string, unknown>): Record<string, unknown> {
+    const schemes = schemesIn(params)
+    if (schemes.some((f) => f.value !== SCHEME_A_CLIENT_SETS_UNASKED && f.value !== NO_OVERRIDE))
+      this.sessionsThatAskedForAScheme.add(sessionId)
+    if (this.sessionsThatAskedForAScheme.has(sessionId) || schemes.length === 0) return params
+    return withTheSystemScheme(params)
   }
 
   async targetCreated(t: RelayTarget): Promise<void> {
@@ -358,7 +361,11 @@ export class CdpProtocol {
     const sessionId = this.sessions.get(targetId)
     if (!sessionId) return
     this.sessions.delete(targetId)
-    for (const [sid, owner] of this.owners) if (owner === targetId) this.owners.delete(sid)
+    for (const [sid, owner] of this.owners) {
+      if (owner !== targetId) continue
+      this.owners.delete(sid)
+      this.sessionsThatAskedForAScheme.delete(sid)
+    }
     this.backend.detachGuest(targetId)
     this.send({
       method: 'Target.detachedFromTarget',

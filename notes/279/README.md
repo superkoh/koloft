@@ -16,13 +16,12 @@ captcha and click "Create" by hand. Look at `POST /api/v9/applications`:
 
 ## What the branch changes
 
-- The relay answers a client's attach-time `Emulation.setEmulatedMedia`
-  (`prefers-color-scheme: light` plus three defaults) itself and does not send it to
-  the page, so the page keeps the system colour scheme. A call that asks for anything
-  else (`emulateMedia({ colorScheme: 'dark' })`, `{ media: 'print' }`) still goes
-  through, and so does every later call on that session.
-  `emulateMedia({ colorScheme: 'light' })` as the first call sends exactly the attach
-  call, so it gives the system scheme instead of light.
+- The relay sends a client's `Emulation.setEmulatedMedia` on with
+  `prefers-color-scheme: light` turned into "no override", so the page keeps the system
+  colour scheme; the rest of the call (print, reduced motion) goes through as asked.
+  Once a session asks for another scheme (`emulateMedia({ colorScheme: 'dark' })`),
+  its calls go through unchanged, light too. `emulateMedia({ colorScheme: 'light' })`
+  before that cannot be told from the attach call, so it gives the system scheme.
 - Focus emulation stays on. Without it, a hidden page that an agent drives hears no
   focus or blur events (measured below), so forms that check a field on blur, menus
   that open on focus and the input-method hand-back (§10) would stop working. In rounds
