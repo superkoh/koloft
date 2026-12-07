@@ -970,8 +970,18 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   {enabled: true}` to the page's session and `Emulation.setEmulatedMedia` with
   `prefers-color-scheme: light` to the page's and to each cross-site iframe's session.
   Forwarded, every frame read `prefers-color-scheme: dark` false, and the top frame's
-  `document.hasFocus()` turned from false to true (the iframes stayed false). Answered
-  by the relay itself, every frame read as it did with no client.
+  `document.hasFocus()` turned from false to true (the iframes stayed false). With the
+  attach-time media call answered by the relay and not sent on, every frame read dark
+  as it did with no client (4 of 4). A call that asks for anything else
+  (`emulateMedia({colorScheme: 'dark'})`, `{media: 'print'}`) carries other values,
+  while `emulateMedia({colorScheme: 'light'})` sends exactly the attach call's.
+- **Focus emulation is what lets a hidden driven page hear focus events.** Same day and
+  setup, a form page in a Workbench page nobody is looking at, Playwright `fill` on two
+  fields then `click` on a button: with focus emulation off the page heard only
+  `change` on each field and one `blur` on `window` — no `focus`, `blur`, `focusin` or
+  `focusout` on a field, so an `onblur` check never ran; with it on the page heard every
+  one of them, in order. The person in rounds 3 and 5 clicked in the page they saw, so
+  its top frame had focus either way (inferred, not checked).
 
 ## §15 Chrome extensions in Electron (electron-chrome-extensions)
 
@@ -1386,9 +1396,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   Workbench page with no relay client read `prefers-color-scheme: light` with the
   system set to dark, until the suite's own `Page` for that guest called
   `emulateMedia({ colorScheme: null })`; and that call, made after a relay client's own
-  `Emulation.setEmulatedMedia`, undid the client's too (the last one sent wins). So a
-  case about what a relay client makes a page see clears the suite's emulation first,
-  then attaches the client. Measured 2026-12-07, Electron 43.8.7, Playwright 1.65.
+  `Emulation.setEmulatedMedia`, undid the client's too (the last one sent wins). A
+  cross-site iframe sometimes still read light right after that call, and read dark
+  once the call was repeated. So a case about what a relay client makes a page see
+  clears the suite's emulation first, until every frame reads the system's, then
+  attaches the client. Measured 2026-12-07, Electron 43.8.7, Playwright 1.65.
 
 ## §19 The `ws` library (8.x)
 

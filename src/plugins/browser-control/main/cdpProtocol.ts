@@ -41,10 +41,26 @@ function raceBudget(work: Promise<unknown>, ms: number): Promise<void> {
 export const RELAY_BROWSER_TARGET_ID = 'KOLOFT-BROWSER'
 
 // PLATFORM§14
-const EMULATION_A_PAGE_WOULD_SEE = new Set([
-  'Emulation.setFocusEmulationEnabled',
-  'Emulation.setEmulatedMedia'
-])
+const MEDIA_A_CLIENT_ASKS_FOR_UNASKED: Record<string, string> = {
+  'prefers-color-scheme': 'light',
+  'prefers-reduced-motion': 'no-preference',
+  'forced-colors': 'none',
+  'prefers-contrast': 'no-preference'
+}
+
+function asksOnlyForWhatAClientSetsUnasked(params: Record<string, unknown>): boolean {
+  const features = Array.isArray(params.features) ? params.features : []
+  return (
+    !params.media &&
+    features.every((f: { name?: unknown; value?: unknown }) => {
+      const name = String(f?.name ?? '')
+      return (
+        name in MEDIA_A_CLIENT_ASKS_FOR_UNASKED &&
+        MEDIA_A_CLIENT_ASKS_FOR_UNASKED[name] === f?.value
+      )
+    })
+  )
+}
 
 interface Incoming {
   id?: number
@@ -93,6 +109,7 @@ export class CdpProtocol {
   private readonly owners = new Map<string, string>()
   private readonly attaching = new Map<string, Promise<string>>()
   private readonly destroyCountsNeverPruned = new Map<string, number>()
+  private readonly sessionsThatAskedForMedia = new Set<string>()
   private autoAttach = false
   private discovering = false
   private nextSession = 1
@@ -214,7 +231,11 @@ export class CdpProtocol {
   ): Promise<unknown> {
     const targetId = this.owners.get(sessionId)
     if (!targetId) throw new Error(`no session ${sessionId}`)
-    if (method === 'Page.bringToFront' || EMULATION_A_PAGE_WOULD_SEE.has(method)) return {}
+    if (method === 'Page.bringToFront') return {}
+    if (method === 'Emulation.setEmulatedMedia' && !this.sessionsThatAskedForMedia.has(sessionId)) {
+      if (asksOnlyForWhatAClientSetsUnasked(params)) return {}
+      this.sessionsThatAskedForMedia.add(sessionId)
+    }
     const guestId = this.guestFor(targetId)
     const sub = this.sessions.get(targetId) === sessionId ? undefined : sessionId
     return await this.backend.forward(targetId, guestId, method, params, sub)

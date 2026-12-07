@@ -499,7 +499,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   })
 
   // PLATFORM§14
-  test('a page reads the same colour scheme and focus in every frame whether or not a client is attached', async ({
+  test('a page reads the system colour scheme in every frame whether or not a client is attached', async ({
     app,
     page,
     env
@@ -525,7 +525,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
             wc.mainFrame.framesInSubtree.map(
               (f) =>
                 f.executeJavaScript(
-                  '(top === self ? "page" : "frame on " + location.hostname) + " dark=" + matchMedia("(prefers-color-scheme: dark)").matches + " focus=" + document.hasFocus()'
+                  '(top === self ? "page" : "frame on " + location.hostname) + " dark=" + matchMedia("(prefers-color-scheme: dark)").matches'
                 ) as Promise<string>
             )
           )
@@ -540,12 +540,21 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await first.close()
       }
       // PLATFORM§18
-      const harnessView = await guestByUrl(app, '/seen')
-      await harnessView.emulateMedia({ colorScheme: null })
-      await (
-        await harnessView.context().newCDPSession(harnessView)
-      ).send('Emulation.setFocusEmulationEnabled', { enabled: false })
-      const nobodyAttached = await whatEachFrameReads()
+      const suiteView = await guestByUrl(app, '/seen')
+      const nobodyAttached = [
+        'frame on 127.0.0.1 dark=true',
+        'frame on localhost dark=true',
+        'page dark=true'
+      ]
+      await expect
+        .poll(
+          async () => {
+            await suiteView.emulateMedia({ colorScheme: null })
+            return await whatEachFrameReads()
+          },
+          { timeout: 30_000 }
+        )
+        .toEqual(nobodyAttached)
 
       let again: Browser | undefined
       await expect(async () => {
@@ -559,10 +568,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
             .find((p) => p.url().endsWith('/seen'))
         await expect.poll(driven, { timeout: 30_000 }).toBeDefined()
         expect(await driven()!.evaluate('1 + 1')).toBe(2)
-        const clientAttached = await whatEachFrameReads()
-
-        expect(nobodyAttached.every((r) => r.includes('dark=true'))).toBe(true)
-        expect(clientAttached).toEqual(nobodyAttached)
+        expect(await whatEachFrameReads()).toEqual(nobodyAttached)
       } finally {
         await again?.close().catch(() => {})
       }

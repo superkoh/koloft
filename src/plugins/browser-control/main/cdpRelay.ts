@@ -307,6 +307,10 @@ function backendFor(client: Client): RelayBackend {
       } catch (e) {
         throw new Error(`cannot attach to ${targetId}: ${String(e)}`)
       }
+      // PLATFORM§14
+      try {
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      } catch {}
       const onMessage = (
         _e: unknown,
         method: string,

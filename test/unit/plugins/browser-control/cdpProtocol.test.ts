@@ -235,6 +235,31 @@ describe('session-level traffic', () => {
     expect(backend.forward).not.toHaveBeenCalled()
   })
 
+  // PLATFORM§14
+  it('the colour scheme a client sets by itself on attach never reaches the page; one it asks for does, and so does every later one on that session', async () => {
+    const sid = await attached()
+    const unasked = {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'prefers-reduced-motion', value: 'no-preference' },
+        { name: 'forced-colors', value: 'none' },
+        { name: 'prefers-contrast', value: 'no-preference' }
+      ]
+    }
+    const dark = {
+      media: '',
+      features: [{ ...unasked.features[0], value: 'dark' }, ...unasked.features.slice(1)]
+    }
+    await cmd(2, 'Emulation.setEmulatedMedia', unasked, sid)
+    await cmd(3, 'Emulation.setEmulatedMedia', dark, sid)
+    await cmd(4, 'Emulation.setEmulatedMedia', unasked, sid)
+
+    expect(reply(2)).toEqual({ id: 2, sessionId: sid, result: {} })
+    const sentToThePage = vi.mocked(backend.forward).mock.calls.map((c) => c[3])
+    expect(sentToThePage).toEqual([dark, unasked])
+  })
+
   // PLATFORM§16
   it('passes a guest’s events up on that session, flat — an empty guest session id too', async () => {
     const sid = await attached()
