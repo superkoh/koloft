@@ -87,7 +87,7 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-e2e-'))
   const reportFile = path.join(folder, 'report.json')
   try {
-    await run('npm', ['run', 'test:e2e', '--', '--reporter=list,json', ...specs], {
+    const r = await run('npm', ['run', 'test:e2e', '--', '--reporter=list,json', ...specs], {
       cwd: dir,
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
@@ -96,7 +96,9 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
     try {
       report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
     } catch {}
-    return e2eRunOutcome(report, specs)
+    const outcome = e2eRunOutcome(report, specs)
+    if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
+    return outcome
   } finally {
     fs.rmSync(folder, { recursive: true, force: true })
   }

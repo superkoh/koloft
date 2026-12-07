@@ -43,6 +43,17 @@ const lv = untyped as {
   readLedger: (o: { cwd: string }) => Promise<object[]>
   e2eCommentBody: (r: Record) => string
   latestE2eRecord: (c: Comment[]) => (Record & { at: string }) | null
+  runE2eSpecs: (
+    dir: string,
+    specs: string[],
+    o: {
+      run: (
+        cmd: string,
+        args: string[],
+        o: { env?: { [k: string]: string } }
+      ) => Promise<{ status: number }>
+    }
+  ) => Promise<{ why: string | null }>
   e2eRunOutcome: (
     r: PlaywrightReport | null,
     specs: string[]
@@ -334,6 +345,21 @@ describe('e2e record', () => {
     expect(lv.e2eRunOutcome(r, SPECS).why).not.toBeNull()
   })
 
+  it('does not count an e2e run that exited with an error, though its report shows only passes', async () => {
+    const dir = tmp('koloft-localverify-e2e-')
+    const outcome = await lv.runE2eSpecs(dir, SPECS, {
+      run: async (_cmd, args, options) => {
+        if (args.includes('test:e2e'))
+          fs.writeFileSync(
+            options.env!.PLAYWRIGHT_JSON_OUTPUT_NAME,
+            JSON.stringify(report(['expected'], ['expected']))
+          )
+        return { status: args.includes('test:e2e') ? 1 : 0 }
+      }
+    })
+    expect(outcome.why).toMatch(/exited 1/)
+  })
+
   it('counts an e2e run in which every named spec passed a test, and lists what it skipped', () => {
     expect(lv.e2eRunOutcome(report(['expected', 'skipped'], ['flaky']), SPECS)).toEqual({
       why: null,
@@ -444,7 +470,7 @@ describe('scripts/local-verify.mjs', () => {
     const r = spawnSync(process.execPath, [cli, '--no-e2e', 'docs only'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` }
+      env: { ...process.env, HOME: tmp('koloft-localverify-home-'), PATH: `${bin}:/usr/bin:/bin` }
     })
     expect(r.status).toBe(1)
     expect(r.stderr).toMatch(/no pull request yet\. Open the PR first/)

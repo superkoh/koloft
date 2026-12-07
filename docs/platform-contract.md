@@ -2245,6 +2245,10 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   one after another, the third was refused once with "Base branch was modified" and
   went in on a retry a second later. (2026-12-07, gh 2.104.0 against throwaway `verify-probe/**`
   branches and rulesets of superkoh/koloft, all deleted after.)
+- **Right after a `git push`, `gh pr view --json headRefOid` can still name the old
+  head**: about a second after pushing 21792b1 to PR #3125 it printed the previous
+  head, and the right one when asked again. So code that just pushed trusts the sha it
+  pushed, not the PR's reported head. (2026-12-07, gh 2.104.0, by hand.)
 - **`gh pr view` on a branch with no pull request** exits 1 with
   `no pull requests found for branch "<branch>"`. **`gh api <path> --paginate --jq
   '.[] | {…}'`** prints one compact JSON object a line across all pages; an issue
