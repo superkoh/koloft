@@ -175,23 +175,29 @@ export const codexMachinePackage: AgentMachinePackage = {
 }
 
 const SET_CONFIG_TABLE_LINE = `set_table_line() {
+  koloft_tmp="$H/config.toml.koloft.$$"
   touch "$H/config.toml" && h="$1" l="$2" k="$3" awk '
-{ t = $0; sub(/^[ \\t]+/, "", t); if (sub(/\\r$/, "", t)) e = "\\r"; sub(/[ \\t]+$/, "", t) }
-s && t ~ /^\\[/ { s = 0 }
+NR == 1 && /\\r$/ { e = "\\r" }
+{ t = $0; sub(/^[ \\t]+/, "", t); sub(/[ \\t\\r]+$/, "", t) }
+t ~ /^\\[/ { s = 0; d = 0 }
+d { next }
+t == ENVIRON["h"] && f { d = 1; next }
+t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
 t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
 s && t ~ ENVIRON["k"] { next }
 { print }
-END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$H/config.toml.koloft" && mv "$H/config.toml.koloft" "$H/config.toml"
+END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$H/config.toml" || mv "$koloft_tmp" "$H/config.toml"; }
+  rm -f "$koloft_tmp"
 }
 `
 
 const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
 
-// CODEX§27
+// CODEX§11 CODEX§27 ADR-0026
 export function trustLines(folders: string[], hooks: { key: string; hash: string }[]): string {
   const folderLines = folders.map(
     (dir) =>
-      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} '^trust_level[ \\t]*='; fi\n`
+      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} ''; fi\n`
   )
   const hookLines = hooks.map(
     ({ key, hash }) =>
