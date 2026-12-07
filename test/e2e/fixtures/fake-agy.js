@@ -2000,9 +2000,28 @@ function koloftCommand(args) {
     say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
   )
 }
+const isUnknownCommand = (text) =>
+  /^\/\S+$/.test(text) && !INSTANT_COMMANDS.has(text) && !SCENARIOS[text]
+let refusedCommand = null
+function drawInputBox(row) {
+  const rule = '─'.repeat(process.stdout.columns || 80)
+  say(`${rule}\n${row}\n${rule}`)
+}
+// AGY§23
+function refuseUnknownCommand(text) {
+  refusedCommand = text
+  typed = text
+  drawInputBox(`> Unknown command: ${text}`)
+}
+function redrawOnceTheRefusedTextChanged() {
+  if (!refusedCommand || typed === refusedCommand) return
+  refusedCommand = null
+  drawInputBox(typed ? `> ${typed}` : '>')
+}
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
+  if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
     queue.push({ text, origin: { typed: true } })
@@ -2185,6 +2204,7 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
+  if (key === ESC && refusedCommand && !turnRunning) return
   if (key === ESC) {
     typed = ''
     if (turnRunning) cancelTurn()
@@ -2192,6 +2212,8 @@ function onKey(key) {
   }
   if (key === ENTER) {
     const line = typed
+    if (line === refusedCommand) return
+    refusedCommand = null
     typed = ''
     return submit(line)
   }
@@ -2200,6 +2222,7 @@ function onKey(key) {
   else if (key === CLEAR_THE_LINE)
     typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
+  redrawOnceTheRefusedTextChanged()
 }
 function feed(chunk) {
   let text = chunk
@@ -2218,6 +2241,7 @@ function feed(chunk) {
       }
       // AGY§15
       typed += (pasteBuffer + text.slice(i, end)).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+      redrawOnceTheRefusedTextChanged()
       pasteBuffer = null
       i = end + PASTE_END.length
       continue
