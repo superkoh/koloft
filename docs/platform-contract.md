@@ -2252,8 +2252,9 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
 - **How far a PR's head is behind `main`, and its stamp, without a fetch**: `gh api
   repos/o/r/compare/main...<sha> --jq .behind_by` prints the number of `main`'s
   commits the head lacks (2 for #3125's head once `main` moved twice; `status` was
-  `diverged`). `gh api repos/o/r/commits/<sha>/status` lists the latest status per
-  context under `statuses` (`[]` and `state: pending` on a commit with none). `gh run
+  `diverged`). `gh api repos/o/r/commits/<sha>/status` gave `statuses: []` and `state: pending` on a
+  commit with none; that it lists the latest status per context there is from GitHub's
+  docs, not measured. `gh run
   list --workflow ci.yml --branch main --json status,conclusion,url` lists newest
   first; a run cut short by a newer push reads `completed` / `cancelled`. About 1.5 s
   for a PR view, then the other three at once. (2026-12-07, gh 2.104.0, by hand
