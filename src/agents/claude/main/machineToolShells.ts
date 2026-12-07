@@ -30,16 +30,19 @@ export const TOOL_SHELL_LINES_START_WITH = [
   TOOL_PROCS_LISTED
 ]
 const LOOKED = 'looked'
+const ONE_TASK_OUTPUT_PER_SHELL =
+  `$1 == "${LOOKED}" { print; next } NF >= 3 { p = $1; gsub(/[^0-9]/, "", p); f = $2; ` +
+  `sub(/^[^ ]+ [^ ]+ /, ""); if (!(p in o) || f == "1") o[p] = $0 } END { for (p in o) print p, o[p] }`
 // CC§8 PLATFORM§67
 export const TOOL_SHELLS_IN_FLIGHT =
-  `if [ -d /proc ]; then ts="$(find /proc/self/fd/1 /proc/[0-9]*/fd/1 -maxdepth 0 ` +
-  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( -lname '*/tasks/*.output' -printf '%h %l\\n' \\) 2>/dev/null | ` +
-  `while read -r td tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
-  `else grep -qs shell-snapshots "$d/cmdline" && echo "\${d#/proc/} $tl"; fi; done)"; ` +
+  `if [ -d /proc ]; then d="$(grep -ls 'shell-snap[s]hots' /proc/[0-9]*/cmdline 2>/dev/null | sed 's|/cmdline$|/fd|')"; ` +
+  `ts="$(find /proc/self/fd/1 $d -maxdepth 1 \\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) ` +
+  `-o \\( -lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
   `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
-  `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -d 1 -Fpn 2>/dev/null)"; ts=; ` +
+  `if [ -z "$ts" ]; then ts=${LOOKED}; else o="$(lsof -n -P -a -p "$ts" -Fpfn 2>/dev/null)"; ts=; ` +
   `[ -n "$o" ] && ts="${LOOKED}$(printf '\\n'; printf '%s\\n' "$o" | ` +
-  `awk '/^p/ { p = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, substr($0, 2) }')"; fi; fi; ` +
+  `awk '/^p/ { p = substr($0, 2) } /^f/ { f = substr($0, 2) } /^n.*\\/tasks\\/.*\\.output$/ { print p, f, substr($0, 2) }' | ` +
+  `awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; fi; fi; ` +
   `printf '%s\\n' "$ts" | awk '$1 == "${LOOKED}" { print "${TOOL_SHELLS_LOOKED_FOR}"; next } NF { print "${TOOL_SHELL_LINE}" $0 }'; ` +
   `r="$(printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { printf "%s ", $1 }')"; ` +
   `if [ -n "$r" ]; then printf '%s\\n' "$ts" | awk '$1 != "${LOOKED}" && NF { sub(/^[^ ]+ /, ""); print }' | ` +

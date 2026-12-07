@@ -2326,6 +2326,21 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   whole machine heartbeat took 39–62 ms with that scan against 21–26 ms without it, with
   about 490–540 processes in the VM; on the dev Mac (about 750 processes) 55–63 ms
   against 23–31 ms: `ps -axww` about 25 ms, `lsof` on one pid about 15 ms.
+- **A command that sends its own output to a file moves the tool shell's fd 1 off
+  `tasks/<id>.output`; the shell keeps the output file only on a saved descriptor of 10 or
+  more.** Measured 2026-12-07 on CC 2.1.339, macOS 27.2, in a Koloft tab: a background Bash
+  `for i in 1 2; do sleep 120; done > <scratch>/loop.log 2>&1` ran as the usual
+  `/bin/zsh -c source …/shell-snapshots/… && … eval '…'` child of claude, with no subshell in
+  between; `lsof -a -p <shell> -Ffn` put fds 1 and 2 on `loop.log` and fds 12 and 14 on
+  `<scratch>/<session id>/tasks/<id>.output`. A loop, a `{ …; }` group or any other compound
+  command redirected as a whole is run by the shell itself, which redirects its own fds
+  for the time it runs. Bare shells, not run by CC, with fd 1 on a `tasks/*.output`: zsh 5.9
+  `{ sleep 20; } > log 2>&1` kept it on fds 11 and 13, macOS `/bin/bash` 3.2 a redirected
+  `for` loop on fds 10 and 11, and Debian bookworm's bash 5.2 (the lab image's shell, in
+  Docker) on fds 10 and 11, seen in `/proc/<pid>/fd`. In that container with about 1000
+  processes, `grep -ls` over every `/proc/*/cmdline` for `shell-snapshots` and then `find`
+  over those shells' `fd` folders took 4–7 ms (three runs), against 9–20 ms to read every
+  fd of every process and 4–6 ms for fd 1 of every process alone.
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at

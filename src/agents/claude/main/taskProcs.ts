@@ -20,12 +20,17 @@ function isToolShell(command: string): boolean {
   return /shell-snapshots/.test(command) || /(^|\/)(zsh|bash|sh) -c .*\beval\b/.test(command)
 }
 
-function parseLsofNames(stdout: string): Map<number, string> {
+// CC§8
+function taskOutputHeldBy(stdout: string): Map<number, string> {
   const out = new Map<number, string>()
   let pid = 0
+  let fd = ''
   for (const line of stdout.split('\n')) {
     if (line.startsWith('p')) pid = Number(line.slice(1))
-    else if (line.startsWith('n') && pid && !out.has(pid)) out.set(pid, line.slice(1))
+    else if (line.startsWith('f')) fd = line.slice(1)
+    else if (line.startsWith('n') && pid && /\/tasks\/[^/]+\.output$/.test(line)) {
+      if (!out.has(pid) || fd === '1') out.set(pid, line.slice(1))
+    }
   }
   return out
 }
@@ -77,16 +82,15 @@ async function readClaudeShells(table: ProcessTable, exec: Exec): Promise<Claude
     .filter((row) => looksLikeClaude(row.command) && !isToolShell(row.command))
     .flatMap((row) => toolShellsUnder(table, row.pid))
   if (!shells.length) return { outputOf: new Map(), listening: new Set() }
-  const [fd1, listening] = await Promise.all([
-    exec('lsof', ['-a', '-p', shells.join(','), '-d', '1', '-Fn']),
+  const [files, listening] = await Promise.all([
+    exec('lsof', ['-a', '-p', shells.join(','), '-Ffn']),
     listeningPids(
       shells.flatMap((pid) => descendants(table, pid)),
       exec
     )
   ])
-  if (!fd1.trim()) return null
-  const outputOf = new Map([...parseLsofNames(fd1)].filter(([, name]) => name.endsWith('.output')))
-  return { outputOf, listening }
+  if (!files.trim()) return null
+  return { outputOf: taskOutputHeldBy(files), listening }
 }
 
 // CC§2 CC§5 CC§8
