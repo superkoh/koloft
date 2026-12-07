@@ -234,6 +234,7 @@ import {
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
+  endpointAccountThatSetsAModel,
   launchUsageProbe,
   noAccountMessage,
   SHIM_FOUND_NO_ACCOUNT_EXIT,
@@ -3153,12 +3154,11 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
-    endpointAccountWithModelOf: (tabId) => {
-      const picked = sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId)
-      return picked && takesAnEndpoint(picked.kind) && findAccount(picked.name, picked.kind)?.model
-        ? picked.name
-        : undefined
-    },
+    endpointAccountWithModelOf: (tabId) =>
+      endpointAccountThatSetsAModel(
+        sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
+        listAccounts()
+      ),
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,

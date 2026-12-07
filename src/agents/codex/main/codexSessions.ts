@@ -1429,8 +1429,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
     return {
       details: { observation: 'live' },
-      pickedAccount: run.account,
-      pickedAccountKind: 'codex-home'
+      ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'codex-home' })
     }
   }
 
