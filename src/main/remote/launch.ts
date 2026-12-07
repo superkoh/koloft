@@ -305,14 +305,13 @@ const PASS_FILES_OF_FAILED_LAUNCHES_GO_AFTER_MIN = 1
 
 const SECRET_FILES_NO_TAB_READS_AFTER_MIN = 60
 const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
-const TMUX_HAS_NO_SUCH_SESSION_EXIT = 1
 
 const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
 const removeTheTabsFiles = readLaterByAnAgent.length
   ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
   : `rm -f "$tab".*`
 
-// PLATFORM§75 PLATFORM§76
+// PLATFORM§75 PLATFORM§76 PLATFORM§35
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
 running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)
@@ -345,11 +344,15 @@ for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
+live=$(tmux -L koloft ls -F '#S' 2>&1) || case "$live" in *"no server running on"*|*"error connecting to"*"(No such file or directory)"*) live= ;; *) exit 0 ;; esac
 for g in "${REMOTE_HOOK_DIR}"/${tmuxSessionName('')}*; do
   [ -f "$g" ] && [ -n "$(find "$g" -mmin +${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)" ] || continue
   n=\${g##*/}; n=\${n%%.*}
-  tmux -L koloft has-session -t "=$n" 2>/dev/null
-  [ $? = ${TMUX_HAS_NO_SUCH_SESSION_EXIT} ] && rm -f "$g"
+  case "
+$live
+" in *"
+$n
+"*) ;; *) rm -f "$g" ;; esac
 done
 exit 0`
 )

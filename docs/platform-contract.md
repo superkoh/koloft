@@ -2715,6 +2715,15 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   only questions the outer terminal got, both in Koloft's off-screen pass-through list
   (2026-11-12, the `agy-a-img` and `koloft-muse-probe-1411` Docker images, Debian's tmux
   3.3a, 1 run each).
+- **`tmux -L <socket> ls -F '#S'` tells "no session runs" from other failures only by
+  its words; every failure exits 1.** With sessions it prints one name a line and exits
+  0. With no socket folder yet (as after a reboot) it prints `error connecting to
+  /tmp/tmux-<uid>/<socket> (No such file or directory)`; after the server ended, by
+  `kill-server` or by `kill -9`, its socket file stays and it prints `no server running
+  on /tmp/tmux-<uid>/<socket>`. Both exit 1 — as does a client of another tmux version
+  (`protocol version mismatch`, not run here) and `has-session` for a name that is not
+  there, so an exit code alone cannot say a session is gone. (2026-12-07, Debian's tmux
+  3.3a in the e2e lab image in Docker, `docker exec`, 1 run each.)
 
 ## §36 ccstatusline
 
