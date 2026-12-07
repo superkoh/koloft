@@ -118,15 +118,16 @@ shell.
 - **Notifications** — an OS notification when a session finishes its turn or waits for
   approval, only while Koloft is in the background.
 - **Remote workspaces** (alpha) — the Add workspace button's menu has `Remote directory…`: a folder
-  on another machine you can `ssh` to. Claude runs *there*, held by `tmux` so it
-  survives a dropped link; the accounts still come from your local pool, and the
-  transcripts are mirrored back with `rsync` so the sidebar reads the same as a local
-  one. Koloft installs what the machine is missing (Node, `claude`) over the same
-  connection. The Workbench works there too — its files, changes, edits and shell are
-  the machine's — with a few gaps for now: images and PDFs from the machine do not
-  preview, an agent's `open <url>` does not reach the Workbench, only a Claude Code
-  session drives its browser, never to the Mac's own files or local servers, and the
-  session cannot be renamed from Koloft.
+  on another machine you can `ssh` to. The session's agent (Claude Code, Codex or
+  Antigravity) runs *there*, held by `tmux` so it survives a dropped link; the accounts
+  still come from your local pool, and the sidebar lists its sessions the same as local
+  ones. Koloft installs what the machine is missing (Node, and `claude`, `codex` or
+  `agy`) over the same connection. The Workbench works there too — its files, changes,
+  edits and shell are the machine's, its images and PDFs preview, and an agent's
+  `open <url>` reaches it. A session there drives its web tabs too (see
+  [Letting an agent drive the Browser](#letting-an-agent-drive-the-browser)). One gap
+  for now: a session row's menu and a file's menu offer Copy path instead of Reveal in
+  Finder.
 - **Stays current** — `Koloft ▸ Check for Updates…` downloads and swaps the app bundle
   in place; a banner in the sidebar says when a newer one is out.
 - **Smaller things** — a first-run walkthrough and a handful of tips that appear the
@@ -192,12 +193,12 @@ src/
 
 Browser tools normally launch a Chromium of their own — a second browser, with its own
 empty cookie jar, that you cannot see. Koloft offers its own instead: every local Claude
-and Codex session is started with a Chrome debugging endpoint pointing at that session's
-web tabs. Sessions in a remote workspace do not get one yet.
+Code, Codex and Antigravity session is started, while **Let agents drive this Browser**
+is on, with a Chrome debugging endpoint pointing at that session's web tabs.
 
-Both variables below are set for the session's Claude or Codex, so the agent — and
-anything the agent runs — sees them. A terminal tab in the Workbench is not that environment and has
-neither.
+Both variables below are then set for the session's agent, so the agent — and anything
+the agent runs — sees them. A terminal tab in the Workbench is not that environment and
+has neither.
 
 - **playwright-mcp and the Playwright CLI — nothing to configure.** Both read
   `PLAYWRIGHT_MCP_CDP_ENDPOINT`, which is already in the session's env: `browser_navigate`
@@ -216,6 +217,15 @@ What to expect:
 | Sending one tool elsewhere | An explicit `--cdp-endpoint` wins over the variable, so a tool can be pointed at another browser without touching the switch. |
 | `--isolated` and friends | These do **not** get a tool out: it connects to Koloft anyway, then fails on the first command, because this endpoint serves the session's own tabs and cannot mint a fresh browser context. The switch is the way out. |
 | The trade | The agent drives the browser you are signed into. That is the point — and it is what the switch is for. |
+
+In a remote workspace a session gets neither variable, and drives its web tabs too,
+only through `playwright-cli`: Playwright MCP (Model Context Protocol) tools there cannot
+reach them. Koloft puts a small `playwright-cli` on the machine; the first time a
+session there runs it, it installs `@playwright/cli` with the machine's `npm` (about
+20 MB, once), and each time it runs it finds the endpoint by itself through Koloft's own
+`ssh` link. That needs `npm` and the npm registry on the machine, and an `ssh` server that
+allows port forwarding. From there the agent can never open a file of the Mac, upload a
+file, or open a server at the Mac's own address.
 
 ## Building it yourself
 
@@ -305,10 +315,12 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
+- **Plugins** — what each plugin adds, a switch for each optional one, and a page for
+  the ones with settings; the agent-drives-the-Browser switch is on
+  `Settings ▸ Plugins ▸ Browser control` (**Let agents drive this Browser**).
 - **Notifications** — which events notify (turn complete, needs approval, a session that
   exited unexpectedly), the approval sound, the Dock badge.
-- **Extensions** — the agent-drives-the-Browser switch and Chrome extensions for the
-  in-app browser.
+- **Extensions** — Chrome extensions for the in-app browser.
 - **About** — the version, the update check, release notes, and a reset to defaults.
 
 ## Notes / limitations
