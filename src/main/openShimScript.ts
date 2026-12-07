@@ -112,12 +112,15 @@ function userZdotdirBehind(zdotDir: string): string | undefined {
   }
 }
 
+const inAKoloftRunsShim = (file: string): boolean =>
+  OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))
+
 export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
   for (const name of SHELL_FILE_VARS) {
     const file = env[name]
-    if (!file || !OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))) continue
+    if (!file || !inAKoloftRunsShim(file)) continue
     const users = name === 'ZDOTDIR' ? userZdotdirBehind(file) : undefined
-    if (users) env[name] = users
+    if (users && !inAKoloftRunsShim(users)) env[name] = users
     else delete env[name]
   }
 }
