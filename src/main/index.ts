@@ -5084,7 +5084,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           if (host) await remoteSync?.gitNow(host)
           return (await workspaceMgr?.worktrees(p)) ?? []
         },
-        dirExists: (dir) => hosts.of(dir).dirExists(dir)
+        dirExistsOrThrow: (dir) => hosts.of(dir).dirExistsOrThrow(dir)
       }
     },
     workbench: {
