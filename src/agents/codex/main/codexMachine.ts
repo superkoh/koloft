@@ -174,20 +174,30 @@ export const codexMachinePackage: AgentMachinePackage = {
   ensureOnTheMachine: null
 }
 
+const SET_CONFIG_TABLE_LINE = `set_table_line() {
+  touch "$H/config.toml" && h="$1" l="$2" k="$3" awk '
+{ t = $0; sub(/^[ \\t]+/, "", t); if (sub(/\\r$/, "", t)) e = "\\r"; sub(/[ \\t]+$/, "", t) }
+s && t ~ /^\\[/ { s = 0 }
+t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
+s && t ~ ENVIRON["k"] { next }
+{ print }
+END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$H/config.toml.koloft" && mv "$H/config.toml.koloft" "$H/config.toml"
+}
+`
+
+const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
+
 // CODEX§27
-function hookTrustLines(hooks: { key: string; hash: string }[]): string {
-  return hooks
-    .map(({ key, hash }) => {
-      const header = hookStateHeader(key)
-      const table = `\\n${header}\\n${trustedHashLine(hash)}\\n`
-      return (
-        `touch "$H/config.toml"\n` +
-        `awk -v h=${shq(header)} '$0==h{s=1;next} s&&/^\\[/{s=0} !s' "$H/config.toml" > "$H/config.toml.koloft" && ` +
-        `mv "$H/config.toml.koloft" "$H/config.toml"\n` +
-        `printf '%b' ${shq(table)} >> "$H/config.toml"\n`
-      )
-    })
-    .join('')
+export function trustLines(folders: string[], hooks: { key: string; hash: string }[]): string {
+  const folderLines = folders.map(
+    (dir) =>
+      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} '^trust_level[ \\t]*='; fi\n`
+  )
+  const hookLines = hooks.map(
+    ({ key, hash }) =>
+      `set_table_line ${shq(hookStateHeader(key))} ${shq(trustedHashLine(hash))} '^trusted_hash[ \\t]*='\n`
+  )
+  return SET_CONFIG_TABLE_LINE + [...folderLines, ...hookLines].join('')
 }
 
 // ADR-0031
@@ -202,12 +212,6 @@ export function codexTabScript(s: CodexTabSpec): string {
   assertSafeNames(s.tabId, s.instance, s.machineName, ...Object.keys(s.env))
   const exports = Object.entries(s.env)
     .map(([k, v]) => `  ${k}=${shq(v)}; export ${k}\n`)
-    .join('')
-  const trust = s.trust
-    .map(
-      (dir) =>
-        `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then grep -qxF "[projects.\\"$d\\"]" "$H/config.toml" 2>/dev/null || printf '\\n[projects."%s"]\\ntrust_level = "trusted"\\n' "$d" >> "$H/config.toml"; fi\n`
-    )
     .join('')
   const config = [
     ...[...s.config, NO_LOGIN_SHELL, LOGIN_KEPT_IN_MEMORY_ONLY].map((c) => `-c ${shq(c)}`),
@@ -233,7 +237,7 @@ mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.inst
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
-${trust}${hookTrustLines(s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
+${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
 (

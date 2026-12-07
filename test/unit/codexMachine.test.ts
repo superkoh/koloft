@@ -9,8 +9,15 @@ import {
   MachineCodexUpstream,
   codexTabScript,
   machineAppServerCmd,
-  ownerWordsLines
+  ownerWordsLines,
+  trustLines
 } from '../../src/agents/codex/main/codexMachine'
+import {
+  folderTrustLevel,
+  hookStateHeader,
+  hookTrusted,
+  projectHeader
+} from '../../src/agents/codex/main/codexConfigTables.mjs'
 import {
   CODEX_REPLY_LANGUAGE_SCRIPT,
   CODEX_SENT_WORDS_ENV
@@ -158,6 +165,51 @@ describe('the tab script of a Codex session on a machine', () => {
       .join('\n')
     expect(spawnSync('/bin/sh', ['-c', homeLines], { env: { HOME: home } }).status).toBe(0)
     expect(fs.readdirSync(codexHome)).toEqual(['config.toml'])
+  })
+})
+
+// CODEX§27
+describe('the trust a Codex tab on a machine writes into its config.toml there', () => {
+  const trustOnTheMachine = (
+    config: string,
+    hook: { key: string; hash: string }
+  ): { text: string; folder: string } => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-trust-'))
+    stops.push(() => fs.rmSync(home, { recursive: true, force: true }))
+    const folder = path.join(fs.realpathSync(home), 'it "quoted" \\ here')
+    fs.mkdirSync(folder)
+    fs.writeFileSync(path.join(home, 'config.toml'), config)
+    const script = path.join(home, 'trust.sh')
+    fs.writeFileSync(script, `H=${JSON.stringify(home)}\n${trustLines([folder], [hook])}`)
+    for (let i = 0; i < 2; i++)
+      expect(spawnSync('/bin/sh', [script], { env: { PATH: '/usr/bin:/bin' } }).status).toBe(0)
+    return { text: fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), folder }
+  }
+  const hook = { key: 'hooks.json:"stop"\\0', hash: 'sha256:new' }
+
+  it('reads as trusted to Koloft for a folder and a hook key holding " or \\, with one table each after two launches', () => {
+    const { text, folder } = trustOnTheMachine('model = "m"\n', hook)
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(text.split(projectHeader(folder))).toHaveLength(2)
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+  })
+
+  it('finds its tables in a file with CRLF line ends or spaces around a header, keeps their other keys and the file’s line ends', () => {
+    const before = [
+      'model = "m"',
+      `  ${hookStateHeader(hook.key)} `,
+      'trusted_hash = "sha256:old"',
+      'enabled = true',
+      ''
+    ].join('\r\n')
+    const { text, folder } = trustOnTheMachine(before, hook)
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+    expect(text).toContain('enabled = true\r\n')
+    expect(text).not.toContain('sha256:old')
+    expect(text.replace(/\r\n/g, '')).not.toContain('\n')
   })
 })
 
