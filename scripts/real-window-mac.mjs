@@ -41,7 +41,13 @@ function fail(message) {
   process.exit(2)
 }
 
+// PLATFORM§41 PLATFORM§52
+function keepCrashBoxesOffTheScreen() {
+  run('defaults', ['write', 'com.apple.CrashReporter', 'DialogType', 'none'])
+}
+
 function runHere(args) {
+  keepCrashBoxesOffTheScreen()
   const r = spawnSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', CONFIG, ...args], {
     cwd: REPO,
     stdio: 'inherit',
