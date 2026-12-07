@@ -192,7 +192,7 @@ describe('Codex open shim dotfile folder', () => {
         BASH_ENV: bashEnvFileIn(outer.shimDir)
       }
       forgetAnOuterKoloftsShellFiles(innerEnv)
-      expect(innerEnv, label).toEqual({})
+      expect(innerEnv, label).toStrictEqual({})
       removeOpenShim(outer)
       fs.rmSync(ran, { force: true })
       const inner = writeOpenShim(
@@ -220,6 +220,18 @@ describe('Codex open shim dotfile folder', () => {
     const env: NodeJS.ProcessEnv = { ...own }
     forgetAnOuterKoloftsShellFiles(env)
     expect(env).toEqual(own)
+  })
+
+  it('gives back the ZDOTDIR the outer Koloft itself was started with when its tab passes on its own folder', () => {
+    const users = path.join(base, "it's zsh")
+    const outer = writeOpenShim(path.join(base, 'outer-own'), ownedByThisRun(randomUUID()), users)
+    try {
+      const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir }
+      forgetAnOuterKoloftsShellFiles(env)
+      expect(env).toStrictEqual({ ZDOTDIR: users })
+    } finally {
+      removeOpenShim(outer)
+    }
   })
 
   it("lets an older Koloft started from one of its Codex tabs, whose wrapper sources this one's files as the user's, put its own shim first", () => {

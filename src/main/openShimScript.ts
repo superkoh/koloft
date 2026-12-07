@@ -101,11 +101,24 @@ const USER_ZDOTDIR_VAR = 'koloft_user_zdotdir'
 const FOUND_ZDOTDIR_VAR = 'koloft_found_zdotdir'
 
 const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
+const USER_ZDOTDIR_LINE = new RegExp(`^${USER_ZDOTDIR_VAR}='((?:[^']|'\\\\'')*)'$`, 'm')
+
+function userZdotdirBehind(zdotDir: string): string | undefined {
+  try {
+    const line = fs.readFileSync(path.join(zdotDir, '.zshenv'), 'utf8').match(USER_ZDOTDIR_LINE)
+    return line?.[1].replace(/'\\''/g, "'") || undefined
+  } catch {
+    return undefined
+  }
+}
 
 export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
   for (const name of SHELL_FILE_VARS) {
     const file = env[name]
-    if (file && OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))) delete env[name]
+    if (!file || !OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))) continue
+    const users = name === 'ZDOTDIR' ? userZdotdirBehind(file) : undefined
+    if (users) env[name] = users
+    else delete env[name]
   }
 }
 
