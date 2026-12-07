@@ -154,6 +154,10 @@ const cutTheOpening = (opening: string): string[] => [
   `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
 
+export const CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS = openingsCutFromTheOwnersWords()
+  .map((opening) => `s/^${inASingleQuotedSedProgram(opening)}//`)
+  .join('; ')
+
 const QUOTE_PROMPT_SED = [
   `-e '${CUT_AN_ENGLISH_HANDOVER}'`,
   ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening),

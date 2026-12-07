@@ -16,6 +16,7 @@ import {
   addRemoteWorkspace,
   killFakeRemote,
   launchWithRemote,
+  liveTmuxSessions,
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   type OtherAgentName
@@ -286,24 +287,20 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
     }
   })
 
-  async function onlyTabCloseOnAnotherMachine(
+  async function closesForGoodOnAnotherMachine(
     app: ElectronApplication,
     page: Page,
     rows: Locator
   ): Promise<void> {
     await rows.first().click()
     await sendShortcut(app, 'shortcut:close-session')
-    const dialog = fullCloseDialog(page)
-    const tabOnly = dialog.getByRole('button', { name: 'Close tab only' })
-    await expect(tabOnly).toBeEnabled({ timeout: 30_000 })
-    await expect(dialog).toContainText('runs on another machine')
-    await expect(dialog.getByRole('button', { name: 'Close for good' })).toHaveCount(0)
-    await tabOnly.click()
-    await expect(rows.first()).toHaveClass(/\bcold\b/, { timeout: 60_000 })
-    await expect(rows).toHaveCount(1)
+    const go = fullCloseDialog(page).getByRole('button', { name: 'Close for good' })
+    await expect(go).toBeEnabled({ timeout: 30_000 })
+    await go.click()
+    await expect(rows).toHaveCount(0, { timeout: 60_000 })
   }
 
-  test('T-KEY-10: ⌘W on a session on another machine says Koloft cannot check what closing would lose there and offers only Close tab only', async ({
+  test('T-KEY-10: ⌘W on a session on another machine closes it for good the same way: its tab and its row go', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -311,7 +308,8 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
     try {
       await addRemoteWorkspace(page, env)
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      await onlyTabCloseOnAnotherMachine(app, page, wsRows(page, REMOTE_WS_NAME))
+      await closesForGoodOnAnotherMachine(app, page, wsRows(page, REMOTE_WS_NAME))
+      await expect.poll(() => liveTmuxSessions(env).length, { timeout: 30_000 }).toBe(0)
     } finally {
       await quitAndClose(app)
       killFakeRemote(env)
@@ -408,7 +406,7 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
   }
 
   for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
-    test(`${REMOTE_CASE_IDS[agent.label]}: ⌘W on ${agent.label} sessions on another machine offers only Close tab only, as for Claude there`, async ({
+    test(`${REMOTE_CASE_IDS[agent.label]}: ⌘W on ${agent.label} sessions on another machine closes them for good, as for Claude there`, async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -421,7 +419,7 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
         await agent.bound?.(page)
         const rows = wsRows(page, REMOTE_WS_NAME)
         await expect(rows.first()).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-        await onlyTabCloseOnAnotherMachine(app, page, rows)
+        await closesForGoodOnAnotherMachine(app, page, rows)
       } finally {
         await quitAndClose(app)
         killFakeRemote(env)

@@ -814,17 +814,13 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
 }
 
-async function sessionOnThisComputer(
+async function anySessionToClose(
   d: SessionVerbDeps,
   ref: string
 ): Promise<Parsed<ClosableSession>> {
   const found = await findRow(d, 'close', ref)
   if (!found.ok) return found
-  const { row, title, workspace } = found.value
-  if (isRemoteKey(workspace))
-    return fail(
-      `koloft session close: ${title} runs on another machine, where Koloft cannot check what closing it would lose.`
-    )
+  const { row, title } = found.value
   const target = d.closable().find((s) => s.sessionId === row.id)
   if (!target) return fail(`koloft session close: ${title} is gone.`)
   if (target.tabId && d.overseer.is(target.tabId))
@@ -1405,7 +1401,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       if (ref !== undefined) {
         const mine = d.closable().filter((s) => d.startedSessions.startedBy(s, caller.session))
         let hit = await findClosable(mine, ref, d.peerNames())
-        if (!hit.ok) hit = await sessionOnThisComputer(d, ref)
+        if (!hit.ok) hit = await anySessionToClose(d, ref)
         if (!hit.ok) return refused(hit.error)
         target = hit.value
       }
