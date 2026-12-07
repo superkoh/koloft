@@ -79,7 +79,7 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
-const ASLEEP_PUSHED_SUFFIX = '.asleep'
+export const ASLEEP_PUSHED_SUFFIX = '.asleep'
 
 const keepGoingWhileTheSwitchIsOn = (rule: TurnAboutToEndRule): string =>
   `  asleep="\${notice%/*}/${rule.whileSwitchIsOn}"
