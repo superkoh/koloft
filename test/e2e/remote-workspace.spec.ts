@@ -83,6 +83,7 @@ import {
   waitForCalls,
   wsRows
 } from './helpers/p1'
+import { CACHE_SEGMENT, promptCacheAfterAReply } from './helpers/statusline'
 import {
   FAILED_LOG,
   ONE_FAILING_OF_FIVE,
@@ -259,10 +260,16 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       ).toBeVisible({ timeout: 30_000 })
 
       await expect.poll(() => remoteStatuslineOut(env), { timeout: 60_000 }).toBeTruthy()
+      expect(remoteStatuslineOut(env)).not.toMatch(CACHE_SEGMENT)
 
       await runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
       await expect(rows.first()).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
       await expect(rows.first()).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      promptCacheAfterAReply(machineHome(env), 1)
+      await runIn(page, centerTerm(page), 'a reply that leaves a prompt cache')
+      await expect
+        .poll(() => remoteStatuslineOut(env) ?? '', { timeout: 60_000 })
+        .toMatch(CACHE_SEGMENT)
       const line = rows.first().locator('.ws-tab-act')
       await runIn(page, centerTerm(page), '/bash rm -rf build')
       await expect(rows.first()).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })

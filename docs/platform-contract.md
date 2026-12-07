@@ -2765,6 +2765,23 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   known effort suffix) to `effort: { level: effort || null }` shows Antigravity's
   effort and keeps an effort-less or unrecognized model at `default` instead of
   reading Claude Code's settings.
+- **`custom-command` runs its command with `sh -c`, the status JSON on its stdin, and
+  draws nothing when the output is empty** (2.2.34, read and run 2026-12-04 on macOS
+  arm64): the JSON is `JSON.stringify` of the parsed input with `terminal_width` added,
+  so it is compact and keeps the input's key order; the command starts from a second
+  `process.execPath -e` process each render (no cache, `customCommandCacheTtlSeconds`
+  defaults to 0); a non-zero exit draws `[Exit: <code>]`, a signal `[Signal: …]`, and
+  passing its 1000 ms default `[Timeout]`. One such segment added about 60 ms to a render
+  (median of 10, Electron 43 as node with `NODE_COMPILE_CACHE` on macOS arm64, a
+  version + model + thinking-effort line: 113 ms without, 172 ms with, 2026-12-04).
+- **Its own `cache-timer` widget cannot show only Claude Code's `prompt_cache`**
+  (2.2.34, read and run 2026-12-04, six status JSONs): with `prompt_cache` warm it draws
+  `Cache: 🟢 52m 12s`, past `expires_at` or `warm: false` `Cache: ❄️ COLD`; with the field
+  `null`, absent, or `caching_observed: false` it falls back to a 5-minute timer from the
+  transcript's last reply (`Cache: 🟢 2m 54s`), and draws `HOT` while a turn runs. A
+  `custom-command` with a POSIX `sed`/`expr`/`date` script gives `cache 53m` /
+  `cache cold` / nothing for the same inputs, under macOS `/bin/sh` and under dash
+  (Docker `ubuntu:24.04`).
 
 ## §37 Shell tools on a remote machine (for the remote Workbench)
 
