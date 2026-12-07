@@ -57,7 +57,14 @@ describe('the open-tabs file', () => {
   it('reads back what was written: running tabs, sleepers and the selected one', () => {
     const dir = tempDir()
     const file = path.join(dir, 'open-tabs.json')
-    const state = openTabsNow([tab('a'), tab('m', { kind: 'agy' })], [tab('b')], 'b')
+    const state = openTabsNow(
+      [
+        ['t1', tab('a')],
+        ['t2', tab('m', { kind: 'agy' })]
+      ],
+      [['t3', tab('b')]],
+      'b'
+    )
     const onDisk = new OpenTabsFile(file, { tabs: [] })
     onDisk.write(state)
     onDisk.flushSync()
@@ -65,5 +72,12 @@ describe('the open-tabs file', () => {
       tabs: [tab('a'), tab('m', { kind: 'agy' }), tab('b', { asleep: true })],
       active: 'b'
     })
+  })
+
+  it('saves a tab still falling asleep, its terminal not yet gone, as asleep, while a woken copy in a new tab stays awake', () => {
+    const falling = openTabsNow([['t1', tab('a')]], [['t1', tab('a')]], undefined)
+    expect(falling.tabs).toEqual([tab('a', { asleep: true })])
+    const woken = openTabsNow([['t2', tab('a')]], [['t1', tab('a')]], undefined)
+    expect(woken.tabs).toEqual([tab('a')])
   })
 })

@@ -681,18 +681,23 @@ function openTabOf(s: SessionInfo): OpenTab {
 
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsRestored || quitCommitted) return
-  const live = all.filter((s) => s.alive && s.sessionId).map(openTabOf)
+  const live = all
+    .filter((s) => s.alive && s.sessionId)
+    .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
     if (!h.alive || !h.resumeSessionId || !kind) continue
-    live.push({
-      sessionId: h.resumeSessionId,
-      kind,
-      title: '',
-      cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id),
-      startedUnder: startedUnderOf(h.id)
-    })
+    live.push([
+      h.id,
+      {
+        sessionId: h.resumeSessionId,
+        kind,
+        title: '',
+        cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
+        tabIds: tabIdsOf(h.id),
+        startedUnder: startedUnderOf(h.id)
+      }
+    ])
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -700,7 +705,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, [...sleepers.values()], active))
+  openTabsFile.write(openTabsNow(live, sleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {

@@ -48,12 +48,16 @@ export function readOpenTabs(file: string): OpenTabs {
 }
 
 export function openTabsNow(
-  awake: OpenTab[],
-  asleep: OpenTab[],
+  awake: [tabId: string, tab: OpenTab][],
+  asleep: Iterable<[tabId: string, tab: OpenTab]>,
   activeSessionId: string | undefined
 ): OpenTabs {
+  const sleeping = new Map(asleep)
   const tabs = new Map<string, OpenTab>()
-  for (const t of [...awake, ...asleep.map((s) => ({ ...s, asleep: true as const }))])
+  for (const t of [
+    ...awake.filter(([tabId]) => !sleeping.has(tabId)).map(([, t]) => t),
+    ...[...sleeping.values()].map((s) => ({ ...s, asleep: true as const }))
+  ])
     if (!tabs.has(t.sessionId)) tabs.set(t.sessionId, t)
   return activeSessionId && tabs.has(activeSessionId)
     ? { tabs: [...tabs.values()], active: activeSessionId }
