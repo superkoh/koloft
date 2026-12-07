@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Red dot on a session row: where it is explained</title>
+    <style>
+      /* Tokens and base rules copied from src/renderer/src/styles.css */
+      :root {
+        --bg-0: #0d0d0f;
+        --bg-1: #161618;
+        --bg-2: #1c1c1f;
+        --bg-3: #27272c;
+        --bg-4: #34343a;
+        --bg-side: #0f0f11;
+        --line: rgba(255, 255, 255, 0.1);
+        --line-2: rgba(255, 255, 255, 0.17);
+        --fg: #f3f1ee;
+        --fg-dim: #bdb9b2;
+        --fg-faint: #908b84;
+        --accent: #ec9670;
+        --accent-soft: rgba(236, 150, 112, 0.18);
+        --good: #8fc69a;
+        --amber: #f0a830;
+        --red: #d9776a;
+        --folder: #c9a06a;
+        --fg-cold: #9a958d;
+        --r: 9px;
+        --r-sm: 7px;
+        --shadow-lg: 0 18px 56px -16px rgba(0, 0, 0, 0.7);
+        --ease: cubic-bezier(0.32, 0.72, 0, 1);
+        --font: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+        --mono: 'JetBrainsMono Nerd Font', 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+      }
+      .mini {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--bg-4);
+        color: var(--fg);
+        border: 1px solid var(--line-2);
+        border-radius: var(--r-sm);
+        padding: 7px 14px;
+        font-family: var(--font);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .ob-link {
+        background: none;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        color: var(--accent);
+        cursor: pointer;
+      }
+
+      /* From src/renderer/src/welcome.css (only the rules used here) */
+      .wl {
+        --wl-ink: #f6f3ee;
+        --wl-muted: #a7a29b;
+        background: #0b0b0d;
+        color: var(--wl-ink);
+        font-family: var(--font);
+      }
+      .wl-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 28px 24px 30px;
+      }
+      .wl-title {
+        margin: 4px 0 0;
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        line-height: 1.04;
+        text-align: center;
+      }
+      .wl-script {
+        font-family: Georgia, serif;
+        font-style: italic;
+        font-weight: 400;
+        background: linear-gradient(95deg, #b8a2ff 0%, #8fd0ee 38%, #f2b998 70%, #ff9c76 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .wl-sub {
+        margin: 0;
+        max-width: 640px;
+        text-align: center;
+        font-size: 15px;
+        line-height: 1.5;
+        color: var(--wl-muted);
+      }
+      .wl-sub b {
+        color: var(--wl-ink);
+        font-weight: 600;
+      }
+      .wl-two {
+        margin-top: 10px;
+        display: flex;
+        align-items: center;
+        gap: 34px;
+      }
+      .wl-win {
+        width: 300px;
+        min-height: 260px;
+        overflow: hidden;
+        border-radius: 13px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: var(--bg-side);
+        box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9);
+      }
+      .wl-side {
+        padding: 14px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .wl-ws {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .wl-ws-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 2px 6px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .wl-row {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 5px 8px 5px 18px;
+        border-radius: 6px;
+      }
+      .wl-row::before {
+        content: '';
+        position: absolute;
+        left: 6px;
+        top: 7px;
+        bottom: 7px;
+        width: 3px;
+        border-radius: 2px;
+        background: var(--fg-faint);
+        opacity: 0.45;
+      }
+      .wl-row.live::before {
+        background: var(--accent);
+        opacity: 1;
+      }
+      .wl-row-t {
+        font-size: 12.5px;
+        font-style: italic;
+        color: var(--fg-cold);
+      }
+      .wl-row-s {
+        font: 10.5px var(--mono);
+        color: var(--fg-faint);
+      }
+      .wl-key {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 250px;
+      }
+      .wl-key-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .wl-key-row i {
+        flex: none;
+        width: 4px;
+        height: 26px;
+        border-radius: 3px;
+        background: var(--lc);
+        box-shadow: 0 0 14px var(--lc);
+      }
+      .wl-key-row b {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .wl-key-row small {
+        display: block;
+        font-size: 12.5px;
+        color: var(--wl-muted);
+      }
+      .wl-key-row.grey {
+        --lc: #77736c;
+      }
+      .wl-key-row.grey i {
+        box-shadow: none;
+      }
+      .wl-key-row.working {
+        --lc: var(--accent);
+      }
+      .wl-key-row.amber {
+        --lc: var(--amber);
+      }
+      .wl-key-row.green {
+        --lc: var(--good);
+      }
+      .wl-key-cap {
+        margin-top: 10px;
+        font-size: 12.5px;
+        color: var(--wl-muted);
+      }
+
+      /* Option A: the one new rule (welcome.css) */
+      .wl-key-row.red {
+        --lc: var(--red);
+      }
+      .wl-key-row.red i {
+        width: 8px;
+        height: 8px;
+        margin: 0 -2px;
+        border-radius: 50%;
+        box-shadow: none;
+      }
+
+      /* From src/renderer/src/workspaceSidebar.css */
+      .ws-tab {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 3px;
+        min-height: 46px;
+        padding: 6px 10px 6px 18px;
+        border-radius: var(--r-sm);
+        color: var(--fg-dim);
+        overflow: hidden;
+      }
+      .ws-tab::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 3px;
+        border-radius: 2px;
+        background: transparent;
+      }
+      .ws-tab.st-working::before {
+        background: var(--accent);
+      }
+      .ws-tab.st-waiting::before {
+        background: var(--good);
+      }
+      .ws-tab.active {
+        background: var(--accent-soft);
+        color: var(--fg);
+      }
+      .ws-tab-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .ws-tab-title {
+        flex: 1;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ws-tab.active .ws-tab-title {
+        font-weight: 600;
+      }
+      .ws-tab-unread {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--red);
+      }
+      .ws-tab-sub {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--fg-faint);
+      }
+
+      /* From src/renderer/src/hint.css */
+      .hint-card {
+        width: 268px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 13px 14px 11px;
+        border: 1px solid var(--line-2);
+        border-radius: var(--r);
+        background: var(--bg-2);
+        box-shadow: var(--shadow-lg);
+      }
+      .hint-card .h {
+        font-size: 13px;
+        font-weight: 650;
+        color: var(--fg);
+      }
+      .hint-card .t {
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--fg-faint);
+      }
+      .hint-card .t b {
+        color: var(--fg-dim);
+        font-weight: 650;
+      }
+      .hint-card .foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .hint-card .foot .n {
+        flex: 1;
+        font-size: 11px;
+        color: var(--fg-faint);
+      }
+      .hint-card .foot .ob-link {
+        font-size: 11.5px;
+        color: var(--fg-faint);
+      }
+      .hint-card .foot .mini {
+        padding: 5px 11px;
+        font-size: 12px;
+      }
+      .pt {
+        font: 11px var(--font);
+      }
+      .pt-sm {
+        font: 9.5px var(--mono);
+      }
+
+      /* Page frame for this mockup only */
+      body {
+        margin: 0;
+        background: #050506;
+        color: var(--fg);
+        font-family: var(--font);
+      }
+      .page {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      .page h1 {
+        font-size: 22px;
+        margin: 0 0 6px;
+      }
+      .page h2 {
+        font-size: 17px;
+        margin: 44px 0 6px;
+      }
+      .page p,
+      .page li {
+        color: var(--fg-dim);
+        font-size: 14px;
+        line-height: 1.55;
+        max-width: 820px;
+      }
+      .page code {
+        font: 12.5px var(--mono);
+        color: var(--fg);
+      }
+      .frame {
+        margin-top: 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .side-demo {
+        display: flex;
+        gap: 40px;
+        align-items: flex-start;
+        padding: 26px;
+        background: #0b0b0d;
+        flex-wrap: wrap;
+      }
+      .side-demo .rows {
+        width: 260px;
+        padding: 8px 6px;
+        background: var(--bg-side);
+        border-radius: 10px;
+        border: 1px solid var(--line);
+      }
+      .tooltip {
+        display: inline-block;
+        margin: 4px 0 0 120px;
+        padding: 3px 7px;
+        font-size: 11px;
+        color: #222;
+        background: #e8e6e3;
+        border-radius: 4px;
+      }
+      .ring {
+        outline: 2px dashed var(--red);
+        outline-offset: 3px;
+      }
+      .tag {
+        display: inline-block;
+        font: 600 11px var(--mono);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <h1>Red dot on a session row: where a new user learns what it means</h1>
+      <p>
+        Issue #303. A session row can show a small red dot at its right end. It means
+        <b>look at this session</b>. Its hover text says why:
+      </p>
+      <ul>
+        <li>
+          "turn done — your move": its turn ended. Looking at the row does not clear it; it goes
+          when the session works again (you answer, <code>/clear</code>, resume, a clean exit, or
+          the tab closes).
+        </li>
+        <li>"waiting for your approval": it needs your OK. It goes once you answer.</li>
+        <li>
+          "session exited unexpectedly": it stopped on its own. The row is cold; it goes when you
+          resume it or close it.
+        </li>
+        <li>
+          "turn done — just letting you know": a turn ended while a session it started still works.
+          This one goes as soon as you look at it.
+        </li>
+      </ul>
+      <p>
+        So the issue's first idea, "new since you last looked", is only right for the last kind. The
+        welcome explains the four row lights but not the dot; today only the hover text says it.
+        (Settings ▸ Shortcuts also says ⌘J "clears its red dot", which is wrong for the first three
+        kinds; that line gets fixed in the same change, whatever is picked.)
+      </p>
+      <p>
+        The dot on a sidebar row is drawn by one code path (<code>.ws-tab-unread</code> in
+        <code>WorkspaceSidebar.tsx</code>) with no agent or remote branch, and e2e checks it for all
+        six kinds of tab: Claude Code, Codex and Antigravity, on this Mac and over SSH (<code
+          >attention.spec.ts</code
+        >
+        runs one case per kind). The same dot also shows on the Alfred row and in the ⌘P list. Both
+        options below are the same for all six kinds.
+      </p>
+
+      <h2><span class="tag">Today</span> the dot, with only a hover tooltip</h2>
+      <div class="frame">
+        <div class="side-demo">
+          <div>
+            <div class="rows">
+              <div class="ws-tab st-waiting">
+                <div class="ws-tab-main">
+                  <span class="ws-tab-title">Fix login bug</span>
+                  <span class="ws-tab-unread"></span>
+                </div>
+                <div class="ws-tab-sub"><span>main</span></div>
+              </div>
+              <div class="ws-tab st-working active">
+                <div class="ws-tab-main"><span class="ws-tab-title">Add tests</span></div>
+                <div class="ws-tab-sub"><span>main</span></div>
+              </div>
+            </div>
+            <span class="tooltip">turn done — your move</span>
+          </div>
+          <p style="max-width: 420px">
+            A new user who has just read the light legend knows the green bar, but nothing has said
+            what the red dot is. The tooltip only shows if you think to hover.
+          </p>
+        </div>
+      </div>
+
+      <h2>
+        <span class="tag">Option A (recommended)</span> one more line in the welcome's light legend
+      </h2>
+      <p>
+        Welcome screen 2 ("Everything you started, already here.") gets a fifth line under the four
+        lights. New words: <b>"Red dot: look at this one"</b> /
+        <b>"A turn ended, it needs your OK, or it stopped."</b> The words promise nothing about when
+        the dot goes, so they hold for all four kinds.
+      </p>
+      <p>
+        For people who already use Koloft, the "Lights and notifications" card in Settings ▸ Welcome
+        gets the same idea in one sentence: today it reads "A light per running session: working,
+        needs your OK, turn done. Pings when you're away." It would add "A red dot: look at this
+        one."
+      </p>
+      <div class="frame">
+        <div class="wl">
+          <main class="wl-stage">
+            <h1 class="wl-title">
+              Everything you started, <span class="wl-script">already here.</span>
+            </h1>
+            <p class="wl-sub">
+              Sessions from your terminal show up on their own. <b>Nothing is copied.</b>
+            </p>
+            <div class="wl-two">
+              <div class="wl-win">
+                <div class="wl-side">
+                  <div class="wl-ws">
+                    <div class="wl-ws-head"><span>my-app</span></div>
+                    <div class="wl-row live">
+                      <span class="wl-row-t">Fix login bug</span>
+                      <span class="wl-row-s">Claude · 2m ago</span>
+                    </div>
+                    <div class="wl-row">
+                      <span class="wl-row-t">Add tests</span>
+                      <span class="wl-row-s">Codex · 1h ago</span>
+                    </div>
+                    <div class="wl-row">
+                      <span class="wl-row-t">Write the README</span>
+                      <span class="wl-row-s">Antigravity · 3d ago</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="wl-key">
+                <div class="wl-key-row grey">
+                  <i></i>
+                  <div>
+                    <b>Grey: started in your terminal</b
+                    ><small>Click one to pick it up here.</small>
+                  </div>
+                </div>
+                <div class="wl-key-cap">Once one runs here, its light turns:</div>
+                <div class="wl-key-row working">
+                  <i></i>
+                  <div><b>Orange: working</b><small>Leave it be.</small></div>
+                </div>
+                <div class="wl-key-row amber">
+                  <i></i>
+                  <div><b>Amber: needs your OK</b><small>Your turn to say yes or no.</small></div>
+                </div>
+                <div class="wl-key-row green">
+                  <i></i>
+                  <div><b>Green: done this round</b><small>Come and look.</small></div>
+                </div>
+                <div class="wl-key-row red ring">
+                  <i></i>
+                  <div>
+                    <b>Red dot: look at this one</b
+                    ><small>A turn ended, it needs your OK, or it stopped.</small>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+      <ul>
+        <li>
+          Change: one more entry in <code>LIGHTS</code> in <code>Welcome.tsx</code>, one CSS rule (a
+          round 8px mark with no glow, like the dot on a row), and one sentence in the Settings ▸
+          Welcome card. About 12 lines under <code>src/</code>, plus the three
+          <code>welcome-2-sessions-found</code> snapshots taken again.
+        </li>
+        <li>
+          Who sees it: a new user whose Mac already has sessions (the legend only shows when
+          sessions were found), and anyone who opens Settings ▸ Welcome ▸ Show welcome again.
+        </li>
+        <li>
+          Who does not: a new user with no sessions yet (screen 2 shows "Pick a folder" with no
+          legend), and people who already use Koloft unless they open Settings ▸ Welcome. They keep
+          the hover text.
+        </li>
+      </ul>
+
+      <h2><span class="tag">Option B</span> a one-time tip the first time a red dot shows</h2>
+      <p>
+        Uses the existing first-time tips (the same card as "Amber means a session needs you"). The
+        first time a "turn done — your move" or "stopped" dot shows on a row, a tip points at that
+        row. Rules it needs, so it does not pop up at the wrong time:
+      </p>
+      <ul>
+        <li>Not for an "OK" dot: the amber tip already covers that moment.</li>
+        <li>
+          Not for a "just letting you know" dot: that kind is decided a moment later and may vanish
+          under the tip.
+        </li>
+        <li>
+          Not on the row you are looking at (like the amber tip). Otherwise everyone gets it at the
+          end of their very first turn.
+        </li>
+        <li>
+          Not for dots left over from the last run, so updating Koloft does not pop it up on launch.
+        </li>
+        <li>
+          Points at the row by its dot, not by its tab, because a stopped session's row is cold and
+          has no tab. A tip whose row it cannot find blocks every later tip, so this matters.
+        </li>
+      </ul>
+      <div class="frame">
+        <div class="side-demo">
+          <div class="rows">
+            <div class="ws-tab st-waiting ring">
+              <div class="ws-tab-main">
+                <span class="ws-tab-title">Fix login bug</span>
+                <span class="ws-tab-unread"></span>
+              </div>
+              <div class="ws-tab-sub"><span>main</span></div>
+            </div>
+            <div class="ws-tab st-working active">
+              <div class="ws-tab-main"><span class="ws-tab-title">Add tests</span></div>
+              <div class="ws-tab-sub"><span>main</span></div>
+            </div>
+          </div>
+          <div class="hint-card">
+            <div class="h">A red dot means look at this one</div>
+            <div class="t">
+              That session's <b>turn ended</b>, or it <b>stopped</b>. Hover the dot to see which.
+              The dot stays until the session works again.
+            </div>
+            <svg
+              class="pic"
+              viewBox="0 0 244 48"
+              role="img"
+              aria-label="a session row with a red dot"
+            >
+              <rect
+                x="0.5"
+                y="0.5"
+                width="243"
+                height="47"
+                rx="6"
+                fill="var(--bg-0)"
+                stroke="var(--line)"
+              />
+              <rect x="11" y="12" width="3" height="24" rx="1.5" fill="var(--good)" />
+              <text x="24" y="23" class="pt" fill="var(--fg)">Fix login bug</text>
+              <text x="24" y="35" class="pt-sm" fill="var(--fg-faint)">turn done — your move</text>
+              <circle cx="226" cy="20" r="4" fill="var(--red)" />
+            </svg>
+            <div class="foot">
+              <span class="n">tip 2 of 6</span>
+              <button class="ob-link">Don't show tips</button>
+              <button class="mini">Got it</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul>
+        <li>
+          Change: a new tip id, the dots added to what the tip watcher sees, the firing rule with
+          the five limits above in <code>hints.ts</code>, the words and picture in
+          <code>Hint.tsx</code>, a unit test, and the two tests that count tips
+          (<code>hints.spec.ts</code>, <code>settingsOps.test.ts</code>). About 60 lines under
+          <code>src/</code>.
+        </li>
+        <li>
+          Who sees it: everyone, once, the first time a dot lands on a row they are not looking at:
+          new users with no sessions too, and people who already use Koloft (the new tip is not in
+          their "seen" list). Every tip counter grows by one ("of 5" becomes "of 6" with the GitHub
+          plugin on).
+        </li>
+        <li>
+          Who does not: anyone who pressed "Don't show tips", and someone who only ever runs one
+          session at a time (the dot is always on the row they look at). It dims the window around
+          the row, like the other tips, once.
+        </li>
+      </ul>
+
+      <h2><span class="tag">Option C</span> both</h2>
+      <p>
+        A and B together: about 70 lines. The legend teaches it up front; the tip catches everyone
+        else.
+      </p>
+    </div>
+  </body>
+</html>
