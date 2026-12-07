@@ -54,6 +54,7 @@ import { closeSettings, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
+  machineHome,
   mirrorProjectDir,
   REMOTE_WS_NAME,
   remoteDir,
@@ -831,6 +832,62 @@ test.describe('The butler: one global session at the top of the sessions list, k
       expect(await koloftSays(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)).toContain(
         'Needs decision (@octo): marks it.'
       )
+    } finally {
+      await close()
+      killFakeRemote(env)
+    }
+  })
+
+  test('for a workspace on another machine, koloft todo lists the MCP servers each agent there has set up, the way it lists a local workspace’s', async ({
+    env
+  }) => {
+    installFakeRemote(env)
+    seedRemoteWorkspace(env)
+    const machine = machineHome(env)
+    const server = { command: 'echo' }
+    fs.writeFileSync(
+      path.join(env.workspaces.a, '.mcp.json'),
+      JSON.stringify({ mcpServers: { 'local-project-tool': server } })
+    )
+    fs.mkdirSync(path.join(remoteDir(env), '.agents'), { recursive: true })
+    fs.writeFileSync(
+      path.join(remoteDir(env), '.mcp.json'),
+      JSON.stringify({ mcpServers: { 'machine-claude-project-tool': server } })
+    )
+    fs.writeFileSync(
+      path.join(remoteDir(env), '.agents', 'mcp_config.json'),
+      JSON.stringify({ mcpServers: { 'machine-agy-project-tool': server } })
+    )
+    fs.writeFileSync(
+      path.join(machine, '.claude.json'),
+      JSON.stringify({ mcpServers: { 'machine-claude-tool': server } })
+    )
+    fs.mkdirSync(path.join(machine, '.koloft', 'codex-home'), { recursive: true })
+    fs.writeFileSync(
+      path.join(machine, '.koloft', 'codex-home', 'config.toml'),
+      '[mcp_servers.machine-codex-tool]\ncommand = "echo"\n'
+    )
+    fs.mkdirSync(path.join(machine, '.gemini', 'config'), { recursive: true })
+    fs.writeFileSync(
+      path.join(machine, '.gemini', 'config', 'mcp_config.json'),
+      JSON.stringify({ mcpServers: { 'machine-agy-tool': server } })
+    )
+    const { page, close } = await launched(env)
+    try {
+      await openButler(page)
+      await expect
+        .poll(async () => koloftSays(page, 'todo'), { timeout: 60_000 })
+        .toMatch(/proj · .* · no to-do note yet/)
+      const todo = await koloftSays(page, 'todo')
+      expect(todo).toContain('- local-project-tool: Claude (only in ')
+      for (const name of [
+        'machine-claude-project-tool',
+        'machine-agy-project-tool',
+        'machine-claude-tool',
+        'machine-codex-tool',
+        'machine-agy-tool'
+      ])
+        expect(todo).toContain(`- ${name}: `)
     } finally {
       await close()
       killFakeRemote(env)
