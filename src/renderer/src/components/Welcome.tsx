@@ -660,7 +660,9 @@ export function Welcome({
               {phoneReach && (
                 <>
                   <div className="wl-phone">
-                    <div className="wl-phone-head"># {butler.toLowerCase().replace(/\s+/g, '-')}</div>
+                    <div className="wl-phone-head">
+                      # {butler.toLowerCase().replace(/\s+/g, '-')}
+                    </div>
                     <div className="wl-phone-msg">
                       <span className="wl-phone-av">
                         <IconAssist size={13} />
