@@ -321,7 +321,7 @@ export function LoginDialog(): JSX.Element | null {
   }
 
   const cancel = (): void => {
-    window.api.accounts.endSignIn(kind, name.trim())
+    window.api.accounts.endSignIn(kind, progress?.name ?? name.trim())
     clearLogin()
   }
 
