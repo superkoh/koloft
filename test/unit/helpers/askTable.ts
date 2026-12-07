@@ -638,7 +638,10 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   const askOnce = async (): Promise<void> => {
     const before = surfaces.asks.askNow(tab)?.id
     const hook = runAskHook(script, world, tab, payload)
-    stops.push(() => hook.child.kill())
+    stops.push(() => {
+      hook.child.kill()
+      return hook.printed
+    })
     const n = hooks.push(hook.printed) - 1
     printed.push(undefined)
     void hook.printed.then((out) => {

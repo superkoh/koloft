@@ -17,6 +17,7 @@ import {
   opensAsOnlyKoloftSends
 } from '../../../../src/plugins/sessions/main/hooks'
 import { quotedPrompt } from '../../../../src/main/hookFiles'
+import { sleep } from '../../../../src/core/sleep'
 import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
@@ -1678,6 +1679,27 @@ esac
       fs.writeFileSync(path.join(regDir, `tabA4.${child.pid}.answer.json`), '{"late":true}')
       expect(await printed).toBe('{"late":true}')
       expect(fs.existsSync(path.join(regDir, 'tabA4.status.jsonl'))).toBe(false)
+    })
+
+    // CC§14
+    it('its folder removed while it waits, it stops waiting within a few seconds with no output, long before it would give up, instead of spinning a CPU core until then', async () => {
+      const ownReg = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-ask-gone-'))
+      markAnswerable(ownReg, 'tabGone', true)
+      const child = spawn(hookScript, [ownReg, 'tabGone', 'ask'], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        env: hookEnv({ KOLOFT_ASK_GIVES_UP_AFTER_S: '60' })
+      })
+      const printed = feed(child, ask)
+      const closed = new Promise<number | null>((resolve) => child.on('close', resolve))
+      await vi.waitFor(() =>
+        expect(fs.existsSync(path.join(ownReg, `tabGone.${child.pid}.ask.json`))).toBe(true)
+      )
+      fs.rmSync(ownReg, { recursive: true, force: true })
+      const A_FEW_SECONDS_MS = 3000
+      const exit = await Promise.race([closed, sleep(A_FEW_SECONDS_MS).then(() => 'still waiting')])
+      child.kill('SIGKILL')
+      expect(exit).toBe(0)
+      expect(await printed).toBe('')
     })
 
     // CC§14

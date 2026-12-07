@@ -148,6 +148,7 @@ case "$event" in
     mkfifo "$tick" 2>/dev/null || exit 0
     printf '%s' "$input" > "$ask.tmp" && mv "$ask.tmp" "$ask"
     while [ ! -f "$answer" ]; do
+      [ -p "$tick" ] || exit 0
       if [ "$SECONDS" -ge "\${KOLOFT_ASK_GIVES_UP_AFTER_S:-${ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S}}" ]; then
         rm -f "$ask"
         read -t 1 <> "$tick"
