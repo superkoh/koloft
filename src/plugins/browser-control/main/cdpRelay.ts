@@ -22,6 +22,8 @@ export interface RelayDeps {
 
 // PLATFORM§9
 const FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS = 180_000
+const FOCUS_EMULATION_OFF_FOR_THE_DISCORD_PROBE =
+  process.env.KOLOFT_PROBE_NO_FOCUS_EMULATION === '1'
 
 const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
 const NO_MAC_FILES_FOR_A_MACHINE =
@@ -309,7 +311,8 @@ function backendFor(client: Client): RelayBackend {
       }
       // PLATFORM§14
       try {
-        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+        if (!FOCUS_EMULATION_OFF_FOR_THE_DISCORD_PROBE)
+          await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
       } catch {}
       const onMessage = (
         _e: unknown,

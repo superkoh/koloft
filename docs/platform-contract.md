@@ -966,7 +966,8 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
 - **Where the first two come from.** Measured 2026-12-07, Electron 43.8.7, Playwright
   1.65 through Koloft's relay, a hidden Workbench page on `127.0.0.1` with a same-site
   and a cross-site iframe, read from main with `WebFrameMain.executeJavaScript`, the
-  system set to dark. On attach the client sends `Emulation.setFocusEmulationEnabled
+  system set to dark. On attach a client that connects without `noDefaults` (the
+  Playwright library's own default) sends `Emulation.setFocusEmulationEnabled
   {enabled: true}` to the page's session and `Emulation.setEmulatedMedia` with
   `prefers-color-scheme: light` to the page's and to each cross-site iframe's session.
   Forwarded, every frame read `prefers-color-scheme: dark` false, and the top frame's
@@ -983,6 +984,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   `focusout` on a field, so an `onblur` check never ran; with it on the page heard every
   one of them, in order. A page a person has clicked in has top-frame focus with or
   without emulation (inferred, not checked).
+- **The playwright-cli Koloft ships sends no `Emulation` call at all.** Same day,
+  @playwright/cli 0.1.23 (playwright-core 1.65.0) run from a session tab: `open <url>`
+  and `eval` through the relay sent `Browser.getVersion`, `Target.setAutoAttach`,
+  `Target.getTargetInfo`, `Target.createTarget`, `Page.getFrameTree`, `Runtime.enable`,
+  `Page.addScriptToEvaluateOnNewDocument`, `Log.enable`, `Page.setLifecycleEventsEnabled`,
+  `Network.enable`, `Page.enable`, `Runtime.runIfWaitingForDebugger`,
+  `Page.createIsolatedWorld`, `Page.setInterceptFileChooserDialog`, `Page.navigate`,
+  `Runtime.evaluate`, `Runtime.callFunctionOn`, `Runtime.getProperties`,
+  `Runtime.releaseObject` and `DOM.describeNode` — it connects with
+  `connectOverCDP(…, {noDefaults: true})`, which Playwright documents as no focus and no
+  media emulation. Every frame read the system's dark. What it still changes for the
+  page is the relay's own focus emulation: a `noDefaults` client attached made the top
+  frame of a hidden page read `hasFocus()` true, and false with the relay's focus
+  emulation left off.
 
 ## §15 Chrome extensions in Electron (electron-chrome-extensions)
 
