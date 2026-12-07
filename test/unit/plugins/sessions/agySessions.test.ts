@@ -3513,6 +3513,51 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.type).not.toHaveBeenCalled()
   })
 
+  it('answers a question through the API even when the answer comes before the API showed the question waiting, so no keys are pressed for it', async () => {
+    apiAnswers = true
+    trajectory = { trajectoryId: 't9', steps: [{ status: 'CORTEX_STEP_STATUS_DONE' }] }
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() =>
+      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
+    )
+    expect(sessions['runs'].get(id)?.waiting?.pending).toBeUndefined()
+    trajectory = waitingStep({
+      askQuestion: {
+        questions: [
+          {
+            question: 'Which fruit?',
+            options: [
+              { id: 'a', text: 'Apple' },
+              { id: 'b', text: 'Banana' }
+            ]
+          }
+        ]
+      }
+    })
+    expect(await sessions.answer(id, 'A ripe mango')).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          askQuestion: {
+            responses: [{ question: 'Which fruit?', writeInResponse: 'A ripe mango' }]
+          }
+        }
+      }
+    ])
+    expect(pty.write).not.toHaveBeenCalled()
+  })
+
   it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {
     const id = await boundTab()
     hook(id, 'PreToolUse', {

@@ -3260,8 +3260,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
-      const { questions } = ask.question
-      const pending = ask.pending
+      const { questions, id: askId } = ask.question
+      const pending = ask.pending ?? (await this.pendingQuestionOf(run, id))
+      if (run.waiting?.question?.id !== askId) return false
       const answers = questionAnswers(questions, reply)
       const sent = !pending
         ? undefined
@@ -3297,6 +3298,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
     return takenAfterTheNoKey(reply)
+  }
+
+  // AGY§16
+  private async pendingQuestionOf(
+    run: AgyRun,
+    conversationId: string
+  ): Promise<PendingInteraction | undefined> {
+    const pending = await run.api?.pending(conversationId).catch(() => undefined)
+    return pending?.kind === 'question' ? pending : undefined
   }
 
   // AGY§15 AGY§16
