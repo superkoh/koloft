@@ -896,8 +896,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return pick.account
   }
 
-  protected runDetails(run: AgyRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { pickedAccount: run.account }
+  protected runDetails(
+    run: AgyRun
+  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+    return { pickedAccount: run.account, pickedAccountKind: 'agy-home' }
   }
 
   // AGY§8 AGY§19

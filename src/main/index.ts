@@ -3154,13 +3154,9 @@ app.whenReady().then(() => {
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) => {
-      const agent = sessionBackends.ownerOfTab(tabId)
-      const name = agent?.accountItPicked(tabId)
-      if (!agent || !name) return undefined
-      return ACCOUNT_KINDS_OF[agent.id].some(
-        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
-      )
-        ? name
+      const picked = sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId)
+      return picked && takesAnEndpoint(picked.kind) && findAccount(picked.name, picked.kind)?.model
+        ? picked.name
         : undefined
     },
     bindDeadlineMs: cronBindDeadlineMs(),

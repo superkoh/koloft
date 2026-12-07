@@ -1424,8 +1424,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return run.observer.unsubscribed
   }
 
-  protected runDetails(run: CodexRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { details: { observation: 'live' }, pickedAccount: run.account }
+  protected runDetails(
+    run: CodexRun
+  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+    return {
+      details: { observation: 'live' },
+      pickedAccount: run.account,
+      pickedAccountKind: 'codex-home'
+    }
   }
 
   // CODEX§12 CODEX§15
