@@ -3323,6 +3323,16 @@ Gateway (the live connection that pushes events):
   2026-10-27 (Electron 43.8.1, node-pty 1.1.0, macOS 27.0) in the e2e app: a Workbench
   shell running `trap '' HUP; exec sleep 600` kept Koloft up past 120 s, the same shell
   without the trap quit in 88 ms.
+- **A pty program that exits while Node is shutting down can crash the app with
+  SIGABRT.** Every such crash report has the same main-thread stack: `node::FreeEnvironment`
+  → `RunCleanup` → `CleanupHandles` → `uv_run` → node-pty's
+  `Napi::ThreadSafeFunction::CallJS` → `Napi::Error::ThrowAsJavaScriptException` →
+  `__cxa_throw` → `std::terminate` → `abort`. So the exit callback node-pty queued
+  tries to call into JS after JS is gone, and the C++ exception that follows is not
+  caught. macOS then shows "… quit unexpectedly" (§52). 26 reports from e2e and dev
+  builds on one Mac between 2026-11-29 and 2026-12-06, and 3 of 6 real-window runs on
+  GitHub's runner on 2026-12-07; in 5 later runs there, where the whole suite ran in
+  2.0 min instead of 4.8, none. Electron 43.8.7, node-pty 1.1.0, macOS 26.7.2 and 27.
 
 ## §42 A Node command-line tool run on Electron's own Node
 
@@ -3701,6 +3711,16 @@ server unless a line says so.
   Writing again until the app reads the file URL back, then pressing ⌘V, pasted every
   time. Why it comes up empty was not probed. Measured 2026-11-27, GitHub's
   `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7, in `real-window.spec.ts`.
+- **An app that crashes leaves "… quit unexpectedly" on screen, drawn late, over whatever
+  is there next, until someone answers it.** On GitHub's runner the box (Reopen / Ignore /
+  Report…) sat in the middle of the 1024×768 screen, where the next cases' Koloft window
+  drew its Workbench page, and stayed through every later case; real clicks meant for the
+  page landed on it. Its crash report reached `~/Library/Logs/DiagnosticReports` about
+  40 s after the crash. `defaults write com.apple.CrashReporter DialogType none`, run
+  before the crash, kept the box off while the report was still written: an Electron app
+  with a window that called `process.abort()` showed the box 90 s later with the
+  default and nothing with `none`, and both left an `Electron-*.ips`. Measured
+  2026-12-07, GitHub's `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7.
 
 ## §53 An SSH remote sent over https, and a server that refuses https
 
