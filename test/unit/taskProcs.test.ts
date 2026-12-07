@@ -188,6 +188,24 @@ describe('taskProcs', () => {
     expect(r!.shells.size).toBe(0)
   })
 
+  // CC§5
+  it('finds the session shells under a claude the tab did not start, as when ← moved the conversation into Claude background service and the tab shows its agents view', async () => {
+    const s = stub({
+      ps: [
+        '    1     0 12-03:20:11 0:00.00 /sbin/launchd',
+        ' 4242     1    01:02:03 0:00.00 /Users/me/.local/bin/claude --settings x.json',
+        ' 6000     1       03:00 0:00.00 /Users/me/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude --bg-pty-host /tmp/cc-daemon-502/h/pty/sid.sock',
+        ' 6001  6000       03:00 0:00.20 /Users/me/.local/share/claude/versions/2.1.339 --session-id sid --fork-session --settings x.json',
+        ' 6100  6001       02:00 0:00.01 /bin/zsh -c source ' + SNAP + ' && eval "sleep 900"',
+        ' 6101  6100       02:00 0:00.00 sleep 900'
+      ].join('\n'),
+      fd1: ['p6100', 'f1', `n${TASKS}/bsleep.output`].join('\n')
+    })
+    const r = await inspect(s)
+    expect([...r!.shells.keys()]).toEqual(['bsleep'])
+    expect(r!.shells.get('bsleep')?.pid).toBe(6100)
+  })
+
   it('counts a shell under any folder slug, since -w and EnterWorktree sessions put tasks/ under different ones', async () => {
     const s = stub({
       fd1: [
