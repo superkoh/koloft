@@ -79,7 +79,7 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
-const ASLEEP_PUSHED_SUFFIX = '.asleep'
+export const ASLEEP_PUSHED_SUFFIX = '.asleep'
 
 const keepGoingWhileTheSwitchIsOn = (rule: TurnAboutToEndRule): string =>
   `  asleep="\${notice%/*}/${rule.whileSwitchIsOn}"
@@ -150,7 +150,8 @@ const openingsCutFromTheOwnersWords = (): string[] =>
 
 const cutTheOpening = (opening: string): string[] => [
   `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}//'`,
-  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`
+  `-e 's/^${inASingleQuotedSedProgram(opening)}//'`,
+  `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
 
 export const CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS = openingsCutFromTheOwnersWords()
@@ -201,6 +202,7 @@ quote_prompt() {
 }
 save_quote() {
   q="$(quote_prompt)"
+  [ -n "$q" ] || return 0
   if [ ! -s "$said" ] || shows_language "$q"; then printf '%s\\n' "$q" > "$said"; fi
 }`
 

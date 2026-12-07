@@ -80,7 +80,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
     ownerTouchedSince: () => false,
     ...more
   }
-  const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
+  const { agents, given, askMayHaveChanged } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
   agentsOf.set(asks, agents)
@@ -89,7 +89,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
     asksChanged: (t) => void asksChanged.push(t),
     answered: (tab, reply) => void answered.push({ tab, reply })
   })
-  return { asks, session, writes, asksChanged, answered }
+  return { asks, session, writes, asksChanged, answered, askMayHaveChanged }
 }
 
 const HOOK = '4242'
@@ -458,6 +458,61 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(writes.map((w) => w.data)).toEqual(['y'])
   })
 
+  // CODEX§3 AGY§10
+  it.each(['codex', 'agy'] as const)(
+    'a %s approval whose place a second one takes while the session still waits for approval: the second is told as asked, the answer to the first counts as taken, and the second takes an answer at once',
+    async (backend) => {
+      let approval: { id: number; command: string } | undefined = { id: 0, command: 'touch a.txt' }
+      const { asks, session, writes, asksChanged, askMayHaveChanged } = setup({
+        backendOf: () => backend,
+        status: () => 'approval',
+        pendingApproval: () => approval
+      })
+      const asked: string[] = []
+      asks.listen({ asked: (_t, ask) => void asked.push(ask.id) })
+      askMayHaveChanged(MANAGED)
+      expect(asked).toEqual(['0'])
+      session.takesKeys = false
+      const first = asks.answerSession(MANAGED, 'yes', { askId: '0' })
+      await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['y']))
+      asksChanged.length = 0
+      approval = { id: 1, command: 'touch b.txt' }
+      askMayHaveChanged(MANAGED)
+      expect(asksChanged).toEqual([MANAGED])
+      expect(asked).toEqual(['0', '1'])
+      expect(await first).toBeUndefined()
+      session.takesKeys = true
+      expect(await asks.answerSession(MANAGED, 'yes', { askId: '1' })).toBeUndefined()
+      expect(writes.map((w) => w.data)).toEqual(['y', 'y'])
+    }
+  )
+
+  // CODEX§3 AGY§10
+  it('an approval shown ahead of a Codex question still open leaves the answer to that question waiting, and a second answer still on its way', async () => {
+    let approval: { id: string; command: string } | undefined
+    let question: CodexQuestion | undefined
+    const { asks, session, writes, askMayHaveChanged } = setup({
+      backendOf: () => 'codex',
+      status: () => 'approval',
+      pendingApproval: () => approval,
+      pendingQuestion: () => question
+    })
+    question = {
+      id: 'q',
+      questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Green' }] }]
+    }
+    askMayHaveChanged(MANAGED)
+    session.takesKeys = false
+    let settled = false
+    void asks.answerSession(MANAGED, '2', { askId: 'q' }).then(() => (settled = true))
+    await vi.waitFor(() => expect(writes.map((w) => w.data)).toEqual(['2']))
+    approval = { id: 'a', command: 'rm -rf build' }
+    askMayHaveChanged(MANAGED)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(settled).toBe(false)
+    expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+  })
+
   // CODEX§20
   it('a Codex dialog of several questions takes one line per question, each pressed as its digit or as a note under "None of the above"; a reply of any other line count is refused and presses nothing', async () => {
     const colours = [{ label: 'Red' }, { label: 'Green' }]
@@ -817,7 +872,8 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     const claude = new ClaudeAsks({
       regDir: () => dir,
       showsDialogsClosing: () => false,
-      onThisMac: (tab) => tab === 'here'
+      onThisMac: (tab) => tab === 'here',
+      onScreenNoSoonerThan: () => Date.now()
     })
     const marker = (tab: string): boolean => fs.existsSync(path.join(dir, `${tab}.answerable`))
     claude.answersMayComeFromElsewhere('here', true)
@@ -833,12 +889,73 @@ describe('Claude Code: an ask read from its transcript', () => {
     const claude = new ClaudeAsks({
       regDir: () => dir,
       showsDialogsClosing: () => false,
-      onThisMac: () => true
+      onThisMac: () => true,
+      onScreenNoSoonerThan: () => Date.now()
     })
     const ask = QUESTION as AskPayload
     claude.heard(TAB, { type: 'asked', ask })
     expect(claude.askShown(TAB)).toBeUndefined()
     claude.onAsk(TAB, ask)
     expect(claude.askShown(TAB)?.id).toBe(claude.askNow(TAB)?.id)
+  })
+})
+
+// CC§14
+describe('Claude Code: a question in a tab on another machine', () => {
+  const question = (text: string, labels: string[], multiSelect = false) => ({
+    question: text,
+    options: labels.map((label) => ({ label })),
+    multiSelect
+  })
+  const TWO_QUESTIONS = {
+    tool_name: 'AskUserQuestion',
+    tool_input: {
+      questions: [
+        question('Which colour?', ['Red', 'Green']),
+        question('Which size?', ['Small', 'Large'])
+      ]
+    }
+  }
+  const MANY_PICKS = {
+    tool_name: 'AskUserQuestion',
+    tool_input: { questions: [question('Which fruits?', ['Apple', 'Banana'], true)] }
+  }
+  const SHIFT_TAB_SENT = '\x1b[Z'
+
+  it('counts a key the owner pressed since the time its machine gives as no later than the question showed, though before Koloft read it, as started there: a many-pick question is left to the owner, two questions are answered from the first one back; a key pressed before that time does not count', async () => {
+    const readAt = Date.now()
+    const pullBefore = readAt - 2000
+    const claude = new ClaudeAsks({
+      regDir: () => dir,
+      showsDialogsClosing: () => false,
+      onThisMac: () => false,
+      onScreenNoSoonerThan: () => pullBefore
+    })
+    let tabs = 0
+    const answer = async (ask: unknown, reply: string, keyAt: number) => {
+      const tab = `there-${++tabs}`
+      claude.onAsk(tab, ask as AskPayload)
+      const typed: string[] = []
+      const outcome = await claude.answer(tab, undefined, reply, {
+        status: () => 'approval',
+        awaitsInput: () => false,
+        turnOver: () => false,
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      return { outcome, typed }
+    }
+    const sinceThePull = readAt - 1500
+    const beforeThePull = readAt - 2500
+
+    expect(await answer(MANY_PICKS, 'Apple', sinceThePull)).toEqual({
+      outcome: { refused: 'started-in-the-terminal' },
+      typed: []
+    })
+    expect((await answer(MANY_PICKS, 'Apple', beforeThePull)).outcome).toEqual({ taken: 'watch' })
+    expect((await answer(TWO_QUESTIONS, '2\n2', sinceThePull)).typed).toContain(SHIFT_TAB_SENT)
+    expect((await answer(TWO_QUESTIONS, '2\n2', beforeThePull)).typed).not.toContain(SHIFT_TAB_SENT)
   })
 })

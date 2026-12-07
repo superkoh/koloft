@@ -28,8 +28,8 @@ Discord said: privately, after the button: This question is no longer open.
 what reached the agent: (nothing)
 the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: the TUI replied to the request, and the same ask came again ---
-the Inbox card: closed, Handled in its tab
-the Inbox card notes: It no longer waits for an answer
+the Inbox card: needs-you, 
+the Inbox card notes: This card just changed, so your press was not sent — have another look
 what reached the agent: (nothing)
 the second ask: still open
 
@@ -39,8 +39,8 @@ Discord said: privately, after the button: This question is no longer open.
 what reached the agent: (nothing)
 the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-the Inbox card: closed, Handled in its tab
-the Inbox card notes: It no longer waits for an answer
+the Inbox card: needs-you, 
+the Inbox card notes: This card just changed, so your press was not sent — have another look
 what reached the agent: (nothing)
 the second ask: still open
 
@@ -50,7 +50,7 @@ Discord said: privately, after the button: This question is no longer open.
 what reached the agent: (nothing)
 the second ask: still open
 --- the first Inbox card's "Allow" pressed; within its 5 s undo, the first ask answered in its own terminal: its 7501 status went back to working, and the same ask came again ---
-the Inbox card: closed, Handled in its tab
-the Inbox card notes: It no longer waits for an answer
+the Inbox card: needs-you, 
+the Inbox card notes: This card just changed, so your press was not sent — have another look
 what reached the agent: (nothing)
 the second ask: still open

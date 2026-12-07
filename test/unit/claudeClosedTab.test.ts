@@ -57,7 +57,9 @@ function oldClaudeHolding(sessionId: string): ChildProcess {
 function backendWithTab(): InstanceType<typeof ClaudeBackend> {
   return new ClaudeBackend({
     pty: { kill: () => {} },
+    store: () => undefined,
     tracker: {
+      list: () => [],
       remoteOf: () => undefined,
       infoOf: (tabId: string) => (tabId === TAB ? { sessionId: SID } : undefined),
       untrack: () => {}

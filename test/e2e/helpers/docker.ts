@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { shq } from '../../../src/shared/shellQuote'
 import { seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
@@ -28,6 +29,9 @@ export const LAB_ALIASES = [
   'kt-pw',
   'kt-tcsh',
   'kt-fish',
+  'kt-dash',
+  'kt-ksh',
+  'kt-mksh',
   'kt-noisy',
   'kt-few',
   'kt-remotecmd',
@@ -144,6 +148,12 @@ function labConfig(lab: SshLab, emptyKnownHosts: string, agentOnlyPub: string): 
     '  User tuser',
     'Host kt-fish',
     '  User fuser',
+    'Host kt-dash',
+    '  User duser',
+    'Host kt-ksh',
+    '  User kshuser',
+    'Host kt-mksh',
+    '  User mkuser',
     'Host kt-noisy',
     '  User nuser',
     'Host kt-few',
@@ -446,13 +456,18 @@ export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string)
 }
 
 // AGY§5 AGY§8
-export function agyTrustsTheProjectAndFindsKoloftsNode(lab: SshLab, user: string): void {
+export function agyTrustsTheProjectAndFindsKoloftsNode(
+  lab: SshLab,
+  user: string,
+  ownersOtherSettings: Record<string, unknown> = {}
+): void {
+  const settings = { trustedWorkspaces: [`/home/${user}/proj`], ...ownersOtherSettings }
   runOnTarget(
     lab,
     user,
     [
       'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
-      `printf '%s' '{"trustedWorkspaces":["/home/${user}/proj"]}' > .gemini/antigravity-cli/settings.json`,
+      `printf '%s' ${shq(JSON.stringify(settings))} > .gemini/antigravity-cli/settings.json`,
       'ln -s "$(command -v node)" .koloft/node/bin/node'
     ].join(' && ')
   )

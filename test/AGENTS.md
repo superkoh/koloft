@@ -99,7 +99,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     SIGHUP meanwhile leaves it unremoved), `-remove-fails` (that removal prints CC's
     failure line and leaves the worktree), `-drop-key` (a dialog drops the next key it
     gets, then deletes the file), `-open-before-ask` (holds a path: the next `/ask` runs
-    `koloft open` on it inside its turn, before the question, then deletes the file).
+    `koloft open` on it inside its turn, before the question, then deletes the file),
+    `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
+    while it exists every ordinary prompt's Stop is followed by a status line run, CC§6).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
@@ -116,7 +118,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
     tool use]`, no Stop, CC§2), `/plan <text>` (asks to approve `<text>` as a plan, the
-    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds), `/hold` (a turn held
+    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds),
+    `/rate-limited` (a turn held as long as `/busy`'s, then ended by a 429 as CC's is: the
+    error line, an `isApiErrorMessage` record, StopFailure and no Stop, CC§34), `/hold` (a turn held
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
     Stop), `/need-approval`,
     `/scratch <name>`, `/later <line>` (takes `<line>` as typed once `<home>/go-later`

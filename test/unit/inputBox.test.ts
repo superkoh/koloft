@@ -49,6 +49,28 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
     ).toBe(true)
   })
 
+  it('sees the /statusline and /experimental pickers, which Esc cancels', () => {
+    expect(
+      codexShowsAPanel([
+        '  Configure Status Line',
+        '  Type to search',
+        '› [x] Use theme colors      Apply colors from the active /theme',
+        '  [x] context-used          Percentage of context window used (omitted when unknown)',
+        '↓',
+        '  Context 0% used · 0.172.0 · gpt-6.2-sol default · ~/work',
+        '  space toggle · ←/→ reorder · enter save · esc cancel'
+      ])
+    ).toBe(true)
+    expect(
+      codexShowsAPanel([
+        '  Experimental features',
+        '› [ ] Custom status line',
+        '',
+        '  space toggle · enter save · esc cancel'
+      ])
+    ).toBe(true)
+  })
+
   it('reads the tab’s screen only when it was not handed one, and cannot say when the screen cannot be read', async () => {
     const PICKER = ['› 1. GPT-6.1-Sol (current)', '  enter select · esc back']
     let shown: string[] | undefined = PICKER

@@ -145,6 +145,22 @@ async function withLab(
 
 const lines = (text: string): string[] => text.split('\n').filter(Boolean)
 
+const MODEL_CALL_LONGER_THAN_SEVERAL_MIRROR_PULLS_MS = 15_000
+const COMMAND_OUTLASTING_ITS_TURN = 'sleep 45'
+const MODEL_CALLS_OF_THE_TURN_THAT_STARTED_IT = 2
+const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
+
+const modelCallsOn = (lab: SshLab): number =>
+  lines(
+    runOnTarget(
+      lab,
+      'kuser',
+      `cat ${STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY} 2>/dev/null || true`
+    )
+  )
+    .map((line) => JSON.parse(line) as { tools: number })
+    .filter((call) => call.tools > 0).length
+
 const commandOutputsOn = (lab: SshLab): string[] =>
   lines(
     runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY}`)
@@ -868,6 +884,52 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  // AGY§10 AGY§11
+  test('E-SSH-A17: a REAL agy on the Linux machine that answers while a command it started still runs in the background, then carries on by itself once that command ends, shows its row working again until its last answer (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        const row = rowOfTab(page, tabId)
+        await runIn(page, centerTerm(page), `run_command: ${COMMAND_OUTLASTING_ITS_TURN}`)
+        await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+        await expect
+          .poll(() => modelCallsOn(lab), { timeout: A_TURN_THROUGH_THE_MIRROR_MS * 2 })
+          .toBeGreaterThan(MODEL_CALLS_OF_THE_TURN_THAT_STARTED_IT)
+        await expect(row).not.toHaveClass(/\bst-bg-run\b/, {
+          timeout: A_TURN_THROUGH_THE_MIRROR_MS
+        })
+        await expect(row).toHaveClass(/\bst-working\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+        await page.waitForTimeout(A_LATER_MIRROR_PULL_HAS_LANDED_MS)
+        expect(await row.getAttribute('class')).toMatch(/\bst-working\b/)
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      },
+      (lab) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          MODEL_CALL_LONGER_THAN_SEVERAL_MIRROR_PULLS_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      }
+    )
+  })
+
   // AGY§16 AGY§29
   test('E-SSH-A12: a REAL agy on the Linux machine, started from ⌘P with the title Assist gave, takes that title in its own list there, and its row keeps it while open, once its tab is closed and after Koloft starts again (downloads agy, spends nothing)', async ({
     env
@@ -1011,5 +1073,81 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     } finally {
       await server.close()
     }
+  })
+
+  // AGY§26
+  test('E-SSH-A17: on a machine whose ~/.gemini settings have permissions of their own, a command a REAL agy there was told to always allow (Persist to settings.json) in one tab runs with no ask in the next tab, and the owner’s own rule is still there (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    const OWNERS_RULE = 'command(ls)'
+    const SAVED_RULE = 'command(touch)'
+    const madeInTheProject = (lab: SshLab, file: string): boolean =>
+      runOnTarget(lab, 'kuser', `test -e proj/${file} && echo made || true`).trim() === 'made'
+    const ACCOUNT_SETTINGS = `.koloft/agy/${E2E_AGY_ACCOUNT}/antigravity-cli/settings.json`
+    const allowedOn = (lab: SshLab): string[] =>
+      (
+        JSON.parse(runOnTarget(lab, 'kuser', `cat ${ACCOUNT_SETTINGS}`)) as {
+          permissions?: { allow?: string[] }
+        }
+      ).permissions?.allow ?? []
+    seedSettings(env, { skipPermissions: false })
+    await withLab(
+      env,
+      async ({ app, page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const first = await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        await runIn(page, centerTerm(page), 'run_command: touch plum-first')
+        await screenOf(page, first, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Persist to settings.json'
+        )
+        await page.evaluate((id) => window.api.terminal.write(id, '3'), first)
+        await expect
+          .poll(() => madeInTheProject(lab, 'plum-first'), {
+            timeout: A_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(true)
+        await expect
+          .poll(() => allowedOn(lab), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+          .toContain(SAVED_RULE)
+        await expect(rowOfTab(page, first)).toHaveClass(/\bst-waiting\b/, {
+          timeout: A_TURN_THROUGH_THE_MIRROR_MS
+        })
+        await sendShortcut(app, 'shortcut:close-tab')
+        await nothingOfTheTabRunsOn(lab, 'kuser')
+
+        await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: AGY_DRAWS_ITS_PROMPT_MS
+        })
+        expect(allowedOn(lab)).toEqual(expect.arrayContaining([SAVED_RULE, OWNERS_RULE]))
+        await runIn(page, centerTerm(page), 'run_command: touch plum-second')
+        await expect
+          .poll(() => madeInTheProject(lab, 'plum-second'), {
+            timeout: A_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(true)
+      },
+      (lab) => {
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          TURN_LONGER_THAN_A_MIRROR_PULL_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser', {
+          permissions: { allow: [OWNERS_RULE] }
+        })
+      }
+    )
   })
 })
