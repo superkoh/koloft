@@ -331,11 +331,13 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
     expect(w.inbox.all()[0]).toMatchObject({ state: 'closed', status: 'It went on' })
   })
 
-  it('a session that stopped unexpectedly gets a card to start it again', async () => {
-    const w = world()
-    w.mark([{ tabId: 't1', kind: 'exited', at: 5, sessionId: 's-t1' }])
-    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
-    expect(w.inbox.all()[0].actions.map((a) => a.id)).toEqual(['restart', 'handoff', 'close'])
+  it('a session that stopped unexpectedly, on this Mac or another machine, gets a card to start it again, hand it over or close it for good', async () => {
+    for (const machine of [undefined, 'build-box']) {
+      const { w } = sessionWorld({}, { machine })
+      w.mark([{ tabId: 't1', kind: 'exited', at: 5, sessionId: 's-t1' }])
+      await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
+      expect(w.inbox.all()[0].actions.map((a) => a.id)).toEqual(['restart', 'handoff', 'close'])
+    }
   })
 
   it('answers to several questions reach the session one line each, as option numbers', () => {
