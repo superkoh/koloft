@@ -176,7 +176,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow'>
+  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow' | 'newInTheMirrorSince'>
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -286,6 +286,7 @@ export class ClaudeBackend implements SessionBackend {
     () => this.d.remoteTargets(),
     (dir, host) => this.watchHookRegistrations(dir, host)
   )
+  private drainMirroredStatusLogs = new Map<string, () => void>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
@@ -299,7 +300,11 @@ export class ClaudeBackend implements SessionBackend {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
-      onThisMac: (tabId) => !d.tracker.remoteOf(tabId)
+      onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
+      onScreenNoSoonerThan: (tabId) => {
+        const host = d.tracker.remoteOf(tabId)?.host
+        return host ? d.machines.newInTheMirrorSince(host) : Date.now()
+      }
     })
   }
 
@@ -484,7 +489,9 @@ export class ClaudeBackend implements SessionBackend {
     return true
   }
 
-  mirrorPulled(): void {}
+  mirrorPulled(host: string): void {
+    this.drainMirroredStatusLogs.get(host)?.()
+  }
 
   foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
     return [claudeRecordsFolder(landing)]
@@ -820,9 +827,12 @@ export class ClaudeBackend implements SessionBackend {
       machine ? MIRROR_STATUS_LOG_POLL_MS : LOCAL_STATUS_LOG_POLL_MS,
       tabNoteFirst
     )
+    if (machine) this.drainMirroredStatusLogs.set(machine, logs.drainFollowedThatGrew)
     return () => {
       drops?.close()
-      logs()
+      logs.stop()
+      if (machine && this.drainMirroredStatusLogs.get(machine) === logs.drainFollowedThatGrew)
+        this.drainMirroredStatusLogs.delete(machine)
     }
   }
 
@@ -837,7 +847,7 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): () => void {
+  ): { stop: () => void; drainFollowedThatGrew: () => void } {
     const drain = (name: string): void => {
       const full = path.join(dir, name)
       before?.(full)
@@ -851,19 +861,34 @@ export class ClaudeBackend implements SessionBackend {
         drain(name)
       })
     } catch {}
-    const poll = setInterval(() => {
-      void fs.promises.readdir(dir).then(
-        (names) => {
-          for (const name of names) {
-            if (name.endsWith(STATUS_LOG_SUFFIX)) drain(name)
-          }
-        },
-        () => {}
+    const logsIn = (): Promise<string[]> =>
+      fs.promises.readdir(dir).then(
+        (names) => names.filter((name) => name.endsWith(STATUS_LOG_SUFFIX)),
+        () => []
       )
-    }, pollMs)
-    return () => {
-      watcher?.close()
-      clearInterval(poll)
+    const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
+    const drainFollowedThatGrew = (): void => {
+      void logsIn().then((names) =>
+        Promise.all(
+          names.map(async (name) => {
+            const full = path.join(dir, name)
+            const followed = this.statusLogCursors.get(full)
+            if (!followed) return
+            const size = await fs.promises.stat(full).then(
+              (s) => s.size,
+              () => followed.offset
+            )
+            if (size !== followed.offset) drain(name)
+          })
+        )
+      )
+    }
+    return {
+      stop: () => {
+        watcher?.close()
+        clearInterval(poll)
+      },
+      drainFollowedThatGrew
     }
   }
 
