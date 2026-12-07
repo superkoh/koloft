@@ -16,7 +16,7 @@ export interface AgentSearch {
   snippets(
     rows: SearchCandidate[],
     term: string,
-    found: (id: string, snippet: SearchSnippet) => void,
+    found: (id: string, snippet: SearchSnippet | undefined) => void,
     signal: AbortSignal
   ): AgentSnippets
 }
