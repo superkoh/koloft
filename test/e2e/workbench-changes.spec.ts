@@ -922,7 +922,8 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
           .poll(() => shownPaths(page), { timeout: 30_000 })
           .toEqual(['src/agent-notes.ts'])
 
-        const row = wsRows(page, 'ws-a').first()
+        const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
+        const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
         const old = await sessionInRow(page, row)
         const oldNative = await nativeIdInRow(page, row)
         expect(oldNative).toBeTruthy()
