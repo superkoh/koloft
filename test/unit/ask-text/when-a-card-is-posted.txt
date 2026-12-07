@@ -15,16 +15,19 @@ its state went nowhere → approval
 its state went nowhere → waiting
 its state went waiting → working
 its state went working → approval
+Koloft's list of open asks took it
 a Discord card was posted
 
 ## Antigravity, read through its API (a tab on this Mac)
 its state went nowhere → waiting
 its state went waiting → working
 its state went working → approval
+Koloft's list of open asks took it
 a Discord card was posted
 
 ## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
 its state went nowhere → waiting
 its state went waiting → working
 its state went working → approval
+Koloft's list of open asks took it
 a Discord card was posted

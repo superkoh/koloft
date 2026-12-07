@@ -171,6 +171,7 @@ function typeLineWithStdinOpen(
 const spec = ({
   settings = { hooks: {} },
   claudeArgs = ['--session-id', 'sess1'],
+  accountLine = 'koloft: bravo',
   agentPlugin,
   docsPlugin = true,
   trustFolder,
@@ -183,7 +184,6 @@ const spec = ({
     tmuxName: 'k-sess1',
     machineName: 'm-0000000000000000',
     cwd: '/tmp',
-    banner: 'koloft: bravo',
     ...over
   }
   return {
@@ -192,6 +192,7 @@ const spec = ({
       program ??
       claudeTabProgram(tab, {
         settings,
+        accountLine,
         claudeArgs,
         agentPlugin,
         docsPlugin,
@@ -388,17 +389,11 @@ describe('U-LINE-*: the launch line', () => {
     expect(live.out()).toContain('stopped with exit code 7')
   }, 30_000)
 
-  it('an account name full of quotes reaches the machine unharmed', () => {
-    const r = remote()
-    const banner = `koloft: it's "me" \`x\` $HOME`
-    const st = stage(r, { 'run.sh': 'x' }, spec({ banner }))
-    const res = typeLine(r, st.line())
+  it('an account name full of quotes, with a warning on a second line, reaches the screen unharmed', () => {
+    const accountLine = `koloft: it's "me" \`x\` $HOME %s\\n\nkoloft: warning`
+    const res = box(spec({ accountLine })).run()
     expect(res.status).toBe(0)
-    const echo = fs
-      .readFileSync(koloft(r, 'tabs', 'T.sh'), 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('echo '))!
-    expect(spawnSync('/bin/sh', ['-c', echo], { encoding: 'utf8' }).stdout).toBe(banner + '\n')
+    expect(res.stdout).toContain(accountLine + '\n')
   })
 
   it('two tabs pushing the same package at once leave one whole copy and no scraps', async () => {
@@ -504,7 +499,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, but keeps Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -564,6 +559,18 @@ describe('the Workbench shell of a remote session', () => {
     ]
     const inABackgroundSession = everyFileOf(tab(5))
     const startedTheTmuxServer = everyFileOf(tab(6))
+    const hookFilesOnlyOf = (id: string): string[] => {
+      const files = everyFileOf(id)
+      files.filter((f) => path.dirname(f) === tabs).forEach((f) => fs.rmSync(f))
+      return files.filter((f) => path.dirname(f) === hooks)
+    }
+    const sweptByAnOlderKoloft = hookFilesOnlyOf(tab(7))
+    const sweptByAnOlderKoloftButUsedADayAgo = [
+      ...hookFilesOnlyOf(tab(8)),
+      leave(hooks, `${tab(8)}.status.jsonl`, aDayAgo)
+    ]
+    const sweptByAnOlderKoloftButInABackgroundSession = hookFilesOnlyOf(tab(10))
+    const notNamedByATab = [leave(hooks, 'req-1234.json'), leave(hooks, 'k-abc123.agy-log')]
 
     const started = path.join(r.dir, 'running-started')
     const stillRunning = spawn(
@@ -572,7 +579,8 @@ describe('the Workbench shell of a remote session', () => {
         '-c',
         `: > ${JSON.stringify(started)}; sleep 30; :`,
         path.join(tabs, `${tab(2)}.sh`),
-        `--settings=${path.join(tabs, `${tab(5)}.json`)}`
+        `--settings=${path.join(tabs, `${tab(5)}.json`)}`,
+        `--settings=${path.join(tabs, `${tab(10)}.json`)}`
       ],
       { detached: true, stdio: 'ignore' }
     )
@@ -594,9 +602,14 @@ describe('the Workbench shell of a remote session', () => {
       process.kill(-stillRunning.pid!)
       process.kill(-tmuxServer.pid!)
     }
-    expect([...ended, ...startedTheTmuxServer].filter((f) => fs.existsSync(f))).toEqual([])
+    expect(
+      [...ended, ...startedTheTmuxServer, ...sweptByAnOlderKoloft].filter((f) => fs.existsSync(f))
+    ).toEqual([])
     const kept = [
       settingsOfEnded,
+      ...sweptByAnOlderKoloftButUsedADayAgo,
+      ...sweptByAnOlderKoloftButInABackgroundSession,
+      ...notNamedByATab,
       ...running,
       ...takenBackFromRunning,
       ...endedWhileItsLinkWasDown,
@@ -1839,7 +1852,7 @@ cat "$p" >> "$L/prompt"
   })
 
   it('with the balancer off nothing about an account is sent', () => {
-    const b = box(spec({ banner: 'koloft: this machine’s own login' }))
+    const b = box(spec({ accountLine: 'koloft: this machine’s own login' }))
     const res = b.run()
     expect(res.status).toBe(0)
     expect(res.stdout).toContain('own login')

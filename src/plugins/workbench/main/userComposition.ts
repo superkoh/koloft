@@ -3,9 +3,9 @@ const COMPOSITION_LEFT_OPEN_MS = 8_000
 let composingTimer: NodeJS.Timeout | undefined
 const heldWhileComposing: (() => void)[] = []
 
-export function hostComposing(on: boolean): void {
+export function userComposing(on: boolean): void {
   clearTimeout(composingTimer)
-  composingTimer = on ? setTimeout(() => hostComposing(false), COMPOSITION_LEFT_OPEN_MS) : undefined
+  composingTimer = on ? setTimeout(() => userComposing(false), COMPOSITION_LEFT_OPEN_MS) : undefined
   if (!on) for (const go of heldWhileComposing.splice(0)) go()
 }
 

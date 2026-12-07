@@ -7,6 +7,7 @@ import {
   openSessionTerminal,
   panelTerm,
   runIn,
+  sendShortcut,
   startSessionIn,
   waitBooted,
   writeTo,
@@ -21,11 +22,16 @@ import {
   cdpRefusal,
   closeBrowser,
   connectCdp,
+  countHandBacksInTheWindow,
   globeIcon,
+  guestByUrl,
+  inputMethodIn,
+  newWebTab,
   openBrowser,
   openTabs,
   pinnedTab,
-  tabByTitle
+  tabByTitle,
+  typeInAddressBar
 } from './helpers/browser'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { CH } from '../../src/shared/ipcChannels'
@@ -34,6 +40,8 @@ import { CH } from '../../src/shared/ipcChannels'
 const FOCUS_REPORTS_ON = '\x1b[?1004h'
 const REPORT_FOCUS_LOST = '\x1b[O'
 const REPORT_FOCUS_GOT = '\x1b[I'
+const TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS = 3_000
+const TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS = 500
 
 test.describe('CDP relay driven by a real Playwright client over the endpoint Koloft injects into the launch env', () => {
   async function drivenSession(page: Page, env: E2EEnv): Promise<string> {
@@ -215,7 +223,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   }) => {
     test.setTimeout(240_000)
     type Main = typeof globalThis & { __sentToTheProgram: string[] }
-    type Watched = Window & { __handBacks: number; __focusMovesHeard: string[] }
+    type Watched = Window & { __focusMovesHeard: string[] }
     const sentToTheProgram = (): Promise<string> =>
       app.evaluate(() => (globalThis as Main).__sentToTheProgram.join(''))
     await withServer(async (server) => {
@@ -260,15 +268,10 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           ;(globalThis as Main).__sentToTheProgram.length = 0
         })
 
+        const handBacks = await countHandBacksInTheWindow(page)
         await page.evaluate(() => {
           const w = window as unknown as Watched
-          w.__handBacks = 0
           w.__focusMovesHeard = []
-          new MutationObserver((changes) => {
-            for (const change of changes)
-              for (const added of change.addedNodes)
-                if (added.nodeName === 'TEXTAREA') w.__handBacks++
-          }).observe(document.body, { childList: true })
           for (const type of ['focusin', 'focusout', 'focus', 'blur'])
             document.addEventListener(type, () => w.__focusMovesHeard.push(type), true)
         })
@@ -282,9 +285,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.click('button')
         expect(await p.textContent('#out')).toBe('got Again')
 
-        await expect
-          .poll(() => page.evaluate(() => (window as unknown as Watched).__handBacks))
-          .toBeGreaterThan(0)
+        await expect.poll(handBacks).toBeGreaterThan(0)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
           'xterm-helper-textarea'
         )
@@ -294,6 +295,58 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const sent = await sentToTheProgram()
         expect(sent).not.toContain(REPORT_FOCUS_LOST)
         expect(sent).not.toContain(REPORT_FOCUS_GOT)
+      } finally {
+        await browser.close()
+      }
+    })
+  })
+
+  // PLATFORM§10
+  test('a word the user has open in a field of their own Workbench page holds another session’s client until the word is picked; a composition event the page made up itself holds nothing, and neither does a word left open in a page that has gone elsewhere', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await withServer(async (server) => {
+      const browser = await connect(page, await drivenSession(page, env))
+      try {
+        const driven = await browser.contexts()[0].newPage()
+        await driven.goto(server.page('/driven', '<title>Driven</title><body>driven</body>'))
+        await startSessionIn(page, 'ws-b')
+        await newWebTab(page)
+        await typeInAddressBar(page, server.page('/own', '<title>Own</title><input id="line">'))
+        const own = await guestByUrl(app, '/own')
+        const line = own.locator('#line')
+        await line.click({ timeout: 20_000 })
+        const theClientsCommandComesBackUnheld = async (): Promise<void> => {
+          const asked = Date.now()
+          await driven.evaluate(() => 'ran')
+          expect(Date.now() - asked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        }
+
+        await line.evaluate((el) => {
+          el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        })
+        await page.waitForTimeout(TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS)
+        await theClientsCommandComesBackUnheld()
+
+        const { openAWord, pickTheWord } = await inputMethodIn(own)
+        await openAWord()
+        let ran = false
+        const held = driven.evaluate(() => 'ran').then(() => (ran = true))
+        await page.waitForTimeout(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        expect(ran).toBe(false)
+        const picked = Date.now()
+        await pickTheWord()
+        await held
+        expect(Date.now() - picked).toBeLessThan(TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS)
+        await expect(line).toHaveValue('你')
+
+        await openAWord()
+        await page.waitForTimeout(TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS)
+        await own.goto(server.page('/elsewhere', '<title>Elsewhere</title>'))
+        await theClientsCommandComesBackUnheld()
       } finally {
         await browser.close()
       }
@@ -336,6 +389,49 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         expect(await answering).toBe(true)
         await expect(modal).toHaveCount(0, { timeout: 20_000 })
         await expect(p.locator('#out')).toHaveText('confirm:true', { timeout: 20_000 })
+      } finally {
+        await browser.close().catch(() => {})
+      }
+    })
+  })
+
+  test('⌘W while typing in a page dialog closes that page’s web tab, not another web tab or the session tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await withServer(async (server) => {
+      const url = await drivenSession(page, env)
+      const browser = await connect(page, url)
+      try {
+        const context = browser.contexts()[0]
+        const stays = await context.newPage()
+        await stays.goto(server.page('/stays', '<title>Stays</title><body>stays</body>'))
+        const asks = await context.newPage()
+        await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
+        await openBrowser(page)
+        await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
+        await tabByTitle(page, /Asks/).click()
+
+        void asks.evaluate(() => prompt('your name?')).catch(() => {})
+        const field = page.locator(`${BROWSER.modal} .bmodal-field`)
+        await field.click()
+        await expect(field).toBeFocused()
+        await page.keyboard.type('half typed')
+        await sendShortcut(app, 'shortcut:close-tab')
+
+        await expect.poll(() => asks.isClosed(), { timeout: 20_000 }).toBe(true)
+        expect(stays.isClosed()).toBe(false)
+        await expect(openTabs(page)).toHaveCount(1)
+        await expect(tabByTitle(page, /Stays/)).toHaveCount(1)
+        await expect(page.locator(BROWSER.modal)).toHaveCount(0)
+
+        await runIn(page, centerTerm(page), '/answer still here')
+        await expect(centerTerm(page)).toContainText('answered: still here', { timeout: 30_000 })
+        await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
+        await expect(page.locator('.ws .ws-tab.cold')).toHaveCount(0)
+        await expect(page.locator('.modal-backdrop')).toHaveCount(0)
       } finally {
         await browser.close().catch(() => {})
       }

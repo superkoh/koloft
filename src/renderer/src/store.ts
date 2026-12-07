@@ -125,6 +125,7 @@ interface AppState {
   leftovers: Record<string, LeftoverProcess[]>
   attention: AttentionEvent[]
   instructionAsks: InstructionAskView[]
+  pageAsks: readonly { tabId: string }[]
   inbox: InboxSnapshot
   centrePage: string | null
   revealRow: { tabId: string } | null
@@ -209,6 +210,7 @@ interface AppState {
   setLeftovers: (l: Record<string, LeftoverProcess[]>) => void
   setAttention: (pending: AttentionEvent[]) => void
   setInstructionAsks: (asks: InstructionAskView[]) => void
+  setPageAsks: (asks: readonly { tabId: string }[]) => void
   setInbox: (inbox: InboxSnapshot) => void
   setCentrePage: (id: string | null) => void
   setSettings: (s: Settings) => void
@@ -704,6 +706,7 @@ export const useStore = create<AppState>((set, get) => ({
   leftovers: {},
   attention: [],
   instructionAsks: [],
+  pageAsks: [],
   inbox: { cards: [], ready: [] },
   centrePage: null,
   revealRow: null,
@@ -1085,6 +1088,7 @@ export const useStore = create<AppState>((set, get) => ({
   setLeftovers: (leftovers) => set({ leftovers }),
   setAttention: (attention) => set({ attention }),
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
+  setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
   setCentrePage: (centrePage) => set({ centrePage }),
   setSettings: (settings) => set({ settings }),

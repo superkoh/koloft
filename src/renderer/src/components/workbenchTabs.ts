@@ -115,6 +115,23 @@ export function dialogHasLiveOwner(
   return !!owner && liveTabs.has(owner)
 }
 
+export function routePageAsks<T>(
+  asks: readonly T[],
+  ownerOf: (ask: T) => string | null,
+  shownOwner: string | null,
+  visible: boolean
+): { shown: T | null; waitingIn: string[] } {
+  const waitingIn = new Set<string>()
+  for (const ask of asks) {
+    const owner = ownerOf(ask)
+    if (owner && (owner !== shownOwner || !visible)) waitingIn.add(owner)
+  }
+  return {
+    shown: asks.find((ask) => ownerOf(ask) === shownOwner) ?? null,
+    waitingIn: [...waitingIn].sort()
+  }
+}
+
 export interface HiddenPageFacts {
   owner: string | undefined
   onScreen: boolean
