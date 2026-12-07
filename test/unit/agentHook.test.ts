@@ -3,7 +3,6 @@ import { execFileSync, spawnSync, type SpawnSyncReturns } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { envOutsideATab } from './helpers/envOutsideATab'
 
 const repoRoot = path.resolve(__dirname, '../..')
 const SCRIPTS = [
@@ -15,7 +14,7 @@ const SCRIPTS = [
   'worktree-deps-state.mjs'
 ]
 const GIT_ENV = {
-  ...envOutsideATab(),
+  ...process.env,
   GIT_AUTHOR_NAME: 'Test',
   GIT_AUTHOR_EMAIL: 'test@example.com',
   GIT_COMMITTER_NAME: 'Test',
@@ -92,7 +91,7 @@ function hook(
   return spawnSync(process.execPath, [path.join(root, 'scripts', 'agent-hook.mjs'), agent, check], {
     input: JSON.stringify(input),
     encoding: 'utf8',
-    env: { ...envOutsideATab(), PATH: `${bin}:/usr/bin:/bin` }
+    env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` }
   })
 }
 
