@@ -618,10 +618,8 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
     worktree: async (workspace, wished) => {
       const taken = (await d.worktrees(workspace)).map((w) => w.name)
       for (const h of heldTrees) {
-        const here = h.workspace === workspace
-        if ((h.tabId !== undefined && !d.tabOpen(h.tabId)) || (here && taken.includes(h.name)))
-          heldTrees.delete(h)
-        else if (here) taken.push(h.name)
+        if (h.tabId !== undefined && !d.tabOpen(h.tabId)) heldTrees.delete(h)
+        else if (h.workspace === workspace) taken.push(h.name)
       }
       const h = { workspace, name: freshWorktreeName(taken, Date.now(), wished) }
       heldTrees.add(h)
