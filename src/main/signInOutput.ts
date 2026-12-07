@@ -3,6 +3,9 @@ import { stripTerminalCodes } from '@core/terminalCodes'
 const OUTPUT_START = ']7600;koloft-sign-in'
 const OUTPUT_START_SEEN = `\x1b${OUTPUT_START}\x07`
 export const MARK_OUTPUT_START = `printf '\\033${OUTPUT_START}\\007'`
+const OUTPUT_END = ']7600;koloft-sign-in-end'
+const OUTPUT_END_SEEN = `\x1b${OUTPUT_END}\x07`
+export const MARK_OUTPUT_END = `printf '\\033${OUTPUT_END}\\007'`
 const OSC_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 const CONTROL_BUT_TAB = /[\x00-\x08\x0b-\x1f\x7f]/g
 const KEPT_OUTPUT_MAX = 8192
@@ -11,6 +14,11 @@ const TAIL_LINES = 8
 export function afterOutputStart(seen: string): string | null {
   const at = seen.indexOf(OUTPUT_START_SEEN)
   return at < 0 ? null : seen.slice(at + OUTPUT_START_SEEN.length)
+}
+
+export function beforeOutputEnd(printed: string): string | null {
+  const at = printed.indexOf(OUTPUT_END_SEEN)
+  return at < 0 ? null : printed.slice(0, at)
 }
 
 export function outputStartCarry(seen: string): string {

@@ -22,8 +22,10 @@ import {
 } from '../../../main/accounts'
 import { loadSettings } from '../../../main/settings'
 import {
+  MARK_OUTPUT_END,
   MARK_OUTPUT_START,
   afterOutputStart,
+  beforeOutputEnd,
   outputStartCarry,
   plainTerminalTail
 } from '../../../main/signInOutput'
@@ -49,7 +51,8 @@ interface LoginWatch {
   sawUrl: boolean
   done: boolean
   giveUp: NodeJS.Timeout
-  installing?: { carry: string }
+  installing: boolean
+  beforeOutput?: { carry: string }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -287,25 +290,33 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function feedLoginWatcher(tabId: string, data: string): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    if (w.installing) {
-      const seen = w.installing.carry + data
+    if (w.beforeOutput) {
+      const seen = w.beforeOutput.carry + data
       const rest = afterOutputStart(seen)
       if (rest === null) {
-        w.installing.carry = outputStartCarry(seen)
-        w.giveUp.refresh()
-        w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+        w.beforeOutput.carry = outputStartCarry(seen)
+        if (w.installing) {
+          w.giveUp.refresh()
+          w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+        }
         return
       }
-      clearTimeout(w.giveUp)
-      w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
-      w.installing = undefined
+      if (w.installing) {
+        clearTimeout(w.giveUp)
+        w.giveUp = giveUpLoginAfter(tabId, loginTimeoutMs(), LOGIN_TIMED_OUT)
+        w.installing = false
+      }
+      w.beforeOutput = undefined
       w.buf = ''
       data = rest
     }
     w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
+    const ended = beforeOutputEnd(w.buf)
+    if (ended !== null) w.buf = ended
     const m = TOKEN_RE.exec(w.buf)
     if (!m) {
-      if (!w.sawUrl) {
+      if (ended !== null) failLogin(tabId, ENDED_WITH_NO_TOKEN)
+      else if (!w.sawUrl) {
         const u = AUTH_URL_RE.exec(w.buf)
         if (u) {
           w.sawUrl = true
@@ -328,7 +339,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   function failLogin(tabId: string, why: string, terminalKept = true): void {
     const w = loginWatchers.get(tabId)
     if (!w || w.done) return
-    endLoginWatch(tabId, w)
+    if (terminalKept) {
+      w.done = true
+      clearTimeout(w.giveUp)
+    } else endLoginWatch(tabId, w)
     const tail = plainTerminalTail(w.buf)
     sendLoginProgress(
       {
@@ -374,7 +388,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
             process.env.KOLOFT_TEST_TOOL_INSTALLER
           )
-        : 'claude setup-token'
+        : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
     })
     loginWatchers.set(handle.id, {
       name,
@@ -392,7 +406,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
             INSTALL_STALLED
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
-      ...(installFirst && { installing: { carry: '' } })
+      installing: installFirst,
+      beforeOutput: { carry: '' }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),
