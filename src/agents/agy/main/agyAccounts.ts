@@ -609,9 +609,12 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       listAccounts()
         .filter((a) => a.kind === 'agy-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
-          probeAgyAccount(a.name).catch((err) =>
+          probeAgyAccount(a.name).catch((err) => {
             console.error(`[koloft] could not probe the Antigravity account ${a.name}:`, err)
-          )
+            const key = viewKey(a.name, 'agy-home')
+            usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
+            pushHomeAccount(a.name, 'agy-home')
+          })
         )
     ).then(() => {
       agyProbeRound = null

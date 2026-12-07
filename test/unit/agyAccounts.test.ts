@@ -550,6 +550,48 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
   })
 
+  it("a read that throws, as when a file in the owner's ~/.gemini is in the way of the account's folder, shows the account's row as failed, as a read that fails does", async () => {
+    const acct: AccountMeta = {
+      name: 'work',
+      kind: 'agy-home',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 0
+    }
+    const blocker = path.join(owners, SHARED_FOLDERS[0])
+    fs.mkdirSync(path.dirname(blocker), { recursive: true })
+    fs.writeFileSync(blocker, '')
+    const usageViews = new Map<string, Partial<AccountView>>()
+    const pushHomeAccount = vi.fn()
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount,
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead: async () => null,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await probeAgyAccounts()
+    logged.mockRestore()
+    expect(usageViews.get('agy-home:work')?.probeError).toBe('network')
+    expect(pushHomeAccount).toHaveBeenCalledWith('work', 'agy-home')
+  })
+
   it.each([
     [AGY_NOT_INSTALLED, 'program-missing'],
     ['Could not load the shell environment.', 'network']
