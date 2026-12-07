@@ -1229,9 +1229,22 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   default command timeout is also 30 s.
 - **`playwright-cli` gives each action 5 s by default** (`timeouts.action: 5e3`,
   navigation 60 s), read 2026-10-21 in the default config of the playwright-core that
-  `@playwright/cli` bundles in this repo's `node_modules`. A relay that holds a click
-  longer than that makes the agent's action fail on its side while the command still
-  runs later.
+  `@playwright/cli` bundles in this repo's `node_modules`; read again 2026-12-07 in
+  `coreBundle.js` of @playwright/cli 0.1.23 (playwright-core 1.65.0-alpha-2026-10-30),
+  still `action: 5e3`, and the same in playwright-core 1.66.0-alpha-2026-11-18, which
+  @playwright/cli 0.1.25 depends on (`npm view`, then `npm pack`). A relay that holds a click longer than that makes the agent's
+  action fail on its side while the command still runs later.
+- **What a click sends, and what it sends once it timed out.** A Playwright
+  `page.click` (playwright-core 1.65 alpha through Koloft's relay, hidden e2e window,
+  2026-12-07, `KOLOFT_CDP_LOG`) on a button ready to click sends six
+  `Runtime.callFunctionOn`, `DOM.scrollIntoViewIfNeeded` and `DOM.getContentQuads`,
+  then three `Input.dispatchMouseEvent` (moved, pressed, released); the whole action
+  took 12–25 ms, 6 of 6. With a word open in another page from before the click, the
+  relay held its first `Runtime.callFunctionOn`, the click failed at 5 s with "Timeout
+  5000ms exceeded", and once the word was picked the held command ran and nothing more
+  came: no `Input.*`, and the button's click count did not change. So only an `Input.*`
+  command that was itself held, because the word opened in the middle of an action,
+  can land after the client gave up.
 - **Target id must equal main-frame id.** Playwright stores a page's session by target
   id and looks it up by main-frame id (crPage.ts); in Chrome both are the same 32-hex
   string, so made-up target ids break every page action with "Frame has been detached"

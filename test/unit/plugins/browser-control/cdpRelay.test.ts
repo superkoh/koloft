@@ -662,6 +662,48 @@ describe('a client driving a page while the user is mid-word in an input method'
       vi.useRealTimers()
     }
   })
+
+  const CLICK = { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 }
+
+  // PLATFORM§17
+  it('answers a click held 4 s for the word with an error and never sends it, so it cannot land after its client gave up at 5 s and retried', async () => {
+    const { guest, a, sessionId } = await attachedGuest()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      composition.userComposing(true)
+      let reply: Record<string, unknown> = {}
+      void a.cmd('Input.dispatchMouseEvent', CLICK, sessionId).then((r) => (reply = r))
+      await settle()
+      await vi.advanceTimersByTimeAsync(4_000)
+      await settle()
+      expect(JSON.stringify(reply.error)).toContain('input method')
+
+      composition.userComposing(false)
+      await settle()
+      expect(evaluated(guest)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still sends a click held for a word picked within 4 s, once the word is picked', async () => {
+    const { guest, a, sessionId } = await attachedGuest()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      composition.userComposing(true)
+      const reply = a.cmd('Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(3_500)
+      await settle()
+      expect(evaluated(guest)).toBe(0)
+
+      composition.userComposing(false)
+      expect(await reply).toHaveProperty('result')
+      expect(evaluated(guest)).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 // PLATFORM§16

@@ -23,6 +23,13 @@ export interface RelayDeps {
 // PLATFORM§9
 const FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS = 180_000
 
+// PLATFORM§17
+const CLIENT_ACTION_TIMEOUT_MS = 5_000
+const AN_ACTION_CAN_SPEND_BEFORE_ITS_INPUT_MS = 1_000
+const INPUT_HELD_FOR_A_WORD_IS_DROPPED_AFTER_MS =
+  CLIENT_ACTION_TIMEOUT_MS - AN_ACTION_CAN_SPEND_BEFORE_ITS_INPUT_MS
+const INPUT_DROPPED_FOR_A_WORD = `the person at the Mac kept a word open in an input method for ${INPUT_HELD_FOR_A_WORD_IS_DROPPED_AFTER_MS / 1000} s, so this input was dropped and never reached the page; try the action again`
+
 const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
 const NO_MAC_FILES_FOR_A_MACHINE =
   'a session on another machine cannot reach files or servers of the Mac Koloft runs on'
@@ -257,8 +264,19 @@ function backendFor(client: Client): RelayBackend {
     if (client.onMachine && (await reaches())) throw new Error(refusal)
   }
   // PLATFORM§10
-  const afterUsersWord = async (): Promise<void> => {
-    await compositionDone()
+  const afterUsersWord = async (method = ''): Promise<void> => {
+    const picked = compositionDone()
+    if (method.startsWith('Input.')) {
+      let timer: NodeJS.Timeout | undefined
+      const tooLate = await Promise.race([
+        picked.then(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), INPUT_HELD_FOR_A_WORD_IS_DROPPED_AFTER_MS)
+        })
+      ])
+      clearTimeout(timer)
+      if (tooLate) throw new Error(INPUT_DROPPED_FOR_A_WORD)
+    } else await picked
     if (clients.get(client.tabId) !== client) throw new Error('the client disconnected')
   }
   return {
@@ -373,7 +391,7 @@ function backendFor(client: Client): RelayBackend {
         () => reachesThisMac(method, params),
         method === 'Page.navigate' ? NO_MAC_ADDRESS_FOR_A_MACHINE : NO_MAC_FILES_FOR_A_MACHINE
       )
-      await afterUsersWord()
+      await afterUsersWord(method)
       // PLATFORM§9
       if (method === 'Page.captureScreenshot') {
         await d.stage(client.sessionId, tabIdFor(targetId))
