@@ -40,6 +40,7 @@ const A_HOOK_SEES_ITS_ANSWER_WITHIN_MS = 2500
 const A_REPLY_IS_SEEN_WITHIN_MS = 10_000
 const AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS = 10_000
 const PAST_THE_WAIT_FOR_A_TAKEN_ANSWER_MS = 1000
+const A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS = 2000
 // PLATFORM§28
 const A_FOLDER_WATCH_GOES_LIVE_WITHIN_MS = 500
 export const A_SITUATION_TAKES_UP_TO_MS = 120_000
@@ -638,9 +639,15 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   const askOnce = async (): Promise<void> => {
     const before = surfaces.asks.askNow(tab)?.id
     const hook = runAskHook(script, world, tab, payload)
-    stops.push(() => {
+    stops.push(async () => {
       hook.child.kill()
-      return hook.printed
+      const ended = await Promise.race([
+        hook.printed.then(() => true),
+        sleep(A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS).then(() => false)
+      ])
+      if (ended) return
+      hook.child.kill('SIGKILL')
+      await hook.printed
     })
     const n = hooks.push(hook.printed) - 1
     printed.push(undefined)
