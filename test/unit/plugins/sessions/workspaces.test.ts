@@ -2335,6 +2335,19 @@ describe('mixed session backends', () => {
     await mgr.firstScan
     expect(latest(RKEY).rows.map((r) => [r.id, r.running])).toEqual([['on-the-machine', true]])
   })
+
+  it('gives another agent’s row in a remote workspace the folder as a path on the machine, as a Claude Code row has, so Copy path reads machine:/path', async () => {
+    layout.workspaces = [{ path: RKEY }]
+    mgr = mixedMgr(
+      (ws) => (ws === RKEY ? [otherAgentRow('codex', 'on-the-machine', { cwd: RKEY })] : []),
+      ['on-the-machine']
+    )
+    startRows()
+    await mgr.firstScan
+    expect(latest(RKEY).rows.map((r) => [r.id, r.revealDir])).toEqual([
+      ['on-the-machine', '/home/koh/api']
+    ])
+  })
 })
 
 // CC§2
