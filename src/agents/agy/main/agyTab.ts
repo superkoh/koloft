@@ -128,6 +128,7 @@ export const AGY_SKILLS = `${AGY_APP_DIR}/skills`
 // AGY§4 AGY§5 AGY§6
 export function agyTab(s: AgyTabSpec): TabProgram {
   const own = `$A/${AGY_APP_DIR}`
+  const costFile = `"${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"`
   const link = (rel: string): string =>
     `[ "$(readlink "$A/${rel}")" = "$G/${rel}" ] || { rm -rf "$A/${rel}"; ln -s "$G/${rel}" "$A/${rel}"; }`
   const seed = (file: string, target: string): string =>
@@ -154,7 +155,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', { docs: s.docsSkill, koloft: s.koloftSkill }),
     `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
     `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
-    `${AGY_COST_ENV}="${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"; rm -f "$${AGY_COST_ENV}"`,
+    `${AGY_COST_ENV}=${costFile}; rm -f "$${AGY_COST_ENV}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
     `${AGY_STATUS_FRAMES_ENV}=off`,
@@ -176,7 +177,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     run: run.map((line) => `  ${line}\n`).join(''),
     ensureTool: agent.command,
     beforeTmux: '',
-    whenItEnds: `rm -f "${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"${s.start ? ` ${START_OF_THIS_RUN}` : ''}`,
+    whenItEnds: `rm -f ${costFile}${s.start ? ` ${START_OF_THIS_RUN}` : ''}`,
     envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
     files: {
       [file('settings.json')]: s.settings,

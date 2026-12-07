@@ -2831,7 +2831,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)
       fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
-    else if (costUsd !== undefined && run.remote)
+    else if (costUsd !== undefined && run.remote && !run.explicitStop)
       void this.deps.remote
         .machine(run.remote.host)
         .sh(AGY_KEEP_COST_SH, [run.remote.costFile], { input: Buffer.from(String(costUsd)) })
