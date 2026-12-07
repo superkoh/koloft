@@ -113,7 +113,7 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "m-pty-t1-t" pty-t1 "m-pty-t1-t" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
   trap : INT QUIT
-  trap 'rm -f "$T.start.$$.json"; exit 129' HUP
+  trap 'rm -f "$HOME/.koloft/tabs/pty-t1.agy-cost" "$T.start.$$.json"; exit 129' HUP
   (
   mv -f "$T.start.json" "$T.start.$$.json"
   A="$HOME/.koloft/agy"/'work'; G="$HOME/.gemini"
@@ -150,7 +150,7 @@ if [ "$1" = run ]; then
   exec "$@"
   )
   c=$?
-  rm -f "$T.start.$$.json"
+  rm -f "$HOME/.koloft/tabs/pty-t1.agy-cost" "$T.start.$$.json"
   [ $c = 0 ] || tmux -L koloft capture-pane -p -t "$TMUX_PANE" > "$HOME/.koloft/tabs/pty-t1.screen" 2>/dev/null
   echo $c > "$HOME/.koloft/tabs/pty-t1.exit"
   exit

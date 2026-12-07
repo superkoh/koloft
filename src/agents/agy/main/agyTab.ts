@@ -176,7 +176,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     run: run.map((line) => `  ${line}\n`).join(''),
     ensureTool: agent.command,
     beforeTmux: '',
-    whenItEnds: s.start ? `rm -f ${START_OF_THIS_RUN}` : '',
+    whenItEnds: `rm -f "${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"${s.start ? ` ${START_OF_THIS_RUN}` : ''}`,
     envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
     files: {
       [file('settings.json')]: s.settings,
