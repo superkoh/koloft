@@ -36,7 +36,6 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "k-<session id>" pty-t1 "k-<session id>" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
   trap : INT QUIT
-  trap 'rm -f "$HOME/.koloft/tabs/pty-t1.agy-cost"; exit 129' HUP
   (
   A="$HOME/.koloft/agy"/'work'; G="$HOME/.gemini"
   mkdir -p "$A/antigravity-cli/cache" "$A/config" "$HOME/.koloft/hook-sessions" && chmod 700 "$HOME/.koloft/agy"
@@ -71,7 +70,6 @@ if [ "$1" = run ]; then
   exec "$@"
   )
   c=$?
-  rm -f "$HOME/.koloft/tabs/pty-t1.agy-cost"
   [ $c = 0 ] || tmux -L koloft capture-pane -p -t "$TMUX_PANE" > "$HOME/.koloft/tabs/pty-t1.screen" 2>/dev/null
   echo $c > "$HOME/.koloft/tabs/pty-t1.exit"
   exit

@@ -96,6 +96,7 @@ import {
   type PendingInteraction
 } from './agyApi'
 import {
+  AGY_DROP_COST_SH,
   AGY_HOOK_FILE,
   AGY_KEEP_COST_SH,
   AGY_KEY_FROM_KOLOFT,
@@ -273,7 +274,7 @@ interface AgyRun extends StoredRun {
   pid?: number
   api?: AgyApi
   dir?: string
-  remote?: { host: string; tmuxName: string; costFile: string }
+  remote?: { host: string; tmuxName: string; costFile: string; costWrite?: Promise<unknown> }
   shown?: string
   lastTitleState?: string
   statesBeforeBind?: ProgramStatus[]
@@ -1248,6 +1249,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
     await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId)
+    await run.remote.costWrite
+    await machine.sh(AGY_DROP_COST_SH, [run.remote.costFile]).catch(() => undefined)
   }
 
   private tick(): void {
@@ -2831,8 +2834,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)
       fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
-    else if (costUsd !== undefined && run.remote && !run.explicitStop)
-      void this.deps.remote
+    else if (costUsd !== undefined && run.remote && !(run.explicitStop && !this.shuttingDown))
+      run.remote.costWrite = this.deps.remote
         .machine(run.remote.host)
         .sh(AGY_KEEP_COST_SH, [run.remote.costFile], { input: Buffer.from(String(costUsd)) })
         .catch(() => undefined)

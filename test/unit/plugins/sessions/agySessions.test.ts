@@ -25,6 +25,7 @@ import type {
   AgyMachinePlan,
   RemoteAgyConfig
 } from '../../../../src/agents/agy/main/agyTab'
+import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
@@ -128,6 +129,7 @@ let machine: {
   alive: Set<string>
   attach: boolean
   tmuxThere: string | null
+  sh: { script: string; args: string[] }[]
 }
 let mirror: string
 let mirrorLookedBefore: number
@@ -281,7 +283,8 @@ beforeEach(() => {
     held: false,
     alive: new Set(),
     attach: false,
-    tmuxThere: null
+    tmuxThere: null,
+    sh: []
   }
   mirror = path.join(home, 'mirror-hooks')
   fs.mkdirSync(mirror)
@@ -352,6 +355,10 @@ beforeEach(() => {
           }),
           runScript: async (script: string) =>
             script === TAB_TMUX_NAME_SH ? machine.tmuxThere : null,
+          sh: async (script: string, args: string[]) => {
+            machine.sh.push({ script, args })
+            return { code: 0, stdout: Buffer.from(''), stderr: '' }
+          },
           tmux: {
             end: async (name: string) => {
               machine.ended.push(name)
@@ -3806,6 +3813,42 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(pty.write.mock.calls).toEqual([[id, `${ESC}[200~/review${ESC}[201~\r`]])
     )
+  })
+
+  // AGY§11
+  it("keeps each turn's cost in the tab's cost file there while the tab is open, writes none for a turn that ends as the tab closes, and removes the file once the tab is closed", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const costFile = `${id}.agy-cost`
+    const costCalls = (): string[] =>
+      machine.sh
+        .filter((c) => c.args[0] === costFile)
+        .map((c) =>
+          c.script === AGY_KEEP_COST_SH ? 'keep' : c.script === AGY_DROP_COST_SH ? 'drop' : '?'
+        )
+    const turn = (said: string): void => {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped(said) },
+        { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+      ])
+      mirrored(id, [
+        { conversation_id: A, agent_state: 'working', model: { id: 'gemini-3.1-pro-low' } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+    }
+    turn('first')
+    await vi.waitFor(() => expect(costCalls()).toEqual(['keep']))
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    turn('second')
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    const closed = sessions.stop(id)
+    pulled()
+    await closed
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+    expect(costCalls()).toEqual(['keep', 'drop'])
   })
 
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
