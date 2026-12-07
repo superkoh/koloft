@@ -274,8 +274,9 @@ function untilThere(env: E2EEnv, file: string): string {
   return `while [ ! -f ${path.join(env.home, file)} ]; do sleep 0.2; done`
 }
 
-const START_A_KID =
-  'koloft session new --backend claude --model sonnet --effort low --name kid -- hello'
+const ONCE_KOLOFT_KNOWS_THE_RUN = 'until koloft session list > /dev/null; do sleep 0.5; done'
+
+const START_A_KID = `${ONCE_KOLOFT_KNOWS_THE_RUN}; koloft session new --backend claude --model sonnet --effort low --name kid -- hello`
 
 async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('button.mini', { hasText: 'New job' }).click()
@@ -298,7 +299,7 @@ function startAKidOnlyInTheFirstRun(env: E2EEnv, backend: BackendId = 'claude'):
   const startAKid =
     backend === 'claude'
       ? START_A_KID
-      : `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
+      : `${ONCE_KOLOFT_KNOWS_THE_RUN}; koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
   return `[ -f ${once} ] || { touch ${once}; ${startAKid}; }`
 }
 
@@ -2716,7 +2717,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await createClosingJob(dlg, {
             agent,
             name: 'Remote report',
-            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${startAKidOnlyInTheFirstRun(env, kid.backend)}; ${untilThere(env, 'go-run')}`,
+            task: `${shell} ${startAKidOnlyInTheFirstRun(env, kid.backend)}; ${untilThere(env, 'go-run')}`,
             permission
           })
           await clickRunNow(page, 'Remote report')
@@ -2750,7 +2751,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await createClosingJob(dlg, {
             agent,
             name: 'Remote report',
-            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+            task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
             permission
           })
           await clickRunNow(page, 'Remote report')
