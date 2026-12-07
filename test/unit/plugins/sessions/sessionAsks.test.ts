@@ -907,14 +907,17 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
   const NEXT_LIVE_HOOK = String(process.ppid)
   const ABOVE_EVERY_MACOS_PID = '999999'
   const TWO_SWEEPS_MS = 2500
+  const A_MARK_LANDS_AFTER_AN_EARLIER_WRITE_MS = 20
 
   // PLATFORM§28
-  it('a held ask is found within about a second even when the folder watch never reports it; one left by a hook that is no longer running is not', async () => {
+  it('a held ask is found within about a second even when the folder watch never reports it; one left by a hook that is no longer running, or written before its tab was marked, is not', async () => {
     const realWatch = fs.watch.bind(fs)
     const silent = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-silent-'))
     const spy = vi.spyOn(fs, 'watch').mockImplementation((() => realWatch(silent)) as never)
     try {
-      const { asked } = heldAsks()
+      drop(hookFile('here', 'ask', NEXT_LIVE_HOOK), QUESTION)
+      await new Promise((r) => setTimeout(r, A_MARK_LANDS_AFTER_AN_EARLIER_WRITE_MS))
+      const { claude, asked } = heldAsks()
       drop(hookFile('here', 'ask', ABOVE_EVERY_MACOS_PID), QUESTION)
       drop(hookFile('here', 'ask', LIVE_HOOK), QUESTION)
       await vi.waitFor(
@@ -923,6 +926,16 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
       )
       await new Promise((r) => setTimeout(r, TWO_SWEEPS_MS))
       expect(asked).toHaveLength(1)
+      await claude.answer('here', asked[0]!.id, 'yes', {
+        status: () => 'approval',
+        awaitsInput: () => false,
+        turnOver: () => false,
+        type: async () => true,
+        ownerTouchedSince: () => false,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      expect(fs.existsSync(hookFile('here', 'answer', LIVE_HOOK))).toBe(true)
     } finally {
       spy.mockRestore()
       for (const stop of watching.splice(0)) stop()
