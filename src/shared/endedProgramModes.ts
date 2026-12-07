@@ -1,0 +1,2 @@
+// CC§12 CODEX§25 AGY§27
+export const MOUSE_AND_FOCUS_REPORTS_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l'

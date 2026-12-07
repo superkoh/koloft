@@ -68,7 +68,8 @@ export function agentsAsking(
   const claude = new ClaudeAsks({
     regDir: () => regDir,
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
-    onThisMac: () => true
+    onThisMac: () => true,
+    onScreenNoSoonerThan: () => Date.now()
   })
   const watchers = new Set<(tabId: string) => void>()
   const storedAgent = (id: BackendId, keys: AnswerKeys): AgentAsks =>

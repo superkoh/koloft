@@ -579,6 +579,13 @@ promise nobody handled to the same log, with no toast.
   - `disableHtmlFullscreenWindowResize` changes nothing, set on the guest or on the
     host window.
   - A hidden window that is allowed to follow the guest shows itself.
+  - **The `<webview>` itself becomes the host document's `fullscreenElement`, even while it
+    is `visibility: hidden`, and the rest of the host page then takes no clicks**:
+    `elementFromPoint` on a sidebar row answers `<html>`, and Playwright's click on it waits
+    forever on "`<html>` intercepts pointer events". A guest not on screen can enter
+    fullscreen (here with the user gesture of a CDP evaluate) and its `requestFullscreen()`
+    resolves. Measured 2026-12-04, Electron 43.8.7, the e2e suite's hidden window, with a
+    probe in BB-C74.
 - **Taking a `<webview>` out of the DOM ends its renderer process and gives its memory
   back; one that is only `visibility: hidden` keeps both.** With three hidden-or-shown
   pages on three origins (a title and about 100 KB of text each), `app.getAppMetrics()`
@@ -745,7 +752,26 @@ promise nobody handled to the same log, with no toast.
   day and setup: with "nihao" open in a page's `<input>`, another session's hidden
   guest getting a Playwright `click` on a field, or a `focus()` from a field to a
   button or back, left raw "ni hao" in the field and the Space typed a space; with no
-  focus move in the other guest the word was picked, 3 of 3.
+  focus move in the other guest the word was picked, 3 of 3. Holding the other guest's
+  focus move until the word is picked keeps it (measured 2026-12-05, the same image and
+  Electron): with the Playwright `click` on the other guest's field held from the
+  word's `compositionstart` to its `compositionend`, as a session preload script hears
+  them in an `<input>` of the top frame and of an iframe on another site, Space picked
+  你好 and the click then landed, 30 of 30, where the same case without the hold left
+  "ni hao ". With a `srcdoc` iframe in that place 9 of 30 left "ni hao " in it: main
+  heard no word from the frame, though a listener in the frame's own page heard its
+  `compositionstart` (the preload missing from the frame as in §14, with Playwright
+  attached to the guest as the early reader: inferred, not checked).
+  For that Pinyin word a listener in the page hears `compositionstart` and a
+  `compositionupdate` per key (and one more at Space) with `isTrusted` true, then
+  `compositionend` with `isTrusted` false, 2 of 2; a word made by CDP's
+  `Input.imeSetComposition` and ended by `Input.insertText` reads the same (hidden e2e
+  window, the same day). So `isTrusted` tells a word's start and keys from an event the
+  page's own script dispatches (`new CompositionEvent`, always false), and cannot tell
+  its end. A page that navigates away with such a word open fires no `compositionend`
+  for it, and its `pagehide` listener still runs and its `ipcRenderer.send` from there
+  reaches main (same window, same day: a hold ended only by `compositionend` lasted
+  its full 8 s after the navigation, one ended in `pagehide` too was over at once).
 
 ## §11 `<webview>` guests: permissions
 
@@ -899,6 +925,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   names were identical to flag-off, and `require`/`process`/`Buffer`/`electron` stayed
   undefined. Before the fix, Discord's developer portal kept refusing its hCaptcha in the
   guest (owner report); after it, the captcha passed by hand.
+- **Even with that flag, the preload never runs in a same-origin iframe whose window a
+  script of the parent touched before the frame's document loaded, nor in one a script
+  filled with `document.write`.** Measured 2026-12-05, Electron 43.8.7, hidden e2e
+  window, 6 of 6 loads of a page served from `127.0.0.1`: an `<iframe src>` to the same
+  origin whose `contentWindow.document` the parent read while still parsing, and an
+  `<iframe>` with no `src` filled by `contentWindow.document.open()`, `write()`,
+  `close()`. In both, no `ipcRenderer.send` from the frame reached main (the probe
+  build's preload sent one on its first line), a `frame.send` from main to it got no
+  answer though `framesInSubtree` listed it, and `chrome.loadTimes`, which the preload
+  sets in the page's world, was `undefined` there. The preload did run in a `srcdoc`
+  iframe (untouched, or read first and then given its `srcdoc`), in an untouched
+  same-origin `<iframe src>`, and in an `<iframe src>` to another site (`localhost`)
+  whether or not the parent read it early. A CDP client attached to the guest can be
+  that early reader: see §10 for a `srcdoc` iframe under Playwright.
 - **Real Chrome's built-ins read as native**: `Function.prototype.toString` of `alert`,
   `confirm`, `prompt` gives `function alert() { [native code] }` (name = the key,
   length 0, no `prototype`); `getHighEntropyValues` length 1; the `brands` and
@@ -4495,3 +4535,25 @@ read those files; otherwise it ends with the error tmux printed.
 
 Koloft dependents: `installThen` (`src/main/toolInstall.ts`) runs an agent's
 installer in the tab's shell and needs its end mark to print however the installer ends.
+
+## §80 A process started in a removed folder pays for listing that folder's parent
+
+- **Every lookup of the current folder from inside a removed one reads the whole parent
+  folder, so its cost grows with the number of names in the parent.** `/bin/bash -c true`
+  started from a removed folder (`cd d && rmdir d`) took 0.32–0.75 s when the parent was
+  the user's `$TMPDIR` holding 232,365 names, 0.03–0.04 s when it was a folder of 60,000
+  empty files, and 0.012–0.014 s when it was a fresh folder holding nothing else. A bare
+  `ls -f "$TMPDIR"` took 0.34–0.63 s, the same as that penalty. Each `pwd -P` in such a
+  shell pays it again; node started there pays it too (0.36–0.68 s against 0.03 s); a
+  `cd /` before the start does not.
+- **Under load it grows to seconds.** The Antigravity statusline wrapper run from a removed
+  folder in that `$TMPDIR` (a `/bin/sh` that starts `/bin/bash`, which runs
+  `pwd -P` before it starts node) took 1.0–1.6 s idle, 8.8 s on the first run of a cold cache, and 1.7–6.0 s
+  next to a full `vitest run` and six `yes` processes; the same run from a removed folder in
+  a fresh parent took 0.13–0.18 s under that load, like a run from a folder still there.
+  The Claude Code wrapper measured the same (1.3–3.8 s against 0.14–0.17 s).
+- Measured 2026-12-05, macOS 27.2.1, bash 3.2.57, Node 24.22.3, three to six runs of each.
+
+Koloft dependents: the statusline tests that start a statusline from a removed folder
+(`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
+since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.

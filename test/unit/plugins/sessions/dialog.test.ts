@@ -187,6 +187,32 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     expect(codexKeyFor('no')).toBe('\x1b')
     expect(codexKeyFor('maybe later')).toBeUndefined()
   })
+
+  it('common English and Chinese ways to agree approve on every path, a Chinese full stop after no still reads as no, and 2 and a sentence still refuse with that reason', () => {
+    const touch = { tool_name: 'Bash', tool_input: { command: 'touch a.txt' } }
+    const yesWords = [
+      'sure',
+      'Yes, please',
+      'yes，please',
+      'go ahead!',
+      '好',
+      '好的。',
+      '可以',
+      '行！',
+      '同意'
+    ]
+    expect(yesOrNo('no。')).toBe('no')
+    for (const reply of yesWords) {
+      expect(yesOrNo(reply)).toBe('yes')
+      expect(decisionOf(hookAnswer(touch, reply))).toMatchObject({ behavior: 'allow' })
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['1'] })
+    }
+    for (const reply of ['2', 'sure, but only in the tmp folder']) {
+      expect(yesOrNo(reply)).toBeUndefined()
+      expect(decisionOf(hookAnswer(touch, reply))).toEqual({ behavior: 'deny', message: reply })
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })
+    }
+  })
 })
 
 describe('a managed session’s dialog: its full text, and the keys that answer it on another machine', () => {

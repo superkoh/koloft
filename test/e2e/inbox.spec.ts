@@ -25,11 +25,14 @@ import {
 import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
+  aHookPullIsWaiting,
   addRemoteWorkspace,
   agyReady,
   installFakeRemote,
   killFakeRemote,
   launchWithRemote,
+  letHookPullsThrough,
+  makeHookPullsWait,
   machineAgyApiCalls,
   machineHome,
   type OtherAgentName
@@ -154,6 +157,53 @@ for (const remote of [false, true]) {
     }
   })
 }
+
+// CC§14
+test('two questions a remote Claude Code session asks, the first answered with a key in its tab before Koloft has pulled the question from the machine, are answered on their Inbox card from the first one back, so the card’s picks land on both', async ({
+  env
+}) => {
+  installFakeRemote(env)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await addRemoteWorkspace(page, env)
+    await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+    const row = wsRows(page, REMOTE_WS_NAME).first()
+    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+    const tabId = (await row.getAttribute('data-tab-id')) as string
+
+    makeHookPullsWait(env)
+    await runIn(page, centerTerm(page), '/ask Which colour?|Red|Green||Which size?|Small|Large')
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+      .toContain('dialog on screen')
+    await expect.poll(() => aHookPullIsWaiting(env), { timeout: 30_000 }).toBe(true)
+    await expect(row).not.toHaveClass(/\bst-approval\b/)
+    await page.evaluate((id) => window.api.terminal.write(id, '1'), tabId)
+    await page.waitForTimeout(KEYS_READ_APART_MS)
+    letHookPullsThrough(env)
+    await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+
+    await openInbox(page)
+    const card = inboxCard(page, 'asks 2 questions')
+    const pick = (question: string, option: string): Promise<void> =>
+      card
+        .locator('.ibx-blk', { has: page.locator('.ibx-q', { hasText: question }) })
+        .locator('.ibx-choice', { hasText: option })
+        .click()
+    await pick('Which colour?', 'Green')
+    await pick('Which size?', 'Large')
+    await card.locator('.ibx-btn', { hasText: 'Send answers' }).click()
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
+      .toMatch(/Picked: \w+, \w+/)
+    expect(await terminalText(page, tabId)).toContain('Picked: Green, Large')
+  } finally {
+    letHookPullsThrough(env)
+    await quitAndClose(app)
+  }
+})
 
 test('a question answered in its own tab closes its Inbox card as handled there, and an undo inside the 5 seconds sends nothing; with Reduce motion on the Inbox orb and the first card’s coloured edge stay but stand still', async ({
   page

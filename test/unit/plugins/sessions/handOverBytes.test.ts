@@ -238,9 +238,15 @@ async function bench(scene: Scene): Promise<Bench> {
       NO_RESUME_IS_PLANNED_HERE,
       () => NO_RESUME_IS_PLANNED_HERE,
       async () => {},
-      async () => undefined
+      async () => undefined,
+      () => false
     ),
-    agy: agyBackend(agy, NO_RESUME_IS_PLANNED_HERE, () => NO_RESUME_IS_PLANNED_HERE)
+    agy: agyBackend(
+      agy,
+      NO_RESUME_IS_PLANNED_HERE,
+      () => NO_RESUME_IS_PLANNED_HERE,
+      () => false
+    )
   }
 
   const everyone = [...scene.callers, ...(scene.butler ? [scene.butler] : [])]

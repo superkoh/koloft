@@ -9,6 +9,8 @@ argv:
   "-s"
   "read-only"
   "-c"
+  "approval_policy=\"never\""
+  "-c"
   "model_reasoning_effort=\"high\""
   "-C"
   "<tmp>"

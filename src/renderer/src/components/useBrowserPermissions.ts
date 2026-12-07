@@ -4,31 +4,23 @@ import type { BrowserPermissionAsk, BrowserPermissionRefusal } from '@shared/typ
 const PERMISSION_REFUSAL_NOTICE_MS = 4000
 
 export function useBrowserPermissions(): {
-  ask: BrowserPermissionAsk | null
+  asks: readonly BrowserPermissionAsk[]
   refusal: BrowserPermissionRefusal | null
   answer: (id: string, granted: boolean) => void
   dismissRefusal: () => void
-  cancelAll: () => void
+  cancelWhere: (match: (ask: BrowserPermissionAsk) => boolean) => void
 } {
-  const [ask, setAsk] = useState<BrowserPermissionAsk | null>(null)
+  const [asks, setAsks] = useState<readonly BrowserPermissionAsk[]>([])
   const [refusal, setRefusal] = useState<BrowserPermissionRefusal | null>(null)
-  const queue = useRef<BrowserPermissionAsk[]>([])
+  const asksNow = useRef(asks)
+  asksNow.current = asks
 
   useEffect(() => {
-    const offAsk = window.api.browser.onPermissionAsk((next) => {
-      setAsk((current) => {
-        if (current) {
-          queue.current.push(next)
-          return current
-        }
-        return next
-      })
-    })
+    const offAsk = window.api.browser.onPermissionAsk((next) => setAsks((all) => [...all, next]))
     const offRefused = window.api.browser.onPermissionRefused((r) => setRefusal(r))
-    const offDrop = window.api.browser.onPermissionDrop((id) => {
-      queue.current = queue.current.filter((a) => a.id !== id)
-      setAsk((current) => (current?.id === id ? (queue.current.shift() ?? null) : current))
-    })
+    const offDrop = window.api.browser.onPermissionDrop((id) =>
+      setAsks((all) => all.filter((a) => a.id !== id))
+    )
     return () => {
       offAsk()
       offRefused()
@@ -44,21 +36,17 @@ export function useBrowserPermissions(): {
 
   const answer = useCallback((id: string, granted: boolean) => {
     window.api.browser.answerPermission(id, granted)
-    setAsk(queue.current.shift() ?? null)
+    setAsks((all) => all.filter((a) => a.id !== id))
   }, [])
 
   const dismissRefusal = useCallback(() => setRefusal(null), [])
 
-  const cancelAll = useCallback((): void => {
-    const releaseWaitingPage = (askId: string): void => window.api.browser.cancelPermission(askId)
-    setAsk((current) => {
-      if (current) releaseWaitingPage(current.id)
-      for (const queued of queue.current) releaseWaitingPage(queued.id)
-      queue.current = []
-      return null
-    })
-    setRefusal(null)
+  const cancelWhere = useCallback((match: (ask: BrowserPermissionAsk) => boolean): void => {
+    const cancelled = asksNow.current.filter(match)
+    if (cancelled.length === 0) return
+    for (const ask of cancelled) window.api.browser.cancelPermission(ask.id)
+    setAsks((all) => all.filter((a) => !cancelled.includes(a)))
   }, [])
 
-  return { ask, refusal, answer, dismissRefusal, cancelAll }
+  return { asks, refusal, answer, dismissRefusal, cancelWhere }
 }

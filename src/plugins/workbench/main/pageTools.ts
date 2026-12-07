@@ -70,7 +70,13 @@ export class PageTools {
   watchFullscreen(): void {
     app.on('web-contents-created', (_e, contents) => {
       if (!isWorkbenchPage(contents)) return
+      const guestId = contents.id
       let pageFullscreen = false
+      const left = (): void => {
+        if (!pageFullscreen) return
+        pageFullscreen = false
+        this.d.push(CHANNELS.fullscreen, { guestId, on: false })
+      }
       // PLATFORM§7
       contents.on('input-event', (_event, input) => {
         if (!pageFullscreen || input.type !== 'rawKeyDown') return
@@ -80,13 +86,15 @@ export class PageTools {
       contents.on('enter-html-full-screen', () => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
         pageFullscreen = true
-        this.d.push(CHANNELS.fullscreen, true)
+        this.d.push(CHANNELS.fullscreen, { guestId, on: true })
       })
       contents.on('leave-html-full-screen', () => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
-        pageFullscreen = false
-        this.d.push(CHANNELS.fullscreen, false)
+        left()
       })
+      // PLATFORM§8
+      contents.on('render-process-gone', left)
+      contents.once('destroyed', left)
     })
   }
 

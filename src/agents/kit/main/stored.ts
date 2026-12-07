@@ -26,6 +26,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'queueDrained'
   > &
     AgentAsks,
+  leftBehind: (sessionId: string) => boolean,
   machineProbes?: (cwd: string) => ResumeProbes
 ): SessionBackend {
   return {
@@ -68,7 +69,10 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     transcriptPlaces: (key) => sessions.transcriptPlaces(key),
     observe: (tabId, event) => sessions.observe(tabId, event),
     occupantOf: (dir) => sessions.occupantOf(dir),
-    workStillRunning: async () => false,
+    workStillRunning: async (tabId) => {
+      const sessionId = sessions.sessionIdOf(tabId)
+      return !!sessionId && leftBehind(sessionId)
+    },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
     quitWaitsForIt: () => sessions.hasProcesses(),
     endBeforeQuit: () => sessions.stopAll(),

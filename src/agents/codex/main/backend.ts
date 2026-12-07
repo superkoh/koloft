@@ -14,7 +14,8 @@ export function codexBackend(
   resumeProbes: ResumeProbes,
   machineProbes: (cwd: string) => ResumeProbes,
   noteKoloftSent: CodexMessageDeps['noteKoloftSent'],
-  screenLines: (tabId: string) => Promise<string[] | undefined>
+  screenLines: (tabId: string) => Promise<string[] | undefined>,
+  leftBehind: (sessionId: string) => boolean
 ): SessionBackend {
   return storedBackend(
     sessions,
@@ -45,6 +46,7 @@ export function codexBackend(
         noteKoloftSent
       })
     },
+    leftBehind,
     machineProbes
   )
 }
