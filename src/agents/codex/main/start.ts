@@ -51,7 +51,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)
@@ -63,6 +63,7 @@ export const start: StartAgent = (koloft) => {
         machine: {
           instance: codexMachineInstance(userData),
           machine: machines.machine,
+          connected: machines.connected,
           keyed: machines.keyed,
           mirrorDir: machines.mirrorDir,
           nextPull: machines.nextPull
@@ -95,7 +96,8 @@ export const start: StartAgent = (koloft) => {
           k.resumeProbes,
           k.machineProbes,
           k.noteKoloftSent,
-          k.screenLines
+          k.screenLines,
+          k.leftBehind
         ),
         registered: () => {
           void built

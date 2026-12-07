@@ -41,6 +41,11 @@
         "type": "thinking-effort"
       },
       {
+        "id": "ec3f5b06-7289-41e6-a252-0d5b3674a952",
+        "type": "custom-command",
+        "commandPath": "p=$(sed -n 's/.*\"prompt_cache\":{\\([^}]*\\).*/\\1/p')\ncase $p in ''|*'\"caching_observed\":false'*) exit 0 ;; *'\"warm\":false'*) echo 'cache cold'; exit 0 ;; esac\ne=$(expr \"$p\" : '.*\"expires_at\":\\([0-9][0-9]*\\)')\n[ -n \"$e\" ] || exit 0\ns=$((e - $(date +%s)))\nif [ \"$s\" -gt 0 ]; then echo \"cache $(((s + 59) / 60))m\"; else echo 'cache cold'; fi"
+      },
+      {
         "id": "2d3200c7-33ee-40c8-9910-76db5eb917c9",
         "type": "session-cost"
       },

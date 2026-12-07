@@ -7,16 +7,20 @@ import { addKeychainEntry, seededAccount, seedSettings, type E2EEnv } from './he
 import {
   installFakeRemote,
   killFakeRemote,
+  machineHome,
   REMOTE_HOST,
   REMOTE_WS_NAME,
+  remoteCommandText,
   remoteDir,
   remoteKey,
   seedRemoteWorkspace,
+  sshCalls,
   sshCommands
 } from './helpers/remote'
 import {
   readCalls,
   resumedId,
+  runClaudeElsewhere,
   seedJsonl,
   startSessionIn,
   waitBooted,
@@ -28,6 +32,14 @@ import { NO_USABLE_ACCOUNT } from '../../src/shared/accountUsage'
 test.afterEach(({ env }) => killFakeRemote(env))
 
 const NOTHING_LISTENS = 'http://127.0.0.1:1'
+
+const machineAnsweredAHeartbeat = (env: E2EEnv): boolean =>
+  sshCalls(env).some(
+    (call) =>
+      call.phase === 'end' &&
+      call.exit === 0 &&
+      remoteCommandText(call.argv).includes('tmux -L koloft ls -F')
+  )
 
 const oauthToken = (name: string): string => `sk-ant-oat01-fixture-${name}`
 
@@ -96,6 +108,46 @@ test.describe('resuming a cold remote row from the mirror, never as a local path
       await expect(page.locator('.modal')).toHaveCount(0)
       await expect(row).not.toHaveClass(/\bcold\b/, { timeout: 60_000 })
     } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CC§11
+  test('a cold remote Claude row whose session a claude started outside Koloft still runs on the machine is not resumed: a notice says so and no claude starts, and once that claude is gone the row resumes', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installFakeRemote(env)
+    seedRemoteWorkspace(env)
+    const id = seedJsonl(env, remoteDir(env), {
+      root: path.join(env.userData, 'remote', REMOTE_HOST, 'projects'),
+      cwd: remoteDir(env),
+      summary: 'Still open in a plain ssh terminal'
+    })
+    const stopOther = runClaudeElsewhere(env, id, machineHome(env))
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+      const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'Still open in a plain ssh' })
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+      await expect.poll(() => machineAnsweredAHeartbeat(env), { timeout: 60_000 }).toBe(true)
+
+      await row.click()
+      await expect(page.locator('.toast-msg')).toContainText(/still running in another/, {
+        timeout: 60_000
+      })
+      expect(readCalls(env)).toEqual([])
+      await expect(row).toHaveClass(/\bcold\b/)
+
+      stopOther()
+      await row.click()
+      const calls = await waitForCalls(env, 1, 90_000)
+      expect(resumedId(calls[calls.length - 1])).toBe(id)
+    } finally {
+      stopOther()
       await quitAndClose(app)
     }
   })

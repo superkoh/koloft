@@ -7,6 +7,7 @@ import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
 import { ADVISOR_OFF_ON_FABLE_FN } from './advisorOnFable'
 import type { AgentTools } from '@core/agent/agentsMain'
 import { claudePluginFiles } from './claudePlugin'
+import { agent } from '../agent'
 
 // CC§9
 const CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE = [
@@ -159,7 +160,7 @@ for a in "$@"; do
   fi
   case "$a" in
     --version|-v|-h|--help|--help-all|mcp|config|doctor|update|install|setup-token) noinj=1 ;;
-    --dangerously-skip-permissions|--permission-mode|--permission-mode=*) hasperm=1 ;;
+    ${[...agent.flagsThatSkipItsPermissionPrompts, '--permission-mode', '--permission-mode=*'].join('|')}) hasperm=1 ;;
     -p|--print) hasp=1 ;;
   esac
   case "$a" in
@@ -217,7 +218,7 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   [ -n "$pbanner" ] && printf '%s\\n' "$pbanner" >&2
   [ -n "$pwarn" ] && printf '%s\\n' "$pwarn" >&2
   if [ "$pflag" = "1" ] && [ "$hasperm" = "0" ] && [ "$hasp" = "0" ]; then
-    inj+=(--dangerously-skip-permissions)
+    inj+=(${agent.flagsThatSkipItsPermissionPrompts.join(' ')})
   fi
 fi
 

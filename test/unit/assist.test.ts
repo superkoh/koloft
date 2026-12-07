@@ -136,7 +136,7 @@ describe('Koloft Assist', () => {
   })
 
   // CODEX§15
-  it('on Codex, runs one throwaway gpt-6-luna exec at low effort in the picked account’s home, the system text ahead of the prompt on stdin', async () => {
+  it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin', async () => {
     const codex = recordingBinary('codex', 'Fix Login Crash')
     const reply = await assistWith({ backend: 'codex' }, { codex: codex.bin })(JOB)
     expect(reply?.trim()).toBe('Fix Login Crash')
@@ -146,7 +146,9 @@ describe('Koloft Assist', () => {
     expect(argv[0]).toBe('exec')
     expect(argv).toContain('--ephemeral')
     expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6-luna')
-    expect(argv[argv.indexOf('-c') + 1]).toBe('model_reasoning_effort="low"')
+    const settings = argv.flatMap((a, i) => (argv[i - 1] === '-c' ? [a] : []))
+    expect(settings).toContain('model_reasoning_effort="low"')
+    expect(settings).toContain('approval_policy="never"')
     expect(argv[argv.length - 1]).toBe('-')
     expect(read(codex.log + '.stdin')).toBe(`${JOB.system}\n\n${JOB.prompt}`)
     expect(read(codex.log + '.home')?.trim()).toBe('/homes/work')

@@ -2,16 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { IconClose } from '../icons'
 import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shared/types'
 import { basename } from '@shared/preview'
-import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf } from '@shared/sessionBackend'
-import { ofEachAgent } from '@core/agent/registry'
-import { effortsFor } from '@shared/cronModels'
+import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
+import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
 import { isValidModelName } from '@shared/cronNames'
-import { ownPickOf, tiersOf } from '@shared/sessionPicks'
+import { effortsOfAPick, ownPickOf, tiersOf } from '@shared/sessionPicks'
 import { ownPickModels } from '@shared/sessionDefaults'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
-import { bytesLeft, cleanInstructions, textInUse } from '@core/ownerInstructions'
+import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@core/ownerInstructions'
 import {
   WORKSPACE_TEXT_MAX_BYTES,
+  roomForInstructionsBeside,
   workspaceTextBytes
 } from '@plugins/sessions/shared/workspaceInstructions'
 import { modelValue } from '../modelPick'
@@ -39,8 +39,7 @@ const LEFT_OUT_HINT =
   'Sessions started in this workspace, or in another copy of the same repository, do not get the instructions for every workspace.'
 const BAD_MODEL = 'A model name is letters, digits, dots, colons, dashes or underscores.'
 // CC§26 CODEX§17 AGY§32
-const PROJECT_FILE_MAY_WIN =
-  "Where the project's own AGENTS.md or CLAUDE.md says otherwise, an agent may follow that file instead."
+const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILES, 'or')} says otherwise, an agent may follow that file instead.`
 
 // CC§23 CODEX§17 AGY§12 AGY§17
 const whenItCounts = (butler: string): string =>
@@ -122,7 +121,7 @@ export function SessionDefaultsDialog({
   })
 
   const effortsOf = (b: BackendId, m: string | undefined): readonly CronEffort[] =>
-    (m && familyEfforts?.[b]?.[m]) || effortsFor(b, m)
+    effortsOfAPick(familyEfforts, b, m)
   const pickOf = (b: BackendId): OwnPick | undefined => {
     const m = modelOf(picks[b])
     const e = picks[b].effort
@@ -144,8 +143,8 @@ export function SessionDefaultsDialog({
   const left =
     WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules.trim(), cleanInstructions(instructions))
   const tooLong =
-    left < 0 &&
-    (rules.trim() !== saved.rules || cleanInstructions(instructions) !== saved.instructions)
+    instructionsBytes(cleanInstructions(instructions)) >
+    roomForInstructionsBeside(rules.trim(), saved)
 
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {

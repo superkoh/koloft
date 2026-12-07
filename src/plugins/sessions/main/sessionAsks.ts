@@ -2,12 +2,16 @@ import type { BackendId, SessionStatus } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
+import { sleep } from '@core/sleep'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
+  askHow,
   cannotAnswer,
   howToAnswer,
-  REPLY_YES_OR_NO
+  NO_TAKEN_WORDS_NOT_SENT,
+  noTakenWordsNotSent,
+  THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
 } from './dialog'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
@@ -43,7 +47,6 @@ export interface SessionAskDeps {
   awaitsInput(tabId: string): boolean
   turnOver(tabId: string): boolean
   type(tabId: string, keys: string[], stillWanted?: () => boolean): Promise<boolean>
-  touchedSinceAsked(tabId: string): boolean
   ownerTouchedSince(tabId: string, at: number): boolean
   agents: AgentsWithAsks
 }
@@ -59,12 +62,18 @@ export interface AnswerReader {
   toItsCard?: boolean
   byTheOverseer?: boolean
   askId?: string
+  sayAsItsOwnMessage?: SaysWords
 }
+
+export type SaysWords = (words: string) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
   watch?: boolean
+  thenSay?: string
 }
+
+const THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS = 50
 
 export class SessionAsks {
   private awaitingTaken = new Map<string, Set<(taken: boolean) => void>>()
@@ -91,7 +100,6 @@ export class SessionAsks {
       turnOver: () => this.d.turnOver(tab),
       type: (keys, stillWanted) => this.d.type(tab, keys, stillWanted),
       ownerTouchedSince: (at) => this.d.ownerTouchedSince(tab, at),
-      ownerTouchedSinceAsked: () => this.d.touchedSinceAsked(tab),
       answered: (reply) => this.emit('answered', tab, reply),
       goingIn: () => this.emit('answerGoingIn', tab)
     }
@@ -135,6 +143,7 @@ export class SessionAsks {
   watchAsks(): () => void {
     const stops = this.d.agents.everyAgent().map((a) =>
       a.listenToAsks({
+        gone: (tab) => this.dialogGone(tab, false),
         changed: (tab) => this.emit('asksChanged', tab),
         asked: (tab, ask) => this.emit('asked', tab, ask)
       })
@@ -153,15 +162,20 @@ export class SessionAsks {
   answerSession(
     tab: string,
     reply: string,
-    { toItsCard = false, byTheOverseer = false, askId }: AnswerReader = {}
+    { toItsCard = false, byTheOverseer = false, askId, sayAsItsOwnMessage }: AnswerReader = {}
   ): Promise<string | undefined> {
-    return this.answerTaken(tab, () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId))
+    return this.answerTaken(
+      tab,
+      () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId),
+      sayAsItsOwnMessage
+    )
   }
 
   // CC§14 CODEX§3 AGY§14
   private async answerTaken(
     tab: string,
-    send: () => Promise<SentAnswer>
+    send: () => Promise<SentAnswer>,
+    say: SaysWords | undefined
   ): Promise<string | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let resolve!: (taken: boolean) => void
@@ -183,7 +197,27 @@ export class SessionAsks {
       return sent.error
     }
     if (waiting.has(settle)) timer = setTimeout(() => settle(false), A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
-    return (await took) ? undefined : ANSWER_NOT_TAKEN
+    if (!(await took)) return ANSWER_NOT_TAKEN
+    return sent.thenSay === undefined
+      ? undefined
+      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say)
+  }
+
+  // CC§14 CODEX§3 AGY§14
+  private async sayOnceTheTurnIsOver(
+    tab: string,
+    words: string,
+    say: SaysWords | undefined
+  ): Promise<string | undefined> {
+    const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
+    const takesAMessage = (): boolean =>
+      !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
+    const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
+    while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
+      await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
+    if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
+    const notSent = await say(words)
+    return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 
   whoAsks(tab: string): string {
@@ -200,12 +234,19 @@ export class SessionAsks {
   ): Promise<SentAnswer> {
     const agent = this.agentOf(tab)
     const s = this.services(tab)
+    const open = agent?.askNow(tab)
+    if (open && open.what.kind !== 'questions' && !reply.trim()) return { error: askHow(open) }
     const outcome: AnswerOutcome = agent
       ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id, reply, s)
       : {
           refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
         }
-    if ('taken' in outcome) return outcome.taken === 'watch' ? { watch: true } : {}
+    if ('taken' in outcome) {
+      if (outcome.taken === 'now') return {}
+      return outcome.taken === 'watch'
+        ? { watch: true }
+        : { watch: true, thenSay: outcome.wordsToSayOnceTheTurnIsOver }
+    }
     switch (outcome.refused) {
       case 'no-ask':
         return { error: SHOWS_NO_DIALOG }
@@ -219,8 +260,6 @@ export class SessionAsks {
         return { error: STARTED_IN_THE_TERMINAL }
       case 'picks-may-still-be-ticked':
         return { error: PICKS_MAY_STILL_BE_TICKED }
-      case 'needs-yes-or-no':
-        return { error: REPLY_YES_OR_NO }
       case 'not-this-ask':
         return { error: NO_LONGER_OPEN }
       case 'does-not-fit-the-questions':

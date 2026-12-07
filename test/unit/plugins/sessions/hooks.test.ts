@@ -857,6 +857,30 @@ esac
       expect(remindedQuote(tool('tabLangDc'), 'PostToolUse')).toBe('please look at the PR')
     })
 
+    // CC§13 ADR-0031
+    it('an empty Discord message, only the relay’s mark, is no words of the owner’s: a Claude or Codex tab quotes nothing for it', () => {
+      prompt('tabDcEmpty', '[Discord]')
+      expect(fs.existsSync(path.join(regDir, 'tabDcEmpty.said'))).toBe(false)
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-empty-discord-'))
+      try {
+        const said = path.join(dir, 'codex.said')
+        const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: '[Discord]'
+          }),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: said })
+        })
+        expect(res.status).toBe(0)
+        expect(fs.existsSync(said)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     // ADR-0028
     it('a [Discord] message Koloft did not send is flagged as not the owner’s words and does not replace the quote', () => {
       prompt('tabSpoof', 'look but do not change')
@@ -1436,22 +1460,36 @@ esac
 
   // CC§13
   it('lets the koloft command run without asking only when agent tools are on, in a tab on this Mac and in one on a remote machine alike', () => {
-    const read = (file: string): Record<string, unknown> =>
-      JSON.parse(fs.readFileSync(file, 'utf8'))
+    const allowed = (file: string): string[] =>
+      JSON.parse(fs.readFileSync(file, 'utf8')).permissions.allow
     expect(
-      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG1', undefined, true))
-        .permissions
-    ).toEqual({ allow: ['Bash(koloft *)'] })
-    expect(
-      read(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG2'))
-    ).not.toHaveProperty('permissions')
-    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabAG3')).not.toHaveProperty('permissions')
-    expect(machineHookSettings('tabAG4', '$HOME/.koloft/m', false, true).permissions).toEqual({
-      allow: ['Bash(koloft *)']
-    })
-    expect(machineHookSettings('tabAG5', '$HOME/.koloft/m', false, false)).not.toHaveProperty(
-      'permissions'
+      allowed(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG1', undefined, true))
+    ).toContain('Bash(koloft *)')
+    expect(allowed(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabAG2'))).not.toContain(
+      'Bash(koloft *)'
     )
+    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabAG3')).not.toHaveProperty('permissions')
+    expect(machineHookSettings('tabAG4', '$HOME/.koloft/m', false, true).permissions).toEqual(
+      expect.objectContaining({ allow: expect.arrayContaining(['Bash(koloft *)']) })
+    )
+    expect(
+      (
+        machineHookSettings('tabAG5', '$HOME/.koloft/m', false, false).permissions as {
+          allow: string[]
+        }
+      ).allow
+    ).not.toContain('Bash(koloft *)')
+  })
+
+  // CC§33
+  it("lets Claude Code read its own tab's page snapshot folder, outside the project, with no ask: on this Mac the folder as TMPDIR spells it, on a machine under ~, and no other tab's", () => {
+    const local = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabRD1'), 'utf8')
+    ).permissions.allow
+    expect(local).toEqual([`Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabRD1')}/**)`])
+    expect(machineHookSettings('tabRD2', '$HOME/.koloft/m', false, false).permissions).toEqual({
+      allow: ['Read(~/.koloft/playwright-output/tabRD2/**)']
+    })
   })
 
   // ADR-0048 CC§24
@@ -1470,10 +1508,13 @@ esac
           'utf8'
         )
       ).permissions
+    const snapshots = `Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabMCP')}/**)`
     expect(permissionsOf(true, ['playwright', 'my.browser', 'pw é'])).toEqual({
-      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__']
+      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__', snapshots]
     })
-    expect(permissionsOf(false, ['play-wright'])).toEqual({ allow: ['mcp__play-wright'] })
+    expect(permissionsOf(false, ['play-wright'])).toEqual({
+      allow: ['mcp__play-wright', snapshots]
+    })
   })
 
   // CC§6

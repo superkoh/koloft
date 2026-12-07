@@ -25,6 +25,10 @@ export const AGENT_MANIFESTS: readonly AgentManifest[] = AGENTS
 
 export const AGENT_IDS: readonly AgentId[] = AGENTS.map((agent) => agent.id)
 
+export const INSTRUCTION_FILES: readonly string[] = [
+  ...new Set(AGENTS.flatMap((agent) => agent.instructionFileNames))
+]
+
 export const AGENT_COMMANDS: readonly AgentCommand[] = AGENTS.map((agent) => agent.command)
 
 export function agentManifest(id: AgentId): AgentManifest {

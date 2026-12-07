@@ -27,7 +27,7 @@ import {
 } from '@plugins/sessions/api'
 import type { TodoPull, TodoPulls } from './pulls'
 import { todoMethod } from '../api'
-import { INSTRUCTION_FILES } from './method'
+import { INSTRUCTION_FILES } from '@core/agent/registry'
 
 export const TODO_ONLY_FOR_THE_BUTLER =
   'koloft todo: only the butler and the helpers it starts in its own folder can use it.'

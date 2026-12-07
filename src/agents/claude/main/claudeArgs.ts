@@ -1,6 +1,7 @@
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { isValidModelName } from '@shared/cronNames'
 import { isCronEffort, type CronEffort, type LaunchPermission } from '@shared/types'
+import { agent } from '../agent'
 
 export type ClaudeArgvResult = { ok: true; argv: string[] } | { ok: false; code: 'invalid-args' }
 
@@ -27,7 +28,7 @@ export function claudeArgv(
   if (effort !== undefined && !isCronEffort(effort)) return { ok: false, code: 'invalid-args' }
   const perm: string[] = []
   if (permission === 'acceptEdits') perm.push('--permission-mode', 'acceptEdits')
-  else if (permission === 'bypass') perm.push('--dangerously-skip-permissions')
+  else if (permission === 'bypass') perm.push(...agent.flagsThatSkipItsPermissionPrompts)
   else if (permission !== undefined && permission !== 'default')
     return { ok: false, code: 'invalid-args' }
   return {

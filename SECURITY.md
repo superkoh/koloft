@@ -1,7 +1,8 @@
 # Security
 
-Koloft holds Claude subscription tokens and Codex logins, hands them to processes it
-starts, and runs a browser you are signed into. Please report anything that looks wrong
+Koloft holds the sign-ins of the agents it runs — Claude Code tokens and keys, Codex
+logins, Antigravity sign-ins and keys — hands them to processes it starts, and runs a
+browser you are signed into. Please report anything that looks wrong
 privately, before it goes anywhere public.
 
 ## Reporting a problem
@@ -27,14 +28,15 @@ what the code actually does, not what it promises.
 
 | Area | Where | What it does |
 | --- | --- | --- |
-| Account tokens | `src/main/accounts.ts` | Claude tokens are stored in the macOS Keychain under Koloft's own service name. Never written to `settings.json`. |
+| Account tokens | `src/main/accounts.ts` | Claude Code tokens and keys, and an Antigravity account's API key, are stored in the macOS Keychain under Koloft's own service name. Never written to `settings.json`. |
 | Codex logins | `src/agents/codex/main/codexAccounts.ts` | Each Codex account is a folder (mode `0700`) under Koloft's app data, used as `CODEX_HOME`; `codex login` writes that account's login file there, on disk, not in the Keychain. |
-| Credential injection | `src/agents/claude/main/claudeShim.ts`, `src/agents/codex/main/codexShim.ts`, `src/agents/agy/main/agyShim.ts`, `src/agents/kit/main/toolTerminalShim.ts` | A `claude` shim early on a session's `PATH` adds the picked account's credentials to that one launch. A Codex launch gets only the picked account's `CODEX_HOME`. |
+| Antigravity sign-ins | `src/agents/agy/main/agyAccounts.ts` | Each Antigravity account is a folder (mode `0700`) under Koloft's app data, given to `agy` as `--gemini_dir`. Koloft starts `agy` with `WSL_INTEROP` set, which makes it keep that account's Google sign-in in a token file in that folder, on disk, instead of in the Keychain. A background `agy` run (reading usage, for one) works on a copy of that file (mode `0600`) in a temporary folder, removed when the run ends. |
+| Credential injection | `src/agents/claude/main/claudeShim.ts`, `src/agents/codex/main/codexShim.ts`, `src/agents/agy/main/agyShim.ts`, `src/agents/kit/main/toolTerminalShim.ts` | Each launch gets only the picked account. On this Mac, a Claude Code session starts through a `claude` shim early on its `PATH`, which reads the account's token or key from the Keychain and adds it to that one launch; a Codex session gets the account's folder as `CODEX_HOME`; an Antigravity session gets it as `--gemini_dir`, plus the key as `GEMINI_API_KEY` for an API-key account. Every Antigravity launch also gets a random token for `agy`'s own local API. When that `agy` is 1.5.10 or newer — on this Mac, or on a remote Linux or macOS machine — it goes in as the environment variable `ANTIGRAVITY_SERVER_CSRF_TOKEN`, which other users on that computer cannot read (root can). Otherwise it goes on the command line as `--csrf_token`, so the process list shows it to every user there: with an `agy` older than 1.5.10, or one whose version Koloft could not read. In a Workbench terminal on this Mac, a `claude`, `codex` or `agy` command that reaches the model goes through these shims too, which pick an account the same way (an Antigravity key read from the Keychain). A Workbench terminal on a remote machine picks no account: there the command uses whatever sign-in that machine has. Remote session tabs: see Remote workspaces. |
 | Local file serving | `src/main/index.ts` (the `koloft-file` handler) | Serves `koloft-file://` to Koloft's own window and its previews. It reads whatever path it is asked for, on this Mac or, over `ssh`, on a machine that has a workspace in Koloft; there is no workspace fence. A machine with no workspace here gets no `ssh`. The in-app browser's web tabs get 403 for that scheme. |
 | In-app browser | `src/main/browserSecurity.ts`, `src/plugins/workbench/main/pageRules.ts`, `src/plugins/workbench/main/sitePermissions.ts`, `src/plugins/workbench/main/extensionManager.ts` | Page permissions, navigation rules, guest `<webview>` attach checks, Chrome extension loading. |
-| Agent browser control | `src/plugins/browser-control/main/cdpRelay.ts` | A Chrome DevTools endpoint on `127.0.0.1`, on an OS-assigned port, behind a 16-byte random path, one per local Claude session. Settings ▸ Plugins ▸ Browser control turns it off. |
-| Remote workspaces (alpha) | `src/main/remote/` | `ssh` and `rsync` to a machine you name. Credentials go over as a `<tab>.env` file written mode `0600`, which the remote start line sources once and deletes immediately. It does touch the remote disk for that moment. |
-| Scheduled jobs | `src/plugins/scheduled-tasks/main/cronRunner.ts` | Starts sessions on a timer. It never types into a session. For Claude the first message travels as an environment variable, never on the shell command line; for Codex it is the last argument of `codex`, so it shows in the process list. |
+| Agent browser control | `src/plugins/browser-control/main/cdpRelay.ts` | A Chrome DevTools endpoint on `127.0.0.1`, on an OS-assigned port. Each session tab, whatever its agent, gets its own 16-byte random path on it; a Workbench terminal is handed none. On this Mac each tab's address is also in a file under Koloft's app data, written with the default file mode, so any program you run can read it. A tab on a remote machine reaches it through an `ssh` reverse forward to that machine's `127.0.0.1` (loopback only while that machine's `sshd` keeps its default `GatewayPorts no`), with the tab's address in a mode `0600` file under `~/.koloft/tabs` there. Settings ▸ Plugins ▸ Browser control turns it off. |
+| Remote workspaces (alpha) | `src/main/remote/` | `ssh` and `rsync` to a machine you name. For Claude Code and Antigravity, credentials go over as a `<tab>.env` file written mode `0600`. The remote start line reads it and deletes it, writes it again just before it starts `tmux`, and the program's own start inside `tmux` sources it and deletes it, so it touches the remote disk for those moments. A start that finds a `tmux` session of that name already running deletes it before attaching, as nothing there will read it. If a start stops between the two, the file stays until a later start on that machine finds it over 60 minutes old with no tab using it, and deletes it. An Antigravity Google sign-in then stays on the machine: the start line writes it to a token file (mode `0600`) in that account's folder under `~/.koloft/agy`, where it is kept for the next start. Codex gets the login over the connection to its app-server on the machine, which keeps it in memory only. |
+| Scheduled jobs | `src/plugins/scheduled-tasks/main/cronRunner.ts` | Starts sessions on a timer. The first message ends up as an argument of the agent's own program, so the process list shows it: after `--` for Claude Code (the `claude` shim gets it as an environment variable and passes it on), the last argument for Codex, after `-i` for Antigravity. That is on this Mac, or on the machine for a remote Claude Code or Antigravity tab; a remote Codex tab's program runs on this Mac. (Measured on Linux for all three agents, before any turn ran; after a turn, and on macOS, inferred, not checked.) For a remote Claude Code or Antigravity tab the message is also written into the tab's start script, `<tab>.sh`, kept in Koloft's app data here and under `~/.koloft/tabs` on the machine until the tab's files are cleaned up. For Antigravity, a first message that starts with `/` is typed into the session instead, once it is ready. If Koloft quit in the middle of a run, the reopened session gets one message from Koloft to carry on. |
 
 ## Known, and accepted
 
@@ -53,7 +55,8 @@ it; this paragraph is the answer.
 
 Reports about these will be closed as working-as-intended:
 
-- **A Workbench terminal tab refuses to run an interactive `claude`.** That is product
+- **A Workbench terminal tab refuses to run an interactive agent** (`claude`, `codex`
+  or `agy`). That is product
   routing so sessions stay bound to their tab, not a sandbox. Ways around it are not
   treated as vulnerabilities.
 - **An agent driving the in-app browser sees the pages you are signed into.** That is
@@ -61,13 +64,15 @@ Reports about these will be closed as working-as-intended:
 - **A `file://` page open in the in-app browser can read any local file** with `fetch`,
   XHR or an iframe, outside its own folder too. Koloft ships Electron's default
   `GrantFileProtocolExtraPrivileges` fuse on, and keeps it that way on purpose.
-- **Settings ▸ Accounts ▸ Skip permission prompts** adds
-  `--dangerously-skip-permissions` to the Claude launches Koloft injects an account into. That
-  is what the switch is for, and it does what its name says. It never overrides a
-  permission flag you passed yourself.
+- **Settings ▸ Accounts ▸ Skip permission prompts** starts sessions with each agent's own
+  flag for this (its `flagsThatSkipItsPermissionPrompts`): `--dangerously-skip-permissions`
+  for Claude Code and Antigravity, `-a never -s danger-full-access` for Codex. That is what
+  the switch is for, and it does what its name says. It never overrides a permission flag
+  or mode you picked yourself.
 
 ## Scope
 
-This is about Koloft itself. Problems in Claude Code, in Codex, in Electron, or in a Chrome
+This is about Koloft itself. Problems in Claude Code, in Codex, in Antigravity, in
+Electron, or in a Chrome
 extension you installed belong to those projects — though if Koloft uses one of them in
 a way that makes the problem worse, that part is ours and worth reporting.

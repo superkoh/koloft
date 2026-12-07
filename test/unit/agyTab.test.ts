@@ -1,7 +1,9 @@
 import fs from 'fs'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AGY_LIST_JS,
@@ -14,6 +16,7 @@ import {
 import {
   AGY_BRAIN_FLAGS,
   AGY_LIST_FILE,
+  agyApiCmd,
   agyTitleCmd,
   listAgyCmd,
   parseAgyConfig,
@@ -137,6 +140,62 @@ it("the read of a machine's agy settings brings every Koloft account's trust lis
   expect(config.ownSettings).toEqual({ trustedWorkspaces: [] })
   expect(config.accountsSettings).toHaveLength(2)
   expect(config.accountsSettings).toContainEqual({ trustedWorkspaces: ['/home/me/proj'] })
+})
+
+it("the read of a machine's agy settings brings that machine's home folder, for the rule that lets agy read page snapshots there, since agy takes no ~ in it (AGY§26)", () => {
+  expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).home).toBe(home)
+})
+
+it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps, not the same words in its prompt, and renames the conversation with it (AGY§16)", async () => {
+  const pane = '4194301'
+  const agy = '4194302'
+  const token = 'from-the-environment'
+  const renamed: string[] = []
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (d) => (body += d))
+    req.on('end', () => {
+      if (req.headers['x-codeium-csrf-token'] !== token) return void res.writeHead(401).end()
+      if (req.url?.endsWith('/UpdateConversationAnnotations'))
+        renamed.push(JSON.parse(body).annotations.title)
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const bin = path.join(home, '.local', 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  const fake = (name: string, script: string): void =>
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  const real = 'PATH=/usr/sbin:/usr/bin:/bin exec'
+  const prompt = 'say --csrf_token=typed ANTIGRAVITY_SERVER_CSRF_TOKEN=typed'
+  fake('tmux', `case "$1 $2" in "-L koloft") echo ${pane} ;; *) ${real} tmux "$@" ;; esac`)
+  fake(
+    'ps',
+    `case "$*" in
+"-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run" " ${agy} ${pane} agy --gemini_dir=/x -i ${prompt}" ;;
+"e -A -ww -o pid=,args=") printf '%s\\n' " ${pane} sh tab.sh run HOME=/h" " ${agy} agy --gemini_dir=/x -i ${prompt} HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
+*) ${real} ps "$@" ;;
+esac`
+  )
+  fake(
+    'lsof',
+    `case "$*" in *" -p ${agy} "*) printf 'p${agy}\\nn127.0.0.1:${port}\\n' ;; *) ${real} lsof "$@" ;; esac`
+  )
+  const nodeBin = path.join(home, '.koloft', 'node', 'bin')
+  fs.mkdirSync(nodeBin, { recursive: true })
+  fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'))
+  try {
+    const child = spawn('/bin/sh', ['-c', agyApiCmd('k-tab', 'c1', 'rename')], {
+      env: { HOME: home, PATH: '/usr/bin:/bin' }
+    })
+    child.stdin.end('A new name')
+    const code = await new Promise((r) => child.on('close', r))
+    expect(code).toBe(0)
+    expect(renamed).toEqual(['A new name'])
+  } finally {
+    server.close()
+  }
 })
 
 it('the pull of a machine’s agy brain brings each conversation’s artifacts, their sidecars and its transcript, and nothing else, so a plan waiting for review can be read on the Mac (AGY§8 AGY§19)', () => {

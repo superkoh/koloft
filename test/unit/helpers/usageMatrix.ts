@@ -190,6 +190,7 @@ export const AGY_SETS: Record<string, AccountView[]> = {
     view('empty', 'agy-home', { quota: [], quotaAt: NOW }),
     view('flaky', 'agy-home', { quota: buckets, quotaAt: NOW, probeError: 'network' }),
     view('offline', 'agy-home', { probeError: 'network' }),
+    view('no-agy', 'agy-home', { probeError: 'program-missing' }),
     view('new', 'agy-home'),
     view('logged-off', 'agy-home', { status: 'expired' }),
     view('stale-off', 'agy-home', { status: 'expired', quota: buckets, quotaAt: NOW }),
@@ -216,4 +217,13 @@ export const ACCOUNT_SETS: Record<string, AccountView[]> = {
   ],
   codexAndAgyOnly: [...CODEX_SETS.codexEveryState, ...AGY_SETS.agyOne],
   agyAndKeyOnly: [...AGY_SETS.agyKeyOnly, ...CODEX_SETS.codexOne]
+}
+
+export const FALLBACK_WITH_ONE_SIGNED_OUT: Record<string, AccountView[]> = {
+  claude: [view('signed-out', 'oauth', { status: 'expired' }), ...CLAUDE_SETS.claudeFallback],
+  codex: [
+    view('signed-out', 'codex-home', { status: 'expired' }),
+    ...CODEX_SETS.codexFallback.slice(1)
+  ],
+  agy: [view('signed-out', 'agy-home', { status: 'expired' }), ...AGY_SETS.agyFallback.slice(1)]
 }

@@ -57,7 +57,7 @@ div.modal.assist-modal [role="dialog" aria-label="Koloft Assist"]
             "Yes, don’t ask"
           span.choice-d
             {display: block; color: rgb(144, 139, 132); font-size: 11.5px; line-height: 1.5}
-            "Koloft remembers your answer. Your own Claude settings stay as they are."
+            "Koloft remembers your answer. Your own agent settings stay as they are."
         button.choice
           {display: flex; color: rgb(189, 185, 178); background-color: rgb(22, 22, 24); flex-direction: column; flex-grow: 1; flex-basis: 0%; font-size: 13.3333px; text-align: left; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.1); border-radius: 7px; padding: 10px 12px 10px 12px; gap: 4px}
           span.choice-t

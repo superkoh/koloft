@@ -6,6 +6,6 @@
   - text: "Each Assist job costs a little of that account’s plan or API balance: about a cent or less. Choose what each job runs on in Settings ▸ Assist. Have a Claude token?"
   - button "Paste it"
   - text: . Koloft starts sessions without asking you before each file change or command. Is that OK?
-  - button "Yes, don’t ask Koloft remembers your answer. Your own Claude settings stay as they are."
+  - button "Yes, don’t ask Koloft remembers your answer. Your own agent settings stay as they are."
   - button "No, ask me first Change it later in Settings ▸ Accounts."
   - button "Not now"

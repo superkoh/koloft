@@ -40,7 +40,6 @@ import {
   isOrphanRow,
   liveTabOf,
   marqueeAnim,
-  mixesBackends,
   sessionActivityBadge,
   leftoverLabel,
   relTime,
@@ -285,7 +284,7 @@ const SessionRowView = memo(function SessionRowView({
   hiddenCount: number
   parent: boolean
   folded: boolean
-  backend: BackendId | undefined
+  backend: BackendId
   worktree: string
   memory: string | undefined
   activity: string | undefined
@@ -364,7 +363,7 @@ const SessionRowView = memo(function SessionRowView({
       </div>
       <div className="ws-tab-sub">
         <MarksAt at="sub" marks={marks} />
-        {backend && <SessionBackendIcon backend={backend} />}
+        <SessionBackendIcon backend={backend} />
         <span>{worktree}</span>
         {memory !== undefined && <span>{memory}</span>}
       </div>
@@ -711,9 +710,15 @@ function SidebarFloating({
     const { target } = menu
     const style = { left: menu.left, top: menu.top }
     if (target.kind === 'workspace') {
-      const { named: namedMethods, sole: soleMethod } = launchable[hostOf(target.wsPath)]
+      const {
+        named: namedMethods,
+        sole: soleMethod,
+        unavailable
+      } = launchable[hostOf(target.wsPath)]
       const newSessionItem = (label: string, backend?: BackendId, key?: string): JSX.Element => {
-        const shut = accounts && noAccountLine(accounts, backend ?? soleMethod)
+        const shut =
+          unavailable.includes(backend ?? soleMethod) ||
+          (accounts && noAccountLine(accounts, backend ?? soleMethod))
         return (
           <div
             className={'mi' + (shut ? ' disabled' : '')}
@@ -1225,11 +1230,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     })
   }
 
-  const rowRenderer = (
-    wsPath: string,
-    sessionRows: SessionRow[]
-  ): ((node: RowNode<SessionRow>) => JSX.Element) => {
-    const showBackend = mixesBackends(sessionRows)
+  const rowRenderer = (wsPath: string): ((node: RowNode<SessionRow>) => JSX.Element) => {
     const sessionRow = (node: RowNode<SessionRow>): JSX.Element => {
       const { row } = node
       const ended = endedTabOf(row, storeTabs, sessions)
@@ -1284,7 +1285,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             hiddenCount={hidden.length}
             parent={node.children.length > 0}
             folded={folded}
-            backend={showBackend ? row.backendId : undefined}
+            backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
             activity={rowActivityLine(shownCls, sess)}
@@ -1311,7 +1312,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           onDrop={dropWorkspace}
         >
           <SessionRowsOfContext.Provider
-            value={(ws) => sessionTree(ws.rows).map(rowRenderer(ws.workspace.path, ws.rows))}
+            value={(ws) => sessionTree(ws.rows).map(rowRenderer(ws.workspace.path))}
           >
             <PartsAt place="sidebar-row" />
           </SessionRowsOfContext.Provider>
@@ -1328,7 +1329,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             const behind = behindBadge(ws.freshness, now.getTime())
             const door = doorFor(ws.isGit)
             const callingInside = open ? 0 : callingAmong(sessionRows)
-            const sessionRow = rowRenderer(ws.path, sessionRows)
+            const sessionRow = rowRenderer(ws.path)
             return (
               <div
                 className={

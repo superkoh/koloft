@@ -43,10 +43,12 @@ export interface PickFacts {
 export const knownEfforts = (values: unknown[]): CronEffort[] =>
   CRON_EFFORTS.filter((e) => values.includes(e))
 
-const lastKnown = (backend: BackendId): ListedModel[] =>
+const namedAsListed = (backend: BackendId, onEveryAccountOnly: boolean): ListedModel[] =>
   NAMED_MODELS[backend]
-    .filter((m) => !m.notOnEveryAccount)
+    .filter((m) => !onEveryAccountOnly || !m.notOnEveryAccount)
     .map((m) => ({ id: m.id, efforts: [...effortsFor(backend, m.id)] }))
+
+const lastKnown = (backend: BackendId): ListedModel[] => namedAsListed(backend, true)
 
 function versionOf(id: string): number[] {
   return (id.match(/\d+(?:\.\d+)*/)?.[0] ?? '0').split('.').map(Number)
@@ -80,11 +82,21 @@ function runsOn(
   const instead =
     wanted === hard
       ? stand
-      : wanted === stand
+      : wanted === stand || onceOnEveryAccount(backend, wanted)
         ? agentManifest(backend).normalTaskFamilyEveryAccountHas
         : undefined
   return { model: instead ? runsOn(backend, instead, listed).model : undefined, fellBack: true }
 }
+
+const withoutItsEffort = (id: string): string => {
+  const cut = id.lastIndexOf('-')
+  return isCronEffort(id.slice(cut + 1)) ? id.slice(0, cut) : id
+}
+
+const onceOnEveryAccount = (backend: BackendId, model: string): boolean =>
+  (agentManifest(backend).modelsSomeAccountsNoLongerList ?? []).some(
+    (id) => id === withoutItsEffort(model) || id.endsWith(`-${model}`)
+  )
 
 const runsInstead = (read: boolean, wanted: string, instead: string): string =>
   read
@@ -127,12 +139,24 @@ export function familyEfforts(
   backend: BackendId,
   listed: ListedModel[] | undefined
 ): Record<string, CronEffort[]> {
-  const list = listed?.length ? listed : lastKnown(backend)
+  const list = listed?.length ? listed : namedAsListed(backend, false)
   return Object.fromEntries(
     familyNamesOf(backend).flatMap((family) => {
       const model = runsOn(backend, family, list).model
       return model ? [[family, model.efforts]] : []
     })
+  )
+}
+
+export function effortsOfAPick(
+  byFamily: Partial<Record<BackendId, Record<string, CronEffort[]>>> | null,
+  backend: BackendId,
+  model: string | undefined
+): readonly CronEffort[] {
+  const ofBackend = byFamily?.[backend]
+  return (
+    (model && ofBackend && Object.hasOwn(ofBackend, model) && ofBackend[model]) ||
+    effortsFor(backend, model)
   )
 }
 
@@ -159,7 +183,9 @@ const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
   listsModels(backend) &&
-  (familyModelOf(backend, model) || !!familyOfAModelSomeAccountsLack(backend, model))
+  (familyModelOf(backend, model) ||
+    onceOnEveryAccount(backend, model) ||
+    !!familyOfAModelSomeAccountsLack(backend, model))
 
 export function resolveOwnPick(
   backend: BackendId,

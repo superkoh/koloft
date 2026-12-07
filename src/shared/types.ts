@@ -247,7 +247,8 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
+export type ProbeErrorKind =
+  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -968,6 +969,12 @@ export interface BrowserPermissionAsk {
   id: string
   origin: string
   permission: string
+  guestId: number
+}
+
+export interface BrowserPageFullscreen {
+  guestId: number
+  on: boolean
 }
 
 export interface BrowserPermissionRefusal {
@@ -992,6 +999,9 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserJsDialog {
@@ -1002,6 +1012,7 @@ export interface BrowserJsDialog {
   defaultValue: string
   guestId: number
   overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserStripTarget {
@@ -1330,6 +1341,8 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done'
+  letTheNextRunGo?: true
+  sessionsItStartedOpen?: number
 }
 
 export interface CronFile {
@@ -1349,7 +1362,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  sessionsItStartedOpen?: number
+  letTheNextRunGo?: true
   note?: string
 }
 
