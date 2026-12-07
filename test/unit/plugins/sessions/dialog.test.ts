@@ -3,8 +3,7 @@ import {
   askHow as askHowOf,
   dialogView,
   howToAnswer,
-  PLAN_IS_IN_ITS_SESSION,
-  REPLY_YES_OR_NO
+  PLAN_IS_IN_ITS_SESSION
 } from '../../../../src/plugins/sessions/main/dialog'
 import {
   claudeKeysFor as claudeKeys,
@@ -17,11 +16,10 @@ import { pendingAskOf, type StoredAsk } from '../../../../src/agents/kit/main/ke
 import { yesOrNo } from '../../../../src/core/agent/ask'
 import type { AskPayload } from '../../../../src/shared/sessionEvent'
 
-const claudeDialog = (p: AskPayload) => dialogView({ id: '1', what: whatOf(p, false) }, 'Claude')
+const claudeDialog = (p: AskPayload) => dialogView({ id: '1', what: whatOf(p) }, 'Claude')
 const dialogText = (p: AskPayload): string => claudeDialog(p).text
 const codexDialog = (a: StoredAsk, label: string) => dialogView(pendingAskOf(a), label)
-const askHow = (p: AskPayload, held: boolean): string =>
-  askHowOf({ id: '1', what: whatOf(p, held) })
+const askHow = (p: AskPayload): string => askHowOf({ id: '1', what: whatOf(p) })
 const codexKeyFor = (reply: string): string | undefined => {
   const said = yesOrNo(reply)
   return said && CODEX_ANSWER_KEYS[said]
@@ -30,7 +28,7 @@ const claudeKeysFor = (p: AskPayload, reply: string, pressedSinceAsked?: boolean
   const keys = claudeKeys(p, reply, pressedSinceAsked)
   if ('keys' in keys) return { ok: true as const, value: keys.keys }
   const error =
-    keys.refused === 'does-not-fit-the-questions' ? howToAnswer(keys.questions) : REPLY_YES_OR_NO
+    keys.refused === 'does-not-fit-the-questions' ? howToAnswer(keys.questions) : keys.refused
   return { ok: false as const, error }
 }
 
@@ -57,8 +55,12 @@ const plan = {
   tool_input: { plan: 'Create plan-ok.txt.', planFilePath: '/tmp/plan.md' }
 }
 
-function decisionOf(out: Record<string, unknown>): Record<string, unknown> {
-  const h = out.hookSpecificOutput as { hookEventName: string; decision: Record<string, unknown> }
+function decisionOf(held: ReturnType<typeof hookAnswer>): Record<string, unknown> {
+  if ('refused' in held) throw new Error(`refused: ${held.refused}`)
+  const h = held.output.hookSpecificOutput as {
+    hookEventName: string
+    decision: Record<string, unknown>
+  }
   expect(h.hookEventName).toBe('PermissionRequest')
   return h.decision
 }
@@ -73,7 +75,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
         { label: '3. No', reply: '3', style: 'secondary' }
       ]
     })
-    expect(askHow(colour, true)).toBe(
+    expect(askHow(colour)).toBe(
       'Reply with the number or the name of one option, or with your own answer.'
     )
     expect(claudeDialog(plan).text).toContain('Create plan-ok.txt.')
@@ -135,16 +137,35 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('"no" refuses the question with the owner’s words, unless "No" is one of its options', () => {
+  it('a reply of only "no" or "deny" refuses the question, by the hook or by Esc, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+    const twoParts = {
+      tool_name: 'AskUserQuestion',
+      tool_input: {
+        questions: [colour.tool_input.questions[0], { question: 'Size?', options: [] }]
+      }
+    }
+    expect(decisionOf(hookAnswer(twoParts, 'no'))).toEqual({ behavior: 'deny', message: 'no' })
     const own = { ...colour, tool_input: { questions: [{ question: 'Go?', options: [] }] } }
-    expect(decisionOf(hookAnswer(own, 'no, stop here'))).toEqual({
-      behavior: 'deny',
-      message: 'no, stop here'
+    for (const reply of ['no', 'No.', 'deny!'])
+      expect(decisionOf(hookAnswer(own, reply))).toEqual({ behavior: 'deny', message: reply })
+    expect(decisionOf(hookAnswer(own, 'no, use the blue one'))).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Go?': 'no, use the blue one' } }
     })
     expect(decisionOf(hookAnswer(colour, 'no'))).toMatchObject({
       behavior: 'allow',
       updatedInput: { answers: { 'Which colour?': 'No' } }
     })
+    expect(claudeKeysFor(twoParts, 'deny')).toEqual({ ok: true, value: ['\x1b'] })
+    expect(claudeKeysFor(own, 'No.', false)).toEqual({ ok: true, value: ['\x1b'] })
+    expect(decisionOf(hookAnswer(colour, 'No.'))).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which colour?': 'No.' } }
+    })
+    for (const reply of ['no', 'No.']) {
+      const pickNo = claudeKeysFor(colour, reply, false)
+      expect(pickNo.ok && pickNo.value).not.toContain('\x1b')
+    }
   })
 
   // CC§14
@@ -165,6 +186,32 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     expect(codexKeyFor('Y')).toBe('y')
     expect(codexKeyFor('no')).toBe('\x1b')
     expect(codexKeyFor('maybe later')).toBeUndefined()
+  })
+
+  it('common English and Chinese ways to agree approve on every path, a Chinese full stop after no still reads as no, and 2 and a sentence still refuse with that reason', () => {
+    const touch = { tool_name: 'Bash', tool_input: { command: 'touch a.txt' } }
+    const yesWords = [
+      'sure',
+      'Yes, please',
+      'yes，please',
+      'go ahead!',
+      '好',
+      '好的。',
+      '可以',
+      '行！',
+      '同意'
+    ]
+    expect(yesOrNo('no。')).toBe('no')
+    for (const reply of yesWords) {
+      expect(yesOrNo(reply)).toBe('yes')
+      expect(decisionOf(hookAnswer(touch, reply))).toMatchObject({ behavior: 'allow' })
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['1'] })
+    }
+    for (const reply of ['2', 'sure, but only in the tmp folder']) {
+      expect(yesOrNo(reply)).toBeUndefined()
+      expect(decisionOf(hookAnswer(touch, reply))).toEqual({ behavior: 'deny', message: reply })
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })
+    }
   })
 })
 
@@ -314,12 +361,12 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     })
     expect(claudeKeysFor(ask(q, fruit), '2')).toEqual({
       ok: false,
-      error: askHow(ask(q, fruit), false)
+      error: askHow(ask(q, fruit))
     })
   })
 
   // CC§14
-  it('an approval takes 1 for yes; a plan takes Ctrl+U on every row of a dialog of two to five rows, whichever row holds the highlight, before the Shift+Tab that approves it, so text left in its feedback row (the last, where Down wraps to the first) is never sent; both take Esc for no, and nothing else', () => {
+  it('an approval takes 1 for yes; a plan takes Ctrl+U on every row of a dialog of two to five rows, whichever row holds the highlight, before the Shift+Tab that approves it, so text left in its feedback row (the last, where Down wraps to the first) is never sent; both take Esc alone for no and for any other words, which never go into the open dialog, where the Enter after them would say yes', () => {
     expect(claudeKeysFor(bash, 'yes')).toEqual({ ok: true, value: ['1'] })
     const keys = claudeKeysFor(plan, 'yes')
     if (!keys.ok) throw new Error(keys.error)
@@ -339,8 +386,8 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
         expect({ rows, start, feedbackLeft }).toEqual({ rows, start, feedbackLeft: false })
       }
     for (const p of [bash, plan]) {
-      expect(claudeKeysFor(p, 'no')).toEqual({ ok: true, value: ['\x1b'] })
-      expect(claudeKeysFor(p, 'Add a test first.').ok).toBe(false)
+      for (const reply of ['no', 'Add a test first.'])
+        expect(claudeKeysFor(p, reply)).toEqual({ ok: true, value: ['\x1b'] })
     }
   })
 

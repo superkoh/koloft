@@ -61,7 +61,7 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      toolShellsOnMachineSaid: () => {}
+      heartbeatAnswered: () => {}
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {
@@ -98,7 +98,7 @@ export const start: StartAgent = (koloft) => {
       })
       sessions = built
       return {
-        backend: agyBackend(built, k.resumeProbes, k.machineProbes),
+        backend: agyBackend(built, k.resumeProbes, k.machineProbes, k.leftBehind),
         registered: () => {
           void built
             .availability()

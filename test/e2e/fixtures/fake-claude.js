@@ -322,6 +322,7 @@ const EVENT_KEY = {
   end: 'SessionEnd',
   prompt: 'UserPromptSubmit',
   stop: 'Stop',
+  stopFailure: 'StopFailure',
   notify: 'Notification',
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
@@ -415,6 +416,16 @@ function appendWorktreeState() {
   ])
 }
 
+const promptCacheFile = path.join(home, 'fake-claude-prompt-cache')
+
+function promptCacheAfterTheLastReply() {
+  try {
+    return JSON.parse(fs.readFileSync(promptCacheFile, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 // CC§6 PLATFORM§36
 function renderStatuslineWithoutBlockingSessionStart() {
   if (!statusLine || statusLine.type !== 'command' || !statusLine.command) return
@@ -446,7 +457,8 @@ function renderStatuslineWithoutBlockingSessionStart() {
       },
       used_percentage: 21,
       remaining_percentage: 79
-    }
+    },
+    prompt_cache: promptCacheAfterTheLastReply()
   }
   try {
     const child = cp.exec(
@@ -783,9 +795,34 @@ function registerPeer() {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
+      tmux: tmuxPane(),
       ...(name ? { name } : {})
     })
   )
+}
+// CC§11
+function tmuxPane() {
+  if (!process.env.TMUX || !process.env.TMUX_PANE) return undefined
+  try {
+    return (
+      cp
+        .execFileSync(
+          'tmux',
+          [
+            'display-message',
+            '-p',
+            '-t',
+            process.env.TMUX_PANE,
+            '#{session_name}:#{window_id}.#{pane_id}'
+          ],
+          { timeout: 1000 }
+        )
+        .toString()
+        .trim() || undefined
+    )
+  } catch {
+    return undefined
+  }
 }
 // CC§17
 function hookContext(output) {
@@ -1620,9 +1657,12 @@ function handleLine(line) {
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
     const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const toolShell = cp.spawn('/bin/sh', ['-c', 'eval "sleep 5"; true'], {
-      stdio: ['ignore', outputFd, 'ignore']
-    })
+    const seconds = reportedBackgroundMs() / 1000
+    const toolShell = cp.spawn(
+      '/bin/sh',
+      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
+      { stdio: ['ignore', outputFd, 'ignore'] }
+    )
     fs.closeSync(outputFd)
     fireHook('stop', {
       hook_event_name: 'Stop',
@@ -1884,6 +1924,46 @@ function handleLine(line) {
     }, BUSY_TICK_MS)
     return
   }
+  // CC§34
+  if (text === '/rate-limited') {
+    fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: text })
+    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
+    let ticks = 0
+    const lastTick = busyTicks()
+    const retrying = setInterval(() => {
+      ticks += 1
+      process.stdout.write(`[fake-claude] retrying ${ticks}\r\n`)
+      if (ticks < lastTick) return
+      clearInterval(retrying)
+      const line = `API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.`
+      append([
+        {
+          type: 'assistant',
+          version: FAKE_CLAUDE_VERSION,
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            model: '<synthetic>',
+            stop_reason: 'stop_sequence',
+            content: [{ type: 'text', text: line }]
+          },
+          error: 'rate_limit',
+          isApiErrorMessage: true,
+          apiErrorStatus: 429,
+          cwd
+        }
+      ])
+      fireHook('stopFailure', {
+        transcript_path: transcript,
+        cwd,
+        hook_event_name: 'StopFailure',
+        error: 'rate_limit',
+        last_assistant_message: line
+      })
+      process.stdout.write(`[fake-claude] ${line}\r\n> `)
+    }, BUSY_TICK_MS)
+    return
+  }
   // CC§13
   if (text === '/hold') {
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
@@ -2111,7 +2191,8 @@ function handleLine(line) {
     }
   ])
   fireHook('stop', { hook_event_name: 'Stop' })
-  if (!fs.existsSync(cwd)) renderStatuslineWithoutBlockingSessionStart()
+  if (!fs.existsSync(cwd) || fs.existsSync(promptCacheFile))
+    renderStatuslineWithoutBlockingSessionStart()
   process.stdout.write(`[fake-claude] handled: ${text}\r\n> `)
 }
 // CC§12

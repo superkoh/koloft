@@ -25,6 +25,7 @@ import {
 } from './helpers/p1'
 import { fakeCodexLog } from './helpers/codex'
 import { closeSettings, openSettings } from './helpers/extensions'
+import { versionsOnDisk } from './helpers/instructions'
 import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
@@ -195,7 +196,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
         `${left('', '')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.`
       )
       await expect(hints.nth(1)).toHaveText(
-        "Where the project's own CLAUDE.md, AGENTS.md or GEMINI.md says otherwise, an agent may follow that file instead."
+        "Where the project's own CLAUDE.md, CLAUDE.local.md, AGENTS.md or GEMINI.md says otherwise, an agent may follow that file instead."
       )
       const rules = 'Docs: sonnet, low.'
       await dlg.getByRole('textbox', { name: 'How agents pick' }).fill(rules)
@@ -231,6 +232,44 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
 
       expectInlineAfterThePromptFile((await claudeIn(env, page, 'ws-a')).argv, SHORT)
       expect((await claudeIn(env, page, 'ws-b')).argv).not.toContain('--append-system-prompt')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('beside rules saved over the limit before it existed, the owner can still clear the text, but Save stays off for a longer one', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    installAll(env)
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      await writeInstructions(page, 'ws-a', 'Be brief.')
+    } finally {
+      await quitAndClose(first)
+    }
+    const [key, saved] = Object.entries(
+      settingsOnDisk(env).sessionDefaults as Record<string, Record<string, unknown>>
+    )[0]
+    seedSettings(env, {
+      sessionDefaults: { [key]: { ...saved, rules: 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES) } }
+    })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openDefaults(page, 'ws-a')
+      const field = dlg.getByRole('textbox', { name: 'Instructions' })
+      const save = dlg.locator('.btn-primary', { hasText: 'Save' })
+      await field.fill('Be brief, always.')
+      await expect(save).toBeDisabled()
+      await field.fill('')
+      await expect(save).toBeEnabled()
+      await save.click()
+      await expect(dlg).toHaveCount(0)
+      expect(versionsOnDisk(env).map((v) => v.text)).toEqual(['Be brief.', ''])
     } finally {
       await quitAndClose(app)
     }

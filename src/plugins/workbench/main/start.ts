@@ -4,7 +4,7 @@ import { HTML_HEADERS, setupBrowserPartition, type BrowserPartitionDeps } from '
 import { pushOpenFile, registerChannels } from './channels'
 import { fileNotFoundHtml } from './dirListing'
 import { onExtensionsChanged, setupExtensions, type ExtensionHost } from './extensionManager'
-import { compositionDone } from './hostComposition'
+import { compositionDone } from './userComposition'
 import { PageDialogs } from './pageDialogs'
 import { PageDownloads } from './pageDownloads'
 import { PageRouting, type PageRoutingDeps } from './pageRouting'
@@ -24,7 +24,7 @@ type BuiltHere =
   | 'isOverlay'
   | 'takeGesture'
   | 'held'
-  | 'modalPage'
+  | 'modalPages'
   | 'signInWindowOpeners'
 
 export type WorkbenchPagesDeps = Omit<
@@ -49,7 +49,11 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     isOverlay: (page) => webPages.isOverlay(page),
     takeGesture: (page) => webPages.takeGesture(page)
   })
-  const pageDialogs = new PageDialogs({ push, isOverlay: (page) => webPages.isOverlay(page) })
+  const pageDialogs = new PageDialogs({
+    push,
+    isOverlay: (page) => webPages.isOverlay(page),
+    ownerOf: (page) => webPages.ownerOf(page)
+  })
   const pushOpenRequest = pushOpenFile(ipc)
   const pageRouting = new PageRouting({ ...d, push, pages: webPages, openFile: pushOpenRequest })
   const pageTools = new PageTools({ ...d, push, pages: webPages })
@@ -58,7 +62,7 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     ...d,
     pages: webPages,
     held: () => [...pageDownloads.pagesDownloading(), ...sitePermissions.pagesHeld()],
-    modalPage: () => pageDialogs.modalPage(),
+    modalPages: () => pageDialogs.modalPages(),
     signInWindowOpeners: () => pageRouting.signInWindowOpeners()
   }
   return {

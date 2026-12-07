@@ -1,3 +1,6 @@
+export const VERSION_AT_LEAST_AWK =
+  'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
+
 export function ensureMinimumFn(s: {
   tool: string
   product: string
@@ -8,7 +11,7 @@ export function ensureMinimumFn(s: {
   return `${s.tool}_meets_minimum() {
   kmin_v="$("$1" --version 2>/dev/null | sed -n '1s/^[^0-9]*\\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
   [ -z "$kmin_v" ] && return 0
-  awk -v a="$kmin_v" -v b="${s.min}" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
+  awk -v a="$kmin_v" -v b="${s.min}" '${VERSION_AT_LEAST_AWK}'
 }
 ensure_${s.tool}_minimum() {
   ${s.tool}_meets_minimum "$1" && return 0

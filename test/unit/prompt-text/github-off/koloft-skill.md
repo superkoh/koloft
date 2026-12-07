@@ -121,7 +121,7 @@ koloft session send <id or name> "<message>"
     Example: koloft session send 0199c3f2-7a41-7c30-9e55-1d2b8f6a0c11 "Tell me what you found."
 
 koloft session command <id or name | me> /<command> [arguments]
-    Run one slash command (like /compact, /clear or /context) in any session, or in yourself with "me". Koloft waits until that session is idle with no question showing, types the command, and hands you what it printed as a message from Koloft. The command line itself only tells you it was handed over. After /clear or /new in Codex or /new in Antigravity, the session gets a new id: reach it by its name, or run koloft session list again. A command that opens a menu is closed with Esc, so give the command its arguments (like /model haiku).
+    Run one slash command (like /compact or /clear) in any session, or in yourself with "me". Koloft waits until that session is idle with no question showing, types the command, and hands you what it printed as a message from Koloft. The command line itself only tells you it was handed over. After /clear or /new in Codex or /new in Antigravity, the session gets a new id: reach it by its name, or run koloft session list again. A command that opens a menu is closed with Esc, so give the command its arguments (like /model haiku).
     Example: koloft session command fix-login /compact keep the test plan
 
 koloft session screen <id or name | me>
@@ -135,7 +135,7 @@ koloft session keys <id or name> <key>...
     Example: koloft session keys fix-login 3 "use the blue one" Enter
 
 koloft session answer <id or name> <option number | yes | no | your own words>
-    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, some asks take other words as a no with that reason (for an approval: what to do instead; for a plan: what to change), and the rest refuse them and ask for yes or no. A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Only answer the way the owner told you. If it is refused while the session is still waiting, run screen and answer with keys.
+    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, other words are a no with that reason (for an approval: what to do instead; for a plan: what to change). A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Only answer the way the owner told you. If it is refused while the session is still waiting, run screen and answer with keys.
     Example: koloft session answer "Fix docs links" 2
 
 koloft session resume <id or name> [-- "<message>"]

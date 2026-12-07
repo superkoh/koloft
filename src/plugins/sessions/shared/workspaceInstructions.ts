@@ -11,5 +11,13 @@ export const workspaceTextBytes = (rules: string, instructions: string): number 
 export const roomForInstructions = (rules: string): number =>
   WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules, '')
 
+export const roomForInstructionsBeside = (
+  rules: string,
+  saved: { rules: string; instructions: string }
+): number =>
+  workspaceTextBytes(rules, '') <= workspaceTextBytes(saved.rules, '')
+    ? Math.max(roomForInstructions(rules), instructionsBytes(saved.instructions))
+    : roomForInstructions(rules)
+
 export const rulesAndInstructionsOver = (over: number): string =>
   `The rules and instructions together are ${over.toLocaleString('en-US')} over the limit.`

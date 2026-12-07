@@ -20,6 +20,17 @@ const RULE = '─'.repeat(40)
 
 const SCREEN_BEFORE_TYPING = ['  REPLY(hi)', '', '›']
 
+const recordInto =
+  (typed: string[], onKey: (key: string) => void = () => undefined): SlashDeps['typeNow'] =>
+  async (_t, keys, stillWanted) => {
+    for (const key of keys) {
+      if (!stillWanted()) return false
+      typed.push(key)
+      onKey(key)
+    }
+    return true
+  }
+
 function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
   let status: SessionStatus = 'waiting'
   let key: string | undefined = 'session-1'
@@ -34,9 +45,14 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     panelOpen: async () => undefined,
     screen: async () => drawnOnceTyped && (typed.length ? drawnOnceTyped : SCREEN_BEFORE_TYPING),
     nextMirrorPull: () => undefined,
+    ownerPressedAKeySince: () => false,
+    ownerPressedEnterSince: () => false,
+    timesKoloftReached: () => 0,
+    ownerTypedWordsSince: () => false,
+    ownerHasUnsentWords: () => false,
     ready: async (_t, ready) => ready(),
     exclusive: (_t, typing) => typing(),
-    typeNow: async (_t, keys) => void typed.push(...keys),
+    typeNow: recordInto(typed),
     ...over
   }
   const slash = new SlashCommands(deps)
@@ -78,10 +94,7 @@ describe('a slash command typed into a session', () => {
   ] as const)(
     'in %s, an Enter read together with the Esc before it is lost and leaves the command in the box, so Koloft presses Enter once more',
     async (backend, screen) => {
-      const { slash, typed, posts } = setup({
-        backendOf: () => backend,
-        screen: async () => [...screen]
-      })
+      const { slash, typed, posts } = setup({ backendOf: () => backend }, [...screen])
       await slash.typeWhenIdle(child, '/context', CALLER)
       const keys = [...commandKeys('/context', backend), '\r']
       await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS)
@@ -118,6 +131,7 @@ describe('a slash command typed into a session', () => {
       '  ⢿  Loading quota summary...'
     ]
     const OUTPUT_IN_A_BLOCK = '```\n' + OUTPUT_SCREEN.join('\n') + '\n```'
+    const EMPTY_BOX_SCREEN = ['      ▄▀▀▄        Antigravity CLI 1.4.12', RULE, '>', RULE]
 
     function agyWhoseEnterLandsOnThe(enterThatLands: number) {
       let shown = DRAFT_SCREEN
@@ -127,12 +141,11 @@ describe('a slash command typed into a session', () => {
         backendOf: () => 'agy',
         screen: async () => {
           screenReads++
-          return shown
+          return typed.length ? shown : EMPTY_BOX_SCREEN
         },
-        typeNow: async (_t, keys) => {
-          typed.push(...keys)
+        typeNow: recordInto(typed, () => {
           if (typed.filter((k) => k === '\r').length === enterThatLands) shown = OUTPUT_SCREEN
-        }
+        })
       })
       return {
         slash,
@@ -315,6 +328,72 @@ describe('a slash command typed into a session', () => {
     expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
   })
 
+  it('a turn the owner starts after the command, before it printed anything, is not taken as its result, and no screen of the owner’s turn is posted', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent }, [
+      RULE,
+      '❯ what the owner asked',
+      RULE
+    ])
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerSent = true
+    setStatus('working')
+    expect(slash.running(TAB)).toBe(false)
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toMatch(/OWNER REPLY|what the owner asked/)
+  })
+
+  it('a turn the owner starts after the command whose end reaches Koloft before its start, as a remote tab’s can, is not taken as its result either', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    ownerSent = true
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('working')
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).not.toContain('OWNER REPLY')
+  })
+
+  it('a turn the owner starts after the command printed hands back what it printed, not the owner’s reply', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/cost', CALLER)
+    slash.output(TAB, { kind: 'printed', text: 'Total cost: $0.01' })
+    ownerSent = true
+    setStatus('working')
+    slash.turnEnded(TAB, { said: [], reply: 'OWNER REPLY', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /cost:\nTotal cost: $0.01'])
+  })
+
+  it('a turn the command started still hands back its reply when the owner types while it runs', async () => {
+    let ownerSent = false
+    const { slash, posts, setStatus } = setup({ ownerPressedEnterSince: () => ownerSent })
+    await slash.typeWhenIdle(child, '/review', CALLER)
+    setStatus('working')
+    ownerSent = true
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
+  })
+
+  it('a key the owner presses that sends nothing, before the command’s own turn reaches Koloft, does not cut that turn short', async () => {
+    const { slash, posts, setStatus } = setup({ ownerPressedAKeySince: () => true })
+    await slash.typeWhenIdle(child, '/review', CALLER)
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('working')
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(posts).toEqual(['⌨️ **fix-login** ran /review:\nAll good.'])
+  })
+
   it('does not take the reply of the turn before it, whose end Koloft learns only after the command was typed', async () => {
     const { slash, posts, setStatus } = setup()
     const before = Date.now()
@@ -410,21 +489,124 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/context', '\x1b', '\r', '\x1b'])
   })
 
-  it('in Codex, an unknown command left in the box is not taken for its output; once nothing comes back Koloft closes a pager, empties the box and posts the screen as it was before those keys', async () => {
+  const CODEX_REFUSED_STAUTS =
+    '• Unrecognized command \'/stauts\'. Type "/" for a list of supported commands.'
+
+  it('in Codex, an unknown command it refused and left in the box gets no second Enter; the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied, though Koloft sent the tab a message meanwhile', async () => {
     const typed: string[] = []
     const { slash, posts } = setup({
       backendOf: () => 'codex',
-      typeNow: async (_t, keys) => void typed.push(...keys),
+      typeNow: recordInto(typed),
+      timesKoloftReached: () => (typed.length ? 1 : 0),
       screen: async () =>
-        typed.includes('q') ? ['›'] : ['', "Unrecognized command '/stauts'", '› /stauts', '']
+        !typed.length
+          ? SCREEN_BEFORE_TYPING
+          : typed.length > 4
+            ? ['›']
+            : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
     })
     await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\``
+    ])
     await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toHaveLength(1)
+  })
+
+  it('in Codex, a refusal first seen when nothing came back in 8 seconds is still posted as its answer, with no word of Esc', async () => {
+    const typed: string[] = []
+    let readable = false
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      typeNow: recordInto(typed),
+      screen: async () => {
+        if (!typed.length) return SCREEN_BEFORE_TYPING
+        if (!readable) throw new Error('no screen')
+        return typed.length > 4 ? ['›'] : ['', CODEX_REFUSED_STAUTS, '› /stauts', '']
+      }
+    })
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
+    readable = true
+    await vi.advanceTimersByTimeAsync(1 + MORE_OUTPUT_SETTLES_MS)
+    expect(typed.slice(4)).toEqual(['\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${CODEX_REFUSED_STAUTS}\n› /stauts\n\`\`\``
+    ])
+  })
+
+  it('in Codex, a command still in the box when nothing came back in 8 seconds gets the keys that close a pager and empty the box, and the screen as it was before those keys is posted with the word of Esc', async () => {
+    const typed: string[] = []
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      typeNow: recordInto(typed),
+      screen: async () =>
+        !typed.length ? SCREEN_BEFORE_TYPING : typed.includes('q') ? ['›'] : ['', '› /status', '']
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
     expect(typed.slice(4)).toEqual(['\r', '\x1b', 'q', '\x05\x15'])
-    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
     expect(posts[0]).toContain(
-      "here is its screen:\n```\nUnrecognized command '/stauts'\n› /stauts\n```\n\nNothing came back within 8 seconds"
+      'here is its screen:\n```\n› /status\n```\n\nNothing came back within 8 seconds'
     )
+  })
+
+  it('in Antigravity, whose box row shows the refusal of an unknown command, the refusal is posted from the first look at the screen, with no word of Esc, and the box is emptied with the keys that close what it drew', async () => {
+    const { slash, typed, posts } = setup({ backendOf: () => 'agy' }, [
+      RULE,
+      '> Unknown command: /stauts',
+      RULE
+    ])
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/stauts', 'agy'), '\x1b', '\x05\x15'])
+    expect(posts).toEqual([
+      `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${RULE}\n> Unknown command: /stauts\n${RULE}\n\`\`\``
+    ])
+  })
+
+  it.each([
+    ['codex', '/status', ['', 'Model: gpt-5', '› hello', '']],
+    ['codex', '/stauts', ['', CODEX_REFUSED_STAUTS, '› /stauts', '']],
+    ['codex', '/status', ['', '› /status', '']],
+    ['agy', '/usage', [RULE, '> hello', RULE, '└ Models & Quota']],
+    ['claude', '/status', [RULE, '❯ hello', RULE]]
+  ] as const)(
+    'in %s, once the owner has typed into the tab after %s, Koloft still posts the screen but presses no more keys, which would wipe what the owner typed',
+    async (backend, command, screen) => {
+      let ownerTyped = false
+      const { slash, typed, posts } = setup(
+        { backendOf: () => backend, ownerPressedAKeySince: () => ownerTyped },
+        [...screen]
+      )
+      await slash.typeWhenIdle(child, command, CALLER)
+      ownerTyped = true
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+      expect(typed).toEqual(commandKeys(command, backend))
+      expect(posts).toHaveLength(1)
+      expect(posts[0]).toContain(screen.filter((line) => line).join('\n'))
+      expect(posts[0]).not.toContain('Koloft pressed Esc')
+    }
+  )
+
+  it('in Codex, when the owner starts typing between the keys Koloft presses to close what a command drew, the keys after that are not pressed', async () => {
+    let ownerTyped = false
+    const typed: string[] = []
+    const { slash, posts } = setup({
+      backendOf: () => 'codex',
+      ownerPressedAKeySince: () => ownerTyped,
+      typeNow: recordInto(typed, (key) => {
+        if (key === '\x1b' && typed.filter((k) => k === '\r').length === 2) ownerTyped = true
+      }),
+      screen: async () => (typed.length ? ['', '› /status', ''] : SCREEN_BEFORE_TYPING)
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual([...commandKeys('/status', 'codex'), '\r', '\x1b'])
+    expect(posts[0]).toContain('Koloft pressed Esc')
   })
 
   it('in Codex, a command whose answer is only on its screen gets the keys that close a menu and empty the box once, and one post, however long it then waits', async () => {
@@ -468,6 +650,56 @@ describe('a slash command typed into a session', () => {
     expect(typed.slice(3)).toEqual(['\x1b', '\x1b'])
   })
 
+  it.each([
+    ['still waits for its output', false],
+    ['has already been posted', true]
+  ])(
+    'the Esc that closes one command’s panel is not pressed on what shows after a command typed after it, which %s',
+    async (_case, laterIsPosted) => {
+      let panel = false
+      let slowRead = false
+      const { slash, typed } = setup({
+        panelOpen: async () => {
+          if (slowRead) await new Promise((r) => setTimeout(r, NOTHING_CAME_BACK_MS / 2))
+          return panel
+        }
+      })
+      await slash.typeWhenIdle(child, '/config', CALLER)
+      panel = true
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+      expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+      if (laterIsPosted) {
+        slowRead = true
+        await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS / 2)
+        slowRead = false
+      }
+      panel = false
+      await slash.typeWhenIdle(child, '/model', CALLER)
+      panel = true
+      if (laterIsPosted) slash.output(TAB, { kind: 'printed', text: 'Model: opus' })
+      await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+      expect(slash.running(TAB)).toBe(!laterIsPosted)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 2)
+      expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
+    }
+  )
+
+  it('the Esc that closes a command’s panel is not pressed on what shows after Koloft typed or sent something else into the tab, like a message from Discord', async () => {
+    let timesKoloftReached = 3
+    let panel = false
+    const { slash, typed } = setup({
+      panelOpen: async () => panel,
+      timesKoloftReached: () => timesKoloftReached
+    })
+    await slash.typeWhenIdle(child, '/config', CALLER)
+    panel = true
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+    timesKoloftReached++
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+    expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
+  })
+
   it('no Esc at all when Claude says nothing is open, since a second Esc at an empty prompt opens the rewind menu', async () => {
     const { slash, typed, posts } = setup({ panelOpen: async () => false })
     await slash.typeWhenIdle(child, '/unknown-thing', CALLER)
@@ -475,6 +707,95 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/unknown-thing', '\x1b', '\r'])
     expect(posts[0]).not.toMatch(/Esc/)
   })
+
+  it.each([
+    ['claude', [RULE, '❯ hello', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)']],
+    ['codex', [RULE, '› hello', RULE, '  GPT-6-Sol medium · /work']],
+    [
+      'agy',
+      [
+        RULE,
+        '> this is a long draft the owner left in the box and it keeps going past the width of the terminal so that it wraps',
+        '  onto a second row',
+        RULE,
+        '? for shortcuts'
+      ]
+    ]
+  ] as const)(
+    'in %s, is not typed while the box holds words the owner typed after their last Enter, and nothing is pressed',
+    async (backend, screen) => {
+      const { slash, typed } = setup({
+        backendOf: () => backend,
+        ownerHasUnsentWords: () => true,
+        screen: async () => [...screen]
+      })
+      await expect(slash.typeWhenIdle(child, '/status', CALLER)).rejects.toThrow(
+        /has words in its box that the owner has not sent/
+      )
+      expect(typed).toEqual([])
+    }
+  )
+
+  it('in Codex, the words an empty composer shows are not taken as the owner’s', async () => {
+    const { slash, typed } = setup({
+      backendOf: () => 'codex',
+      ownerHasUnsentWords: () => true,
+      screen: async () => [RULE, '› Ask Codex to do anything', RULE, '  GPT-6-Sol medium · /work']
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    expect(typed).toEqual(commandKeys('/status', 'codex'))
+  })
+
+  it('in Codex, words the owner typed after a command Koloft typed was refused are not taken for that command, though its refusal still shows', async () => {
+    let ownerTyped = false
+    const { slash, typed } = setup({
+      backendOf: () => 'codex',
+      ownerHasUnsentWords: () => ownerTyped,
+      ownerTypedWordsSince: () => ownerTyped,
+      screen: async () =>
+        ownerTyped
+          ? ["• Unrecognized command '/stauts'", RULE, '› hello', RULE]
+          : ["• Unrecognized command '/stauts'", RULE, '› Ask Codex to do anything', RULE]
+    })
+    await slash.typeWhenIdle(child, '/stauts', CALLER)
+    await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+    ownerTyped = true
+    typed.length = 0
+    await expect(slash.typeWhenIdle(child, '/status', CALLER)).rejects.toThrow(
+      /has words in its box that the owner has not sent/
+    )
+    expect(typed).toEqual([])
+  })
+
+  it('text in the box the owner did not type since their last Enter, like a suggested next prompt, is not taken as their words', async () => {
+    const { slash, typed } = setup({
+      screen: async () => [RULE, '❯ Try "fix the failing test"', RULE]
+    })
+    await slash.typeWhenIdle(child, '/status', CALLER)
+    expect(typed).toEqual(commandKeys('/status', 'claude'))
+  })
+
+  it.each([
+    ['codex', [RULE, '› /stauts', RULE]],
+    ['agy', [RULE, '> Unknown command: /stauts', RULE]]
+  ] as const)(
+    'in %s, a command Koloft typed that is still in the box is not taken as the owner’s words, though the owner pressed keys that type nothing since',
+    async (backend, screen) => {
+      const { slash, typed } = setup(
+        {
+          backendOf: () => backend,
+          ownerHasUnsentWords: () => true,
+          ownerPressedAKeySince: () => true
+        },
+        [...screen]
+      )
+      await slash.typeWhenIdle(child, '/stauts', CALLER)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+      typed.length = 0
+      await slash.typeWhenIdle(child, '/status', CALLER)
+      expect(typed).toEqual(commandKeys('/status', backend))
+    }
+  )
 
   it('is not typed into a panel left open at the Mac', async () => {
     const { slash, typed } = setup({ panelOpen: async () => true })

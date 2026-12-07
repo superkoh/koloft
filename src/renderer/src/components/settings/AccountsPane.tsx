@@ -8,7 +8,7 @@ import type {
   SignInProgress
 } from '@shared/types'
 import { SIGN_IN_FOLDER_KINDS } from '@shared/types'
-import { backendAvailable } from '@shared/sessionBackend'
+import { BACKEND_PRODUCT, backendAvailable } from '@shared/sessionBackend'
 import {
   AGENT_IDS,
   AGENT_MANIFESTS,
@@ -24,6 +24,7 @@ import { useInstalledBackends } from '../../useInstalledBackends'
 import { ACCOUNT_KINDS_OF, needsSignInAgain } from '@shared/accountUsage'
 import { ageLabel } from '../accountMeter'
 import { PaneBadges, PaneUsage, usageOf } from '../usageFromShape'
+import { InstallChoice } from '../InstallChoice'
 import { GitAccountsSection } from './GitAccountsSection'
 import { Switch } from './Switch'
 import { useEscConsumer } from './escScope'
@@ -64,6 +65,7 @@ export function AccountsPane(): JSX.Element {
   const [form, setForm] = useState<PaneForm | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [removeFailed, setRemoveFailed] = useState<string | null>(null)
+  const { installed, answeredSinceMount } = useInstalledBackends()
   const [refresh, setRefresh] = useState<'idle' | 'busy' | 'done'>('idle')
   const refreshBeat = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(refreshBeat.current), [])
@@ -157,6 +159,11 @@ export function AccountsPane(): JSX.Element {
     const signInKind = signInKindOf(agent).id as AccountKind
     return (
       <div className="acct-section">
+        {answeredSinceMount && installed && !backendAvailable(installed, agent) && (
+          <div className="ob-choices">
+            <InstallChoice backend={agent} />
+          </div>
+        )}
         {list.length === 0 ? (
           <div className="acct-empty">{words.emptyLine}</div>
         ) : (
@@ -285,6 +292,7 @@ export function LoginDialog(): JSX.Element | null {
   const beginLogin = useStore((s) => s.beginLogin)
   const setLoginProgress = useStore((s) => s.setLoginProgress)
   const clearLogin = useStore((s) => s.clearLogin)
+  const openSignInTab = useStore((s) => s.openSignInTab)
   const [name, setName] = useState(login?.reauthName ?? '')
   const [error, setError] = useState<string | null>(null)
   if (!login) return null
@@ -296,6 +304,10 @@ export function LoginDialog(): JSX.Element | null {
     const nm = name.trim()
     setLoginProgress({ phase: 'starting', name: nm })
     const r = await window.api.accounts.beginSignIn(kind, nm, !!reauthName)
+    if (r.ok && r.progress.tab) {
+      clearLogin()
+      openSignInTabOf(openSignInTab, r.progress, `Install ${BACKEND_PRODUCT[agentOf(kind)]}`)
+    }
     if (!r.ok) {
       beginLogin(kind, reauthName)
       setError(
@@ -309,7 +321,7 @@ export function LoginDialog(): JSX.Element | null {
   }
 
   const cancel = (): void => {
-    window.api.accounts.endSignIn(kind, name.trim())
+    window.api.accounts.endSignIn(kind, progress?.name ?? name.trim())
     clearLogin()
   }
 

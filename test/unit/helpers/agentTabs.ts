@@ -68,7 +68,7 @@ export function makeWorld(): World {
 }
 
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
-const ONE_TIME_TOKEN = /--csrf_token=[0-9a-f]{48}/g
+const ONE_TIME_TOKEN = /(--csrf_token=|ANTIGRAVITY_SERVER_CSRF_TOKEN=')[0-9a-f]{48}/g
 const TAB_PASS = /KOLOFT_TAB_PASS=[A-Za-z0-9_-]+/g
 const TOOL_FOLDER_OF_ONE_TAB = /\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const PROMPT_FILE_NAMED_BY_ITS_TEXT = /agent-prompts\/[0-9a-f]{16}\.md/g
@@ -79,7 +79,7 @@ export const sameOnEveryRun = (text: string, world: World): string =>
     .replace(TOOL_FOLDER_OF_ONE_TAB, '<tool folder of this tab>')
     .replace(PROMPT_FILE_NAMED_BY_ITS_TEXT, 'agent-prompts/<hash of the prompt text>.md')
     .replace(SESSION_ID, '<session id>')
-    .replace(ONE_TIME_TOKEN, '--csrf_token=<token>')
+    .replace(ONE_TIME_TOKEN, '$1<token>')
     .replace(TAB_PASS, 'KOLOFT_TAB_PASS=<pass>')
 
 export function filesUnder(dir: string, pinnedElsewhere?: { name: RegExp; where: string }): string {
@@ -411,6 +411,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       alive: () => alive(),
       connected: () => true,
       nextPull: async () => undefined,
+      newInTheMirrorSince: () => 0,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -450,6 +451,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
     machine: {
       instance: 'table-instance',
+      connected: () => true,
       machine: (name) =>
         standInMachine(name, {
           run: (cmd) => {

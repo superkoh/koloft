@@ -32,4 +32,5 @@ util-bin/claude
 util-bin/codex
 util-bin/gh
 util-login.bash
+util-login.sh
 util.sh

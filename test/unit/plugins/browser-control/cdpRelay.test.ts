@@ -124,7 +124,7 @@ function makeDeps(): Harness {
 type Relay = typeof import('../../../../src/plugins/browser-control/main/cdpRelay')
 
 let relay: Relay
-let composition: typeof import('../../../../src/plugins/workbench/main/hostComposition')
+let composition: typeof import('../../../../src/plugins/workbench/main/userComposition')
 let deps: Harness
 const sockets: WebSocket[] = []
 
@@ -196,7 +196,7 @@ beforeEach(async () => {
   fakeGuest(11)
   deps = makeDeps()
   relay = await import('../../../../src/plugins/browser-control/main/cdpRelay')
-  composition = await import('../../../../src/plugins/workbench/main/hostComposition')
+  composition = await import('../../../../src/plugins/workbench/main/userComposition')
   relay.startRelay(deps)
   relay.relayStripChanged(SESSION, deps.strip)
   relay.setRelayEnabled(true, [TAB])
@@ -204,7 +204,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  composition.hostComposing(false)
+  composition.userComposing(false)
   for (const ws of sockets.splice(0)) ws.close()
   relay.setRelayEnabled(false, [])
   fs.rmSync(userData, { recursive: true, force: true })
@@ -618,25 +618,25 @@ describe('a client driving a page while the user is mid-word in an input method'
 
   it('holds the command until the user finishes the word, then sends it', async () => {
     const { guest, a, sessionId } = await attachedGuest()
-    composition.hostComposing(true)
+    composition.userComposing(true)
     const reply = a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
     await new Promise((r) => setTimeout(r, 200))
     expect(evaluated(guest)).toBe(0)
 
-    composition.hostComposing(false)
+    composition.userComposing(false)
     expect(await reply).toHaveProperty('result')
     expect(evaluated(guest)).toBe(1)
   })
 
   it('drops a held command whose client went away before the word was done, so it never lands on a page a later client drives', async () => {
     const { guest, a, sessionId } = await attachedGuest()
-    composition.hostComposing(true)
+    composition.userComposing(true)
     void a.cmd('Runtime.evaluate', { expression: '1' }, sessionId).catch(() => {})
     await new Promise((r) => setTimeout(r, 100))
     a.ws.close()
     await until(() => !relay.relayAttached(TAB), 'the relay to drop the client')
 
-    composition.hostComposing(false)
+    composition.userComposing(false)
     await settle()
     expect(evaluated(guest)).toBe(0)
   })
@@ -645,11 +645,11 @@ describe('a client driving a page while the user is mid-word in an input method'
     const { guest, a, sessionId } = await attachedGuest()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      composition.hostComposing(true)
+      composition.userComposing(true)
       const reply = a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
       await settle()
       await vi.advanceTimersByTimeAsync(7_000)
-      composition.hostComposing(true)
+      composition.userComposing(true)
       await vi.advanceTimersByTimeAsync(7_000)
       await settle()
       expect(evaluated(guest)).toBe(0)

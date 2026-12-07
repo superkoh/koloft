@@ -81,6 +81,7 @@ export type SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]
   draftInItsInputBox(screen: string[]): string | undefined
+  refusedTheCommandLeftInItsBox(screen: string[], typed: string): boolean
   priceOf: PriceList
 }
 
@@ -113,6 +114,7 @@ export interface AgentManifest {
   memoryFoldersItsFileToolsWrite: readonly string[]
   questionToolName: string
   instructionFileNames: readonly string[]
+  instructionFolders: readonly string[]
   trustQuestion: string
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]

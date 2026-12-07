@@ -190,6 +190,7 @@ export const AGY_SETS: Record<string, AccountView[]> = {
     view('empty', 'agy-home', { quota: [], quotaAt: NOW }),
     view('flaky', 'agy-home', { quota: buckets, quotaAt: NOW, probeError: 'network' }),
     view('offline', 'agy-home', { probeError: 'network' }),
+    view('no-agy', 'agy-home', { probeError: 'program-missing' }),
     view('new', 'agy-home'),
     view('logged-off', 'agy-home', { status: 'expired' }),
     view('stale-off', 'agy-home', { status: 'expired', quota: buckets, quotaAt: NOW }),

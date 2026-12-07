@@ -809,6 +809,7 @@ describe('codex guard (Koloft terminal hard block — the same funnel as claude,
     [['explain this repo']],
     [['-m', 'gpt-5', 'fix the bug']],
     [['-C', 'exec']],
+    [['--env', 'exec']],
     [['resume', '--last']],
     [['fork']],
     [['agents']],
@@ -858,6 +859,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
   it.each([
     [['exec', 'say hi']],
     [['-m', 'gpt-5', 'exec', 'say hi']],
+    [['--env', 'env_1', 'exec', 'say hi']],
     [['e', 'say hi']],
     [['review', '--uncommitted']],
     [['mcp-server']]

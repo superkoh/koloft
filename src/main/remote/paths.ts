@@ -21,7 +21,8 @@ export function tabPackageDir(userData: string, tabId: string): string {
   return path.join(tabPackagesBase(userData), tabId)
 }
 
-export const REMOTE_HOME = '$HOME/.koloft'
+export const KOLOFT_FOLDER_IN_HOME = '.koloft'
+export const REMOTE_HOME = `$HOME/${KOLOFT_FOLDER_IN_HOME}`
 export function remoteMachineDir(machineName: string): string {
   return `${REMOTE_HOME}/${machineName}`
 }

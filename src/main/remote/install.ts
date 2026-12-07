@@ -3,7 +3,11 @@ import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
-import type { EnsureOnTheMachine, HeartbeatPiece } from '@core/agent/agentsMain'
+import {
+  STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS,
+  type EnsureOnTheMachine,
+  type HeartbeatPiece
+} from '@core/agent/agentsMain'
 import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
@@ -277,13 +281,6 @@ const TRANSCRIPTS_LINE = 'transcripts '
 const HOOKS_LINE = 'hooks '
 const EXTRA_LINE = 'extra '
 const SHELL_LINE = 'shell '
-const TOOL_SHELL_LINE = 'toolshell '
-// CC§8
-const TOOL_SHELLS_IN_FLIGHT =
-  `if [ -d /proc ]; then find /proc/[0-9]*/fd/1 -maxdepth 0 -lname '*/tasks/*.output' -printf '%h %l\\n' 2>/dev/null | ` +
-  `while read -r td tl; do grep -qs shell-snapshots "\${td%/fd}/cmdline" && echo "${TOOL_SHELL_LINE}$tl"; done; ` +
-  `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
-  `[ -n "$ts" ] && lsof -n -P -a -p "$ts" -d 1 -Fn 2>/dev/null | sed -n 's|^n\\(.*/tasks/.*\\.output\\)$|${TOOL_SHELL_LINE}\\1|p'; fi`
 // PLATFORM§37
 const EACH_SHELLS_FOREGROUND_AND_FOLDER =
   `k=$1; shift; while [ "$k" -gt 0 ]; do p=; read -r p 2>/dev/null < "${remoteShellPidFile('$1')}"; ` +
@@ -294,9 +291,10 @@ const EACH_SHELLS_FOREGROUND_AND_FOLDER =
 // PLATFORM§37
 const A_REMOVED_FOLDER_ON_LINUX = ' (deleted)'
 // PLATFORM§37
+const ST = STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS
 const EVERY_FILE_STAMPED =
-  'if stat -c %s / >/dev/null 2>&1; then st="stat -c %n:%.9Y:%s"; else st="stat -f %N:%Fm:%z"; fi; ' +
-  'stamped() { find "$@" -type f -exec $st {} + 2>/dev/null; }'
+  `if stat -c %s / >/dev/null 2>&1; then ${ST}="stat -c %n:%.9Y:%s"; else ${ST}="stat -f %N:%Fm:%z"; fi; ` +
+  `stamped() { find "$@" -type f -exec $${ST} {} + 2>/dev/null; }`
 const HOOK_DIR_SUM = `stamped "${REMOTE_HOOK_DIR}" | cksum`
 
 export function heartbeatCmd(
@@ -321,7 +319,8 @@ export function heartbeatCmd(
         .join('') +
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
       `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
-      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ${TOOL_SHELLS_IN_FLIGHT}; ` +
+      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
+      pieces.map((piece) => `${piece.shellAfterTheShellTabs}; `).join('') +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
@@ -387,12 +386,10 @@ export function parseHeartbeat(
   stamps: string[]
   mirrors: MirrorStamps
   shells: ShellReport[]
-  toolShells: string[]
 } {
   const alive: string[] = []
   const stamps: string[] = []
   const shells: ShellReport[] = []
-  const toolShells: string[] = []
   const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
   const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
@@ -432,8 +429,6 @@ export function parseHeartbeat(
         name: name ?? '',
         cwd: cwd.endsWith(A_REMOVED_FOLDER_ON_LINUX) ? '' : cwd
       })
-    } else if (!current && line.startsWith(TOOL_SHELL_LINE)) {
-      toolShells.push(line.slice(TOOL_SHELL_LINE.length))
     } else if (!current) {
       if (line.trim()) alive.push(line.trim())
     } else if (line === 'git') {
@@ -451,8 +446,7 @@ export function parseHeartbeat(
     saidByAgent,
     stamps,
     mirrors,
-    shells,
-    toolShells
+    shells
   }
 }
 
@@ -471,6 +465,30 @@ ${REMOTE_ENV_LINES}
 ${utilShellPath('${BASH_SOURCE%/*}')}
 `
 
+export const UTIL_SH_LOGIN_FILE = 'util-login.sh'
+
+// PLATFORM§37
+export const UTIL_SH_LOGIN = `koloft_m=\${ENV%/*}
+ENV=$KOLOFT_LOGIN_ENV
+unset KOLOFT_LOGIN_ENV
+[ -n "$ENV" ] || unset ENV
+[ -r /etc/profile ] && command . /etc/profile
+[ -r "$HOME/.profile" ] && command . "$HOME/.profile"
+if [ -n "\${ENV+set}" ]; then eval "koloft_rc=\\"$ENV\\""
+else
+  case "\${KSH_VERSION-}" in
+  *MIRBSD*) koloft_rc=$HOME/.mkshrc ;;
+  *"PD KSH"*|'') koloft_rc= ;;
+  *) koloft_rc=$HOME/.kshrc ;;
+  esac
+fi
+[ -r "$koloft_rc" ] && command . "$koloft_rc"
+unset koloft_rc
+${REMOTE_ENV_LINES}
+${utilShellPath('$koloft_m')}
+unset koloft_m
+`
+
 // PLATFORM§37
 export const UTIL_SH = `#!/bin/sh
 M=$(cd "$(dirname "$0")" && pwd)
@@ -483,6 +501,11 @@ export KOLOFT_UTIL KOLOFT_TAB_ID PATH
 cd "$1" 2>/dev/null || cd
 ${onATerminalEvenWhenSshGaveNone('$3', '$4', '$2', `sh '$M/util.sh' . $2`)}
 mkdir -p "${REMOTE_TABS_DIR}" 2>/dev/null && echo $$ > "${remoteShellPidFile('$2')}"
-case "\${SHELL:-/bin/sh}" in */bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;; esac
+case "\${SHELL:-/bin/sh}" in
+*/bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;;
+*/sh|*/dash|*/ash|*/ksh|*/ksh93|*/mksh)
+  KOLOFT_LOGIN_ENV=\${ENV-}; ENV="$M/${UTIL_SH_LOGIN_FILE}"; export KOLOFT_LOGIN_ENV ENV
+  exec "\${SHELL:-/bin/sh}" -i ;;
+esac
 exec "\${SHELL:-/bin/sh}" -l
 `

@@ -13,6 +13,7 @@ import {
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import {
   AUTO_PROBE_MS,
+  FAILED_READ_RETRY_MS,
   FIVE_HOUR_MINUTES,
   WEEK_MINUTES,
   launchLine,
@@ -31,6 +32,7 @@ import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { AGY_APP_DIR } from './agyStore'
+import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 
 const AGY_HOMES = 'agy-homes'
@@ -93,6 +95,29 @@ function linkTo(own: string, owners: string): void {
 
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
+  try {
+    linkAgyHome(home, ownersGemini)
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { dest?: string }
+    let where = err.dest ?? err.path ?? home
+    if (err.code === 'ENOTDIR')
+      while (!fs.existsSync(where) && path.dirname(where) !== where) where = path.dirname(where)
+    throw new Error(
+      `Koloft could not set up the folder of Antigravity account "${path.basename(home)}": ${whyNotSetUp(err.code, where, err.message)}`,
+      { cause: e }
+    )
+  }
+}
+
+function whyNotSetUp(code: string | undefined, where: string, message: string): string {
+  if (code === 'EEXIST' || code === 'ENOTDIR')
+    return `a file is in the way at ${where}. Move it, then try again.`
+  if (code === 'EACCES' || code === 'EPERM')
+    return `Koloft may not write to ${where}. Fix its permissions, then try again.`
+  return `${where} could not be made (${message}).`
+}
+
+function linkAgyHome(home: string, ownersGemini: string): void {
   for (const dir of [AGY_APP_DIR, 'config'])
     fs.mkdirSync(path.join(home, dir), { recursive: true, mode: 0o700 })
   for (const folder of SHARED_FOLDERS) {
@@ -145,18 +170,23 @@ export interface KoloftSettings {
   allowKoloft: boolean
   playwrightServers: string[]
   workbenchBrowser: boolean
+  foldersToReadWithoutAsking: string[]
 }
 
 const KOLOFT_KEYS = ['title', 'statusLine', 'modelProvider'] as const
 
 // AGY§26
 const AGY_KOLOFT_ALLOW_RULE = 'command(koloft)'
+// AGY§26
+const RULES_NOT_THE_USERS = 'koloftPermissionsNotTheUsers'
 
 const strings = (list: unknown): string[] =>
   Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []
 
 // ADR-0048 AGY§26
 const allowEveryToolOf = (server: string): string => `mcp(${server}/*)`
+// AGY§26
+const readAnythingIn = (folder: string): string => `read_file(${folder})`
 const namesServer = (rule: string, server: string): boolean =>
   rule === `mcp(${server})` || rule.startsWith(`mcp(${server}/`)
 
@@ -200,26 +230,62 @@ export function mergedAgySettings(
     merged.statusLine = { type: 'command', command: k.statusLine, stack_with_default: true }
   else if (owners.statusLine) merged.statusLine = owners.statusLine
   if (k.apiKey) merged.modelProvider = 'gemini'
+  const ownLists = record(own.permissions)
+  const ownersLists = record(owners.permissions)
   const permissions = { ...record(merged.permissions) }
-  const ownerSetsPermissions = 'permissions' in owners
-  const koloftWholeServer = k.playwrightServers.map(allowEveryToolOf)
-  const allow = strings(permissions.allow).filter(
-    (r) => ownerSetsPermissions || (r !== AGY_KOLOFT_ALLOW_RULE && !koloftWholeServer.includes(r))
+  const listNames = [
+    ...new Set(['allow', ...Object.keys(ownLists), ...Object.keys(ownersLists)])
+  ].filter(
+    (name) => name === 'allow' || Array.isArray(ownLists[name]) || Array.isArray(ownersLists[name])
   )
-  const usersRules = Object.entries(permissions)
-    .filter(([list]) => ownerSetsPermissions || list !== 'allow')
-    .flatMap(([, rules]) => strings(rules))
+  const notTheUsers = record(own[RULES_NOT_THE_USERS])
+  const everyRuleOfOurs = [
+    AGY_KOLOFT_ALLOW_RULE,
+    ...k.playwrightServers.map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
+  ]
+  const notTheUsersBefore = (name: string): string[] =>
+    RULES_NOT_THE_USERS in own
+      ? strings(notTheUsers[name])
+      : 'permissions' in owners
+        ? strings(ownLists[name])
+        : name === 'allow'
+          ? everyRuleOfOurs
+          : []
+  const usersOwn: Record<string, unknown[]> = Object.fromEntries(
+    listNames.map((name) => [
+      name,
+      strings(ownLists[name]).filter((r) => !notTheUsersBefore(name).includes(r))
+    ])
+  )
+  const rulesNamingAServer = [
+    ...Object.values(ownersLists).flatMap(strings),
+    ...listNames.filter((name) => name !== 'allow').flatMap((name) => strings(usersOwn[name]))
+  ]
   const ours = [
     ...(k.allowKoloft ? [AGY_KOLOFT_ALLOW_RULE] : []),
     ...(k.workbenchBrowser ? k.playwrightServers : [])
-      .filter((s) => !usersRules.some((r) => namesServer(r, s)))
-      .map(allowEveryToolOf)
+      .filter((s) => !rulesNamingAServer.some((r) => namesServer(r, s)))
+      .map(allowEveryToolOf),
+    ...k.foldersToReadWithoutAsking.map(readAnythingIn)
   ]
-  for (const rule of ours) if (!allow.includes(rule)) allow.push(rule)
-  if (allow.length) permissions.allow = allow
-  else delete permissions.allow
+  const notTheUsersNow: Record<string, unknown[]> = {}
+  for (const name of listNames) {
+    const list = [
+      ...new Set([
+        ...(Array.isArray(ownersLists[name]) ? ownersLists[name] : []),
+        ...usersOwn[name],
+        ...(name === 'allow' ? ours : [])
+      ])
+    ]
+    if (list.length) permissions[name] = list
+    else delete permissions[name]
+    const koloftsPart = list.filter((r) => !usersOwn[name].includes(r))
+    if (koloftsPart.length) notTheUsersNow[name] = koloftsPart
+  }
   if (Object.keys(permissions).length) merged.permissions = permissions
   else delete merged.permissions
+  merged[RULES_NOT_THE_USERS] = notTheUsersNow
   return merged
 }
 
@@ -290,8 +356,13 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
     const buckets = Array.isArray(group.buckets) ? group.buckets : []
     return buckets.flatMap((b) => {
       const bucket = record(b)
-      const left = bucket.remaining_fraction
-      if (typeof left !== 'number') return []
+      const left =
+        typeof bucket.remaining_fraction === 'number'
+          ? bucket.remaining_fraction
+          : bucket.remaining_amount === 0
+            ? 0
+            : undefined
+      if (left === undefined) return []
       const reset =
         typeof bucket.reset_time === 'string'
           ? Math.floor(Date.parse(bucket.reset_time) / 1000)
@@ -475,9 +546,10 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           agySessions?.launchedSessions()
         )
     const stale = (a: AccountView): boolean =>
-      Date.now() - (agyProbedAt.get(a.name) ?? 0) > AUTO_PROBE_MS
-    if (!onlyAsking && views.some((a) => a.kind === 'agy-home' && a.enabled && stale(a)))
-      void probeAgyAccounts()
+      Date.now() - (agyProbedAt.get(a.name) ?? 0) >
+      (a.probeError ? FAILED_READ_RETRY_MS : AUTO_PROBE_MS)
+    const due = views.filter((a) => a.kind === 'agy-home' && a.enabled && stale(a))
+    if (!onlyAsking && due.length > 0) void probeAgyAccounts(new Set(due.map((a) => a.name)))
     return (
       picked && {
         account: picked.name,
@@ -501,11 +573,14 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     if (apiKey) usageViews.set(key, { apiKey: true })
     else if (signedIn) {
       const quota = await agyUsage(home)
+      if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
       usageViews.set(
         key,
-        quota ? { quota, quotaAt: Date.now() } : { ...usageViews.get(key), probeError: 'network' }
+        Array.isArray(quota)
+          ? { quota, quotaAt: Date.now() }
+          : { ...usageViews.get(key), probeError: quota }
       )
-    }
+    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
     pushHomeAccount(name, 'agy-home')
   }
 
@@ -514,19 +589,25 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
   }
 
-  async function agyUsage(home: string): Promise<QuotaBucket[] | undefined> {
+  async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
     const agySessions = deps.agySessions()
-    const binary = await agyBinary()
-    if (!binary) return undefined
-    return readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)
+    const availability = await agySessions?.availability()
+    if (availability?.available === false && availability.reason === AGY_NOT_INSTALLED)
+      return 'program-missing'
+    const binary = availability?.available && agySessions?.cliBinary
+    if (!binary) return 'network'
+    return (
+      (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
+      'network'
+    )
   }
 
   let agyProbeRound: Promise<void> | null = null
 
-  function probeAgyAccounts(): Promise<void> {
+  function probeAgyAccounts(only?: Set<string>): Promise<void> {
     agyProbeRound ??= Promise.all(
       listAccounts()
-        .filter((a) => a.kind === 'agy-home' && a.enabled)
+        .filter((a) => a.kind === 'agy-home' && a.enabled && (!only || only.has(a.name)))
         .map((a) =>
           probeAgyAccount(a.name).catch((err) =>
             console.error(`[koloft] could not probe the Antigravity account ${a.name}:`, err)

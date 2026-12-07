@@ -35,7 +35,7 @@ export function previewDocs(input: {
     if (input.verdicts?.[f.src]?.show !== false) note(f.src, f.wroteAt)
   }
   for (const [src, v] of Object.entries(input.verdicts ?? {})) {
-    if (v.show && !latest.has(src)) note(src, v.at)
+    if (v.show && !latest.has(src) && !writtenForTheAgent(src)) note(src, v.at)
   }
   for (const t of input.webTabs) {
     const p = t.kind === 'web' && t.url ? pagePathOf(t.url) : null

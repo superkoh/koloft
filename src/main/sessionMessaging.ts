@@ -27,7 +27,7 @@ export interface SessionMessagingDeps<HandOver> {
   readonly noteSent: (regDir: string, tabId: string, note: SentNote) => void
   readonly opensAsOnlyKoloftSends: (text: string) => boolean
   readonly buildHandOver: (d: HandOverTabState & HandOverWiring) => HandOver
-  ptyMgr: Pick<PtyManager, 'get' | 'type' | 'whenReady'>
+  ptyMgr: Pick<PtyManager, 'get' | 'type' | 'whenReady' | 'koloftReached'>
   machineOfTab(tabId: string): string | undefined
   tabIdsOf(tabId: string): string[]
 }
@@ -52,10 +52,15 @@ export function sessionMessaging<HandOver>(d: SessionMessagingDeps<HandOver>): {
     if (d.hookRegDir) d.noteSent(d.hookRegDir, tabId, note)
   }
 
+  const send: Messages['send'] = (backend, tabId, m) => {
+    ptyMgr.koloftReached(tabId)
+    return d.sessionBackends.send(backend, tabId, m).finally(() => ptyMgr.koloftReached(tabId))
+  }
+
   return {
     noteKoloftSent,
     forSessionVerbs: {
-      send: (backend, tabId, m) => d.sessionBackends.send(backend, tabId, m),
+      send,
       mightNotTakeAMessageNow: (backend, tabId, turnHasEnded) =>
         d.sessionBackends.mightNotTakeAMessageNow(backend, tabId, turnHasEnded),
       press: async (tabId, keys) => {
@@ -71,7 +76,7 @@ export function sessionMessaging<HandOver>(d: SessionMessagingDeps<HandOver>): {
         alive: (tabId) => !!ptyMgr.get(tabId)?.alive,
         typable: (tabId) => asks.typable(tabId),
         ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
-        send: (backend, tabId, m) => d.sessionBackends.send(backend, tabId, m),
+        send,
         modeOf: (tabId) => d.sessionBackends.permissionClass(tabId),
         opensAsOnlyKoloftSends: (text) => d.opensAsOnlyKoloftSends(text)
       })
