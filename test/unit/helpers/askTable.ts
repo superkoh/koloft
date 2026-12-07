@@ -696,7 +696,8 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
       NO_PROBES,
       () => NO_PROBES,
       async () => {},
-      async () => undefined
+      async () => undefined,
+      () => false
     )
   )
   const wire = codexWires.at(-1)!
@@ -807,7 +808,14 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   stops.push(() => sessions.stopAll())
   const { id: tab } = await sessions.launch({ kind: 'agy', cwd: world.repo })
   surfaces.liveTab = tab
-  surfaces.adopt(agyBackend(sessions, NO_PROBES, () => NO_PROBES))
+  surfaces.adopt(
+    agyBackend(
+      sessions,
+      NO_PROBES,
+      () => NO_PROBES,
+      () => false
+    )
+  )
   const accountHome = path.join(world.home, 'agy-homes', 'work')
   const tabEnv = (): NodeJS.ProcessEnv => {
     const c = surfaces.terminals.created.find((one) => one.id === tab)!

@@ -96,7 +96,8 @@ export const start: StartAgent = (koloft) => {
           k.resumeProbes,
           k.machineProbes,
           k.noteKoloftSent,
-          k.screenLines
+          k.screenLines,
+          k.leftBehind
         ),
         registered: () => {
           void built
