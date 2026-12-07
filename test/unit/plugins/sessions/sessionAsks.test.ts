@@ -903,18 +903,26 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     return { claude, asked }
   }
 
+  const LIVE_HOOK = String(process.pid)
+  const NEXT_LIVE_HOOK = String(process.ppid)
+  const ABOVE_EVERY_MACOS_PID = '999999'
+  const TWO_SWEEPS_MS = 2500
+
   // PLATFORM§28
-  it('a held ask is found within about a second even when the folder watch never reports it', async () => {
+  it('a held ask is found within about a second even when the folder watch never reports it; one left by a hook that is no longer running is not', async () => {
     const realWatch = fs.watch.bind(fs)
     const silent = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-silent-'))
     const spy = vi.spyOn(fs, 'watch').mockImplementation((() => realWatch(silent)) as never)
     try {
       const { asked } = heldAsks()
-      drop(hookFile('here', 'ask'), QUESTION)
+      drop(hookFile('here', 'ask', ABOVE_EVERY_MACOS_PID), QUESTION)
+      drop(hookFile('here', 'ask', LIVE_HOOK), QUESTION)
       await vi.waitFor(
         () => expect(asked.map((a) => a.tab)).toEqual(['here']),
         A_LOST_ASK_FILE_IS_SWEPT_UP
       )
+      await new Promise((r) => setTimeout(r, TWO_SWEEPS_MS))
+      expect(asked).toHaveLength(1)
     } finally {
       spy.mockRestore()
       for (const stop of watching.splice(0)) stop()
@@ -927,7 +935,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
     const { claude, asked } = heldAsks()
     const first = { tool_name: 'Bash', tool_input: { command: 'make one' } }
     const next = { tool_name: 'Bash', tool_input: { command: 'make two' } }
-    drop(hookFile('here', 'ask', '1'), first)
+    drop(hookFile('here', 'ask', LIVE_HOOK), first)
     await vi.waitFor(() => expect(asked).toHaveLength(1), A_LOST_ASK_FILE_IS_SWEPT_UP)
     expect(
       await claude.answer('here', asked[0]!.id, 'yes', {
@@ -940,12 +948,12 @@ describe('Claude Code: an ask its hook holds for an answer from Discord or the o
         goingIn: () => {}
       })
     ).toEqual({ taken: 'now' })
-    drop(hookFile('here', 'ask', '2'), next)
+    drop(hookFile('here', 'ask', NEXT_LIVE_HOOK), next)
     await vi.waitFor(() => expect(asked).toHaveLength(2), A_LOST_ASK_FILE_IS_SWEPT_UP)
-    await new Promise((r) => setTimeout(r, A_LOST_ASK_FILE_IS_SWEPT_UP.timeout))
+    await new Promise((r) => setTimeout(r, TWO_SWEEPS_MS))
     expect(asked).toHaveLength(2)
     expect(claude.askNow('here')?.id).toBe(asked[1]!.id)
-    expect(fs.existsSync(hookFile('here', 'answer', '2'))).toBe(false)
+    expect(fs.existsSync(hookFile('here', 'answer', NEXT_LIVE_HOOK))).toBe(false)
   })
 })
 

@@ -31,6 +31,7 @@ import {
   writeWholeBeforeVisible,
   type DropHandlerFor
 } from '../../../main/jsonDrops'
+import { pidAlive } from '../../../main/leftovers'
 
 // CC§14
 export function questionsOf(p: AskPayload): Question[] {
@@ -228,11 +229,8 @@ function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
 }
 
 // CC§14
-const answerableMarker = (regDir: string, tabId: string): string =>
-  path.join(regDir, `${tabId}.answerable`)
-
 export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
-  const file = answerableMarker(regDir, tabId)
+  const file = path.join(regDir, `${tabId}.answerable`)
   if (on) fs.writeFileSync(file, '')
   else fs.rmSync(file, { force: true })
 }
@@ -357,9 +355,12 @@ export class ClaudeAsks implements AgentAsks {
       if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
       return null
     }
-    const askFileOfAMarkedTab: DropHandlerFor = (name) =>
-      fs.existsSync(answerableMarker(dir, name.split('.')[0]!)) ? askFile(name) : null
-    return watchAndSweepJsonDrops(dir, askFile, askFileOfAMarkedTab)
+    const askFileOfALiveHookOfThisRun: DropHandlerFor = (name) => {
+      if (!name.endsWith(ASK_SUFFIX)) return null
+      const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
+      return this.answerable.has(tab) && pidAlive(Number(hook)) ? askFile(name) : null
+    }
+    return watchAndSweepJsonDrops(dir, askFile, askFileOfALiveHookOfThisRun)
   }
 
   heard(tab: string, event: SessionEvent): void {
@@ -484,6 +485,8 @@ export class ClaudeAsks implements AgentAsks {
 
   forgetAsks(tab: string): void {
     this.given.delete(tab)
+    for (const name of this.askFilesRaised.keys())
+      if (name.startsWith(`${tab}.`)) this.askFilesRaised.delete(name)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
