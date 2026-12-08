@@ -746,7 +746,7 @@ describe('CodexSessions', () => {
     vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
     const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
 
-    expect(sessions.accountPickedFor(id)).toBe('work')
+    expect(sessions.accountPickedFor(id)).toEqual({ name: 'work', kind: 'codex-home' })
     await sessions.stop(id)
     expect(sessions.accountPickedFor(id)).toBeUndefined()
   })
