@@ -62,8 +62,6 @@ import {
 import {
   NOTICE_THIS_TURN,
   noticeLine,
-  OWNER_ASLEEP_FILE,
-  ownerAsleepMarker,
   remoteNoticeFile,
   textOfNoticeLines,
   remoteSentIdsFile,
@@ -534,10 +532,6 @@ fi
 printf '%s\\n%s' "$k" "$before"`
 const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile('$id')}"; rm -f "$f" "$f${NOTICE_THIS_TURN}"; done`
 
-const MARK_OWNER_ASLEEP = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
-f="${REMOTE_HOOK_DIR}/${OWNER_ASLEEP_FILE}"
-cat > "$f.part" && mv -f "$f.part" "$f"`
-
 const SAVE_PICK = `d="${MACHINE_PICTURES_DIR}"
 mkdir -p "$d" && cd "$d" || exit 1
 find . -type f -mtime +0 -exec rm -f {} + 2>/dev/null
@@ -995,13 +989,6 @@ exit ${CALLER_GONE_EXIT}`,
       'id' in note ? [NOTE_SENT_ID, `${note.id}\n`] : [NOTE_SENT_WORDS, sentWordsLine(note.words)]
     const r = await this.sh(script, tabIds, { input: Buffer.from(line) })
     if (r.code !== 0) throw new Error(problemOf(r))
-  }
-
-  async markOwnerAsleep(awakeTabs: string[] | null): Promise<boolean> {
-    const r = awakeTabs
-      ? await this.sh(MARK_OWNER_ASLEEP, [], { input: Buffer.from(ownerAsleepMarker(awakeTabs)) })
-      : await this.sh(`rm -f "${REMOTE_HOOK_DIR}/${OWNER_ASLEEP_FILE}"`, [])
-    return r.code === 0
   }
 
   notice(tabIds: string[], unreadUnder?: string): NoticeFile {

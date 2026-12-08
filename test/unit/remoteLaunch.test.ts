@@ -470,6 +470,16 @@ describe('the Workbench shell of a remote session', () => {
     expect(fs.existsSync(fresh)).toBe(true)
   })
 
+  it('sending a tab removes the owner-asleep switch file an older Koloft left in the machine’s hook folder, so a session that Koloft started there is no longer told to go on because the owner sleeps', () => {
+    const r = remote()
+    const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const left = path.join(hooks, 'owner-asleep')
+    fs.writeFileSync(left, '')
+    typeLine(r, shellLine(r))
+    expect(fs.existsSync(left)).toBe(false)
+  })
+
   it('sending a tab removes the account files an older Koloft left on the machine over an hour ago, but not one a tab script of that tab still running there may read, nor one just sent', async () => {
     const r = remote()
     typeLine(r, shellLine(r))

@@ -4,11 +4,9 @@ import {
   isAnOpeningRule,
   messageArrivesRules,
   textOf,
-  turnAboutToEndRules,
-  type MessageArrivesRule,
-  type TurnAboutToEndRule
+  type MessageArrivesRule
 } from '@core/hookMoments'
-import { HANDED_OVER_TASK_COMES_FIRST, noticeLine } from '../../../main/hookFiles'
+import { HANDED_OVER_TASK_COMES_FIRST } from '../../../main/hookFiles'
 
 // ADR-0031
 export const REPLY_LANGUAGE_BEFORE_QUOTE = "The user's latest message begins: «"
@@ -79,23 +77,10 @@ export const TAKE_NOTICE_FN = `take_notice() {
   rm -f "$notice.$$"
 }`
 
-export const ASLEEP_PUSHED_SUFFIX = '.asleep'
-
-const keepGoingWhileTheSwitchIsOn = (rule: TurnAboutToEndRule): string =>
-  `  asleep="\${notice%/*}/${rule.whileSwitchIsOn}"
-  if [ -n "$notice" ] && [ -f "$asleep" ] && ! grep -qxF "\${notice##*/}" "$asleep" 2>/dev/null; then
-    if [ -f "$pushed" ]; then rm -f "$pushed"
-    else told="$told"${shq(noticeLine(rule.say))}; : > "$pushed"
-    fi
-  elif [ -n "$notice" ]; then rm -f "$pushed"
-  fi`
-
 // CC§21 CODEX§27 AGY§12
 export const KEEP_GOING_FOR_THE_NOTICE_FN = `keep_going_for_the_notice() {
-  pushed="$notice${ASLEEP_PUSHED_SUFFIX}"
-  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) [ -z "$notice" ] || rm -f "$pushed"; return 1 ;; esac
+  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) return 1 ;; esac
   told="$(take_notice)"
-${turnAboutToEndRules().map(keepGoingWhileTheSwitchIsOn).join('\n')}
   [ -n "$told" ] || return 1
   printf '{"decision":"block","reason":"%s"}\\n' "$told"
 }`

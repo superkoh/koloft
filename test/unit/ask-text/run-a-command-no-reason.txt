@@ -1,6 +1,6 @@
 # Wants to run a command, with no reason given
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest","session_id":"11111111-1111-4111-8111-111111111111","tool_name":"Bash","tool_input":{"command":"npm test"}}
 the session row's small line: Wants to run: npm test
 Discord card: body: Claude asks to run: npm test
@@ -11,7 +11,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Claude asks to run: npm test"
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -50,7 +49,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Claude asks to run: npm test"
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -90,7 +88,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Codex asks to run: npm test"
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -133,7 +130,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to run: npm test"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -174,7 +170,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Antigravity asks to run: npm test"
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

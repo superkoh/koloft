@@ -13,13 +13,7 @@ export type MessageArrivesRule =
       countsAs: 'the-owners-words-after-the-opening' | 'not-the-owners-words'
     }
 
-export interface TurnAboutToEndRule {
-  moment: 'turn-about-to-end'
-  whileSwitchIsOn: string
-  say: string
-}
-
-export type HookMomentRule = MessageArrivesRule | TurnAboutToEndRule
+export type HookMomentRule = MessageArrivesRule
 
 export type OpeningRule = Extract<MessageArrivesRule, { match: { opensWith: string } }>
 
@@ -31,18 +25,12 @@ export const isAnOpeningRule = (rule: MessageArrivesRule): rule is OpeningRule =
 
 const matchesTheWholeMessage = (rule: MessageArrivesRule): boolean => !isAnOpeningRule(rule)
 
-const everyRule = (): HookMomentRule[] => PLUGINS.flatMap((p) => p.hookMomentRules ?? [])
-
 export function messageArrivesRules(): MessageArrivesRule[] {
-  const rules = everyRule().filter((r): r is MessageArrivesRule => r.moment === 'message-arrives')
+  const rules = PLUGINS.flatMap((p) => p.hookMomentRules ?? [])
   return [
     ...rules.filter(matchesTheWholeMessage),
     ...rules.filter((r) => !matchesTheWholeMessage(r))
   ]
-}
-
-export function turnAboutToEndRules(): TurnAboutToEndRule[] {
-  return everyRule().filter((r): r is TurnAboutToEndRule => r.moment === 'turn-about-to-end')
 }
 
 export function openingsKoloftMustHaveSent(): string[] {

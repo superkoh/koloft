@@ -57,7 +57,7 @@ const KEPT_ON_RESET = [
   ...PLUGIN_KEYS.keptOnReset
 ]
 const WRITTEN_BY_MAIN_ONLY = [...APP_WRITTEN_BY_MAIN_ONLY, ...PLUGIN_KEYS.writtenByMainOnly]
-const RETIRED_KEYS = ['lastSeenVersion', 'showUsage', ...PLUGIN_KEYS.retired]
+const RETIRED_KEYS = ['lastSeenVersion', 'showUsage', 'ownerAsleepSince', ...PLUGIN_KEYS.retired]
 
 const without = <T extends object>(from: T, keys: readonly string[]): Partial<T> =>
   Object.fromEntries(Object.entries(from).filter(([key]) => !keys.includes(key))) as Partial<T>

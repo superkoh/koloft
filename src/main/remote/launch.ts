@@ -311,9 +311,12 @@ const removeTheTabsFiles = readLaterByAnAgent.length
   ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
   : `rm -f "$tab".*`
 
+const OWNER_ASLEEP_SWITCH_OF_OLDER_KOLOFTS = 'owner-asleep'
+
 // PLATFORM§75 PLATFORM§76
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
-  `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
+  `rm -f "${REMOTE_HOOK_DIR}/${OWNER_ASLEEP_SWITCH_OF_OLDER_KOLOFTS}"
+cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
 running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)
 [ -n "$running" ] || exit 0
 running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')

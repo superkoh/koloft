@@ -8,8 +8,6 @@ export const NOTICE_ENV = 'KOLOFT_NOTICE'
 export const NOTICE_SUFFIX = '.notice'
 export const NOTICE_THIS_TURN = '.turn'
 
-export { OWNER_ASLEEP_FILE } from '@core/presence'
-
 // ADR-0028
 export const SENT_WORDS_SUFFIX = '.discord-said'
 // ADR-0028
@@ -84,10 +82,6 @@ export function remoteSentWordsFile(tabId: string): string {
 
 export function sentWordsLine(text: string): string {
   return `${JSON.stringify(text).slice(1, -1)}\n`
-}
-
-export function ownerAsleepMarker(awakeTabs: string[]): string {
-  return awakeTabs.map((tabId) => `${tabId}${NOTICE_SUFFIX}\n`).join('')
 }
 
 export function noticeLine(text: string): string {

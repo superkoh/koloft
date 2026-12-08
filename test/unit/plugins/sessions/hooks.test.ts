@@ -12,10 +12,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, isPackaged: false } }
 })
 
-import {
-  markOwnerAsleep,
-  opensAsOnlyKoloftSends
-} from '../../../../src/plugins/sessions/main/hooks'
+import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { quotedPrompt } from '../../../../src/main/hookFiles'
 import { sleep } from '../../../../src/core/sleep'
 import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
@@ -38,7 +35,6 @@ import {
 } from '../../../../src/main/hookFiles'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { ownerSays } from '../../../../src/shared/agentGuide'
-import { OWNER_ASLEEP_PUSH } from '../../../../src/plugins/butler/api'
 import {
   OWNER_WORDS_QUOTED_CHARS,
   handoverInOwnersLanguage,
@@ -431,7 +427,7 @@ esac
   })
 
   // CC§34
-  it('a turn the model API ends with an error, which fires StopFailure and no Stop, ends the turn as a Stop would, leaves a notice Koloft left unread for the next turn, and lets the next turn be pushed on again while the owner sleeps; a subagent’s StopFailure ends nothing', () => {
+  it('a turn the model API ends with an error, which fires StopFailure and no Stop, ends the turn as a Stop would, and leaves a notice Koloft left unread for the next turn; a subagent’s StopFailure ends nothing', () => {
     const settings = JSON.parse(
       fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabFail'), 'utf8')
     )
@@ -443,8 +439,6 @@ esac
     }
     const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
     fs.writeFileSync(noticeFile(regDir, 'tabFail'), noticeLine(moved))
-    const pushedWhileAsleep = `${noticeFile(regDir, 'tabFail')}.asleep`
-    fs.writeFileSync(pushedWhileAsleep, '')
 
     expect(
       fire('tabFail', event, { ...failed, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
@@ -454,64 +448,6 @@ esac
     expect(fire('tabFail', event, failed)).toBe('')
     expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
     expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
-    expect(fs.existsSync(pushedWhileAsleep)).toBe(false)
-  })
-
-  describe('while the owner is asleep', () => {
-    it('the hook tells the agent, word for word, to go on without the owner and leave only what cannot be undone', () => {
-      expect(OWNER_ASLEEP_PUSH).toBe(
-        '(From Koloft:) The owner is asleep: until they write to you themself, they cannot answer, approve or check anything. Do not stop to wait for them. If there is more you can do toward your task, do it now: where you would ask the owner, choose what you would recommend and note the choice in your report. Leave for the owner only what cannot be undone (merging, releasing, pushing to main, deleting on GitHub, spending money, accounts and passwords) and go on with the rest. If the task is done, or you truly cannot go on, end your turn and say plainly what is left and what the owner must do.'
-      )
-    })
-
-    const pushed = { decision: 'block', reason: `${OWNER_ASLEEP_PUSH}\n\n` }
-    const agyScript = path.join(os.tmpdir(), `koloft-agy-hook-${process.pid}.sh`)
-    beforeAll(() => fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT))
-    afterAll(() => fs.rmSync(agyScript, { force: true }))
-    const stops: Record<string, (tab: string, active: boolean) => string> = {
-      claude: (tab, active) =>
-        fire(tab, 'stop', { hook_event_name: 'Stop', stop_hook_active: active }),
-      codex: (tab, active) =>
-        spawnSync('bash', [codexReplyLanguage, 'stop'], {
-          input: JSON.stringify({ stop_hook_active: active }),
-          encoding: 'utf8',
-          env: hookEnv({
-            KOLOFT_CODEX_SAID: saidFile(regDir, tab),
-            KOLOFT_NOTICE: noticeFile(regDir, tab)
-          })
-        }).stdout,
-      agy: (tab) =>
-        spawnSync('sh', [agyScript, 'Stop'], {
-          input: JSON.stringify({ terminationReason: 'NO_TOOL_CALL', fullyIdle: true }),
-          encoding: 'utf8',
-          env: hookEnv({ KOLOFT_NOTICE: noticeFile(regDir, tab) })
-        }).stdout
-    }
-
-    // CC§21 CODEX§27 AGY§12
-    it.each(Object.keys(stops))(
-      'a %s turn about to end is pushed once to go on by itself, then ends as usual, and the next turn is pushed once again; the butler is never pushed, and once the owner is back no turn is',
-      (kind) => {
-        const stop = stops[kind]
-        markOwnerAsleep(regDir, ['butler-tab'])
-        expect(JSON.parse(stop('worker', false))).toEqual(pushed)
-        expect(stop('worker', true)).toBe('')
-        expect(JSON.parse(stop('worker', false))).toEqual(pushed)
-        expect(stop('worker', true)).toBe('')
-        expect(stop('butler-tab', false)).toBe('')
-        markOwnerAsleep(regDir, null)
-        expect(stop('worker', false)).toBe('')
-      }
-    )
-
-    it('a notice Koloft left still unread goes along with the push', () => {
-      const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
-      fs.writeFileSync(noticeFile(regDir, 'tabBoth'), noticeLine(moved))
-      markOwnerAsleep(regDir, [])
-      expect(JSON.parse(stops.claude('tabBoth', false)).reason).toBe(
-        `${moved}\n\n${OWNER_ASLEEP_PUSH}\n\n`
-      )
-    })
   })
 
   // CC§5
