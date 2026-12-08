@@ -447,11 +447,20 @@ export class DiscordLink {
 
   async card(channelId: string, card: Card): Promise<string[]> {
     const ids: string[] = []
-    for (const message of cardMessages(card)) {
-      const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
-      if (sent?.id) ids.push(sent.id)
+    try {
+      for (const message of cardMessages(card)) {
+        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
+        if (sent?.id) ids.push(sent.id)
+      }
+    } catch (error) {
+      await Promise.allSettled(ids.map((id) => this.deleteMessage(channelId, id)))
+      throw error
     }
     return ids
+  }
+
+  private async deleteMessage(channelId: string, messageId: string): Promise<void> {
+    await this.api().request('DELETE', `/channels/${channelId}/messages/${messageId}`)
   }
 
   // PLATFORM§39

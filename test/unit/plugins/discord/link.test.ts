@@ -1,12 +1,15 @@
 import { describe, it, expect } from 'vitest'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import {
   DiscordLink,
   type DiscordInteraction,
   type DiscordLinkDeps
 } from '../../../../src/plugins/discord/main/link'
+import { cardMessages } from '../../../../src/plugins/discord/main/cards'
 
-function stoppedLink(): DiscordLink {
-  const deps: DiscordLinkDeps = {
+function deps(): DiscordLinkDeps {
+  return {
     apiUrl: null,
     readToken: async () => null,
     takeLock: () => true,
@@ -19,8 +22,23 @@ function stoppedLink(): DiscordLink {
     onReady: () => undefined,
     postFailed: () => undefined
   }
-  const link = new DiscordLink(deps)
+}
+
+function stoppedLink(): DiscordLink {
+  const link = new DiscordLink(deps())
   link.stop()
+  return link
+}
+
+async function linkTo(server: http.Server): Promise<DiscordLink> {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  const link = new DiscordLink({
+    ...deps(),
+    apiUrl: `http://127.0.0.1:${port}`,
+    readToken: async () => 'token'
+  })
+  await link.connect()
   return link
 }
 
@@ -49,6 +67,43 @@ describe('DiscordLink once stopped', () => {
       let sent: Promise<unknown> | undefined
       expect(() => (sent = call()), name).not.toThrow()
       await expect(sent, name).rejects.toThrow('Discord is not connected.')
+    }
+  })
+})
+
+describe('DiscordLink: a card longer than one message', () => {
+  it('that fails part-way deletes the parts already posted, then fails, so no part is left without its buttons and end', async () => {
+    const posted: string[] = []
+    const deleted: string[] = []
+    const server = http.createServer((req, res) => {
+      const reply = (status: number, body?: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(body === undefined ? undefined : JSON.stringify(body))
+      }
+      const url = req.url ?? ''
+      if (url.endsWith('/users/@me')) return reply(200, { id: 'bot', username: 'bot' })
+      if (url.endsWith('/oauth2/applications/@me')) return reply(200, { id: 'app', flags: 1 << 19 })
+      if (req.method === 'POST' && url.endsWith('/channels/c1/messages')) {
+        if (posted.length === 2) return reply(403, { message: 'Missing Access', code: 50001 })
+        posted.push(`m${posted.length + 1}`)
+        return reply(200, { id: posted.at(-1) })
+      }
+      if (req.method === 'DELETE') {
+        deleted.push(url.split('/').at(-1) ?? '')
+        return reply(204)
+      }
+      reply(404, { message: 'Unknown' })
+    })
+    const link = await linkTo(server)
+    try {
+      const card = { accent: 0, header: 'Long', body: 'word '.repeat(2000), buttons: [] }
+      expect(cardMessages(card).length).toBeGreaterThan(2)
+      await expect(link.card('c1', card)).rejects.toThrow()
+      expect(posted).toEqual(['m1', 'm2'])
+      expect(deleted.sort()).toEqual(['m1', 'm2'])
+    } finally {
+      link.stop()
+      server.close()
     }
   })
 })
