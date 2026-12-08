@@ -82,6 +82,7 @@ const CHANNEL = '222'
 const OFFLINE_REPLY = 'Koloft was offline, this message was not delivered.'
 const CONDUCTOR_STARTS_AND_ANSWERS_MS = 60_000
 const REMOTE_ANSWER_CASE_MS = 240_000
+const FOUR_ANSWERS_HANDED_BACK_CASE_MS = 240_000
 const DISCORD_MESSAGE_LIMIT = 2000
 const RESUMED_SESSION_BINDS_AFTER_MS = 12_000
 const WAITING_TO_IDLE_MS = 1000
@@ -1107,9 +1108,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('a Claude session’s question draws on its screen and never reaches Discord; the butler answers it with koloft session answer, and the reply that ends that turn is handed to the butler, whose answer reaches the owner in the channel unasked; koloft session keys picks the option of the next one; the butler’s own words answer the one after; a dialog of two questions, the second taking several picks, is answered with one line per question', async ({
+  test('a Claude session’s question draws on its screen and never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
     env
   }) => {
+    test.setTimeout(FOUR_ANSWERS_HANDED_BACK_CASE_MS)
     seedConductor(env, 'claude')
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)
@@ -1121,45 +1123,57 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         page.evaluate(([id, l]) => window.api.terminal.write(id, l + '\r'), [managedTab, line])
       const dialogs = async (): Promise<number> =>
         (await terminalText(page, managedTab)).split(DIALOG_ON_SCREEN).length - 1
+      const asks = async (shown: number): Promise<void> => {
+        await expect.poll(dialogs, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe(shown)
+        await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-approval\b/, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+      }
+      const reachesTheChannel = async (picked: string): Promise<void> => {
+        const handedBack = `, id ${managed}:) ${picked}`
+        await expect
+          .poll(() => peerMessages(env).some((m) => m.includes(handedBack)), {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+        await expect
+          .poll(() => said(fake).some((s) => s.includes(handedBack)), {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+      }
 
       await type('/ask Which colour?|Red|Green')
-      await expect.poll(dialogs).toBe(1)
+      await asks(1)
       fake.say(OWNER, `/koloft session answer ${managed} 2`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Green')
-      const handedBack = `, id ${managed}:) Picked: Green`
-      await expect
-        .poll(() => peerMessages(env).some((m) => m.includes(handedBack)), {
-          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
-        })
-        .toBe(true)
-      await expect
-        .poll(() => said(fake).some((s) => s.includes(handedBack)), {
-          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
-        })
-        .toBe(true)
+      await reachesTheChannel('Picked: Green')
 
       await type('/ask Which shape?|Round|Square')
-      await expect.poll(dialogs).toBe(2)
+      await asks(2)
       fake.say(OWNER, `/koloft session keys ${managed} 1`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Round')
+      await reachesTheChannel('Picked: Round')
 
       await type('/ask Which size?|Small|Large')
-      await expect.poll(dialogs).toBe(3)
+      await asks(3)
       fake.say(OWNER, `/koloft session answer ${managed} "Medium please"`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('"Picked: Medium please"')
+      await reachesTheChannel('Picked: Medium please')
 
       await type('/ask Which colour?|Red|Green||+Which fruits?|Apple|Banana|Cherry')
-      await expect.poll(dialogs).toBe(4)
+      await asks(4)
       fake.say(OWNER, `/koloft session answer ${managed} "$(printf 'Purple\\n1, 3')"`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Purple, Apple, Cherry')
+      await reachesTheChannel('Picked: Purple, Apple, Cherry')
       expect(fake.posted.filter((p) => p.card)).toEqual([])
     } finally {
       await quitAndClose(app)
