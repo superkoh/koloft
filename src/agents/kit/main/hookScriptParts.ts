@@ -4,7 +4,7 @@ import {
   isAnOpeningRule,
   messageArrivesRules,
   textOf,
-  type MessageArrivesRule
+  type HookMomentRule
 } from '@core/hookMoments'
 import { HANDED_OVER_TASK_COMES_FIRST } from '../../../main/hookFiles'
 
@@ -154,7 +154,7 @@ export interface ArmBodies {
   theOwnersWordsAfterTheOpening(flag: string): string
 }
 
-function armBody(rule: MessageArrivesRule, bodies: ArmBodies): string {
+function armBody(rule: HookMomentRule, bodies: ArmBodies): string {
   if (!isAnOpeningRule(rule)) return ' ;;'
   const flag = `flag=${shq(insideAJsonString(rule.ifNotSentByKoloft))}`
   return rule.countsAs === 'not-the-owners-words'

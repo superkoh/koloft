@@ -98,6 +98,7 @@ import {
   pageForwardsFile,
   mirrorHookDir,
   remoteShellPidFile,
+  REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT,
   tabPackageDir
 } from './remote/paths'
 import { RemoteSync } from './remote/sync'
@@ -3039,7 +3040,10 @@ app.whenReady().then(() => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
-    onConnected: (host) => void freshness?.machineUp(host),
+    onConnected: (host) => {
+      void freshness?.machineUp(host)
+      void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
+    },
     onConnectedRound: (host) => {
       void pageForwards.checkMaster(host)
       void browserTunnels.sync(

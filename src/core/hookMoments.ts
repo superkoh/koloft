@@ -1,6 +1,6 @@
 import { PLUGINS } from '@plugins/list'
 
-export type MessageArrivesRule =
+export type HookMomentRule =
   | {
       moment: 'message-arrives'
       match: { isExactly: string }
@@ -13,19 +13,17 @@ export type MessageArrivesRule =
       countsAs: 'the-owners-words-after-the-opening' | 'not-the-owners-words'
     }
 
-export type HookMomentRule = MessageArrivesRule
+export type OpeningRule = Extract<HookMomentRule, { match: { opensWith: string } }>
 
-export type OpeningRule = Extract<MessageArrivesRule, { match: { opensWith: string } }>
-
-export const textOf = (rule: MessageArrivesRule): string =>
+export const textOf = (rule: HookMomentRule): string =>
   'opensWith' in rule.match ? rule.match.opensWith : rule.match.isExactly
 
-export const isAnOpeningRule = (rule: MessageArrivesRule): rule is OpeningRule =>
+export const isAnOpeningRule = (rule: HookMomentRule): rule is OpeningRule =>
   'opensWith' in rule.match
 
-const matchesTheWholeMessage = (rule: MessageArrivesRule): boolean => !isAnOpeningRule(rule)
+const matchesTheWholeMessage = (rule: HookMomentRule): boolean => !isAnOpeningRule(rule)
 
-export function messageArrivesRules(): MessageArrivesRule[] {
+export function messageArrivesRules(): HookMomentRule[] {
   const rules = PLUGINS.flatMap((p) => p.hookMomentRules ?? [])
   return [
     ...rules.filter(matchesTheWholeMessage),
