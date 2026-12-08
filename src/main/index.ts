@@ -443,7 +443,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, pendingAskOf, shownAskOf } = askWiring({
+const { askingOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -473,6 +473,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
     followItsAsk(tabId)
+    void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
     ptyMgr.agentBound(tabId)
@@ -572,7 +573,7 @@ runtimeDeps.heldTabs = () => {
       held.add(s.tabId)
   return held
 }
-runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id)
+runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
 const LEFTOVER_SCAN_MS = 30_000
 const LEFTOVERS_OF_A_CLOSED_SESSION_STOPPED_FOR_MS = 2 * LEFTOVER_SCAN_MS
@@ -768,6 +769,7 @@ function sleepTab(tabId: string): void {
   const s = sessionOfTab(tabId)
   if (!s?.sessionId) return killTabFromMain(tabId)
   sleepers.add(tabId, openTabOf(s))
+  attention.sleepsAsking(tabId)
   sendToRenderer(CH.tab.slept, tabId)
   void stopTabProcess(tabId)
   tabLifecycle.emit('slept')
@@ -787,6 +789,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
     if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
+    void askAgainIfKoloftClosedItsQuestion(newId)
   }
   if (woken.length) tabLifecycle.emit('woken')
 }
@@ -821,7 +824,45 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
 }
 function followItsAsk(tabId: string): void {
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
-  attention.asking(tabId, true, { ...attentionSubjectOf(tabId), asked: askingOf(tabId) })
+  attention.asking(
+    tabId,
+    true,
+    { ...attentionSubjectOf(tabId), asked: askingOf(tabId) },
+    nudge.asksForANudge(tabId) && shownAskKindOf(tabId) === 'questions'
+  )
+}
+function sleepsWithItsQuestion(tabId: string): boolean {
+  return (
+    attention.asksOnlyTheQuestionOfANudge(tabId) &&
+    !asksForASecret(tabId) &&
+    !instructionAsks?.asking(tabId) &&
+    !tabsWithAPageWaiting.has(tabId)
+  )
+}
+function isTheTabTheOwnerPicked(tabId: string): boolean {
+  const picked = uiActiveTabId
+  return !!picked && (picked === tabId || sleepers.liveTabOf(picked) === tabId)
+}
+const askingAgain = new Set<string>()
+// CC§3 CODEX§34 AGY§14
+async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
+  if (askingAgain.has(tabId) || !attention.asksAgainOnceOpened(tabId)) return
+  if (!isTheTabTheOwnerPicked(tabId)) return
+  askingAgain.add(tabId)
+  try {
+    if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
+    const host = remoteHostOfTab(tabId)
+    if (host) await remoteSync?.nextPullDone(host)
+    const status = runtime.statusOf(tabId)
+    const notNow =
+      status === 'working' ||
+      status === 'approval' ||
+      slashDeps.ownerHasUnsentWords(tabId) ||
+      !isTheTabTheOwnerPicked(tabId)
+    if (!notNow && attention.askedAgain(tabId)) nudge.askAgain(tabId)
+  } finally {
+    askingAgain.delete(tabId)
+  }
 }
 function pagesWaitOnTheOwner(tabIds: string[]): void {
   const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
@@ -5084,6 +5125,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           lastTabTheOwnerLookedAt = tabId ?? lastTabTheOwnerLookedAt
           guard?.lookedAtChanged()
           if (tabId) runtime.noteActivity(tabId)
+          if (tabId) void askAgainIfKoloftClosedItsQuestion(sleepers.liveTabOf(tabId))
           ownerSeesTheTabTheyWatch()
           rememberOpenTabs()
         },

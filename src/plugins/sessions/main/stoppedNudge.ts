@@ -1,11 +1,14 @@
 import type { SessionStatus } from '@shared/types'
 import type { Turn } from '@shared/turns'
-import { askTheOwnerWhatIsNext, reportToYourStarter } from '../shared/nudgeWords'
+import { askTheOwnerWhatIsNext, askYourQuestionAgain, reportToYourStarter } from '../shared/nudgeWords'
 
 export const NUDGED_AFTER_QUIET_MS = 60_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 
-export type Nudge = { ask: 'the-owner' } | { report: 'to-its-starter'; starterSessionId: string }
+export type Nudge =
+  | { ask: 'the-owner' }
+  | { ask: 'again' }
+  | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
   koloftsOwn: boolean
@@ -22,9 +25,10 @@ export function nudgeFor(s: StoppedSession): Nudge | null {
 }
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
-  return 'ask' in nudge
-    ? askTheOwnerWhatIsNext(questionTool)
-    : reportToYourStarter(nudge.starterSessionId)
+  if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
+  return nudge.ask === 'again'
+    ? askYourQuestionAgain(questionTool)
+    : askTheOwnerWhatIsNext(questionTool)
 }
 
 export interface StoppedNudgeDeps {
@@ -44,6 +48,7 @@ export class StoppedNudge {
   private startedByANudge = new Set<string>()
   private askedInItsTurn = new Set<string>()
   private workedSinceItAsked = new Set<string>()
+  private asksForANudgeNow = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -53,6 +58,7 @@ export class StoppedNudge {
     this.quietSince.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.workedSinceItAsked.delete(tabId)
+    this.asksForANudgeNow.delete(tabId)
     if (itsNudgeStartedIt) this.startedByANudge.add(tabId)
     else this.startedByANudge.delete(tabId)
   }
@@ -63,8 +69,20 @@ export class StoppedNudge {
   }
 
   asked(tabId: string): void {
+    const itsFirstAskInANudgedTurn =
+      this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
+    if (itsFirstAskInANudgedTurn) this.asksForANudgeNow.add(tabId)
+    else this.asksForANudgeNow.delete(tabId)
     this.askedInItsTurn.add(tabId)
     this.workedSinceItAsked.delete(tabId)
+  }
+
+  asksForANudge(tabId: string): boolean {
+    return this.asksForANudgeNow.has(tabId)
+  }
+
+  askAgain(tabId: string): void {
+    this.tell(tabId, { ask: 'again' })
   }
 
   didSomething(tabId: string): void {
@@ -106,6 +124,7 @@ export class StoppedNudge {
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.workedSinceItAsked.delete(tabId)
+    this.asksForANudgeNow.delete(tabId)
   }
 
   check(): void {

@@ -14,6 +14,10 @@ const AUTO_CLOSE_MS = envMs('KOLOFT_IDLE_CLOSE_MS', 30 * 60_000)
 
 export type Turn = 'working' | 'approval' | 'input' | 'ended'
 
+function sleepsFrom(status: SessionStatus | undefined): boolean {
+  return status === 'idle' || status === 'approval'
+}
+
 export function turnOf(event: SessionEvent): Turn | undefined {
   if (event.type === 'prompt') return 'working'
   if (event.type === 'notify') return event.need
@@ -156,7 +160,7 @@ export class SessionRuntime extends EventEmitter<{
 
   noteActivity(tabId: string): void {
     const e = this.entries.get(tabId)
-    if (e?.status === 'idle') this.armClose(tabId, e)
+    if (e && sleepsFrom(e.status)) this.armClose(tabId, e)
   }
 
   forget(tabId: string): void {
@@ -200,15 +204,15 @@ export class SessionRuntime extends EventEmitter<{
         Math.max(0, due - now)
       )
     }
-    if (status === e.status || !status) return
+    if (status === e.status || !status) {
+      if (sleepsFrom(status) && !e.closeTimer) this.armClose(tabId, e)
+      return
+    }
     const prev = e.status
     e.status = status
-    if (status === 'idle') {
-      this.armClose(tabId, e)
-    } else {
-      e.since = now
-      this.disarmClose(e)
-    }
+    if (status !== 'idle') e.since = now
+    if (sleepsFrom(status)) this.armClose(tabId, e)
+    else this.disarmClose(e)
     this.emit('status', { tabId, prev, next: status })
   }
 
@@ -235,7 +239,7 @@ export class SessionRuntime extends EventEmitter<{
       return
     }
     const running = await this.workStillRunning(tabId)
-    if (this.entries.get(tabId) !== e || e.status !== 'idle' || e.closeTimer) return
+    if (this.entries.get(tabId) !== e || !sleepsFrom(e.status) || e.closeTimer) return
     if (running) {
       this.armClose(tabId, e)
       return

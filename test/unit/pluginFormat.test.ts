@@ -265,6 +265,7 @@ interface PinnedFormats {
         seen?: boolean
         wasAsking?: boolean
         stoppedByRestart?: boolean
+        questionOfANudge?: boolean
       }[]
       TAB_STOPPING: { tabId: string; restarting: boolean }
       DIALOG_CLOSED: string

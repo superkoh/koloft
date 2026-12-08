@@ -1,5 +1,5 @@
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
-import type { AgentAsks, PendingAsk } from '@core/agent/ask'
+import type { AgentAsks, AskWhat, PendingAsk } from '@core/agent/ask'
 import { askLine } from './rowActivity'
 
 export interface AskWiringDeps {
@@ -30,6 +30,8 @@ export function askWiring(d: AskWiringDeps) {
       return ask && askLine(ask)
     },
     pendingAskOf,
+    shownAskKindOf: (tabId: string): AskWhat['kind'] | undefined =>
+      agentOf(tabId)?.askShown(tabId)?.what.kind,
     shownAskOf: async (tabId: string): Promise<PendingAsk | undefined> => {
       const agent = agentOf(tabId)
       return agent && (agent.askShown(tabId) ?? (await waitedFor(agent, tabId)))

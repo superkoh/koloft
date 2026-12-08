@@ -14,19 +14,30 @@ import {
   pendingAttention,
   quitAndClose
 } from './helpers/app'
-import { installAgentFor, type E2EEnv } from './helpers/env'
+import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   newSessionInWith,
+  processAlive,
+  readCalls,
+  resumedId,
   runIn,
   startSessionIn,
   terminalText,
   waitBooted,
+  waitForCalls,
   wsRows,
-  type AgentName
+  type AgentName,
+  type ClaudeCall
 } from './helpers/p1'
-import { agyReady, killFakeRemote, launchWithRemote, machineHome } from './helpers/remote'
+import {
+  REMOTE_WS_NAME,
+  agyReady,
+  killFakeRemote,
+  launchWithRemote,
+  machineHome
+} from './helpers/remote'
 import { installOnTheMachine, startRemoteTab } from './helpers/remoteTab'
 
 const LEFT_ALONE_FOR_MS = 3_000
@@ -91,6 +102,81 @@ async function toldOnceAndNotAgain(told: () => number): Promise<void> {
 
 const doesATurnThatEndsAsUsual = (page: Page, tabId: string): Promise<void> =>
   typeInto(page, tabId, 'say hello\r')
+
+const WAITING_TO_IDLE_MS = 1_000
+const ASKING_TO_ASLEEP_MS = 8_000
+const RED_DOT = '.ws-tab-unread:not(.just-done)'
+const WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS: Record<BackendId, string> = {
+  claude: '/ask Next step?|Go on|Close it',
+  codex: 'ask me',
+  agy: '/ask Next step?|Go on|Close it'
+}
+
+function asksWhenKoloftSpeaks(home: string, backend: BackendId): void {
+  fs.writeFileSync(
+    path.join(home, `fake-${backend}-asks-when-koloft-speaks`),
+    WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend]
+  )
+}
+
+function sleepsSoonFromAQuestion(env: E2EEnv): void {
+  env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+  env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(ASKING_TO_ASLEEP_MS)
+}
+
+function timesToldToAskAgain(backend: BackendId, home: string): number {
+  const file = path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend])
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  const words = nudgeWords({ ask: 'again' }, agentManifest(backend).questionToolName)
+  return text.split(words).length - 1
+}
+
+const markOfSession = async (page: Page, sessionId: string) =>
+  (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
+
+async function asksTheQuestionOfANudge(page: Page, tabId: string): Promise<string> {
+  const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
+  await expect
+    .poll(async () => (await mark())?.questionOfANudge, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+    .toBe(true)
+  return (await mark())!.sessionId!
+}
+
+function savedAsleep(env: E2EEnv, sessionId: string): boolean {
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(env.userData, 'open-tabs.json'), 'utf8'))
+    return (saved.tabs as { sessionId: string; asleep?: boolean }[]).some(
+      (t) => t.sessionId === sessionId && t.asleep
+    )
+  } catch {
+    return false
+  }
+}
+
+async function stillAsksWithItsRedDot(page: Page, ws: string, sessionId: string): Promise<void> {
+  const row = wsRows(page, ws).first()
+  await expect(row.locator(RED_DOT)).toHaveCount(1)
+  await expect(row.locator('.ws-tab-act')).toContainText('Asks:')
+  expect(await markOfSession(page, sessionId)).toMatchObject({
+    wasAsking: true,
+    questionOfANudge: true
+  })
+}
+
+async function opensAndIsAskedAgain(
+  page: Page,
+  ws: string,
+  sessionId: string,
+  told: () => number
+): Promise<void> {
+  expect(told()).toBe(0)
+  await wsRows(page, ws).first().click()
+  await expect.poll(told, { timeout: 90_000 }).toBe(1)
+  await expect
+    .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
+    .toBe('approval')
+  await expect(wsRows(page, ws).first().locator(RED_DOT)).toHaveCount(1)
+}
 
 test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)
@@ -269,4 +355,155 @@ test.describe(() => {
         await quitAndClose(app)
       }
     })
+})
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session left with the question a nudge had it ask goes to sleep keeping its red dot and that question, and opening it has it ask again${backend === 'claude' ? ", while a session's own approval question beside it keeps it awake" : ''}`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      sleepsSoonFromAQuestion(env)
+      seedSettings(env, { hintsOff: true })
+      asksWhenKoloftSpeaks(env.home, backend)
+      fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        let ownAsk: ClaudeCall | undefined
+        if (backend === 'claude') {
+          await startSessionIn(page, 'ws-b')
+          ownAsk = (await waitForCalls(env, 2))[1]
+          const asking = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+          await typeInto(page, asking, '/bash echo hi\r')
+        }
+        await startSessionIn(page, 'ws-b')
+
+        const sessionId = await asksTheQuestionOfANudge(page, tabId)
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 60_000 }).toBe(true)
+        await stillAsksWithItsRedDot(page, 'ws-a', sessionId)
+        if (ownAsk) {
+          await page.waitForTimeout(ASKING_TO_ASLEEP_MS + LEFT_ALONE_FOR_MS)
+          expect(processAlive(ownAsk.pid)).toBe(true)
+        }
+        await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
+          timesToldToAskAgain(backend, env.home)
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('a session that was asking the question a nudge had it ask when Koloft quit comes back with its red dot and that question, and is asked again only once the owner opens it', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    seedSettings(env, { hintsOff: true })
+    asksWhenKoloftSpeaks(env.home, 'claude')
+    let sessionId = ''
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      const tabId = await startLocalTab(page, 'claude')
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await startSessionIn(page, 'ws-b')
+      sessionId = await asksTheQuestionOfANudge(page, tabId)
+    } finally {
+      await quitAndClose(first)
+    }
+
+    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+    const told = (): number => timesToldToAskAgain('claude', env.home)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect
+        .poll(() => readCalls(env).filter((c) => resumedId(c) === sessionId).length, {
+          timeout: 30_000
+        })
+        .toBe(1)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+        timeout: 30_000
+      })
+      await stillAsksWithItsRedDot(page, 'ws-a', sessionId)
+      await page.waitForTimeout(LEFT_ALONE_FOR_MS)
+      await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine left with the question a nudge had it ask goes to sleep there keeping its red dot and that question, and opening it has it ask again`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      sleepsSoonFromAQuestion(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(page, env, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+        await wsRows(page, 'ws-a').first().click()
+
+        const sessionId = await asksTheQuestionOfANudge(page, tabId)
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
+        await stillAsksWithItsRedDot(page, REMOTE_WS_NAME, sessionId)
+        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
+          timesToldToAskAgain(backend, machineHome(env))
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('a session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    installOnTheMachine(env, 'claude')
+    const told = (): number => timesToldToAskAgain('claude', machineHome(env))
+    let sessionId = ''
+    const first = await launchWithRemote(env)
+    try {
+      asksWhenKoloftSpeaks(machineHome(env), 'claude')
+      const tabId = await startRemoteTab(first.page, env, 'claude')
+      await doesATurnThatEndsAsUsual(first.page, tabId)
+      await startSessionIn(first.page, 'ws-a', { method: 'Claude' })
+      sessionId = await asksTheQuestionOfANudge(first.page, tabId)
+    } finally {
+      await quitAndClose(first.app)
+    }
+
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
+      await row.click()
+      await expect
+        .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
+        .toBe('approval')
+      await expect(row.locator(RED_DOT)).toHaveCount(1)
+      await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+      expect(told()).toBe(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 })

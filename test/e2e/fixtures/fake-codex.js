@@ -46,6 +46,7 @@ const sessions = path.join(codexHome, 'sessions')
 fs.mkdirSync(sessions, { recursive: true })
 const file = (name) => path.join(home, name)
 const flag = (name) => fs.existsSync(file(name))
+const SAID_BY_KOLOFT = '(From Koloft:) '
 const read = (name, fallback = '') => {
   try {
     return fs.readFileSync(file(name), 'utf8').trim()
@@ -427,6 +428,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         process.exit(1)
       }
       runHook('UserPromptSubmit', { session_id: thread.id, cwd: thread.cwd, prompt: text })
+      const asksWhenKoloftSpeaks = read('fake-codex-asks-when-koloft-speaks')
+      if (text.startsWith(SAID_BY_KOLOFT) && asksWhenKoloftSpeaks) text = asksWhenKoloftSpeaks
       if (text.startsWith('open ')) {
         const shell = spawnSync(SHELL, [SHELL_FLAG, text], {
           ...inThread(thread),
