@@ -6,7 +6,7 @@ import type {
   UsageSnapshot,
   WindowLimits
 } from './types'
-import { ACCOUNT_KINDS, SIGN_IN_FOLDER_KINDS } from './types'
+import { ACCOUNT_KINDS, SIGN_IN_FOLDER_KINDS, takesAnEndpoint } from './types'
 import { BACKEND_LABEL } from './sessionBackend'
 import { accountKindFacts, agentManifest, ofEachAgent } from '@core/agent/registry'
 import { ageLabel } from './freshnessOps'
@@ -22,6 +22,18 @@ const KINDS_WITH_A_BROWSER_SIGN_IN: AccountKind[] = ACCOUNT_KINDS.filter(
 const KINDS_WITH_AN_ALLOWANCE_THAT_RESETS: AccountKind[] = ACCOUNT_KINDS.filter(
   (kind) => accountKindFacts(kind).canHaveAnAllowanceThatFillsAndResets
 )
+
+export function endpointAccountThatSetsAModel(
+  picked: Pick<AccountMeta, 'name' | 'kind'> | undefined,
+  accounts: readonly AccountMeta[]
+): string | undefined {
+  const name = picked?.name.toLowerCase()
+  return picked &&
+    takesAnEndpoint(picked.kind) &&
+    accounts.some((a) => a.kind === picked.kind && a.name.toLowerCase() === name && a.model)
+    ? picked.name
+    : undefined
+}
 
 export function usableAccounts<A extends Pick<AccountMeta, 'kind' | 'enabled' | 'status'>>(
   accounts: readonly A[],
