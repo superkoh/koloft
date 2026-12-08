@@ -383,15 +383,16 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` turns off the new exit 1 of a `-p` run
   auto mode could not check an action of (the changelog); `CLAUDE_CODE_ARTIFACT_PREVIEW`,
   `…_PREVIEW_EMULATOR` and `…_ARTIFACT_ROOM` gone, none of them used by Koloft.
-- **2.1.339 takes the same 35 hook events and fires the same SessionStart sources and
-  SessionEnd reasons.** 2026-12-08, CC 2.1.337 and 2.1.339 linux-arm64 in the e2e SSH lab
+- **2.1.339 takes the 35 known hook events and fires the sources and reasons below as
+  2.1.337 does; new names were not listed.** 2026-12-08, CC 2.1.337 and 2.1.339 linux-arm64 in the e2e SSH lab
   image, a stand-in API, one run per line. `-p` with `--settings` listing the 35 names
   above was taken with nothing on stderr on both; one made-up name more got `Unknown hook
   event … was ignored` on both (the "Valid events:" list it prints is cut at
   `InstructionsLo` on both builds, so a 36th name cannot be ruled out this way). A logging
   hook saw `startup` … `other` for a `-p` start, `resume` … `other` for `-p --resume`,
   `clear` / `clear` (a new id) for `/clear` in a TUI `--resume`, and `prompt_input_exit`
-  for `/exit`, the same on both. Every env name Koloft passes is in both binaries'
+  for `/exit`, the same on both; the sources `compact` and `fork` and the reasons
+  `resume` and `logout` were not probed. Every env name Koloft passes is in both binaries'
   bytes. macOS `strings` fails on the 2.1.339 binary ("malformed object"), which is
   compiled ahead of time; `grep -a` reads its strings, but they run together in one table,
   so a full list of names added and gone was not made.
@@ -894,11 +895,13 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   belongs to another account" question (exit, change login, continue in a copy, continue
   and don't ask again; the 2.1.339 changelog's new prompt) is in 2.1.337's code too, behind
   the server flag `tengu_serene_hammock` (off by default) and off when
-  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is set; it never drew, even with that flag,
-  `tengu_snuggly_meadow`, `tengu_mellow_petal` and `tengu_steady_anchor` served as on.
-  Its code has a branch for a credential that is not the saved login, so whether a token
-  tab is spared once the server turns it on is inferred, not checked. Not probed: macOS, a
-  run with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`.
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is set. On 2.1.339, with that flag and
+  `tengu_snuggly_meadow`, `tengu_mellow_petal` and `tengu_steady_anchor` all served as on
+  (2 runs), it still never drew. Its code has a branch for a credential that is not the
+  saved login, so whether a token tab is spared once the server turns it on is inferred,
+  not checked. Not probed: macOS, a run with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`.
+  Koloft dependents: the shim's per-launch account (§7); setting the switch for its tabs
+  is issue #3159.
 - **`--resume <id> -w <name>` compose**: CC creates (or enters) the named worktree and
   resumes there with full history (E4); an existing name is entered and used as-is.
 - **Resume with a binding, worktree present** → CC re-enters it; **worktree missing** →
@@ -5226,9 +5229,11 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   default limit, 2.1.339 printed `2.1.339 (Claude Code)`. The changelog: "Changed the
   binaries for every platform to be compiled ahead of time; they ignore `BUN_INSPECT` and
   most `BUN_OPTIONS` flags, and on Linux and macOS need a stack limit of at least 540
-  KB". Koloft sets neither variable nor a stack limit; that a remote machine whose login
-  sets a smaller one shows this error at the shim's version check is inferred, not
-  checked. macOS under a small limit was not run.
+  KB". Koloft sets neither variable nor a stack limit. Its version check before a launch
+  (`ensureMinimumFn` in `src/main/cliMinimums.ts`) drops `--version`'s stderr and lets an
+  empty version through, so on a machine whose login sets a smaller limit the check says
+  nothing and the error shows when `claude` itself starts in the tab (read from the code,
+  not run). macOS under a small limit was not run.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -6097,7 +6102,8 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
 `PATH` — and logs the `tool_result`. One run per case.
 
 - **A `Read` outside the working directories asks, in every mode Koloft starts a tab in
-  short of skipping permission prompts.** Read: `~/.koloft/playwright-output/<tab>/page-1.yml`
+  short of skipping permission prompts; since 2.1.339 auto mode no longer asks (the last
+  bullet).** Read: `~/.koloft/playwright-output/<tab>/page-1.yml`
   and `/tmp/koloft-playwright/<tab>/page-1.yml` (Linux), `$TMPDIR/koloft-playwright/<tab>/page-1.yml`
   under `/var/folders/…/T/` (Mac); a file in the project read with no ask.
   - With no permission flag CC 2.1.336 starts in auto mode (the screen: "Auto mode is now
@@ -6167,8 +6173,9 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   only `∷ Auto mode allowed a read outside the working directories · set
   permissions.blockReadsOutsideWorkingDirectories to true in settings to block such reads`
   (the changelog: "Removed auto mode's one-time question before its first read outside the
-  working directories"). Koloft's `Read(…)` allow rules are unaffected; `default` and
-  `acceptEdits` were not rechecked.
+  working directories"). That Koloft's `Read(…)` allow rules still stop the box in
+  `default` and `acceptEdits` on 2.1.339 is inferred, not checked: those modes were not
+  rerun.
 
 Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
 `writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
