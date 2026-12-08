@@ -450,14 +450,15 @@ export class DiscordLink {
     const ids: string[] = []
     try {
       for (const message of cardMessages(card)) {
-        const sent = (await this.postMessage(channelId, message, api)) as
-          { id?: string } | undefined
+        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
         if (sent?.id) ids.push(sent.id)
       }
     } catch (error) {
+      const surelyNotPosted = error instanceof DiscordHttpError ? error.status < 500 : !this.rest
       // PLATFORM§39
-      for (const id of ids)
-        void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
+      if (surelyNotPosted)
+        for (const id of ids)
+          void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
       throw error
     }
     return ids
@@ -513,9 +514,9 @@ export class DiscordLink {
     return this.api().request('PUT', `/channels/${threadId}/thread-members/${userId}`)
   }
 
-  private async postMessage(channelId: string, body: unknown, api = this.api()): Promise<unknown> {
+  private async postMessage(channelId: string, body: unknown): Promise<unknown> {
     try {
-      const sent = await api.request('POST', `/channels/${channelId}/messages`, body)
+      const sent = await this.api().request('POST', `/channels/${channelId}/messages`, body)
       if (this.failing.delete(channelId)) this.d.push(this.status())
       return sent
     } catch (error) {

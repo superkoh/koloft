@@ -88,7 +88,7 @@ describe('DiscordLink: a card longer than one message', () => {
         posted.push(`m${posted.length + 1}`)
         return reply(200, { id: posted.at(-1) })
       }
-      if (req.method === 'DELETE') {
+      if (req.method === 'DELETE' && url.includes('/channels/100/messages/')) {
         deleted.push(url.split('/').at(-1) ?? '')
         return reply(204)
       }
