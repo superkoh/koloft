@@ -981,6 +981,7 @@ function isMe(
 export function sessionVerb(d: SessionVerbDeps): {
   verb: AgentVerb
   turnEnded(tabId: string, turn: Turn): boolean
+  owesItsReply(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
   messaged(tabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
@@ -1557,6 +1558,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   return {
     verb,
     turnEnded,
+    owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     waitsOnAnother,
     messaged,
     startHelper,

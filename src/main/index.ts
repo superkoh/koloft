@@ -219,6 +219,7 @@ import type { ScannedFile } from '@core/agent/usage'
 import { applyWindowCommand } from '@shared/shortcutDispatch'
 import {
   attentionReason,
+  sessionsAskingTheOwner,
   BROWSER_PARTITION,
   PLACEHOLDER_TITLES,
   exitedAbnormally,
@@ -468,6 +469,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
+    followItsAsk(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
     ptyMgr.agentBound(tabId)
@@ -489,7 +491,9 @@ backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
-  if (runtime.statusOf(tabId) === 'approval') pushToSessions.sessions(onSessionsChanged())
+  if (runtime.statusOf(tabId) !== 'approval') return
+  pushToSessions.sessions(onSessionsChanged())
+  followItsAsk(tabId)
 }
 backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
 const noAccountNow = (backend: BackendId): string => noAccountMessage(listAccounts(), backend)
@@ -502,7 +506,6 @@ function allSessions(): SessionInfo[] {
 const newsJudgeDeps: PluginStartDeps['sessions']['newsJudge'] = {
   judge: (turn) => judgeTurn(assist, turn),
   awaitingVerdict: (tabId) => attention.awaitingVerdict(tabId),
-  markFyi: (tabId) => attention.markFyi(tabId),
   onVerdict: (tabId, verdict) => koloftInbox.judged(tabId, verdict)
 }
 
@@ -608,7 +611,7 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   },
   lastRun: loadLastRunAttention(),
   asleep: (tabId) => sleepers.has(tabId),
-  watching: () => (windowFocused() ? uiActiveTabId : null),
+  watching: watchedTab,
   turnDone: (tabId) => newsJudge.marked(tabId),
   // ADR-0039
   outlivesKoloft: (tabId) => !!remoteHostOfTab(tabId),
@@ -784,6 +787,25 @@ function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
   return { title: s?.title, sessionId: s?.sessionId }
 }
+const tabsWithAPageWaiting = new Set<string>()
+function waitsOnTheOwnerNow(tabId: string): boolean {
+  return (
+    runtime.statusOf(tabId) === 'approval' ||
+    !!secretAsks?.views().some((a) => a.tabId === tabId) ||
+    !!instructionAsks?.asking(tabId) ||
+    tabsWithAPageWaiting.has(tabId)
+  )
+}
+function followItsAsk(tabId: string): void {
+  const asked = askingOf(tabId)
+  attention.asking(tabId, waitsOnTheOwnerNow(tabId), { ...attentionSubjectOf(tabId), asked })
+}
+function pagesWaitOnTheOwner(tabIds: string[]): void {
+  const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
+  tabsWithAPageWaiting.clear()
+  for (const tabId of tabIds) if (ptyMgr.get(tabId)?.alive) tabsWithAPageWaiting.add(tabId)
+  for (const tabId of changed) followItsAsk(tabId)
+}
 const presence = new OwnerPresence({
   now: Date.now,
   macIdleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -796,7 +818,9 @@ const presence = new OwnerPresence({
 })
 const AWAY_CHECKED_EVERY_MS = 30_000
 function handsOnKoloft(_e: unknown, input: { type: string }): void {
-  if (isHandsOn(input.type)) presence.handsOn()
+  if (!isHandsOn(input.type) || !presence.handsOn().cameBack) return
+  const watched = watchedTab()
+  if (watched) ownerSees(watched)
 }
 
 function ownerAway(): boolean {
@@ -809,6 +833,10 @@ function windowFocused(): boolean {
   } catch {
     return false
   }
+}
+
+function watchedTab(): string | null {
+  return windowFocused() && !ownerAway() ? uiActiveTabId : null
 }
 
 function projectFolderName(event: AttentionEvent): string | undefined {
@@ -829,7 +857,7 @@ const osOutletsSeenByTests: OsOutletsSeenByTests = {
 
 function updateDockBadge(pending: AttentionEvent[]): void {
   if (process.platform !== 'darwin') return
-  const text = dockBadgeText(pending.length, loadSettings().dockBadge)
+  const text = dockBadgeText(sessionsAskingTheOwner(pending).length, loadSettings().dockBadge)
   if (OFF_SCREEN_TEST) osOutletsSeenByTests.dockBadge = text
   else app.dock?.setBadge(text)
 }
@@ -907,7 +935,7 @@ function retractStaleOsNotifications(pending: AttentionEvent[]): void {
 }
 
 function ownerSees(tabId: string): void {
-  attention.seen(tabId)
+  attention.seen(tabId, sessionOfTab(tabId)?.sessionId || sleepers.get(tabId)?.sessionId)
   withdrawOsNotification(tabId)
 }
 
@@ -971,7 +999,7 @@ function consumeOutletDedupe(tabId: string): void {
 }
 
 function routeAttentionEvent(event: AttentionEvent): void {
-  const decision = route(event, windowFocused(), loadSettings(), uiActiveTabId)
+  const decision = route(event, windowFocused(), loadSettings(), watchedTab())
   if (!decision.os && !decision.sound) return
   const outletKey = `${event.tabId}:${event.kind}`
   const lastAt = recentOutlets.get(outletKey)
@@ -2248,7 +2276,8 @@ function createWindow(): void {
     sendToRenderer(CH.window.focus, true)
     if (blurredAt && Date.now() - blurredAt > WEBGL_REPAIR_BLUR_MS) requestWebglRepair()
     blurredAt = 0
-    if (uiActiveTabId) ownerSees(uiActiveTabId)
+    const watched = watchedTab()
+    if (watched) ownerSees(watched)
     void freshness?.sweep({ host: null })
   })
   mainWindow.on('blur', () => {
@@ -2735,7 +2764,10 @@ app.whenReady().then(() => {
     isButlerTab: (tabId) => !!butler?.isButlerTab(tabId)
   })
   discordBinding = bindingNow
-  attention.turnTakenElsewhere = turnTakenOnDiscord
+  attention.turnTakenElsewhere = (tabId) =>
+    turnTakenOnDiscord(tabId) ||
+    sessionCommand.owesItsReply(tabId) ||
+    startedPlugins.sessions.tookTheTurn(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -2825,16 +2857,16 @@ app.whenReady().then(() => {
     agents: sessionBackends
   })
   sessionAsks = asks
-  asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
+  asks.listen({
+    asksChanged: followItsAsk,
+    asked: (tabId) => {
+      followItsAsk(tabId)
+      koloftInbox.asked(tabId)
+    }
+  })
   const waitsBesidesInstructions = (tabId: string): boolean =>
     runtime.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
-  const ownerWaits = {
-    waitsOnTheOwner: (tabId: string) => attention.waitsOnTheOwner(tabId, attentionSubjectOf(tabId)),
-    ownerAnswered: (tabId: string) => {
-      if (!instructionAsks?.asking(tabId) && !waitsBesidesInstructions(tabId))
-        attention.ownerAnswered(tabId)
-    }
-  }
+  const ownerWaits = { waitsOnTheOwner: followItsAsk, ownerAnswered: followItsAsk }
   const secrets = buildSecretAsks({ owner: ownerWaits })
   const instructions = buildInstructionAsks({
     show: (asks) => pushToSessions.instructionAsks(asks),
@@ -2977,6 +3009,7 @@ app.whenReady().then(() => {
       waitsBesidesInstructions(tabId) ? undefined : instructionCardsNow.onDiscord(tabId),
     touchedBeforeLeaving: () => touchedBefore(presence.lastHandsAt()),
     judging: (tabId) => newsJudge.judging(tabId),
+    onlyReports: (tabId) => newsJudge.onlyReports(tabId),
     sessionOf: (mark) => {
       const s = sessionOfTab(mark.tabId)
       const workspace = sessionBackends.workspaceOfTab(mark.tabId)
@@ -4968,8 +5001,10 @@ const startedPlugins: PluginsStarted = startPlugins(
       commands: sessionsCommands,
       eachState: {
         attention: {
-          stateChanged: ({ tabId, prev, next }) =>
+          stateChanged: ({ tabId, prev, next }) => {
+            followItsAsk(tabId)
             attention.onStatusChange(tabId, prev, next, attentionSubjectOf(tabId))
+          }
         }
       },
       channels: {
@@ -5018,12 +5053,13 @@ const startedPlugins: PluginsStarted = startPlugins(
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),
+        pagesWaiting: pagesWaitOnTheOwner,
         lookedAt: (tabId) => {
           uiActiveTabId = tabId
           lastTabTheOwnerLookedAt = tabId ?? lastTabTheOwnerLookedAt
           guard?.lookedAtChanged()
           if (tabId) runtime.noteActivity(tabId)
-          if (tabId && windowFocused()) ownerSees(tabId)
+          if (tabId && watchedTab() === tabId) ownerSees(tabId)
           rememberOpenTabs()
         },
         readDefaults: async (workspacePath) => {

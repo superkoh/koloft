@@ -2,7 +2,7 @@
 import type { AgentFlags, SmallJobKind } from './agent/manifest'
 import type { HookMomentRule } from './hookMoments'
 
-export const PLUGIN_FORMAT_VERSION = 3
+export const PLUGIN_FORMAT_VERSION = 4
 
 export interface TextBlock {
   slot: string

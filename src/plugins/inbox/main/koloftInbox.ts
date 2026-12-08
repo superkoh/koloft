@@ -506,7 +506,9 @@ export class KoloftInbox {
     const turn = this.finished.get(tabId)
     this.finished.delete(tabId)
     if (verdict.news || !turn?.forTheOwner || this.d.watching() === tabId) return
-    const m = this.d.marks().find((x) => x.tabId === tabId && x.kind === 'turn-done' && !x.fyi)
+    const m = this.d
+      .marks()
+      .find((x) => x.tabId === tabId && x.kind === 'turn-done' && !x.wasAsking)
     const s = this.d.sessionOfTab(tabId)
     if (!m?.sessionId || !s || this.d.inbox.find(KOLOFT, signalKey(m))) return
     try {

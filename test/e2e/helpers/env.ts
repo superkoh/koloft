@@ -209,6 +209,7 @@ export function setupE2EEnv(): E2EEnv {
     KOLOFT_EXTERNAL_OPENS_FILE: externalOpens,
     KOLOFT_FILE_DIALOG_FILE: fileDialogFile,
     KOLOFT_TEST_MACHINE_FILE: roomyMachineNotTheDevMacsOwnLoad,
+    KOLOFT_TEST_PRESENCE_FILE: path.join(home, 'owner-presence'),
     KOLOFT_TEST_BACKGROUND: '1',
     KOLOFT_DOM_RENDERER: '1'
   }

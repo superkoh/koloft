@@ -9,7 +9,13 @@ import type {
   TabKind,
   WorkspaceRows
 } from '@shared/types'
-import { isPlaceholderSessionTitle, PLAN_READY } from '@shared/types'
+import {
+  asksTheOwner,
+  isPlaceholderSessionTitle,
+  isUnseenNews,
+  PLAN_READY,
+  sessionsAskingTheOwner
+} from '@shared/types'
 import { basename } from '@shared/preview'
 import { NOTES_HEIGHT_FLOOR } from '@shared/settingsOps'
 import { statusUnavailable } from '@shared/sessionBackend'
@@ -204,25 +210,33 @@ function markOn(
   return e.tabId === tabId || (!!sessionId && e.sessionId === sessionId)
 }
 
-export function waitingTabs(
-  pending: readonly AttentionEvent[],
-  tabs: readonly { id: string; sessionId?: string }[]
-): string[] {
-  const waiting: string[] = []
-  for (const e of [...pending].sort((a, b) => a.at - b.at)) {
-    const tab = tabs.find((t) => markOn(e, t.id, t.sessionId))
-    if (tab && !waiting.includes(tab.id)) waiting.push(tab.id)
-  }
-  return waiting
+export function unreadMarkClass(mark: AttentionEvent | undefined): string | undefined {
+  if (!mark) return undefined
+  if (asksTheOwner(mark)) return 'ws-tab-unread'
+  return isUnseenNews(mark) ? 'ws-tab-unread just-done' : undefined
 }
 
-export function nextWaitingTab(
-  pending: readonly AttentionEvent[],
-  activeTabId: string | null,
-  tabs: readonly { id: string; sessionId?: string }[]
+export function askedBeforeItStopped(
+  shownCls: string,
+  mark: AttentionEvent | undefined
 ): string | undefined {
-  const waiting = waitingTabs(pending, tabs)
-  return waiting[(waiting.indexOf(activeTabId ?? '') + 1) % waiting.length]
+  return mark?.wasAsking && !shownCls.startsWith('st-working') ? mark.asked : undefined
+}
+
+export function tabOfMark<T extends { id: string; sessionId?: string }>(
+  mark: AttentionEvent,
+  tabs: readonly T[]
+): T | undefined {
+  return tabs.find((t) => markOn(mark, t.id, t.sessionId))
+}
+
+export function nextAsking(
+  pending: readonly AttentionEvent[],
+  activeTab: { id: string; sessionId?: string } | undefined
+): AttentionEvent | undefined {
+  const asking = sessionsAskingTheOwner(pending)
+  const here = asking.findIndex((e) => !!activeTab && markOn(e, activeTab.id, activeTab.sessionId))
+  return asking[(here + 1) % asking.length]
 }
 
 export function liveTabOf(

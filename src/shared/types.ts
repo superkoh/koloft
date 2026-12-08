@@ -691,6 +691,7 @@ export type AttentionKind = 'turn-done' | 'approval' | 'exited'
 export interface AttentionSubject {
   title?: string
   sessionId?: string
+  asked?: string
 }
 
 export type SecretAskShape =
@@ -704,9 +705,26 @@ export interface AttentionEvent extends AttentionSubject {
   tabId: string
   kind: AttentionKind
   at: number
-  fyi?: boolean
+  seen?: boolean
   wasAsking?: boolean
   stoppedByRestart?: boolean
+}
+
+export function asksTheOwner(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): boolean {
+  return e.kind === 'approval' || !!e.wasAsking
+}
+
+export function isUnseenNews(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'seen'>): boolean {
+  return !asksTheOwner(e) && !e.seen
+}
+
+export function sessionsAskingTheOwner<E extends AttentionEvent>(pending: readonly E[]): E[] {
+  const asking = new Map<string, E>()
+  for (const e of [...pending].sort((a, b) => a.at - b.at)) {
+    const session = e.sessionId ?? e.tabId
+    if (asksTheOwner(e) && !asking.has(session)) asking.set(session, e)
+  }
+  return [...asking.values()]
 }
 
 export interface OsOutletsSeenByTests {
@@ -722,8 +740,10 @@ export const ATTENTION_REASON: Record<AttentionKind, string> = {
   exited: 'session exited unexpectedly'
 }
 
-export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'fyi'>): string {
-  return e.fyi ? 'turn done — just letting you know' : ATTENTION_REASON[e.kind]
+export const ASKED_BEFORE_IT_STOPPED_REASON = 'was asking you when it stopped'
+
+export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): string {
+  return e.wasAsking ? ASKED_BEFORE_IT_STOPPED_REASON : ATTENTION_REASON[e.kind]
 }
 
 export interface FlowStats {

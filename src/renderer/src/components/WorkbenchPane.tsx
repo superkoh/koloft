@@ -765,8 +765,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const { waitingIn } = pagePerms
   useEffect(() => {
     const { setPageAsks } = useStore.getState()
-    setPageAsks(waitingIn.map((tabId) => ({ tabId })))
-    return () => setPageAsks([])
+    const waitIn = (tabIds: string[]): void => {
+      setPageAsks(tabIds.map((tabId) => ({ tabId })))
+      window.api.attention.pagesWaiting(tabIds)
+    }
+    waitIn(waitingIn)
+    return () => waitIn([])
   }, [waitingIn.join('\n')])
   const permissionAskWaitsHere = !!pagePerms.shown
   useEffect(() => {

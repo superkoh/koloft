@@ -8,7 +8,7 @@ import { butlerStart } from '@shared/butlerStart'
 import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
 import { useStore } from '@renderer/store'
-import { rowStateClass, shownRows, statusWithSecrets } from '@renderer/sessionRows'
+import { rowStateClass, shownRows, statusWithSecrets, unreadMarkClass } from '@renderer/sessionRows'
 import { useAskedTabs } from '@renderer/ownerAsks'
 import { assistInputs } from '@renderer/assistInputs'
 import { SessionBackendIcon } from '@renderer/components/SessionBackendIcon'
@@ -62,6 +62,7 @@ export function ButlerRow(): JSX.Element {
   const calling = attention.find(
     (e) => (!!tabId && e.tabId === tabId) || (!!e.sessionId && butlerKeys.includes(e.sessionId))
   )
+  const callingClass = unreadMarkClass(calling)
 
   const item = (label: string, run: () => void, cls = 'mi', key?: string): JSX.Element => (
     <div
@@ -128,7 +129,9 @@ export function ButlerRow(): JSX.Element {
         >
           <div className="ws-tab-main">
             {title}
-            {calling && <span className="ws-tab-unread" title={attentionReason(calling)} />}
+            {calling && callingClass && (
+              <span className={callingClass} title={attentionReason(calling)} />
+            )}
           </div>
           <div className="ws-tab-sub">
             <SessionBackendIcon backend={sess?.backendId ?? backend} />

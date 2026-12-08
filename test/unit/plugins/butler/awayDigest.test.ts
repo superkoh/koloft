@@ -22,6 +22,7 @@ function setup() {
     hold: false,
     marks: [] as AttentionEvent[],
     judging: new Set<string>(),
+    onlyReports: new Set<string>(),
     butlerSide: new Set<string>(),
     inRoom: new Set<string>(),
     instructionsCard: new Map<string, 'posted' | 'posting'>(),
@@ -39,6 +40,7 @@ function setup() {
     instructionsCard: (tab) => state.instructionsCard.get(tab),
     touchedBeforeLeaving: () => state.touched,
     judging: (tab) => state.judging.has(tab),
+    onlyReports: (tab) => state.onlyReports.has(tab),
     sessionOf: (m) => ({ title: m.title, sessionId: m.sessionId, workspace: 'koloft' }),
     butlerBusy: () => state.busy,
     tell: (text) => {
@@ -95,12 +97,13 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     expect(told[0]).not.toContain('\n')
   })
 
-  it('leaves out the butler and its helpers, a turn marked as only news, a reply already handed to the session that asked for it, and what happened before the owner last touched Koloft', async () => {
+  it('leaves out the butler and its helpers, a turn judged to only report, a reply already handed to the session that asked for it, and what happened before the owner last touched Koloft', async () => {
     const { state, told, digest, mark, gathered } = setup()
     state.butlerSide.add('helper')
+    state.onlyReports.add('news')
     digest.turnEnded('child', 'Done, reported to my parent.', true)
     mark('helper', 'approval')
-    mark('news', 'turn-done', { fyi: true })
+    mark('news', 'turn-done')
     mark('child', 'turn-done')
     mark('seen', 'turn-done', { at: LEFT_AT - 1 })
     await gathered()
@@ -150,6 +153,14 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     expect(told[0]).toContain('"carded title"')
     expect(told[0]).toContain('"no-card title" (session no-card-id, workspace koloft) waits')
     expect(told[0]).not.toContain('"coming title"')
+  })
+
+  it('still names a session that was asking when it stopped, though its last turn only reported', async () => {
+    const { state, told, mark, gathered } = setup()
+    state.onlyReports.add('asked')
+    mark('asked', 'turn-done', { wasAsking: true })
+    await gathered()
+    expect(told[0]).toContain('"asked title"')
   })
 
   it('names the sessions the owner worked with at the Mac just before leaving, so the butler can bring those first', async () => {
@@ -277,7 +288,7 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     await gathered()
     expect(told).toEqual([])
     state.judging.delete('news')
-    state.marks[0].fyi = true
+    state.onlyReports.add('news')
     await vi.advanceTimersByTimeAsync(VERDICT_WAITED_AT_MOST_MS)
     expect(told).toHaveLength(1)
     expect(told[0]).toContain('"slow title"')

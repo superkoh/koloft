@@ -2,7 +2,14 @@ import type { SessionRow } from '@shared/types'
 import { isRemoteKey } from '@shared/remoteKey'
 import { adoptionSettled } from './adoption'
 import { resumeInFlight, resumeSession, wakeTab } from './resumeFlow'
-import { endedTabOf, isOrphanRow, liveTabOf, nextWaitingTab } from './sessionRows'
+import {
+  endedTabOf,
+  everyWorkspaceRows,
+  isOrphanRow,
+  liveTabOf,
+  nextAsking,
+  tabOfMark
+} from './sessionRows'
 import { useStore } from './store'
 
 export function offerForceCloseUnlessMainHasBoundIt(row: SessionRow): void {
@@ -28,11 +35,20 @@ export function visitAndReveal(tabId: string): void {
   useStore.getState().revealTab(tabId)
 }
 
-export function visitNextWaiting(): void {
+export function visitNextAsking(): void {
   const st = useStore.getState()
-  const tabId = nextWaitingTab(st.attention, st.activeTabId, st.tabs)
-  if (tabId === st.activeTabId) st.revealTab(tabId)
-  else if (tabId) visitAndReveal(tabId)
+  const next = nextAsking(
+    st.attention,
+    st.tabs.find((t) => t.id === st.activeTabId)
+  )
+  if (!next) return
+  const tab = tabOfMark(next, st.tabs)
+  if (tab?.id === st.activeTabId) return st.revealTab(tab.id)
+  if (tab) return visitAndReveal(tab.id)
+  for (const ws of everyWorkspaceRows(st)) {
+    const row = ws.rows.find((r) => r.id === next.sessionId)
+    if (row) return openSessionRow(row, ws.workspace.path)
+  }
 }
 
 export function openSessionRow(row: SessionRow, wsPath: string): void {

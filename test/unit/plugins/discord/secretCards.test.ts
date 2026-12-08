@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  A_CARD_REACHES_DISCORD_WITHIN_MS,
   ANSWERED_IN_KOLOFT,
   NO_LONGER_WAITING,
   NOTHING_TYPED,
@@ -30,11 +29,11 @@ function setup(over: Partial<SecretCardDeps> = {}) {
   const edits: Card[] = []
   const responses: unknown[] = []
   const shown: SecretAskView[][] = []
-  const onlyInKoloft: string[] = []
+  const markedAsking: string[] = []
   const asks = new SecretAsks<AskWithTaps>({
     show: (views) => void shown.push(views),
     owner: {
-      waitsOnTheOwner: (tabId) => void onlyInKoloft.push(tabId),
+      waitsOnTheOwner: (tabId) => void markedAsking.push(tabId),
       ownerAnswered: () => undefined
     }
   })
@@ -72,7 +71,6 @@ function setup(over: Partial<SecretCardDeps> = {}) {
       tick()
     })
   const posted = (): Promise<void> => until(() => cards.length > 0)
-  const marked = (): Promise<void> => until(() => onlyInKoloft.length > 0)
   const lastShown = (): SecretAskView[] => shown.at(-1) ?? []
   return {
     asks,
@@ -80,10 +78,9 @@ function setup(over: Partial<SecretCardDeps> = {}) {
     cards,
     edits,
     responses,
-    onlyInKoloft,
+    markedAsking,
     interaction,
     posted,
-    marked,
     lastShown
   }
 }
@@ -147,9 +144,9 @@ describe('asking the owner for a secret, in Koloft and in Discord', () => {
   })
 
   it('while the owner is at the Mac and the turn did not come from Discord, no card goes up and the session is marked as waiting on the owner in Koloft', async () => {
-    const { asks, cards, onlyInKoloft, lastShown } = setup({ cardWanted: () => false })
+    const { asks, cards, markedAsking, lastShown } = setup({ cardWanted: () => false })
     const answer = asks.ask(ask, LONG)
-    expect(onlyInKoloft).toEqual(['tab-1'])
+    expect(markedAsking).toEqual(['tab-1'])
     asks.answer(lastShown()[0].id, SECRET)
     expect(await answer).toEqual({ typed: SECRET })
     await settle()
@@ -177,17 +174,14 @@ describe('asking the owner for a secret, in Koloft and in Discord', () => {
     expect(responses).toEqual([{ type: 4, data: { content: NO_LONGER_WAITING, flags: 64 } }])
   })
 
-  it('Discord turned off: the card says so and loses its button, the ask goes on waiting in Koloft with the session marked there, and a later press says Koloft no longer waits', async () => {
-    const { asks, secretCards, edits, responses, onlyInKoloft, interaction, posted, lastShown } =
-      setup()
+  it('Discord turned off: the card says so and loses its button, the ask goes on waiting in Koloft, and a later press says Koloft no longer waits', async () => {
+    const { asks, secretCards, edits, responses, interaction, posted, lastShown } = setup()
     const answer = asks.ask(ask, LONG)
     await posted()
-    expect(onlyInKoloft).toEqual([])
     await secretCards.endAll(DISCORD_TURNED_OFF)
     expect(edits.map((e) => [e.footer, e.buttons ?? []])).toEqual([
       [`-# ${DISCORD_TURNED_OFF}`, []]
     ])
-    expect(onlyInKoloft).toEqual(['tab-1'])
     await secretCards.press(interaction(3))
     expect(responses).toEqual([{ type: 4, data: { content: NO_LONGER_WAITING, flags: 64 } }])
     asks.answer(lastShown()[0].id, 'pw')
@@ -360,10 +354,10 @@ describe('asking the owner to tap a page from Discord, in rounds', () => {
     expect(JSON.stringify(responses)).toMatch(/still at the last taps/)
   })
 
-  it('once the ask has ended while the first card was still uploading, a failed upload posts no second card and marks nothing', async () => {
+  it('once the ask has ended while the first card was still uploading, a failed upload posts no second card', async () => {
     let fail!: (e: Error) => void
     let places = 0
-    const { asks, onlyInKoloft, lastShown } = setup({
+    const { asks, lastShown } = setup({
       place: (): Promise<PlacedCard> => {
         places++
         return places === 1
@@ -383,36 +377,16 @@ describe('asking the owner to tap a page from Discord, in rounds', () => {
     await settle()
     await settle()
     expect(places).toBe(1)
-    expect(onlyInKoloft).toEqual([])
-  })
-
-  it('a tap card counts as not taken only when neither the picture nor the card without it goes up', async () => {
-    const tapsWith = (fails: (files: unknown[] | undefined) => boolean) => {
-      const t = setup({
-        place: async (_tab, card, files): Promise<PlacedCard> => {
-          if (fails(files)) throw new Error('Discord answered 413')
-          t.cards.push(card('fix-login'))
-          return PLACED
-        }
-      })
-      void t.asks.ask(tapAsk({ picture: async () => PICTURE, tap: async () => 'Tapped.' }), LONG)
-      return t
-    }
-    const pictureRefused = tapsWith((files) => !!files?.length)
-    await pictureRefused.posted()
-    expect(pictureRefused.onlyInKoloft).toEqual([])
-    const allRefused = tapsWith(() => true)
-    await allRefused.marked()
-    expect(allRefused.onlyInKoloft).toEqual(['tab-1'])
   })
 })
 
-describe('a secret card Discord does not take', () => {
-  it('a card that goes up keeps Koloft quiet; one Discord does not take marks the session as waiting on the owner in Koloft, where the ask still waits', async () => {
+describe('a secret asked while a card goes to Discord', () => {
+  it('marks the session as waiting on the owner in Koloft at once, once, whether Discord takes the card or refuses it, and the ask still waits there', async () => {
     const taken = setup()
     void taken.asks.ask(ask, LONG)
+    expect(taken.markedAsking).toEqual(['tab-1'])
     await taken.posted()
-    expect(taken.onlyInKoloft).toEqual([])
+    expect(taken.markedAsking).toEqual(['tab-1'])
 
     const refused = setup({
       place: async () => {
@@ -420,41 +394,9 @@ describe('a secret card Discord does not take', () => {
       }
     })
     const answer = refused.asks.ask(ask, LONG)
-    await refused.marked()
-    expect(refused.onlyInKoloft).toEqual(['tab-1'])
+    await settle()
+    expect(refused.markedAsking).toEqual(['tab-1'])
     refused.asks.answer(refused.lastShown()[0].id, 'pw')
     expect(await answer).toEqual({ typed: 'pw' })
-  })
-
-  it('an ask that moved to another tab before its card failed marks the tab it is in now', async () => {
-    let fail!: (e: Error) => void
-    const { asks, onlyInKoloft, marked } = setup({
-      place: () => new Promise((_resolve, reject) => (fail = reject))
-    })
-    void asks.ask(ask, LONG)
-    asks.rehome('tab-1', 'tab-9')
-    fail(new Error('Discord answered 404'))
-    await marked()
-    expect(onlyInKoloft).toEqual(['tab-9'])
-  })
-
-  it('a card Discord has neither taken nor refused within its time marks the session in Koloft once, even when Discord refuses it later', async () => {
-    vi.useFakeTimers()
-    try {
-      let fail!: (e: Error) => void
-      const { asks, onlyInKoloft } = setup({
-        place: () => new Promise((_resolve, reject) => (fail = reject))
-      })
-      void asks.ask(ask, 2 * A_CARD_REACHES_DISCORD_WITHIN_MS)
-      await vi.advanceTimersByTimeAsync(A_CARD_REACHES_DISCORD_WITHIN_MS - 1)
-      expect(onlyInKoloft).toEqual([])
-      await vi.advanceTimersByTimeAsync(1)
-      expect(onlyInKoloft).toEqual(['tab-1'])
-      fail(new Error('Discord answered 403'))
-      await vi.advanceTimersByTimeAsync(1)
-      expect(onlyInKoloft).toEqual(['tab-1'])
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })

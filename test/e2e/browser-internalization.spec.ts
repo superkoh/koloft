@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
 import { gitInit, startSessionIn, clickAppMenuItem, switchToRow, wsRows } from './helpers/p1'
 import { BROWSER_PARTITION } from '../../src/shared/types'
@@ -804,6 +804,8 @@ window.__goFull = function () {
       await guest.evaluate(() => (window as unknown as { __askMic(): void }).__askMic())
 
       await expect(rowA).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1)
+      await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('1')
       await expect(page.locator(BROWSER.permissionDeny)).toHaveCount(0)
 
       await switchToRow(page, rowA)
@@ -814,6 +816,8 @@ window.__goFull = function () {
 
       await switchToRow(page, wsRows(page, 'ws-b').first())
       await expect(rowA).not.toHaveClass(/\bst-approval\b/)
+      await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(0)
+      await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
     } finally {
       await server.close()
     }

@@ -365,7 +365,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
-  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen', async ({
+  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen; folded, the caller’s row counts the sibling once it asks the owner', async ({
     page,
     env
   }) => {
@@ -403,7 +403,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       callerTabId!
     )
 
-    await expect(nested.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 30_000 })
+    const nestedTabId = (await nested.getAttribute('data-tab-id'))!
+    await page.evaluate((id) => window.api.terminal.write(id, '/need-approval\r'), nestedTabId)
+    await expect(nested.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1, {
+      timeout: 30_000
+    })
     await caller.locator('.ws-tab-fold').click()
     await expect(nested).toHaveCount(0)
     await expect(caller.locator('.ws-unread-count')).toHaveText('1')
