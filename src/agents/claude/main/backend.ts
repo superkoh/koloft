@@ -551,7 +551,7 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
-    return this.startingOccupantOf(realThroughItsParent(target))
+    return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
   }
 
   private startingOccupantOf(dir: string): string | null {
@@ -1257,6 +1257,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   async create(opts: CreateTabOptions): Promise<CreateTabResult> {
+    if (opts.resumeSessionId) return this.startTab(opts)
     return this.inFolder(typeof opts.cwd === 'string' ? opts.cwd : '', () => this.startTab(opts))
   }
 
