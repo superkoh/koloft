@@ -10,6 +10,9 @@ const SCRIPTS = [
   'check-comments.mjs',
   'dev-checks.mjs',
   'ledgers.mjs',
+  'local-verify/exec.mjs',
+  'local-verify/stamp.mjs',
+  'merge-gate.mjs',
   'push-checks.mjs',
   'worktree-deps.mjs',
   'worktree-deps-state.mjs'
@@ -57,6 +60,7 @@ function fixtureRepo(): string {
   })
   execFileSync('git', ['-C', dir, 'add', '-A'], { env: GIT_ENV })
   execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'fixture'], { env: GIT_ENV })
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/acme/app.git'])
   fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(dir, 'node_modules'))
   return dir
 }
@@ -80,6 +84,32 @@ function fakeTools(results: Record<string, number> = {}): { bin: string; calls: 
       { mode: 0o755 }
     )
   return { bin, calls }
+}
+
+function fakeGitHub(bin: string, { stamp, runs }: { stamp: string; runs: object[] }): void {
+  const pr = {
+    url: 'https://github.com/acme/app/pull/12',
+    number: 12,
+    baseRefName: 'main',
+    headRefOid: 'abcdef0123456789'
+  }
+  fs.writeFileSync(path.join(bin, 'pr.json'), JSON.stringify(pr))
+  fs.writeFileSync(path.join(bin, 'runs.json'), JSON.stringify(runs))
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      `  "pr view"*) cat "${path.join(bin, 'pr.json')}" ;;`,
+      `  "run list"*) cat "${path.join(bin, 'runs.json')}" ;;`,
+      '  *"/compare/"*) echo 0 ;;',
+      `  *"/status"*) echo ${stamp} ;;`,
+      '  *) echo "this test never lets gh reach GitHub: $*" >&2; exit 64 ;;',
+      'esac',
+      ''
+    ].join('\n'),
+    { mode: 0o755 }
+  )
 }
 
 function hook(
@@ -166,6 +196,51 @@ describe('agent-hook.mjs: Codex and Antigravity hooks run the repo checks', () =
       fakeTools().bin
     )
     expect([passing.status, passing.stdout]).toEqual([0, ''])
+  })
+
+  it('stops a Codex merge and denies an Antigravity one when the pull request has no local-verify stamp', () => {
+    const root = fixtureRepo()
+    const { bin } = fakeTools()
+    fakeGitHub(bin, { stamp: 'null', runs: [] })
+    const command = 'gh pr merge 12 --squash --admin'
+    const codex = hook(root, 'codex', 'before-shell-command', codexRun(root, command), bin)
+    expect(codex.status).toBe(2)
+    expect(codex.stderr).toContain('node scripts/local-verify.mjs --merge 12')
+    const agy = hook(root, 'agy', 'before-shell-command', agyRun(root, command), bin)
+    expect(agy.status).toBe(0)
+    expect(JSON.parse(agy.stdout).reason).toContain('node scripts/local-verify.mjs --merge 12')
+  })
+
+  it('tells both agents, Antigravity at its next model call, that a verified merge goes in while CI on main is red', () => {
+    const root = fixtureRepo()
+    const artifacts = tmp('koloft-agenthook-brain-')
+    const { bin } = fakeTools()
+    fakeGitHub(bin, {
+      stamp: 'success',
+      runs: [{ status: 'completed', conclusion: 'failure', url: 'https://ci/run/9' }]
+    })
+    const command = 'gh pr merge 12 --squash --admin'
+    const codex = hook(root, 'codex', 'before-shell-command', codexRun(root, command), bin)
+    expect(codex.status).toBe(0)
+    expect(JSON.parse(codex.stdout).hookSpecificOutput.additionalContext).toContain(
+      'https://ci/run/9'
+    )
+    const agy = hook(
+      root,
+      'agy',
+      'before-shell-command',
+      { ...agyRun(root, command), artifactDirectoryPath: artifacts },
+      bin
+    )
+    expect([agy.status, agy.stdout]).toEqual([0, ''])
+    const next = hook(
+      root,
+      'agy',
+      'before-model-call',
+      { cwd: root, artifactDirectoryPath: artifacts },
+      bin
+    )
+    expect(JSON.parse(next.stdout).injectSteps[0].ephemeralMessage).toContain('https://ci/run/9')
   })
 
   it('tells Codex about every patched code file that has a comment, a moved one included', () => {

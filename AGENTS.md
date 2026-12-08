@@ -34,7 +34,7 @@ below names a tool only one agent has, use your own agent's from this table:
 | Work that needs its own worktree, or that the owner watches | `koloft session new` | `koloft session new` | `koloft session new` |
 | The Fable check of what the owner decides on | Agent, `model: 'fable'` | `koloft session new --backend claude --model fable --effort high` | the same as Codex |
 | Leave a worktree once its PR merged | ExitWorktree | not yourself: end the hand-back with "the worktree is still here — say close and I close it", then `koloft session close` as your very last step | the same as Codex |
-| Wait for background work | Monitor | wait in the foreground (`gh pr checks <n> --watch`) | the same as Codex |
+| Wait for background work | Monitor | wait in the foreground (`node scripts/local-verify.mjs --merge <n>`) | the same as Codex |
 | The cleanup pass over a finished diff | `/simplify` | go over the diff for reuse, simpler code, speed, and whether each piece sits at the right level | the same as Codex |
 | Scratch files | the scratchpad | the system temp folder | `brain/<conversation id>/scratch/` |
 
@@ -219,12 +219,10 @@ Working principles:
   hand-back says it was checked. An agent that cannot launch agents says its report
   is unreviewed.
 - Finish the code, then review, then test. While writing code, only the fast checks
-  run (`format`, typecheck, `check:comments`, `check:agent-words`, `check:agent-imports`,
-  `check:agent-removal`, `test:unit:changed`; there is no lint) — CI's first gate is
-  `format:check`. No hook rewrites files: every agent's `git push` or `gh pr create` waits
-  for `format:check`, `check:comments`, `check:agent-words`, `check:agent-imports`,
-  `check:agent-removal` and typecheck
-  (`scripts/push-checks.mjs`) and is stopped if one
+  run (`format`, typecheck, `check:comments`, `check:plugin-imports`, `check:agent-words`,
+  `check:agent-imports`, `check:agent-removal`, `test:unit:changed`; there is no lint).
+  No hook rewrites files: every agent's `git push` or `gh pr create` waits for the seven
+  checks CI runs (`CI_CHECKS`, `scripts/dev-checks.mjs`) and is stopped if one
   finds problems. Once the
   diff is final, commit it, `git fetch origin`, and start `node scripts/code-review.mjs`
   in the background: two reviews at once, up to about 15 minutes (ADR-0040); it runs
@@ -236,10 +234,12 @@ Working principles:
   is rerun, or the what-ran table says how many of two came back). Once the fixes are
   committed, one second round may run on the new diff and its real findings are fixed
   too; there is never a third round — what is still open after two goes to `Out of
-  scope`. Only then run the e2e flows, once — in a Workflow too, whose step agents run only the fast
-  checks. A cleanup commit that lands after a test round throws that round away.
-  Playwright never builds: after the last `src/` change or merge of `main`, `npm run
-  build` first, or e2e tests the old `out/`.
+  scope`. Only then open the PR and run the e2e flows, once, with `node
+  scripts/local-verify.mjs --e2e <spec…>`: it builds, runs them and records them on the
+  PR (`--no-e2e "<reason>"` when no flow fits) — in a Workflow too, whose step agents run
+  only the fast checks. A commit that lands after a test round throws that round away.
+  Playwright never builds: a bare `npx playwright test` after a `src/` change or merge
+  of `main` needs `npm run build` first, or it tests the old `out/`.
 - The PR title becomes `main`'s commit subject on squash, and the release notes and
   the site changelog sort by its type, so it reads `type(scope): what changed`, the
   change in the user's words: `feat`, `fix` or `perf` for what a user meets,
@@ -260,7 +260,7 @@ Working principles:
   - **Hand-test before merging** — no, or yes: the one step only a person can do, and
     why no suite, sandbox or dev build you drove could do it.
 
-  Then a table of what ran (suite · result · why that one), what did not run and
+  Then a table of what ran (suite · result · why that one; e2e added once `--e2e` ran), what did not run and
   why, and `Out of scope`: each cut, and each claim still "inferred, not checked",
   one line apiece. Before `gh pr create`, `git fetch origin` and make sure the branch
   merges clean with `origin/main`; a conflict is resolved and the affected checks
@@ -269,16 +269,17 @@ Working principles:
 - Carry agreed work through without asking: commit, push the branch, open the PR,
   file a GitHub issue for each leftover, and once it merges remove what it left —
   the local branch, the worktree (after leaving it), the ones your agents made, any
-  dev build you started. Ask first only to merge, release, push to `main` or delete
-  on GitHub; an audit or review round changes nothing until the owner says so. The
-  go to merge is also the go to clean up: wait for the PR's CI
-  (`gh pr checks <n> --watch`), then `gh pr merge <n> --squash --admin` — `main`
-  takes a PR only with one approval and nobody can approve their own, so the
-  owner's merge goes through the admin exemption (without `--admin` it is refused:
-  "the base branch policy prohibits the merge"). `--admin` skips the checks too,
-  so the wait before it is the only CI gate. The repo
-  allows only squash and GitHub deletes the PR's branch on merge, so never ask
-  about either; `--delete-branch` fails in a worktree. Then leave the worktree (the
+  dev build you started. Ask first only to merge, release, push to `main`, delete on
+  GitHub or change a ruleset, and never write a `local-verify` status by hand; an audit
+  or review round changes nothing until the owner says so. The go to merge is also the
+  go to clean up: hand the PR in with `node scripts/local-verify.mjs --merge <n>` (more
+  numbers at once are fine; add `--e2e`/`--no-e2e` there when the PR has no e2e record)
+  and wait for it to come back merged, or sent back with why. It verifies the batch on
+  the latest `main` once, stamps each PR's head `local-verify` and merges it (ADR-0056).
+  Never type `gh pr merge` yourself: a hook stops it. CI runs only on `main`, after
+  the merge; when the merger or the hook says its last run is red, tell the owner. The
+  repo allows only squash and GitHub deletes the PR's branch on merge, so never ask
+  about either. Then leave the worktree (the
   table at the top). Claude Code's ExitWorktree: `remove` deletes the worktree;
   `discard_changes: true`, as the squash on `main` holds the commits; despite its
   description it also removes a worktree the session was started in with `claude -w`.

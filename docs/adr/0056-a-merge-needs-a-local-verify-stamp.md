@@ -16,6 +16,11 @@ and merges it. Each stamp is written to a ledger on this Mac, outside the repo's
 at night, since nothing stops a hand-written stamp. The e2e specs a PR's session ran are recorded
 in a PR comment bound to the head commit, and count only while that head stands, or
 moved on by clean merges of `main` alone.
+An agent's own `gh pr merge` meets a hook first (ADR-0053) that names what is missing and
+the command to hand the PR in; when GitHub does not answer it in five seconds it lets
+the command through, since the ruleset still stops it. CI runs only on pushes to
+`main`, after the merge, as the one run on a clean machine and the oldest Node the app
+supports; the run going is never cancelled, and the merger and the hook report a red one.
 **Rejected**:
 - Keeping the wait for branch CI and `--admin`: slow, and it skips "up to date".
 - Each PR verified on its own: at about ten minutes each, 40 a day is seven hours, and
@@ -34,6 +39,11 @@ moved on by clean merges of `main` alone.
   commit a PR: GitHub then shows the PR open, not merged.
 - Turning off "up to date with `main`" in the ruleset: a PR stamped on an old `main`
   merges again, the very gap this closes.
+- CI on every branch as well: it fights for macOS runners (12 of the 35 failures had
+  none), and a red that does not gate a merge soon goes unread. No CI at all: nothing
+  would run on a clean machine or the oldest Node.
+- A hook that blocks when it cannot ask GitHub: a broken network would stop every merge
+  that GitHub itself would let through.
 - Stamping a failure too: a false failure would cover a success on the same commit,
   and a failing status shows as failed CI in Koloft.
 
