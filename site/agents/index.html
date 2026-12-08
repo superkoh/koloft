@@ -227,12 +227,13 @@
             closed, Koloft starts it again first. The report arrives marked
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
             <code class="nowrap">session new</code> started ends a turn without reporting, Koloft
-            hands its reply to the starter by itself, the same way; a reply already sent with
-            <code class="nowrap">session send</code> is not sent twice. Such a turn is the starter's
-            to ask you about, so the started session's row gets only a
-            <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you type into it
-            yourself, its turns are its own again, until its starter writes to it or it reports to
-            its starter.
+            hands its reply to the starter by itself, as long as the starter is still open; a reply
+            already sent with <code class="nowrap">session send</code> is not sent twice. Such a
+            turn is the starter's to ask you about, so the started session's row gets only a
+            <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you send it a
+            message of your own after a turn has ended, its turns are its own again, until its
+            starter writes to it or it reports to its starter. Answering a question it asks does not
+            count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
