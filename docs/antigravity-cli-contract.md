@@ -1045,23 +1045,28 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     one-shot timer both went on to fire a turn in the old conversation, their hooks
     (the timer's `PostToolUse` too) carrying the old conversation id.
   - **A turn the old conversation runs after `/clear` reaches the hooks only: no title
-    or status script run, no OSC 7501 frame, nothing on screen.** 2026-12-08, agy 1.5.10
-    Linux arm64, Docker `--network none`, the TUI in tmux with
-    `--dangerously-skip-permissions` and `AGY_CLI_OSC7501=on`, a fake Gemini server, every
-    hook and every title-script input logged with a timestamp, the 7501 frames read
-    through `tmux pipe-pane -O`; 3 runs (a 40 s timer twice, an `IsDaemon` `* * * * *`
-    cron with `MaxIterations` 2 once). The model set the schedule, then `/clear`, then a
-    typed prompt in the new conversation. The title script ran with the old id up to
-    `/clear`, then only with the new id (idle at `/clear`, then around the new prompt).
-    Each firing in the old conversation (the timer's `PostToolUse`, `PreInvocation`,
-    one model request, `Stop`, all carrying the old id) came with no title-script run, so
-    a title script that renames the tmux session to `k-<conversation id>` (as Koloft's
-    does) left it named after the new conversation through every firing; no 7501 frame
-    came (the last frame stayed the new conversation's `done`), and the screen still
-    showed only the new conversation. The turn that set the schedule sent 7501 `working`
-    and no `done` (its `Stop` said `fullyIdle:false`, §10). On this build the `schedule`
-    call refuses `toolSummary` ("additional properties 'toolSummary' not allowed").
-    Not probed: a firing whose turn asks for a permission; the macOS build.
+    script run, no OSC 7501 frame, nothing on screen.** 2026-12-08, agy 1.5.10 Linux
+    arm64, Docker `--network none`, the TUI in tmux with `--dangerously-skip-permissions`,
+    a fake Gemini server, every hook and every title-script input logged with a
+    timestamp. The model set the schedule, then `/clear`, then a typed prompt in the new
+    conversation. 3 runs: a 40 s timer twice, an `IsDaemon` `* * * * *` cron with
+    `MaxIterations` 2 once.
+    - Title script (3 runs): it ran with the old id up to `/clear`, then only with the new
+      id (idle at `/clear`, then around the new prompt). No firing in the old
+      conversation (the timer's `PostToolUse`, `PreInvocation`, one model request, `Stop`;
+      the cron's two `PreInvocation` … `Stop`, all carrying the old id) came with a
+      title-script run, so a title script that renames the tmux session to
+      `k-<conversation id>` (as Koloft's does) left it named after the new conversation
+      through every firing.
+    - OSC 7501 (1 run, a timer, `AGY_CLI_OSC7501=on`, frames read through `tmux pipe-pane
+      -O`): no frame came for the firing; the last frame stayed the new conversation's
+      `done`. The turn that set the schedule sent `working` and no `done` (its `Stop` said
+      `fullyIdle:false`, §10).
+    - Screen (the 2 timer runs, read after the firing): only the new conversation.
+    - On this build `schedule` refuses `toolSummary` ("additional properties
+      'toolSummary' not allowed").
+    - Not probed: the status-line script; 7501 and the screen for the cron; a firing
+      whose turn asks for a permission; the macOS build.
   - A message the user typed did not cancel a timer set with `TimerCondition:"any"`:
     the `Stop` after it still said `fullyIdle:false`.
   - It lives in the process: killed and resumed with `-c`, agy showed the conversation

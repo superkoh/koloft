@@ -6,6 +6,10 @@ input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
+shown="$notice.shown-conversation"
+if [ -n "$notice" ] && [ -s "$shown" ]; then
+  case "$input" in *"$(cat "$shown")"*) ;; *) notice=""; turn="" ;; esac
+fi
 take_notice() {
   [ -f "$notice" ] && mv -f "$notice" "$notice.$$" 2>/dev/null || return 0
   cat "$notice.$$"

@@ -37,6 +37,9 @@ export const AGY_LOG_POINTER_SUFFIX = '.agy-log'
 export const AGY_OWNER_TITLE_ENV = 'KOLOFT_AGY_OWNER_TITLE'
 export const AGY_COST_ENV = 'KOLOFT_AGY_COST'
 
+// AGY§11 AGY§13
+const SHOWN_CONVERSATION_SUFFIX = '.shown-conversation'
+
 // AGY§12
 const EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop'] as const
 type AgyHookName = (typeof EVENTS)[number]
@@ -93,6 +96,10 @@ input="$(cat)"
 log="$${AGY_LOG_ENV}"
 notice="$${NOTICE_ENV}"
 turn=""; [ -n "$notice" ] && turn="$notice${NOTICE_THIS_TURN}"
+shown="$notice${SHOWN_CONVERSATION_SUFFIX}"
+if [ -n "$notice" ] && [ -s "$shown" ]; then
+  case "$input" in *"$(cat "$shown")"*) ;; *) notice=""; turn="" ;; esac
+fi
 ${TAKE_NOTICE_FN}
 ${KEEP_GOING_FOR_THE_NOTICE_FN}
 ${LANGUAGE_FNS}
@@ -156,8 +163,12 @@ if [ -n "$log" ]; then
   [ "\${#logged}" -gt ${TITLE_ROLE_STRIP_ABOVE_CHARS} ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"${LONG_ROLE_BODY}"/"role":""/g')"
   printf '%s\\n' "$logged" >> "$log" 2>/dev/null
 fi
+id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
+shown="$${NOTICE_ENV}${SHOWN_CONVERSATION_SUFFIX}"
+if [ -n "$id" ] && [ -n "$${NOTICE_ENV}" ] && [ "$(cat "$shown" 2>/dev/null)" != "$id" ]; then
+  printf '%s' "$id" > "$shown" 2>/dev/null
+fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
   if [ -n "$id" ]; then
     # ADR-0044 PLATFORM§35
     nf="$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux"
