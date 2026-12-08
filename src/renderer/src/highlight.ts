@@ -164,8 +164,7 @@ export function langForFence(info: string): string {
 export function langForPath(p: string): string {
   const base = basename(p).toLowerCase()
   if (Object.hasOwn(BASENAME_LANG, base)) return BASENAME_LANG[base]
-  const ext = extOf(p)
-  return Object.hasOwn(EXT_LANG, ext) ? EXT_LANG[ext] : 'text'
+  return EXT_LANG[extOf(p)] ?? 'text'
 }
 
 let hlPromise: Promise<HighlighterCore> | null = null

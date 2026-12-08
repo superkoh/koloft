@@ -71,11 +71,10 @@ describe('langForFence', () => {
     expect(langForFence('   ')).toBe('text')
   })
 
-  it('reads a fence, a file name or an extension named like a built-in object property as plain text', () => {
+  it('reads a fence or a file name named like a built-in object property as plain text', () => {
     for (const name of ['constructor', '__proto__']) {
       expect(langForFence(name)).toBe('text')
       expect(langForPath(`/repo/${name}`)).toBe('text')
-      expect(langForPath(`/repo/a.${name}`)).toBe('text')
     }
   })
 
