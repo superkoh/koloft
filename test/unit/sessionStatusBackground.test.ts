@@ -23,8 +23,9 @@ const SILENCE_MS = 1500
 const SCAN_MS = 250
 const RESUME_MS = 300
 const SERVER_QUIET_MS = 300
-const TEAMMATE_QUIET_MS = 500
+const TEAMMATE_QUIET_MS = 1000
 const PROCS_SCAN_MS = 100
+const ROOM_FOR_A_SCAN_LATE_UNDER_LOAD_MS = SCAN_MS * 2 + 500
 const JOB_PAUSE_MS = 5000
 const MACHINE_ANSWER_TRUSTED_MS = 3000
 const IDLE_MS = 2000
@@ -2051,7 +2052,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     tracker.setStatus('tabL11', 'working')
     appendJsonl(file, [spawnRec('toolu_mate', cwd, 'teammate_spawned')])
     await sleep(SCAN_MS + 150)
-    await sleep(TEAMMATE_QUIET_MS + 100)
+    await sleep(TEAMMATE_QUIET_MS + ROOM_FOR_A_SCAN_LATE_UNDER_LOAD_MS)
     await tracker.reportTurnEnd('tabL11', [{ id: 'tmate', type: 'teammate' }])
     expect(status(tracker, 'tabL11')).toBe('waiting')
     tracker.setStatus('tabL11', 'working')

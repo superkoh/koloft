@@ -80,7 +80,7 @@ div.wl [data-step="3" role="dialog" aria-label="Welcome to Koloft"]
           shape 37fe0cc4
       div.wl-sign-note
         {display: block; color: rgb(167, 162, 155); font-size: 12px; line-height: 1.5}
-        "The account is named “Antigravity-2”. Add more in Settings ▸ Accounts: each new session then takes the one with the most left."
+        "Add more in Settings ▸ Accounts: each new session then takes the one with the most left."
   footer.wl-foot
     {display: flex; position: relative; flex-shrink: 0; justify-content: center; padding: 18px 24px 38px 24px}
     div.wl-go
