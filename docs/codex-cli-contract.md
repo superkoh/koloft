@@ -2420,14 +2420,8 @@ below), `--json` added to read `turn.completed.usage`.
   `high` 6.5–8.1, `gpt-6.1-sol` `max` 8.2–11.5. `gpt-6-luna` at `low` against no level,
   two rounds of one run each: 3.5 against 6.7 s, then 6.0 against 5.6 s — no steady gain.
 - Every one-shot reads 17–19K input tokens, 11.5–12.3K of them cached, whatever the
-  prompt. One 4.1 KB turn judgement at list price: `gpt-6-luna` about $0.0008,
+  prompt. One 4.1 KB prompt at list price: `gpt-6-luna` about $0.0008,
   `gpt-6.1-sol` at `medium` about $0.016.
-- On the owner's 86 hand-labelled end-of-turn replies (`src/plugins/sessions/main/turnNews.ts` as
-  shipped, three runs each, four at a time): `gpt-6-luna` no level 78 / 76 / 76 right,
-  1–2 replies that ask the owner read as news each run, 8 / 1 / 2 calls over 15 s
-  (longest 34 s); `gpt-6.1-sol` at `medium` 80 / 81 / 80 right, none read as news, no
-  call over 14.5 s, but one-tap answers on 26 of 36 asks against 32–34 of 35. So the turn
-  judgement runs on `gpt-6.1-sol` at `medium`.
 - A model the account does not have: `-m gpt-no-such-model` exited 1 after 4.3 s with
   nothing on stdout and, on stderr, ``warning: Model metadata for `gpt-no-such-model`
   not found…`` then `ERROR: The 'gpt-no-such-model' model is not supported when using

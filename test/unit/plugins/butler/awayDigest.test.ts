@@ -7,7 +7,7 @@ import {
   DIGEST_GATHERS_MS,
   digestText,
   ITEMS_PER_DIGEST,
-  VERDICT_WAITED_AT_MOST_MS
+  CARD_WAITED_AT_MOST_MS
 } from '../../../../src/plugins/butler/main/awayDigest'
 
 const LEFT_AT = 1_000
@@ -21,8 +21,7 @@ function setup() {
     delivers: true,
     hold: false,
     marks: [] as AttentionEvent[],
-    judging: new Set<string>(),
-    onlyReports: new Set<string>(),
+    aboutToAsk: new Set<string>(),
     butlerSide: new Set<string>(),
     inRoom: new Set<string>(),
     askCardOnDiscord: new Map<string, 'posted' | 'posting'>(),
@@ -39,8 +38,7 @@ function setup() {
     inRoom: (tab) => state.inRoom.has(tab),
     askCardOnDiscord: (tab) => state.askCardOnDiscord.get(tab),
     touchedBeforeLeaving: () => state.touched,
-    judging: (tab) => state.judging.has(tab),
-    onlyReports: (tab) => state.onlyReports.has(tab),
+    aboutToAsk: (tab) => state.aboutToAsk.has(tab),
     sessionOf: (m) => ({ title: m.title, sessionId: m.sessionId, workspace: 'koloft' }),
     butlerBusy: () => state.busy,
     tell: (text) => {
@@ -97,10 +95,10 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     expect(told[0]).not.toContain('\n')
   })
 
-  it('leaves out the butler and its helpers, a turn judged to only report, a reply already handed to the session that asked for it, and what happened before the owner last touched Koloft', async () => {
+  it('leaves out the butler and its helpers, a finished turn Koloft is about to nudge into asking, a reply already handed to the session that asked for it, and what happened before the owner last touched Koloft', async () => {
     const { state, told, digest, mark, gathered } = setup()
     state.butlerSide.add('helper')
-    state.onlyReports.add('news')
+    state.aboutToAsk.add('news')
     digest.turnEnded('child', 'Done, reported to my parent.', true)
     mark('helper', 'approval')
     mark('news', 'turn-done')
@@ -155,12 +153,22 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     expect(told[0]).not.toContain('"coming title"')
   })
 
-  it('still names a session that was asking when it stopped, though its last turn only reported', async () => {
+  it('still names a session that was asking when it stopped, whatever the nudger says of it', async () => {
     const { state, told, mark, gathered } = setup()
-    state.onlyReports.add('asked')
+    state.aboutToAsk.add('asked')
     mark('asked', 'turn-done', { wasAsking: true })
     await gathered()
     expect(told[0]).toContain('"asked title"')
+  })
+
+  it('a session that asks is named with what it asks and the last thing it really said before', async () => {
+    const { told, digest, mark, gathered } = setup()
+    digest.turnEnded('fix', 'Tests are green.', false)
+    mark('fix', 'approval', { asked: 'Merge PR 12?' })
+    await gathered()
+    expect(told[0]).toContain(
+      '"fix title" (session fix-id, workspace koloft) asks the owner: "Merge PR 12?"; before that it said: "Tests are green.".'
+    )
   })
 
   it('names the sessions the owner worked with at the Mac just before leaving, so the butler can bring those first', async () => {
@@ -279,20 +287,15 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
     }
   })
 
-  it('waits up to a minute for the Assist to judge a finished turn, leaving it out when it was only news, and hands the rest on after a minute either way', async () => {
+  it('waits at most a minute for a card still on its way to Discord, then names that wait either way', async () => {
     const { state, told, mark, gathered } = setup()
-    mark('news', 'turn-done')
-    mark('slow', 'turn-done')
-    state.judging.add('news')
-    state.judging.add('slow')
+    state.askCardOnDiscord.set('slow', 'posting')
+    mark('slow', 'approval')
     await gathered()
     expect(told).toEqual([])
-    state.judging.delete('news')
-    state.onlyReports.add('news')
-    await vi.advanceTimersByTimeAsync(VERDICT_WAITED_AT_MOST_MS)
+    await vi.advanceTimersByTimeAsync(CARD_WAITED_AT_MOST_MS)
     expect(told).toHaveLength(1)
     expect(told[0]).toContain('"slow title"')
-    expect(told[0]).not.toContain('"news title"')
   })
 
   it('waits while the butler is in the middle of a turn, so the notice never joins a turn the owner’s words are in', async () => {
@@ -319,7 +322,8 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
           reply: 'Done.\n\nShall I open the PR?'
         },
         { kind: 'approval', sessionId: 's2' },
-        ...Array<typeof stopped>(11).fill(stopped)
+        { kind: 'approval', title: 'Ship', asks: 'Merge PR 12?', reply: 'Tests are green.' },
+        ...Array<typeof stopped>(10).fill(stopped)
       ],
       ['Notes', 'Plan']
     )
@@ -327,7 +331,8 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
       '(From Koloft:) The owner is away from Koloft, and these sessions changed since they last used it: ' +
         '1. "Fix login" (session s1, workspace koloft) finished its turn and waits; it said: "Done. Shall I open the PR?". ' +
         '2. "A session" (session s2) waits for an answer or an approval. ' +
-        '3. "Deps" stopped unexpectedly. 4. "Deps" stopped unexpectedly. 5. "Deps" stopped unexpectedly. ' +
+        '3. "Ship" asks the owner: "Merge PR 12?"; before that it said: "Tests are green.". ' +
+        '4. "Deps" stopped unexpectedly. 5. "Deps" stopped unexpectedly. ' +
         '6. "Deps" stopped unexpectedly. 7. "Deps" stopped unexpectedly. 8. "Deps" stopped unexpectedly. ' +
         '9. "Deps" stopped unexpectedly. 10. "Deps" stopped unexpectedly. ' +
         'And 3 more; koloft todo lists them all. ' +

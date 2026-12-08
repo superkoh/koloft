@@ -12,12 +12,6 @@ export const ASSIST_JOBS = [
     name: 'Translate a handover',
     does: 'The note a new session gets, in your language.',
     kind: 'smallAndQuick'
-  },
-  {
-    id: 'turn',
-    name: 'After each turn',
-    does: 'Decides whether a reply needs you or is only news, and offers one-click answers.',
-    kind: 'judgesAReply'
   }
 ] as const satisfies readonly PluginAssistJob[]
 

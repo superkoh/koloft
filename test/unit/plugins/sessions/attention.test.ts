@@ -96,7 +96,6 @@ describe('attention — a finished turn or an unexpected exit is news until the 
     t.onStatusChange('child', 'working', 'waiting')
     expect(t.list()).toEqual([])
     expect(changes.map((c) => c.event)).toEqual([])
-    expect(t.awaitingVerdict('child')).toBe(false)
     t.asking('child', true)
     expect(t.waitsOnApproval('child')).toBe(true)
   })
@@ -180,13 +179,12 @@ describe('attention — a finished turn or an unexpected exit is news until the 
     expect(changes.filter((c) => c.event).length).toBe(said)
   })
 
-  it('every finished turn that was no leftover question is handed to the verdict, seen or not', () => {
-    const { t } = makeTracker()
-    t.watching = () => 'tab-A'
+  it('a turn that only answered Koloft’s nudge, with no question, leaves its mark but says nothing', () => {
+    const { t, changes } = makeTracker()
+    t.onlyAnsweredANudge = (tabId) => tabId === 'tab-A'
     t.onStatusChange('tab-A', 'working', 'waiting')
-    t.asking('tab-B', true)
-    expect(t.awaitingVerdict('tab-A')).toBe(true)
-    expect(t.awaitingVerdict('tab-B')).toBe(false)
+    expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-A', kind: 'turn-done' })])
+    expect(changes.map((c) => c.event)).toEqual([null])
   })
 })
 

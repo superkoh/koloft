@@ -511,6 +511,7 @@ export class SessionTracker extends EventEmitter<{
   update: [SessionInfo[]]
   relocated: [{ tabId: string; dir: string; backendId: BackendId }]
   'tool-done': [ToolCall & { tabId: string }]
+  did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
   'turn-ended': [{ tabId: string; turn: TalkTurn }]
 }> {
@@ -1632,9 +1633,11 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      if (main && !turnedDown(b))
-        t.info.lastAction = claudeToolDid(call.name, call.input) ?? t.info.lastAction
-      if (t.caughtUp) this.emit('tool-done', { tabId: t.info.tabId, ...call })
+      const did = main && !turnedDown(b) ? claudeToolDid(call.name, call.input) : undefined
+      t.info.lastAction = did ?? t.info.lastAction
+      if (!t.caughtUp) continue
+      if (did) this.emit('did', { tabId: t.info.tabId, what: did })
+      this.emit('tool-done', { tabId: t.info.tabId, ...call })
     }
   }
 
@@ -1684,6 +1687,9 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant'
       }
     }
+    // CC§34
+    const failed = mainThread && obj.isApiErrorMessage === true ? t.turns.open() : undefined
+    if (failed) failed.cutShort = 'failed'
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (obj.type === 'user') {

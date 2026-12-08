@@ -986,6 +986,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   owesItsReply(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
+  openStarterOf(tabId: string): string | undefined
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
@@ -1603,6 +1604,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     waitsOnAnother,
     turnIsItsStarters,
+    openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
     messaged,
     sentItself,

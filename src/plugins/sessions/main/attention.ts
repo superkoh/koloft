@@ -1,6 +1,5 @@
 import {
   asksTheOwner,
-  isAFinishedTurn,
   isUnseenNews,
   type AttentionEvent,
   type AttentionSubject,
@@ -29,7 +28,7 @@ export class AttentionTracker {
   waitsOnAnother: (tabId: string) => boolean = () => false
   turnIsItsStarters: (tabId: string) => boolean = () => false
   watching: () => string | null = () => null
-  turnDone: (tabId: string) => void = () => {}
+  onlyAnsweredANudge: (tabId: string) => boolean = () => false
   outlivesKoloft: (tabId: string) => boolean = () => false
   turnTakenElsewhere: (tabId: string) => boolean = () => false
 
@@ -110,7 +109,7 @@ export class AttentionTracker {
     const notTheOwnersToLookAt =
       this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
     if (notTheOwnersToLookAt) return this.clear(tabId)
-    this.raise(tabId, 'turn-done', subject)
+    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
   }
 
   onExited(tabId: string, subject: AttentionSubject = {}): void {
@@ -119,11 +118,6 @@ export class AttentionTracker {
 
   waitsOnApproval(tabId: string): boolean {
     return this.pending.get(tabId)?.kind === 'approval'
-  }
-
-  awaitingVerdict(tabId: string): boolean {
-    const cur = this.pending.get(tabId)
-    return !!cur && isAFinishedTurn(cur)
   }
 
   seen(tabId: string, sessionId?: string): void {
@@ -180,13 +174,17 @@ export class AttentionTracker {
     return [...this.pending.values()]
   }
 
-  private raise(tabId: string, kind: 'turn-done' | 'exited', subject: AttentionSubject): void {
+  private raise(
+    tabId: string,
+    kind: 'turn-done' | 'exited',
+    subject: AttentionSubject,
+    quietly = false
+  ): void {
     const cur = this.pending.get(tabId)
     const watched = this.watching() === tabId
     const event: AttentionEvent = { ...subject, tabId, kind, at: Date.now(), ...(watched && SEEN) }
     this.pending.set(tabId, event)
     const alreadySaid = cur?.kind === kind && !cur.wasAsking
-    this.onChange(this.list(), watched || alreadySaid ? null : event)
-    if (kind === 'turn-done') this.turnDone(tabId)
+    this.onChange(this.list(), watched || alreadySaid || quietly ? null : event)
   }
 }

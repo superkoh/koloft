@@ -3,7 +3,7 @@ import { composePrompt } from '@core/prompt'
 import { FROM_KOLOFT } from '@plugins/sessions/api'
 
 export const DIGEST_GATHERS_MS = 30_000
-export const VERDICT_WAITED_AT_MOST_MS = 60_000
+export const CARD_WAITED_AT_MOST_MS = 60_000
 export const BUTLER_CHECKED_AGAIN_MS = 5_000
 export const ITEMS_PER_DIGEST = 10
 const REPLY_CHARS_QUOTED = 300
@@ -14,6 +14,7 @@ export interface DigestItem {
   title?: string
   sessionId?: string
   workspace?: string
+  asks?: string
   reply?: string
 }
 
@@ -26,9 +27,8 @@ export interface AwayDigestDeps {
   inRoom(tabId: string): boolean
   askCardOnDiscord(tabId: string): 'posted' | 'posting' | undefined
   touchedBeforeLeaving(): string[]
-  judging(tabId: string): boolean
-  onlyReports(tabId: string): boolean
-  sessionOf(mark: AttentionEvent): Omit<DigestItem, 'kind' | 'reply'>
+  aboutToAsk(tabId: string): boolean
+  sessionOf(mark: AttentionEvent): Omit<DigestItem, 'kind' | 'asks' | 'reply'>
   butlerBusy(): boolean
   tell(text: string): Promise<boolean>
   now(): number
@@ -51,9 +51,13 @@ function digestLine(item: DigestItem, n: number): string {
     item.sessionId && `session ${item.sessionId}`,
     item.workspace && `workspace ${item.workspace}`
   ].filter(Boolean)
+  const who = `${n}. "${item.title ?? 'A session'}"${where.length ? ` (${where.join(', ')})` : ''}`
   const reply = item.reply && quoteOf(item.reply, REPLY_CHARS_QUOTED)
-  const quoted = reply && item.kind === 'turn-done' ? `; it said: "${reply}"` : ''
-  return `${n}. "${item.title ?? 'A session'}"${where.length ? ` (${where.join(', ')})` : ''} ${HAPPENED[item.kind]}${quoted}.`
+  if (item.kind === 'exited') return `${who} ${HAPPENED.exited}.`
+  if (item.kind === 'turn-done')
+    return `${who} ${HAPPENED['turn-done']}${reply ? `; it said: "${reply}"` : ''}.`
+  const asks = item.asks && quoteOf(item.asks, REPLY_CHARS_QUOTED)
+  return `${who} ${asks ? `asks the owner: "${asks}"` : HAPPENED.approval}${reply ? `; before that it said: "${reply}"` : ''}.`
 }
 
 function touchedLine(titles: string[]): string {
@@ -102,11 +106,16 @@ export class AwayDigest {
   }
 
   private itemOf(m: AttentionEvent): DigestItem {
-    return { ...this.d.sessionOf(m), kind: m.kind, reply: this.lastReply.get(m.tabId) }
+    return {
+      ...this.d.sessionOf(m),
+      kind: m.kind,
+      asks: m.asked,
+      reply: this.lastReply.get(m.tabId)
+    }
   }
 
-  private onlyNewsOrHandedOff(m: AttentionEvent): boolean {
-    return isAFinishedTurn(m) && (this.handedOff.has(m.tabId) || this.d.onlyReports(m.tabId))
+  private handedOffOrAboutToAsk(m: AttentionEvent): boolean {
+    return isAFinishedTurn(m) && (this.handedOff.has(m.tabId) || this.d.aboutToAsk(m.tabId))
   }
 
   private later(ms: number): void {
@@ -122,7 +131,7 @@ export class AwayDigest {
         (m) =>
           m.at > since &&
           !this.d.butlerSide(m.tabId) &&
-          !this.onlyNewsOrHandedOff(m) &&
+          !this.handedOffOrAboutToAsk(m) &&
           !(m.kind !== 'exited' && this.d.inRoom(m.tabId)) &&
           !(m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posted')
       )
@@ -133,12 +142,10 @@ export class AwayDigest {
     const now = this.d.now()
     this.waitingSince ??= now
     const notSettled = fresh.some(
-      (m) =>
-        (m.kind === 'turn-done' && this.d.judging(m.tabId)) ||
-        (m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posting')
+      (m) => m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posting'
     )
     if (
-      (notSettled && now - this.waitingSince < VERDICT_WAITED_AT_MOST_MS) ||
+      (notSettled && now - this.waitingSince < CARD_WAITED_AT_MOST_MS) ||
       this.telling ||
       this.d.butlerBusy()
     )
