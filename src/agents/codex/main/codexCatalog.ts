@@ -4,7 +4,9 @@ import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
-import { textOrNull } from '../../../main/mcpServers'
+import { foldersUpToRepoTop, textOrNull, textsIn, type ConfigText } from '../../../main/mcpServers'
+import { realpathSafe } from '../../../main/projectInfo'
+import { folderTrustLevel } from './codexConfigTables.mjs'
 
 // CODEX§15
 const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
@@ -36,28 +38,67 @@ const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm
 const CODEX_SERVER_TABLE = /^\s*\[\s*mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*\]/
 const TURNED_OFF = /^\s*enabled\s*=\s*false\b/m
 
-// CODEX§15
-export function codexServers(configToml: string | null): McpServer[] {
+function serverNames(configToml: string | null): string[] {
   const text = configToml ?? ''
   const starts = [...text.matchAll(CODEX_TABLE)].map((m) => m.index ?? 0)
-  const names = starts.flatMap((start, i) => {
+  return starts.flatMap((start, i) => {
     const table = text.slice(start, starts[i + 1])
     const m = CODEX_SERVER_TABLE.exec(table)
     return m && !TURNED_OFF.test(table) ? [m[1] ?? m[2]] : []
   })
-  return [...new Set(names)].map((name) => ({ name, backend: 'codex' as const }))
+}
+
+// CODEX§15
+export function codexServers(configToml: string | null): McpServer[] {
+  return [...new Set(serverNames(configToml))].map((name) => ({ name, backend: 'codex' as const }))
+}
+
+// CODEX§40
+const PROJECT_CONFIG = '.codex/config.toml'
+
+// CODEX§40
+export function trustedLayers(configToml: string | null, upToRepoTop: string[]): string[] {
+  const levelOf = (folder: string): string | undefined => folderTrustLevel(configToml ?? '', folder)
+  const top = upToRepoTop[upToRepoTop.length - 1]
+  return upToRepoTop.filter((folder) => (levelOf(folder) ?? levelOf(top)) === 'trusted')
+}
+
+// CODEX§40
+export function codexProjectServers(
+  configToml: string | null,
+  projectFiles: ConfigText[]
+): McpServer[] {
+  const shared = new Set(serverNames(configToml))
+  return projectFiles.flatMap(({ text, onlyIn }) =>
+    [...new Set(serverNames(text))]
+      .filter((name) => !shared.has(name))
+      .map((name) => ({ name, backend: 'codex' as const, ...(onlyIn && { onlyIn }) }))
+  )
 }
 
 export const codexCatalog = (
   sharedConfig: () => string,
-  listedModels: () => Promise<ListedModel[] | undefined>
+  listedModels: () => Promise<ListedModel[] | undefined>,
+  holdsGit: (folder: string) => Promise<boolean>
 ): AgentCatalog => ({
   // CODEX§15 CODEX§17
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [
     path.join(path.dirname(sharedConfig()), 'skills')
   ],
-  // CODEX§15
-  mcpServersOn: async () => codexServers(await textOrNull(sharedConfig())),
+  // CODEX§15 CODEX§40
+  mcpServersOn: async (folders) => {
+    const configToml = await textOrNull(sharedConfig())
+    const walks = await Promise.all(
+      folders.map(async (onlyIn) => ({
+        onlyIn,
+        folders: trustedLayers(configToml, await foldersUpToRepoTop(realpathSafe(onlyIn), holdsGit))
+      }))
+    )
+    return [
+      ...codexServers(configToml),
+      ...codexProjectServers(configToml, await textsIn(walks, PROJECT_CONFIG))
+    ]
+  },
   listedModels,
   oneShot: codexOneShot
 })

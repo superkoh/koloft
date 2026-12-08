@@ -13,6 +13,16 @@ export function foldersUpToRoot(folder: string): string[] {
   return parent === folder ? [folder] : [folder, ...foldersUpToRoot(parent)]
 }
 
+// AGY§30 CODEX§40
+export async function foldersUpToRepoTop(
+  folder: string,
+  holdsGit: (folder: string) => Promise<boolean>
+): Promise<string[]> {
+  const up = foldersUpToRoot(folder)
+  const top = (await Promise.all(up.map(holdsGit))).indexOf(true)
+  return top < 0 ? [folder] : up.slice(0, top + 1)
+}
+
 export function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
