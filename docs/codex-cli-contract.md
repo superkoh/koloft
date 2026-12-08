@@ -3511,7 +3511,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `Question 1/1`). That an answer typed by Koloft never lands in that hidden window is
   **inferred, not checked**: Koloft types a digit only when the owner pressed no key since
   the question came, and an answer from Discord or the butler comes later than 0.9 s.
-- **An MCP server's form does not count down: it stays until a key answers it.**
+- **An MCP server's form does not count down: left alone for 150 s, it stayed until a key
+  answered it.**
   2026-12-08, codex-cli 0.169.0 (one run) and 0.174.0 (the npm `darwin-arm64` build, two
   runs). A throwaway `HOME` and `CODEX_HOME` with no login, `model_provider` a fake
   Responses server on localhost (`wire_api = "responses"`, a made-up `env_key`) that
@@ -3530,16 +3531,25 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     `McpServerElicitationRequestParams`.
   - Screens taken 5, 30, 60, 90, 115, 125 and 140 s after the request were the same: the
     form, no "auto-resolves" and no timer. The TUI sent no frame for request `0` and the
-    MCP server got nothing for 150 s, in every run, `tool_timeout_sec` set or not.
+    MCP server got nothing for 150 s, in all three runs (`tool_timeout_sec` unset: one run
+    on each build; 400: one run on 0.174.0). What the default MCP tool timeout is, and a
+    wait longer than 150 s, were not tried.
   - `2` at 150.0 s sent `{id: 0, result: {action: "accept", content: {colour: "Green"},
     _meta: null}}`; `serverRequest/resolved` came, the MCP server got `{action: "accept",
-    content: {colour: "Green"}}` and the turn completed ("Worked for 2m 30s"). Not tried:
-    Codex's own tool-approval form (§26), which comes as the same request.
+    content: {colour: "Green"}}` and the turn completed ("Worked for 2m 30s").
+  - Codex's own tool-approval form (§26) waits the same way. Same setup, the tool without
+    annotations and no `default_tools_approval_mode`, one run on each build: `Allow the
+    probe MCP server to run tool "ask_colour"?` with its four rows stayed for 150 s with no
+    timer and no frame from the TUI; `2` then sent `{action: "accept", content: null,
+    _meta: {persist: "session"}}` and the server's own form came next.
+  - F6 on that server form: 0.174.0 sent `{action: "decline", content: null, _meta:
+    null}` at once, the MCP server got `{action: "decline"}`, and the turn completed;
+    0.169.0 sent nothing in 10 s.
   - 0.174.0 draws the form with a `Server: probe` line under "Field 1/1 (1 required
     unanswered)", and its footer reads "enter to submit | f6 to decline | esc to cancel"
-    (0.169.0: "enter to submit | esc to cancel"). What F6 sends was not tried.
-  So the relay leaves this request as it is (`questionThatWaitsForTheOwner` rewrites only
-  `item/tool/requestUserInput`).
+    (0.169.0: "enter to submit | esc to cancel"); the approval form's footer has no F6.
+  So the relay leaves `mcpServer/elicitation/request` as it is
+  (`questionThatWaitsForTheOwner` rewrites only `item/tool/requestUserInput`).
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, and
   an elicitation `mode` other than `form`.
 
@@ -4393,7 +4403,8 @@ so its folders were not writable by default.
     "user"}}` (`_meta: null` on 0.161.0): the tool did not run, the screen read "Failed
     probe.ping / Error: user cancelled MCP tool call", the model got that line as the
     tool's output and the turn went on to complete; no "Conversation interrupted". `y`
-    sent nothing in 6 s. No key sent `decline`.
+    sent nothing in 6 s. No key sent `decline` (on 0.174.0 F6 does, on an MCP server's
+    own form: §20).
   - With `default_tools_approval_mode = "prompt"` on the entry the request's `_meta` has
     no `persist` key at all (not `null`), and the screen has only `1. Allow` and
     `2. Cancel`: `2` sent the cancel above, `1` the accept (0.169.0) and the next call
