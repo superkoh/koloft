@@ -1738,7 +1738,9 @@ export class SessionTracker extends EventEmitter<{
             t.openTools.delete(t.openTools.keys().next().value as string)
           t.openTools.set(b.id, { name: b.name, input: b.input ?? {}, main: mainThread })
         }
-        const labelField = TASK_LABEL_FIELD[b.name]
+        const labelField = Object.hasOwn(TASK_LABEL_FIELD, b.name)
+          ? TASK_LABEL_FIELD[b.name]
+          : undefined
         const label = labelField ? b.input?.[labelField] : undefined
         if (typeof label === 'string') {
           t.ledger.noteToolLabel(b.id, label)

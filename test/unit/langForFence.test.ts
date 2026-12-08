@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { langForFence } from '../../src/renderer/src/highlight'
+import { langForFence, langForPath } from '../../src/renderer/src/highlight'
 
 const GRAMMARS_HIGHLIGHT_TS_LOADS = [
   'typescript',
@@ -69,6 +69,14 @@ describe('langForFence', () => {
     expect(langForFence('plantuml')).toBe('text')
     expect(langForFence('')).toBe('text')
     expect(langForFence('   ')).toBe('text')
+  })
+
+  it('reads a fence, a file name or an extension named like a built-in object property as plain text', () => {
+    for (const name of ['constructor', '__proto__']) {
+      expect(langForFence(name)).toBe('text')
+      expect(langForPath(`/repo/${name}`)).toBe('text')
+      expect(langForPath(`/repo/a.${name}`)).toBe('text')
+    }
   })
 
   it('does not claim mermaid — the caller intercepts that fence before highlighting', () => {
