@@ -8,7 +8,7 @@ import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import {
   asRecord,
-  foldersUpToRoot,
+  foldersUpToRepoTop,
   jsonServers,
   listed,
   parsed,
@@ -127,16 +127,6 @@ async function workspacePlugins(workspace: string): Promise<AgyPlugin[]> {
     )
   )
   return each.flat()
-}
-
-// AGY§30
-export async function foldersUpToRepoTop(
-  folder: string,
-  holdsGit: (folder: string) => Promise<boolean>
-): Promise<string[]> {
-  const up = foldersUpToRoot(folder)
-  const top = (await Promise.all(up.map(holdsGit))).indexOf(true)
-  return top < 0 ? [folder] : up.slice(0, top + 1)
 }
 
 export const agyCatalog = (

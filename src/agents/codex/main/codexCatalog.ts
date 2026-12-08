@@ -1,10 +1,13 @@
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
-import { textOrNull } from '../../../main/mcpServers'
+import { repoKeyOf } from '../../../main/gitRepoKey'
+import { byReach, foldersUpToRepoTop, textOrNull } from '../../../main/mcpServers'
+import { folderTrustLevel } from './codexConfigTables.mjs'
 
 // CODEX§15
 const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
@@ -34,30 +37,98 @@ export const codexOneShot: AgentOneShot = {
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm
 const CODEX_SERVER_TABLE = /^\s*\[\s*mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*\]/
-const TURNED_OFF = /^\s*enabled\s*=\s*false\b/m
+const ENABLED = /^\s*enabled\s*=\s*(true|false)\b/m
 
-// CODEX§15
-export function codexServers(configToml: string | null): McpServer[] {
+function serverSwitches(configToml: string | null): [string, boolean | undefined][] {
   const text = configToml ?? ''
   const starts = [...text.matchAll(CODEX_TABLE)].map((m) => m.index ?? 0)
-  const names = starts.flatMap((start, i) => {
+  return starts.flatMap((start, i): [string, boolean | undefined][] => {
     const table = text.slice(start, starts[i + 1])
     const m = CODEX_SERVER_TABLE.exec(table)
-    return m && !TURNED_OFF.test(table) ? [m[1] ?? m[2]] : []
+    const enabled = ENABLED.exec(table)?.[1]
+    return m ? [[m[1] ?? m[2], enabled === undefined ? undefined : enabled === 'true']] : []
   })
-  return [...new Set(names)].map((name) => ({ name, backend: 'codex' as const }))
+}
+
+// CODEX§15 CODEX§40
+function turnedOnAcross(layersFarthestFirst: (string | null)[]): string[] {
+  const on = new Map<string, boolean>()
+  for (const layer of layersFarthestFirst)
+    for (const [name, enabled] of serverSwitches(layer))
+      on.set(name, enabled ?? on.get(name) ?? true)
+  return [...on].filter(([, isOn]) => isOn).map(([name]) => name)
+}
+
+export interface CodexLayers {
+  onlyIn: string
+  nearestFirst: (string | null)[]
+}
+
+// CODEX§15 CODEX§40
+export function codexServers(configToml: string | null, folders: CodexLayers[] = []): McpServer[] {
+  return byReach(
+    'codex',
+    turnedOnAcross([configToml]),
+    folders.map(({ onlyIn, nearestFirst }) => ({
+      onlyIn,
+      on: turnedOnAcross([configToml, ...[...nearestFirst].reverse()])
+    }))
+  )
+}
+
+// CODEX§40
+const PROJECT_CONFIG = '.codex/config.toml'
+
+// CODEX§40
+export function trustedLayers(
+  configToml: string | null,
+  upToRepoTop: string[],
+  mainCheckout: string | null
+): string[] {
+  const levelOf = (folder: string | null): string | undefined =>
+    folder === null ? undefined : folderTrustLevel(configToml ?? '', folder)
+  const top = upToRepoTop[upToRepoTop.length - 1]
+  return upToRepoTop.filter(
+    (folder) => (levelOf(folder) ?? levelOf(top) ?? levelOf(mainCheckout)) === 'trusted'
+  )
+}
+
+const realPath = (p: string): Promise<string> => fs.promises.realpath(p).catch(() => p)
+
+// CODEX§40
+async function mainCheckoutOf(top: string): Promise<string | null> {
+  const commonGitDir = await repoKeyOf(top)
+  return commonGitDir && path.basename(commonGitDir) === '.git' ? path.dirname(commonGitDir) : null
 }
 
 export const codexCatalog = (
   sharedConfig: () => string,
-  listedModels: () => Promise<ListedModel[] | undefined>
+  listedModels: () => Promise<ListedModel[] | undefined>,
+  holdsGit: (folder: string) => Promise<boolean>
 ): AgentCatalog => ({
   // CODEX§15 CODEX§17
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [
     path.join(path.dirname(sharedConfig()), 'skills')
   ],
-  // CODEX§15
-  mcpServersOn: async () => codexServers(await textOrNull(sharedConfig())),
+  // CODEX§15 CODEX§40
+  mcpServersOn: async (folders) => {
+    const configToml = await textOrNull(sharedConfig())
+    const layers = await Promise.all(
+      folders.map(async (onlyIn) => {
+        const upToTop = await foldersUpToRepoTop(await realPath(onlyIn), holdsGit)
+        const top = upToTop[upToTop.length - 1]
+        const mainCheckout =
+          folderTrustLevel(configToml ?? '', top) === undefined ? await mainCheckoutOf(top) : null
+        const nearestFirst = await Promise.all(
+          trustedLayers(configToml, upToTop, mainCheckout).map((folder) =>
+            textOrNull(path.join(folder, PROJECT_CONFIG))
+          )
+        )
+        return { onlyIn, nearestFirst }
+      })
+    )
+    return codexServers(configToml, layers)
+  },
   listedModels,
   oneShot: codexOneShot
 })

@@ -13,6 +13,16 @@ export function foldersUpToRoot(folder: string): string[] {
   return parent === folder ? [folder] : [folder, ...foldersUpToRoot(parent)]
 }
 
+// AGY§30 CODEX§40
+export async function foldersUpToRepoTop(
+  folder: string,
+  holdsGit: (folder: string) => Promise<boolean>
+): Promise<string[]> {
+  const up = foldersUpToRoot(folder)
+  const top = (await Promise.all(up.map(holdsGit))).indexOf(true)
+  return top < 0 ? [folder] : up.slice(0, top + 1)
+}
+
 export function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
@@ -36,6 +46,25 @@ export function listed(backend: BackendId, raw: unknown, onlyIn?: string): McpSe
 
 export function jsonServers(backend: BackendId, files: ConfigText[]): McpServer[] {
   return files.flatMap((f) => listed(backend, parsed(f.text).mcpServers, f.onlyIn))
+}
+
+export interface OnInFolder {
+  onlyIn: string
+  on: string[]
+}
+
+export function byReach(
+  backend: BackendId,
+  onWithNoProject: string[],
+  folders: OnInFolder[]
+): McpServer[] {
+  const everywhere = onWithNoProject.filter((name) => folders.every(({ on }) => on.includes(name)))
+  return [
+    ...everywhere.map((name) => ({ name, backend })),
+    ...folders.flatMap(({ onlyIn, on }) =>
+      on.filter((name) => !everywhere.includes(name)).map((name) => ({ name, backend, onlyIn }))
+    )
+  ]
 }
 
 export const textOrNull = (file: string): Promise<string | null> =>

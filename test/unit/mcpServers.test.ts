@@ -2,20 +2,24 @@ import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { foldersUpToRoot, jsonServers } from '../../src/main/mcpServers'
+import { foldersUpToRepoTop, foldersUpToRoot, jsonServers } from '../../src/main/mcpServers'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
-import { claudePlaywrightServers, claudeServers } from '../../src/agents/claude/main/claudeCatalog'
-import { codexServers } from '../../src/agents/codex/main/codexCatalog'
+import {
+  claudePlaywrightServers,
+  claudePluginServers,
+  claudeServers,
+  type PluginSwitches
+} from '../../src/agents/claude/main/claudeCatalog'
+import { codexServers, trustedLayers } from '../../src/agents/codex/main/codexCatalog'
 import {
   agyPluginServers,
-  foldersUpToRepoTop,
   workspacePluginsNotShadowed,
   type AgyPlugin
 } from '../../src/agents/agy/main/agyCatalog'
 
 describe('the MCP servers koloft todo lists for the workspaces on this Mac', () => {
-  // CC§22 AGY§30 CODEX§15
-  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json and every .mcp.json up to /, Codex’s config.toml, Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins, linked or not, and the workspace’s own plugins whose folder is inside it, in that order; a folder without plugin.json is no plugin and hides none', async () => {
+  // CC§22 CC§35 AGY§30 CODEX§15 CODEX§40
+  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json, every .mcp.json up to /, and its turned-on plugins’ servers as plugin:<plugin>:<server> — from .mcp.json with or without its mcpServers key and from each file or object the manifest names, the manifest’s winning a name clash, marked off or not, ${CLAUDE_PLUGIN_ROOT} filled in, none running the same command, arguments and env as a ~/.claude.json server or an earlier plugin’s while a .mcp.json server hides none — read from a local marketplace’s folder (a bare source under its pluginRoot, a ./ one from the marketplace’s top) or else the install; Codex’s config.toml and each trusted .codex/config.toml up to the repository’s top; Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins, linked or not, and the workspace’s own plugins whose folder is inside it, in that order; a folder without plugin.json is no plugin and hides none', async () => {
     const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mcp-')))
     const json = (file: string, value: unknown): void => {
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -31,7 +35,11 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     fs.mkdirSync(inRepo, { recursive: true })
     fs.mkdirSync(lone, { recursive: true })
     json(path.join(top, 'home', '.claude.json'), {
-      mcpServers: { everywhere: {}, off: { disabled: true } },
+      mcpServers: {
+        everywhere: {},
+        addedByMcpAdd: { type: 'stdio', command: 'npx', args: ['linear-mcp'], env: {} },
+        off: { disabled: true }
+      },
       projects: {
         [repo]: servers('underTheRepoKey'),
         [inRepo]: servers('underItsOwnPath'),
@@ -41,7 +49,92 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     json(path.join(inRepo, '.mcp.json'), servers('appFile'))
     json(path.join(repo, '.mcp.json'), servers('repoFile'))
     json(path.join(top, '.mcp.json'), servers('aboveFile'))
-    fs.writeFileSync(path.join(top, 'config.toml'), '[mcp_servers.cx]\ncommand = "cx"\n')
+    const claudeDir = path.join(top, 'home', '.claude')
+    json(path.join(claudeDir, 'settings.json'), {
+      enabledPlugins: {
+        'tracker@local': true,
+        'dotted@local': true,
+        'gh@remote': true,
+        'off@remote': false,
+        'never@remote': true
+      }
+    })
+    json(path.join(lone, '.claude', 'settings.json'), {
+      enabledPlugins: { 'gh@remote': false, 'proj@remote': false }
+    })
+    json(path.join(lone, '.claude', 'settings.local.json'), {
+      enabledPlugins: { 'proj@remote': true }
+    })
+    json(path.join(claudeDir, 'plugins', 'known_marketplaces.json'), {
+      local: {
+        source: { source: 'directory', path: path.join(top, 'market') },
+        installLocation: path.join(top, 'market')
+      },
+      remote: {
+        source: { source: 'github', repo: 'someone/plugins' },
+        installLocation: path.join(claudeDir, 'plugins', 'marketplaces', 'remote')
+      }
+    })
+    json(path.join(top, 'market', '.claude-plugin', 'marketplace.json'), {
+      name: 'local',
+      metadata: { pluginRoot: './plugins' },
+      plugins: [
+        { name: 'tracker', source: 'tracker' },
+        { name: 'dotted', source: './tools/dotted' }
+      ]
+    })
+    const runsItsOwnScript = { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/s.js'] }
+    const tracker = path.join(top, 'market', 'plugins', 'tracker')
+    json(path.join(tracker, '.mcp.json'), {
+      linear: { command: 'linear' },
+      likeAddedByMcpAdd: { args: ['linear-mcp'], command: 'npx' }
+    })
+    json(path.join(tracker, '.claude-plugin', 'plugin.json'), {
+      name: 'tracker',
+      mcpServers: ['./more.json', { notes: { command: 'notes' }, own: runsItsOwnScript }]
+    })
+    json(path.join(tracker, 'more.json'), servers('jira'))
+    json(path.join(top, 'market', 'tools', 'dotted', '.mcp.json'), servers('dot'))
+    const cached = (plugin: string): string => path.join(claudeDir, 'plugins', 'cache', plugin)
+    json(path.join(claudeDir, 'plugins', 'installed_plugins.json'), {
+      version: 2,
+      plugins: Object.fromEntries(
+        ['tracker@local', 'gh@remote', 'off@remote', 'proj@remote'].map((id) => [
+          id,
+          [{ scope: 'user', installPath: cached(id.split('@')[0]) }]
+        ])
+      )
+    })
+    json(path.join(cached('tracker'), '.mcp.json'), servers('staleCopy'))
+    json(path.join(cached('gh'), '.mcp.json'), servers('ghFile'))
+    json(path.join(cached('gh'), '.claude-plugin', 'plugin.json'), {
+      name: 'gh',
+      mcpServers: {
+        inline: { command: 'inline' },
+        markedOff: { command: 'off', disabled: true },
+        sameAsEverywhere: {},
+        ghFile: {},
+        likeAppFile: { command: 'appFile' },
+        own: runsItsOwnScript
+      }
+    })
+    json(path.join(cached('off'), '.mcp.json'), servers('offSrv'))
+    json(path.join(cached('proj'), '.mcp.json'), servers('projSrv'))
+    fs.writeFileSync(
+      path.join(top, 'config.toml'),
+      `[mcp_servers.cx]\ncommand = "cx"\n[projects."${repo}"]\ntrust_level = "trusted"\n`
+    )
+    const codexProject = (folder: string, ...names: string[]): void => {
+      fs.mkdirSync(path.join(folder, '.codex'), { recursive: true })
+      fs.writeFileSync(
+        path.join(folder, '.codex', 'config.toml'),
+        names.map((n) => `[mcp_servers.${n}]\ncommand = "${n}"\n`).join('')
+      )
+    }
+    codexProject(inRepo, 'cxApp', 'cx')
+    codexProject(repo, 'cxRepo')
+    codexProject(top, 'cxAbove')
+    codexProject(lone, 'cxLone')
     json(path.join(top, 'gemini', 'config', 'mcp_config.json'), servers('agyEverywhere'))
     json(path.join(inRepo, '.agents', 'mcp_config.json'), servers('agyApp'))
     json(path.join(repo, '.agents', 'mcp_config.json'), servers('agyRepo'))
@@ -87,13 +180,26 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
       })
       expect(await agents.mcpServersOn([inRepo, lone])).toEqual([
         { name: 'everywhere', backend: 'claude' },
+        { name: 'addedByMcpAdd', backend: 'claude' },
         { name: 'underTheRepoKey', backend: 'claude', onlyIn: inRepo },
         { name: 'underLone', backend: 'claude', onlyIn: lone },
         { name: 'appFile', backend: 'claude', onlyIn: inRepo },
         { name: 'repoFile', backend: 'claude', onlyIn: inRepo },
         { name: 'aboveFile', backend: 'claude', onlyIn: inRepo },
         { name: 'aboveFile', backend: 'claude', onlyIn: lone },
+        { name: 'plugin:tracker:linear', backend: 'claude' },
+        { name: 'plugin:tracker:jira', backend: 'claude' },
+        { name: 'plugin:tracker:notes', backend: 'claude' },
+        { name: 'plugin:tracker:own', backend: 'claude' },
+        { name: 'plugin:dotted:dot', backend: 'claude' },
+        { name: 'plugin:gh:inline', backend: 'claude', onlyIn: inRepo },
+        { name: 'plugin:gh:markedOff', backend: 'claude', onlyIn: inRepo },
+        { name: 'plugin:gh:likeAppFile', backend: 'claude', onlyIn: inRepo },
+        { name: 'plugin:gh:own', backend: 'claude', onlyIn: inRepo },
+        { name: 'plugin:proj:projSrv', backend: 'claude', onlyIn: lone },
         { name: 'cx', backend: 'codex' },
+        { name: 'cxRepo', backend: 'codex', onlyIn: inRepo },
+        { name: 'cxApp', backend: 'codex', onlyIn: inRepo },
         { name: 'agyEverywhere', backend: 'agy' },
         { name: 'agyApp', backend: 'agy', onlyIn: inRepo },
         { name: 'agyRepo', backend: 'agy', onlyIn: inRepo },
@@ -262,8 +368,102 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
     ).toEqual([p('dup', 'first'), p('loose', 'workspace')])
   })
 
-  // CC§22 AGY§30
-  it('a workspace in a sub-folder: Claude reads the project file of every folder up to /, Antigravity only up to the nearest folder holding .git even inside another repository, or only the workspace’s own outside a repository', async () => {
+  // CC§35
+  it('Claude: a plugin turned on in ~/.claude/settings.json reaches every folder unless a folder turns it off; a folder’s .claude/settings.local.json wins over its .claude/settings.json, which wins over the user’s, and a plugin on only in some folders reaches only those; a plugin server set up exactly like a server already reaching that folder, or like an earlier plugin’s, is left out there', () => {
+    const on = (switches: Record<string, boolean>): string =>
+      JSON.stringify({ enabledPlugins: switches })
+    const linear = { command: 'npx', args: ['linear-mcp'] }
+    const serversOf = new Map<string, [string, unknown][]>([
+      ['linear@m', [['issues', linear]]],
+      ['jira@m', [['tickets', { command: 'jira' }]]],
+      ['notes@m', [['pad', { command: 'pad' }]]],
+      [
+        'copy@m',
+        [
+          ['again', linear],
+          ['own', { command: 'npx', args: ['linear-mcp'], env: { A: '1' } }]
+        ]
+      ]
+    ])
+    const plain = (folder: string, ...texts: (string | null)[]): PluginSwitches => ({
+      folder,
+      texts,
+      entriesReachingIt: []
+    })
+    expect(
+      claudePluginServers(
+        on({ 'linear@m': true, 'jira@m': true, 'notes@m': false, 'copy@m': true }),
+        [],
+        [
+          plain('/work/shop', on({ 'jira@m': false }), on({ 'jira@m': true })),
+          plain('/work/blog', on({ 'jira@m': false, 'notes@m': true }), null)
+        ],
+        serversOf
+      )
+    ).toEqual([
+      { name: 'plugin:linear:issues', backend: 'claude' },
+      { name: 'plugin:copy:own', backend: 'claude' },
+      { name: 'plugin:jira:tickets', backend: 'claude', onlyIn: '/work/shop' },
+      { name: 'plugin:notes:pad', backend: 'claude', onlyIn: '/work/blog' }
+    ])
+    expect(
+      claudePluginServers(
+        on({ 'linear@m': true }),
+        [linear],
+        [plain('/work/shop'), { ...plain('/work/blog'), entriesReachingIt: [{ command: 'jira' }] }],
+        serversOf
+      )
+    ).toEqual([])
+    expect(claudePluginServers(null, [], [plain('/w', '{')], serversOf)).toEqual([])
+  })
+
+  // CODEX§40
+  it('Codex: a folder’s .codex/config.toml counts when that folder is trusted, or has no trust entry and its repository’s top is trusted, or, in a linked worktree with no entry of its own, its main checkout is; a server’s tables merge from config.toml down to the nearest layer, the last enabled written deciding, so a server on everywhere but turned off in one folder reaches only the others', () => {
+    const trust = (...entries: [string, string][]): string =>
+      entries
+        .map(([folder, level]) => `[projects."${folder}"]\ntrust_level = "${level}"\n`)
+        .join('')
+    const upToTop = ['/r/mid/leaf', '/r/mid', '/r']
+    expect(trustedLayers(trust(['/r', 'trusted']), upToTop, null)).toEqual(upToTop)
+    expect(trustedLayers(trust(['/r/mid', 'trusted']), upToTop, null)).toEqual(['/r/mid'])
+    expect(
+      trustedLayers(trust(['/r', 'untrusted'], ['/r/mid/leaf', 'trusted']), upToTop, null)
+    ).toEqual(['/r/mid/leaf'])
+    expect(trustedLayers(null, ['/lone'], null)).toEqual([])
+    const inWorktree = ['/wt/app', '/wt']
+    expect(trustedLayers(trust(['/main', 'trusted']), inWorktree, '/main')).toEqual(inWorktree)
+    expect(
+      trustedLayers(trust(['/main', 'trusted'], ['/wt', 'untrusted']), inWorktree, '/main')
+    ).toEqual([])
+    const home = [
+      '[mcp_servers.linear]',
+      'command = "x"',
+      '[mcp_servers.jira]',
+      'command = "j"',
+      'enabled = false'
+    ].join('\n')
+    expect(
+      codexServers(home, [
+        {
+          onlyIn: '/r',
+          nearestFirst: [
+            '[mcp_servers.notes]\nenabled = true\n',
+            '[mcp_servers.jira]\ncommand = "k"\n[mcp_servers.notes]\ncommand = "n"\nenabled = false\n',
+            null
+          ]
+        },
+        { onlyIn: '/s', nearestFirst: ['[mcp_servers.linear]\nenabled = false\n'] },
+        { onlyIn: '/t', nearestFirst: [] }
+      ])
+    ).toEqual([
+      { name: 'linear', backend: 'codex', onlyIn: '/r' },
+      { name: 'notes', backend: 'codex', onlyIn: '/r' },
+      { name: 'linear', backend: 'codex', onlyIn: '/t' }
+    ])
+  })
+
+  // CC§22 AGY§30 CODEX§40
+  it('a workspace in a sub-folder: Claude reads the project file of every folder up to /, Antigravity and Codex only up to the nearest folder holding .git even inside another repository, or only the workspace’s own outside a repository', async () => {
     expect(foldersUpToRoot('/work/mono/app')).toEqual([
       '/work/mono/app',
       '/work/mono',

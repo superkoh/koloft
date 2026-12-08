@@ -5407,3 +5407,72 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
 Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
+
+## 40. MCP servers from a project's `.codex/config.toml`, and from plugins
+
+Measured 2026-12-08, codex-cli 0.169.0 (Homebrew cask, macOS 27.2), `codex mcp list`
+(`--json` too), `codex plugin marketplace add`, `codex plugin add` and a Node client on a
+stdio `app-server` (`initialize`, `thread/start {cwd}`, `mcpServerStatus/list {threadId}`,
+`config/read {cwd}`), no login, a throwaway `HOME` and `CODEX_HOME`, every `OPENAI_*`,
+`CODEX*`, `KOLOFT_*` and `MCP_*` variable removed; stdio servers running `true`; one run per
+case. A thread's `mcpServerStatus/list` named the same servers as `codex mcp list` in the
+same folder in every case run both ways.
+
+- **A project's `.codex/config.toml` adds its `[mcp_servers.*]` only in a trusted folder.**
+  From the cwd up to the git top level, each folder's `.codex/config.toml` is read when that
+  folder is trusted (`[projects."<folder>"] trust_level = "trusted"` in the home's
+  `config.toml`), or, with no entry of its own, when the git top level is. With
+  `<repo>/.codex`, `<repo>/mid/.codex` and `<repo>/mid/leaf/.codex`, run in `leaf`: the
+  top trusted gave all three; `mid` alone trusted gave only `mid`'s; `leaf` alone, or `leaf`
+  trusted and the top `untrusted`, gave only `leaf`'s. A folder above the top level was
+  never read, and outside a repository only the cwd's own, when trusted (a trusted folder's
+  sub-folder got none). `config/read {cwd}` returned the project servers too.
+- **A linked worktree with no trust entry of its own follows its main checkout's.** With
+  only the main checkout trusted, `mcp list` in a linked worktree (`git worktree add`, its
+  `.codex/config.toml` checked out) listed that file's server; a second linked worktree with
+  its own `untrusted` entry listed none.
+- **A `[mcp_servers.<name>]` table that ends up with no `command` or `url` breaks the whole
+  config:** a trusted project layer with `[mcp_servers.x] enabled = true` (or only `args`)
+  and no `x` anywhere else made `codex mcp list` fail (`failed to load bootstrap
+  configuration … invalid transport in mcp_servers.x`), in the repository and its linked
+  worktree.
+- **A server's tables merge field by field, from the home's `config.toml` down to the
+  nearest layer, and the last `enabled` written decides.** With the home turning `homeon` on
+  and `homeoff` off, and the repository's top layer writing `[mcp_servers.homeon] enabled =
+  false`, `[mcp_servers.homeoff]` with a new `args` and no `enabled`, `repooff` (`enabled =
+  false`) and `repoon`, then `<repo>/sub`'s writing `repooff` `enabled = true` and `repoon`
+  `enabled = false`: run at the top, `homeon` off, `homeoff` off with the top's `args`,
+  `repooff` off, `repoon` on; run in `sub`, `repooff` on and `repoon` off; run outside, only
+  `homeon`, on.
+- **A server named in both the home's `config.toml` and a plugin is listed once**, the
+  `config.toml` one.
+- **Plugins carry MCP servers, under their own names.** A marketplace is a folder (or a git
+  repository) with `.agents/plugins/marketplace.json` (`{name, plugins: [{name, source:
+  {source: "local", path}}]}`); the binary's strings also name `.claude-plugin/marketplace.json`
+  and `.cursor-plugin/marketplace.json`. `codex plugin add <plugin>@<marketplace>` copied the
+  plugin to `<CODEX_HOME>/plugins/cache/<marketplace>/<plugin>/<version>/` and wrote
+  `[marketplaces.<name>]` and `[plugins."<plugin>@<marketplace>"] enabled = true` into
+  `config.toml`. A plugin's manifest is `.codex-plugin/plugin.json` or
+  `.claude-plugin/plugin.json`; its servers come from `.mcp.json` (`{"mcpServers": {…}}`) or
+  from a file the manifest's `mcpServers` string names. They list by their bare names, with
+  no plugin prefix, and one marked `enabled: false` shows as `disabled`.
+- **Only the cache is read, and only the home's own:** a server added to the marketplace's
+  plugin folder after `plugin add` was not listed, one added to the cache was. With three
+  version folders in one plugin's cache (`0.9.0`, `1.0.0`, `2.0.0`), only `2.0.0`'s servers
+  listed, and `plugin list` said `2.0.0`. `enabled = false` listed none of the plugin's
+  servers; `enabled = true` with the cache folder deleted listed none and `plugin list` said
+  `not installed`.
+- **A second `CODEX_HOME` whose `config.toml` is a link to the first's — how Koloft sets up
+  each Codex account (section 15) — got none of the first home's plugin servers**: `mcp
+  list` and an app-server thread there listed only the `config.toml` servers, `plugin list`
+  said `not installed`, and the app-server made no `plugins/` folder there. Whether a
+  signed-in start installs it there was not probed.
+- `config/read` returned no plugin server, so a reader of `config.mcp_servers` (section 26)
+  never sees one.
+- Not probed: a trust key written under a symlinked path, a plugin manifest's `mcpServers` object, and
+  the remote curated plugins a signed-in start fetches (section 15).
+
+Koloft dependents: `trustedLayers`, `mainCheckoutOf` and `codexServers` in
+`src/agents/codex/main/codexCatalog.ts`, which `koloft todo` lists per workspace; no plugin
+server is listed, since a tab on a Koloft account home does not load one (issue #3203);
+`foldersUpToRepoTop` in `src/main/mcpServers.ts`.
