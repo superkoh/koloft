@@ -80,6 +80,7 @@ export const agent = {
   // CODEX§10
   envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
+  strongestModelFamily: 'astra',
   // CODEX§14
   namedModels: [
     { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },
@@ -89,8 +90,8 @@ export const agent = {
   // CODEX§14
   picksByTaskTier: {
     'very simple': { model: 'luna', effort: 'low' },
-    normal: { model: 'sol', effort: 'medium' },
-    'very hard': { model: 'astra', effort: 'high' }
+    normal: { model: 'sol', effort: 'high' },
+    'very hard': { model: 'sol', effort: 'max' }
   },
   // CODEX§15
   smallJobModels: {

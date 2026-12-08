@@ -109,22 +109,22 @@ describe('U4 · whether a fable task runs on opus at xhigh instead', () => {
 
   it('no while an account is still unprobed or holds allowance, yes once every account was probed and has none or has spent it', async () => {
     const h = makeHarness([meta({ name: 'burned' }), meta({ name: 'plain' })])
-    expect(h.picker.standInForTheVeryHardModel()).toBeNull()
+    expect(h.picker.standInForTheStrongestModel()).toBeNull()
     h.setProbe('burned', { ok: true, usage: usage({ uoi: 0.99, soi: 'allowed', hasOi: true }) })
     h.setProbe('plain', { ok: true, usage: usage({ u5: 0.6, u7: 0.8 }) })
     await h.picker.pick()
-    expect(h.picker.standInForTheVeryHardModel()).toEqual(ON_OPUS)
+    expect(h.picker.standInForTheStrongestModel()).toEqual(ON_OPUS)
 
     const held = makeHarness([meta({ name: 'burned' }), meta({ name: 'fresh' })])
     held.setProbe('burned', { ok: true, usage: usage({ uoi: 0.99, soi: 'allowed', hasOi: true }) })
     held.setProbe('fresh', { ok: true, usage: usage({ uoi: 0.2, soi: 'allowed', hasOi: true }) })
     await held.picker.pick()
-    expect(held.picker.standInForTheVeryHardModel()).toBeNull()
+    expect(held.picker.standInForTheStrongestModel()).toBeNull()
   })
 
   it('no when the pool has no subscription at all, only API keys', () => {
     const keysOnly = makeHarness([meta({ name: 'key', kind: 'apikey' })])
-    expect(keysOnly.picker.standInForTheVeryHardModel()).toBeNull()
+    expect(keysOnly.picker.standInForTheStrongestModel()).toBeNull()
   })
 })
 

@@ -169,7 +169,7 @@ export class AccountPicker {
     )
   }
 
-  standInForTheVeryHardModel(): ModelPick | null {
+  standInForTheStrongestModel(): ModelPick | null {
     return this.fableLeft() ? null : STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT
   }
 
