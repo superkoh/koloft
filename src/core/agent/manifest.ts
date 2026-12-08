@@ -124,6 +124,7 @@ export interface AgentManifest {
   envNameOfItsSessionIdInCommandsItRuns: string
   modelEveryAccountTakes?: string
   normalTaskFamilyEveryAccountHas?: string
+  strongestModelFamily: string
   namedModels: readonly NamedModel[]
   modelsSomeAccountsNoLongerList?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>

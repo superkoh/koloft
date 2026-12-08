@@ -74,6 +74,7 @@ export const agent = {
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
   normalTaskFamilyEveryAccountHas: 'hydrogen',
+  strongestModelFamily: 'carbon',
   // AGY§21
   namedModels: [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
@@ -85,8 +86,8 @@ export const agent = {
   // AGY§21
   picksByTaskTier: {
     'very simple': { model: 'hydrogen', effort: 'low' },
-    normal: { model: 'neon', effort: 'medium' },
-    'very hard': { model: 'carbon', effort: 'high' }
+    normal: { model: 'neon', effort: 'high' },
+    'very hard': { model: 'neon', effort: 'xhigh' }
   },
   // AGY§21
   smallJobModels: {
