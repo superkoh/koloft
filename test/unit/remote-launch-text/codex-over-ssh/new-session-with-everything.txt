@@ -37,7 +37,22 @@ rm -f "$HOME/.koloft/codex-home/auth.json"
 mkdir -p "$H/rules" && printf '%s\n' 'prefix_rule(pattern=["playwright-cli"], decision="allow")' > "$H/rules/koloft-browser.rules" || exit 3
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; rm -rf "$H/skills/koloft"
 cd '/home/me/proj' || exit 3
-if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then grep -qxF "[projects.\"$d\"]" "$H/config.toml" 2>/dev/null || printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$d" >> "$H/config.toml"; fi
+set_table_line() {
+  koloft_tmp="$H/config.toml.koloft.$$"
+  touch "$H/config.toml" && h="$1" l="$2" k="$3" awk '
+NR == 1 && /\r$/ { e = "\r" }
+{ t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t\r]+$/, "", t) }
+t ~ /^\[/ { s = 0; d = 0 }
+d { next }
+t == ENVIRON["h"] && f { d = 1; next }
+t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
+t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
+s && t ~ ENVIRON["k"] { next }
+{ print }
+END { if (!f) printf "%s\n%s\n%s\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$H/config.toml" || mv "$koloft_tmp" "$H/config.toml"; }
+  rm -f "$koloft_tmp"
+}
+if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' ''; fi
 S="$HOME/.koloft/cx/table-instance/pty-t1"
 rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
 printf '%s' 'The owner'\''s own words, with a '\'' in them' > "$S.said"
