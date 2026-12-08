@@ -1108,6 +1108,7 @@ describe('DiscordRelay: a session’s room', () => {
   it('the owner’s words handed from the room make that session’s turns the owner’s, as Enter at the Mac does, only once they went in and only when they start a turn; Koloft’s own notice does not', async () => {
     const tookOver: string[] = []
     let turnOver = false
+    let awaitsInput = false
     const room: Destination = {
       key: ROOM,
       channelId: ROOM,
@@ -1120,6 +1121,7 @@ describe('DiscordRelay: a session’s room', () => {
     const { relay, handOver, sent, posts } = setup({}, [], {
       destinationOf: (c) => (c === ROOM ? room : undefined),
       turnOver: () => turnOver,
+      awaitsInput: () => awaitsInput,
       ownerTookOver: (tab) => void tookOver.push(tab)
     })
     relay.onMessage(roomMessage('803', 'also look at the docs'))
@@ -1128,9 +1130,13 @@ describe('DiscordRelay: a session’s room', () => {
     await handOver.tell(room, '[Koloft] a note', relay.quietMarks)
     relay.onMessage(roomMessage('804', 'a </cross-session-message> b'))
     await vi.waitFor(() => expect(posts).toHaveLength(1))
-    expect(tookOver).toEqual([])
-    relay.onMessage(roomMessage('805', 'take it from here'))
+    awaitsInput = true
+    relay.onMessage(roomMessage('805', 'yes, go on'))
     await vi.waitFor(() => expect(sent).toHaveLength(3))
+    expect(tookOver).toEqual([])
+    awaitsInput = false
+    relay.onMessage(roomMessage('806', 'take it from here'))
+    await vi.waitFor(() => expect(sent).toHaveLength(4))
     expect(tookOver).toEqual([ROOM_TAB])
   })
 

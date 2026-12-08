@@ -151,6 +151,10 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
+  private answersAnAsk(tab: string): boolean {
+    return this.d.status(tab) === 'approval' || this.d.awaitsInput(tab) || !!this.d.asks.askNow(tab)
+  }
+
   private answerMarks(answer: DiscordAnswer): HandingMarks {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
@@ -158,7 +162,7 @@ export class DiscordRelay {
     let startsATurn = false
     return {
       handing: (tab) => {
-        startsATurn = this.d.turnOver(tab)
+        startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)
