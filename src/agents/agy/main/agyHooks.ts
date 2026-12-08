@@ -40,7 +40,6 @@ export const AGY_COST_ENV = 'KOLOFT_AGY_COST'
 // AGY§11 AGY§13
 const SHOWN_CONVERSATION_SUFFIX = '.shown'
 const LEFT_CONVERSATIONS_SUFFIX = '.left'
-const LEFT_CONVERSATIONS_KEPT = 20
 
 // AGY§12
 const EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop'] as const
@@ -172,7 +171,7 @@ shown="$notice${SHOWN_CONVERSATION_SUFFIX}"; left="$notice${LEFT_CONVERSATIONS_S
 was="$([ -n "$notice" ] && cat "$shown" 2>/dev/null)"
 if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
   if [ -n "$was" ]; then
-    { grep -v -x -F "$id" "$left" 2>/dev/null; printf '%s\\n' "$was"; } | tail -n ${LEFT_CONVERSATIONS_KEPT} > "$left.$$" && mv -f "$left.$$" "$left"
+    { grep -v -x -F "$id" "$left" 2>/dev/null; printf '%s\\n' "$was"; } > "$left.$$" && mv -f "$left.$$" "$left"
   fi
   printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
 fi
