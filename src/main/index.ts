@@ -2676,6 +2676,7 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {

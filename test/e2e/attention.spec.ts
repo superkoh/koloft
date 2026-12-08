@@ -353,7 +353,7 @@ test.describe('attention markers come from real session-status transitions (shim
   })
 
   for (const parent of EVERY_TAB_KIND) {
-    test(`a ${parent.kind} turn that ends while a session it started still works is only news, told by code alone: looking at it clears the dot`, async ({
+    test(`a ${parent.kind} turn that ends while a session it started still works is only news, told by code alone: looking at it clears the dot; the first turn of the session it started is only news too, as it is the starter’s to ask about, and a turn the owner types into that session is not`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -383,6 +383,13 @@ test.describe('attention markers come from real session-status transitions (shim
 
         const hasEndedATurn = async (tab: string): Promise<boolean> => (await markAt(tab)) > 0
         await expect.poll(() => hasEndedATurn(helperTab), { timeout: 60_000 }).toBe(true)
+        expect((await markOn(page, helperTab))?.fyi).toBe(true)
+        const firstTurnEndedAt = await markAt(helperTab)
+        await typeToHelper('/answer what the owner typed here')
+        await expect
+          .poll(() => markAt(helperTab), { timeout: 60_000 })
+          .toBeGreaterThan(firstTurnEndedAt)
+        expect((await markOn(page, helperTab))?.fyi).toBeUndefined()
         const starter = (await sessionAsMainSeesIt(page, parentTab))!
         const beforeTheReport = await markAt(parentTab)
         await typeToHelper(

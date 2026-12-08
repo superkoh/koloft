@@ -562,7 +562,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§16
-  test('a session that agy started with koloft session new --name keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({
+  test('a session that agy started with koloft session new --name keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; its first turn is only news on its row, as it is its starter’s to ask about, and a turn the owner types into it is not; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({
     env
   }) => {
     installAgy(env)
@@ -597,6 +597,18 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         .poll(renames, { timeout: 30_000 })
         .toContainEqual(expect.objectContaining({ annotations: { title: 'kid-agy' } }))
       await expect(kidRow.locator('.ws-tab-title', { hasText: /^kid-agy$/ })).toHaveCount(1)
+      const kidMark = async (): Promise<{ at: number; fyi?: boolean } | undefined> =>
+        (await pendingAttention(page)).find((e) => e.tabId === kidTab)
+      await expect.poll(async () => (await kidMark())?.fyi, { timeout: 30_000 }).toBe(true)
+      const firstTurnEndedAt = (await kidMark())!.at
+      await page.evaluate(
+        ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+        [kidTab, 'what the owner typed here']
+      )
+      await expect
+        .poll(async () => (await kidMark())?.at ?? 0, { timeout: 60_000 })
+        .toBeGreaterThan(firstTurnEndedAt)
+      expect((await kidMark())?.fyi).toBeUndefined()
       await page.evaluate(
         ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
         [kidTab, `!koloft session send ${parent.id} all done`]

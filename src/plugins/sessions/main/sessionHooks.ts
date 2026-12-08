@@ -34,7 +34,7 @@ export function forgetAsksOfEndedTabs(
 export interface TurnParts {
   judge: Pick<NewsJudge, 'turnEnded' | 'prompted'>
   slash: Pick<SlashCommands, 'turnEnded' | 'bound'>
-  replies: { turnEnded(tabId: string, turn: Turn): boolean }
+  replies: { turnEnded(tabId: string, turn: Turn): boolean; prompted(tabId: string): void }
   asks: MadeLater<unknown>
   askBeforeAsksAreMade(tabId: string): void
 }
@@ -45,6 +45,7 @@ export function followEachTurn(
 ): { tookTheTurn(tabId: string): boolean } {
   const taken = new Set<string>()
   moments.listen(plugin.id, TURN_STARTED, (tabId) => d.judge.prompted(tabId))
+  moments.listen(plugin.id, TURN_STARTED, (tabId) => d.replies.prompted(tabId))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.judge.turnEnded(tabId, turn))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.slash.turnEnded(tabId, turn))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => {

@@ -133,6 +133,10 @@ function harness(
   verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
   turnEnded: (tabId: string, reply: string, said?: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
+  turnIsItsStarters: (tabId: string) => boolean
+  prompted: (tabId: string) => void
+  messaged: (tabId: string, fromSessionId: string) => void
+  sentItself: (toTabId: string, fromSessionId: string) => void
   sendFromInbox: (ref: string, text: string, toItsOwnSession: boolean) => Promise<SendResult>
   startForReply: ReturnType<typeof sessionVerb>['startForReply']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
@@ -299,6 +303,10 @@ function harness(
         at: 1
       }),
     waitsOnAnother: inner.waitsOnAnother,
+    turnIsItsStarters: inner.turnIsItsStarters,
+    prompted: inner.prompted,
+    messaged: inner.messaged,
+    sentItself: inner.sentItself,
     sendFromInbox: (ref, text, toItsOwnSession) =>
       inner.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
     startForReply: inner.startForReply,
@@ -1221,7 +1229,54 @@ describe('koloft session send', () => {
     )
   })
 
-  it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a child that reported itself is not repeated', async () => {
+  it('a turn the open session that started a child asked for is that session’s, from the first on: it is its starter’s to ask the owner about, and Koloft hands it the reply when the child did not report; a turn the owner started in the child is the child’s own, and so is every turn once the starter is closed', async () => {
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    const handedTo = (): string[] => h.lines.map((l) => `${l.tabId}: ${l.line}`)
+
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
+
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'An answer to what the owner typed here.')).toBe(false)
+
+    h.messaged('new-tab', 'me-session')
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'Did the next thing.')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(2))
+    expect(handedTo()[1]).toContain('Did the next thing.')
+
+    h.prompted('new-tab')
+    all[1].status = 'working'
+    h.messaged('new-tab', 'me-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnEnded('new-tab', 'I told my starter myself.')).toBe(false)
+    all[1].status = 'waiting'
+
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    all[0].alive = false
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Nobody is left to ask for me.')).toBe(false)
+    expect(handedTo()).toHaveLength(2)
+  })
+
+  it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {
     const h = harness(
       [
         session('me', 'codex', { nativeSessionId: CODEX_THREAD, title: 'Lead' }),
@@ -1245,7 +1300,9 @@ describe('koloft session send', () => {
     const handed = `(From the session "Check docs", id ${OTHER_THREAD}:) Found it.`
 
     await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.prompted('new-tab')
     h.turnEnded('new-tab', 'Found it.')
+    h.prompted('new-tab')
     h.turnEnded('new-tab', 'A later turn.')
     await vi.waitFor(() => expect(h.queued.map((q) => [q.tabId, q.text])).toEqual([['me', handed]]))
 

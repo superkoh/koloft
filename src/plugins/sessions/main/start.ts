@@ -102,6 +102,7 @@ export const start: PluginStart<
   const instructionAsksOrNone: ChannelDeps['instructionAsks'] = () =>
     instructionAsks ?? { views: () => [], answer: () => undefined }
   const sessionCommand = sessionVerb(d.session)
+  attention.turnIsItsStarters = sessionCommand.turnIsItsStarters
   const turnsTaken = followEachTurn(moments, {
     ...d.eachTurn,
     replies: sessionCommand,
