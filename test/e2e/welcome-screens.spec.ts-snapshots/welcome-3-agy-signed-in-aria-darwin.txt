@@ -12,6 +12,6 @@
       - tab "Codex"
       - tab "Antigravity CLI" [selected]
     - img
-    - text: "Signed in to Antigravity The account is named “Antigravity-2”. Add more in Settings ▸ Accounts: each new session then takes the one with the most left."
+    - text: "Signed in to Antigravity Add more in Settings ▸ Accounts: each new session then takes the one with the most left."
   - contentinfo:
     - button "Continue ↩"
