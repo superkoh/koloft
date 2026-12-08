@@ -122,6 +122,13 @@ export class SecretCards {
     )
   }
 
+  onDiscord(tabId: string): 'posted' | undefined {
+    const posted = [...this.shown].some(
+      ([id, s]) => !!s.placed && (this.d.asks.pendingAsk(id) ?? s.ask).tabId === tabId
+    )
+    return posted ? 'posted' : undefined
+  }
+
   private waiting(id: string): boolean {
     return this.d.asks.pendingAsk(id) !== undefined
   }

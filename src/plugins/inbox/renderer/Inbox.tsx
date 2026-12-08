@@ -32,8 +32,8 @@ import {
 import { useStore } from '@renderer/store'
 import { IconInbox } from '@renderer/icons'
 import { isComposing } from '@renderer/keys'
-import { openSessionRow, visitTab } from '@renderer/sessionClick'
-import { everyWorkspaceRows, relTime } from '@renderer/sessionRows'
+import { openRowOfSession, visitTab } from '@renderer/sessionClick'
+import { relTime } from '@renderer/sessionRows'
 import { useDismissOnOutside } from '@renderer/components/menuPlace'
 import { INBOX_PAGE } from '../plugin'
 import './inbox.css'
@@ -112,11 +112,7 @@ function openSessionRef(ref: string): void {
   if (st.tabs.some((t) => t.id === ref)) return visitTab(ref)
   const live = st.sessions.find((s) => s.sessionId === ref && s.alive && s.tabId)
   if (live?.tabId) return visitTab(live.tabId)
-  for (const ws of everyWorkspaceRows(st)) {
-    const row = ws.rows.find((r) => r.id === ref)
-    if (row) return openSessionRow(row, ws.workspace.path)
-  }
-  st.showToast('That session is not in the sidebar any more.')
+  if (!openRowOfSession(ref)) st.showToast('That session is not in the sidebar any more.')
 }
 
 function openLink(l: InboxLink): void {

@@ -399,4 +399,24 @@ describe('a secret asked while a card goes to Discord', () => {
     refused.asks.answer(refused.lastShown()[0].id, 'pw')
     expect(await answer).toEqual({ typed: 'pw' })
   })
+
+  it('says its card is on Discord only once Discord took it and while the ask waits, so the butler is told of an ask the owner cannot see there, and not of one they can', async () => {
+    const taken = setup()
+    void taken.asks.ask(ask, LONG)
+    await taken.posted()
+    await settle()
+    expect(taken.secretCards.onDiscord('tab-1')).toBe('posted')
+    expect(taken.secretCards.onDiscord('tab-other')).toBeUndefined()
+    taken.asks.answer(taken.lastShown()[0].id, 'pw')
+    expect(taken.secretCards.onDiscord('tab-1')).toBeUndefined()
+
+    const refused = setup({
+      place: async () => {
+        throw new Error('Discord answered 403')
+      }
+    })
+    void refused.asks.ask(ask, LONG)
+    await settle()
+    expect(refused.secretCards.onDiscord('tab-1')).toBeUndefined()
+  })
 })

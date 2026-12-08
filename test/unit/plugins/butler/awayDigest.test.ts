@@ -25,7 +25,7 @@ function setup() {
     onlyReports: new Set<string>(),
     butlerSide: new Set<string>(),
     inRoom: new Set<string>(),
-    instructionsCard: new Map<string, 'posted' | 'posting'>(),
+    askCardOnDiscord: new Map<string, 'posted' | 'posting'>(),
     touched: [] as string[]
   }
   const told: string[] = []
@@ -37,7 +37,7 @@ function setup() {
     marks: () => state.marks,
     butlerSide: (tab) => state.butlerSide.has(tab),
     inRoom: (tab) => state.inRoom.has(tab),
-    instructionsCard: (tab) => state.instructionsCard.get(tab),
+    askCardOnDiscord: (tab) => state.askCardOnDiscord.get(tab),
     touchedBeforeLeaving: () => state.touched,
     judging: (tab) => state.judging.has(tab),
     onlyReports: (tab) => state.onlyReports.has(tab),
@@ -133,16 +133,16 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
 
   it('leaves out a session’s wait for an Instructions change whose card is already in the butler’s channel, waits for a card still on its way, and names the wait when no card got out', async () => {
     const { state, told, mark, gathered } = setup()
-    state.instructionsCard.set('carded', 'posted')
+    state.askCardOnDiscord.set('carded', 'posted')
     mark('carded', 'approval')
     await gathered()
     expect(told).toEqual([])
 
-    state.instructionsCard.set('coming', 'posting')
+    state.askCardOnDiscord.set('coming', 'posting')
     mark('coming', 'approval')
     await gathered()
     expect(told).toEqual([])
-    state.instructionsCard.set('coming', 'posted')
+    state.askCardOnDiscord.set('coming', 'posted')
     await vi.advanceTimersByTimeAsync(BUTLER_CHECKED_AGAIN_MS)
     expect(told).toEqual([])
 

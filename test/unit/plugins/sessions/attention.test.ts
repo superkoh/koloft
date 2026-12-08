@@ -209,6 +209,14 @@ describe('attention — the sessions asking the owner are one list', () => {
     ])
     expect(asking.map((e) => e.tabId)).toEqual(['tab-asleep', 'tab-late'])
   })
+
+  it('two tabs that ask before their sessions have an id count as two', () => {
+    const asking = sessionsAskingTheOwner([
+      mark('tab-a', { kind: 'approval', at: 1, sessionId: '' }),
+      mark('tab-b', { kind: 'approval', at: 2, sessionId: '' })
+    ])
+    expect(asking.map((e) => e.tabId)).toEqual(['tab-a', 'tab-b'])
+  })
 })
 
 describe('attention — title and session snapshot survive the session they name', () => {

@@ -1,4 +1,4 @@
-import type { AttentionEvent, BackendId } from '@shared/types'
+import { isAFinishedTurn, type AttentionEvent, type BackendId } from '@shared/types'
 import { BACKEND_LABEL, runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import {
   CARD_SESSION,
@@ -506,9 +506,7 @@ export class KoloftInbox {
     const turn = this.finished.get(tabId)
     this.finished.delete(tabId)
     if (verdict.news || !turn?.forTheOwner || this.d.watching() === tabId) return
-    const m = this.d
-      .marks()
-      .find((x) => x.tabId === tabId && x.kind === 'turn-done' && !x.wasAsking)
+    const m = this.d.marks().find((x) => x.tabId === tabId && isAFinishedTurn(x))
     const s = this.d.sessionOfTab(tabId)
     if (!m?.sessionId || !s || this.d.inbox.find(KOLOFT, signalKey(m))) return
     try {

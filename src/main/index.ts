@@ -788,17 +788,20 @@ function attentionSubjectOf(tabId: string): AttentionSubject {
   return { title: s?.title, sessionId: s?.sessionId }
 }
 const tabsWithAPageWaiting = new Set<string>()
+function asksForASecret(tabId: string): boolean {
+  return !!secretAsks?.views().some((a) => a.tabId === tabId)
+}
 function waitsOnTheOwnerNow(tabId: string): boolean {
   return (
     runtime.statusOf(tabId) === 'approval' ||
-    !!secretAsks?.views().some((a) => a.tabId === tabId) ||
+    asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
 }
 function followItsAsk(tabId: string): void {
-  const asked = askingOf(tabId)
-  attention.asking(tabId, waitsOnTheOwnerNow(tabId), { ...attentionSubjectOf(tabId), asked })
+  if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
+  attention.asking(tabId, true, { ...attentionSubjectOf(tabId), asked: askingOf(tabId) })
 }
 function pagesWaitOnTheOwner(tabIds: string[]): void {
   const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
@@ -818,9 +821,7 @@ const presence = new OwnerPresence({
 })
 const AWAY_CHECKED_EVERY_MS = 30_000
 function handsOnKoloft(_e: unknown, input: { type: string }): void {
-  if (!isHandsOn(input.type) || !presence.handsOn().cameBack) return
-  const watched = watchedTab()
-  if (watched) ownerSees(watched)
+  if (isHandsOn(input.type) && presence.handsOn().cameBack) ownerSeesTheTabTheyWatch()
 }
 
 function ownerAway(): boolean {
@@ -934,7 +935,9 @@ function retractStaleOsNotifications(pending: AttentionEvent[]): void {
     if (!pending.some((ev) => ev.tabId === tabId)) withdrawOsNotification(tabId)
 }
 
-function ownerSees(tabId: string): void {
+function ownerSeesTheTabTheyWatch(): void {
+  const tabId = watchedTab()
+  if (!tabId) return
   attention.seen(tabId, sessionOfTab(tabId)?.sessionId || sleepers.get(tabId)?.sessionId)
   withdrawOsNotification(tabId)
 }
@@ -2276,8 +2279,7 @@ function createWindow(): void {
     sendToRenderer(CH.window.focus, true)
     if (blurredAt && Date.now() - blurredAt > WEBGL_REPAIR_BLUR_MS) requestWebglRepair()
     blurredAt = 0
-    const watched = watchedTab()
-    if (watched) ownerSees(watched)
+    ownerSeesTheTabTheyWatch()
     void freshness?.sweep({ host: null })
   })
   mainWindow.on('blur', () => {
@@ -2865,8 +2867,6 @@ app.whenReady().then(() => {
       koloftInbox.asked(tabId)
     }
   })
-  const waitsBesidesInstructions = (tabId: string): boolean =>
-    runtime.statusOf(tabId) === 'approval' || !!secretAsks?.views().some((a) => a.tabId === tabId)
   const ownerWaits = { waitsOnTheOwner: followItsAsk, ownerAnswered: followItsAsk }
   const secrets = buildSecretAsks({ owner: ownerWaits })
   const instructions = buildInstructionAsks({
@@ -3006,8 +3006,10 @@ app.whenReady().then(() => {
     marks: () => attention.list(),
     butlerSide,
     inRoom: (tabId) => !!roomOfTab(tabId),
-    instructionsCard: (tabId) =>
-      waitsBesidesInstructions(tabId) ? undefined : instructionCardsNow.onDiscord(tabId),
+    askCardOnDiscord: (tabId) => {
+      if (runtime.statusOf(tabId) === 'approval') return undefined
+      return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
+    },
     touchedBeforeLeaving: () => touchedBefore(presence.lastHandsAt()),
     judging: (tabId) => newsJudge.judging(tabId),
     onlyReports: (tabId) => newsJudge.onlyReports(tabId),
@@ -5061,7 +5063,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           lastTabTheOwnerLookedAt = tabId ?? lastTabTheOwnerLookedAt
           guard?.lookedAtChanged()
           if (tabId) runtime.noteActivity(tabId)
-          if (tabId && watchedTab() === tabId) ownerSees(tabId)
+          ownerSeesTheTabTheyWatch()
           rememberOpenTabs()
         },
         readDefaults: async (workspacePath) => {

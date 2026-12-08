@@ -11,7 +11,7 @@ import {
   marqueeAnim,
   mixesBackends,
   askedBeforeItStopped,
-  nextAsking,
+  askingInTurnAfter,
   tabOfMark,
   unreadMarkClass,
   paneWidthFromDrag,
@@ -628,8 +628,20 @@ describe('mixesBackends (when a row list shows method icons)', () => {
   })
 })
 
-describe('nextAsking (⌘J and the bell: walk the sessions asking the owner, longest wait first)', () => {
+describe('askingInTurnAfter (⌘J and the bell: walk the sessions asking the owner, longest wait first)', () => {
   const asks = (tabId: string, at: number): AttentionEvent => ({ tabId, kind: 'approval', at })
+  const nextAsking = (
+    pending: AttentionEvent[],
+    activeTab: { id: string; sessionId?: string } | undefined
+  ): AttentionEvent | undefined => askingInTurnAfter(pending, activeTab)[0]
+
+  it('lists every asking session in the order to try them, the one you are on last, so one that leads to no tab and no row is passed by for the next', () => {
+    const pending = [asks('c', 30), asks('a', 10), asks('b', 20)]
+    const inTurn = (from: string | undefined): string[] =>
+      askingInTurnAfter(pending, from ? { id: from } : undefined).map((e) => e.tabId)
+    expect(inTurn('a')).toEqual(['b', 'c', 'a'])
+    expect(inTurn(undefined)).toEqual(['a', 'b', 'c'])
+  })
 
   it('picks the session that has asked longest, whatever order the list holds them in, and never one that only has news', () => {
     const pending: AttentionEvent[] = [
@@ -755,10 +767,14 @@ describe('rowLookups (which tab, live session and attention mark belong to a sid
     expect(look.sessionOn('pty-none')).toBeUndefined()
   })
 
-  it('a row’s attention mark is the earliest one naming its session or its tab', () => {
-    expect(look.attentionOn('s-1', 'pty-1')).toBe(bySession)
+  it('a row’s attention mark is one naming its session or its tab: the one asking the owner before unseen news, unseen news before seen, the earliest among equals', () => {
+    expect(look.attentionOn('s-1', 'pty-1')).toBe(byTab)
+    expect(look.attentionOn('s-1', undefined)).toBe(bySession)
     expect(look.attentionOn('s-other', 'pty-1')).toBe(byTab)
     expect(look.attentionOn('s-other', undefined)).toBeUndefined()
-    expect(rowLookups([], [], [byTab, bySession]).attentionOn('s-1', 'pty-1')).toBe(byTab)
+    const seen: AttentionEvent = { tabId: 'pty-1', kind: 'turn-done', at: 1, seen: true }
+    const later: AttentionEvent = { ...bySession, tabId: 'pty-y', at: 9 }
+    expect(rowLookups([], [], [seen, bySession, later]).attentionOn('s-1', 'pty-1')).toBe(bySession)
+    expect(rowLookups([], [], [seen]).attentionOn('s-1', 'pty-1')).toBe(seen)
   })
 })

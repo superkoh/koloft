@@ -1,4 +1,4 @@
-import type { AttentionEvent, AttentionKind } from '@shared/types'
+import { isAFinishedTurn, type AttentionEvent, type AttentionKind } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { FROM_KOLOFT } from '@plugins/sessions/api'
 
@@ -24,7 +24,7 @@ export interface AwayDigestDeps {
   marks(): AttentionEvent[]
   butlerSide(tabId: string): boolean
   inRoom(tabId: string): boolean
-  instructionsCard(tabId: string): 'posted' | 'posting' | undefined
+  askCardOnDiscord(tabId: string): 'posted' | 'posting' | undefined
   touchedBeforeLeaving(): string[]
   judging(tabId: string): boolean
   onlyReports(tabId: string): boolean
@@ -106,7 +106,7 @@ export class AwayDigest {
   }
 
   private onlyNewsOrHandedOff(m: AttentionEvent): boolean {
-    return !m.wasAsking && (this.handedOff.has(m.tabId) || this.d.onlyReports(m.tabId))
+    return isAFinishedTurn(m) && (this.handedOff.has(m.tabId) || this.d.onlyReports(m.tabId))
   }
 
   private later(ms: number): void {
@@ -122,9 +122,9 @@ export class AwayDigest {
         (m) =>
           m.at > since &&
           !this.d.butlerSide(m.tabId) &&
-          !(m.kind === 'turn-done' && this.onlyNewsOrHandedOff(m)) &&
+          !this.onlyNewsOrHandedOff(m) &&
           !(m.kind !== 'exited' && this.d.inRoom(m.tabId)) &&
-          !(m.kind === 'approval' && this.d.instructionsCard(m.tabId) === 'posted')
+          !(m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posted')
       )
     if (!fresh.length || !this.d.away() || !this.d.reachable()) {
       this.waitingSince = undefined
@@ -135,7 +135,7 @@ export class AwayDigest {
     const notSettled = fresh.some(
       (m) =>
         (m.kind === 'turn-done' && this.d.judging(m.tabId)) ||
-        (m.kind === 'approval' && this.d.instructionsCard(m.tabId) === 'posting')
+        (m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posting')
     )
     if (
       (notSettled && now - this.waitingSince < VERDICT_WAITED_AT_MOST_MS) ||

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
 import { gitInit, startSessionIn, clickAppMenuItem, switchToRow, wsRows } from './helpers/p1'
 import { BROWSER_PARTITION } from '../../src/shared/types'
@@ -818,6 +818,44 @@ window.__goFull = function () {
       await expect(rowA).not.toHaveClass(/\bst-approval\b/)
       await expect(rowA.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(0)
       await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('a session whose page still waits for a permission is the same ask, under the same time, when a page in another session asks too', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    const askMic = (guest: Page): Promise<void> =>
+      guest.evaluate(() => (window as unknown as { __askMic(): void }).__askMic())
+    try {
+      const { guest: pageOfA, rowA } = await pageInSessionAThenSessionBOnScreen(
+        app,
+        page,
+        env,
+        server.page('/asks-first', ASKS_WHEN_TOLD),
+        { shutTheWorkbenchInA: true }
+      )
+      const tabA = (await rowA.getAttribute('data-tab-id'))!
+      const askOfA = async (): Promise<number | undefined> =>
+        (await pendingAttention(page)).find((m) => m.tabId === tabA && m.kind === 'approval')?.at
+      await askMic(pageOfA)
+      await expect.poll(askOfA, { timeout: 30_000 }).toBeGreaterThan(0)
+      const askedAt = await askOfA()
+
+      await browserSession(page)
+      const second = server.page('/asks-second', ASKS_WHEN_TOLD)
+      await typeInAddressBar(page, second)
+      const pageOfB = await guestByUrl(app, second)
+      await closeBrowser(page)
+      await startSessionIn(page, 'ws-a')
+      await askMic(pageOfB)
+      await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 30_000 }).toBe('2')
+      expect(await askOfA()).toBe(askedAt)
     } finally {
       await server.close()
     }

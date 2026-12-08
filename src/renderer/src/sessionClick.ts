@@ -3,11 +3,11 @@ import { isRemoteKey } from '@shared/remoteKey'
 import { adoptionSettled } from './adoption'
 import { resumeInFlight, resumeSession, wakeTab } from './resumeFlow'
 import {
+  askingInTurnAfter,
   endedTabOf,
   everyWorkspaceRows,
   isOrphanRow,
   liveTabOf,
-  nextAsking,
   tabOfMark
 } from './sessionRows'
 import { useStore } from './store'
@@ -37,18 +37,23 @@ export function visitAndReveal(tabId: string): void {
 
 export function visitNextAsking(): void {
   const st = useStore.getState()
-  const next = nextAsking(
-    st.attention,
-    st.tabs.find((t) => t.id === st.activeTabId)
-  )
-  if (!next) return
-  const tab = tabOfMark(next, st.tabs)
-  if (tab?.id === st.activeTabId) return st.revealTab(tab.id)
-  if (tab) return visitAndReveal(tab.id)
-  for (const ws of everyWorkspaceRows(st)) {
-    const row = ws.rows.find((r) => r.id === next.sessionId)
-    if (row) return openSessionRow(row, ws.workspace.path)
+  const activeTab = st.tabs.find((t) => t.id === st.activeTabId)
+  for (const mark of askingInTurnAfter(st.attention, activeTab)) {
+    const tab = tabOfMark(mark, st.tabs)
+    if (tab?.id === st.activeTabId) return st.revealTab(tab.id)
+    if (tab) return visitAndReveal(tab.id)
+    if (mark.sessionId && openRowOfSession(mark.sessionId)) return
   }
+}
+
+export function openRowOfSession(sessionId: string): boolean {
+  for (const ws of everyWorkspaceRows(useStore.getState())) {
+    const row = ws.rows.find((r) => r.id === sessionId)
+    if (!row) continue
+    openSessionRow(row, ws.workspace.path)
+    return true
+  }
+  return false
 }
 
 export function openSessionRow(row: SessionRow, wsPath: string): void {

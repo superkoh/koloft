@@ -1,5 +1,6 @@
 import {
   asksTheOwner,
+  isAFinishedTurn,
   isUnseenNews,
   type AttentionEvent,
   type AttentionSubject,
@@ -11,6 +12,10 @@ export type SavedMark = AttentionEvent & { sessionId: string }
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
 const SEEN = { seen: true } as const
+
+function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent {
+  return !!e && asksTheOwner(e) && !e.stoppedByRestart
+}
 
 export function turnJustEnded(prev: SessionStatus | undefined, next: SessionStatus): boolean {
   return next === 'waiting' && (prev === 'working' || prev === 'approval')
@@ -53,7 +58,7 @@ export class AttentionTracker {
     if (!carried) return
     const askingHere = this.pending.get(tabId)
     for (const e of this.list()) if (e.sessionId === sessionId) this.pending.delete(e.tabId)
-    const sameAsk = asksTheOwner(carried) && !carried.stoppedByRestart
+    const sameAsk = itsAskMayStillShow(carried)
     if (askingHere?.kind === 'approval' && askingHere !== carried)
       this.pending.set(tabId, { ...askingHere, sessionId, ...(sameAsk && { at: carried.at }) })
     else if (asksTheOwner(carried))
@@ -80,7 +85,7 @@ export class AttentionTracker {
       return this.onChange(this.list(), null)
     }
     if (!asks) return
-    const sameAskAsBefore = cur?.wasAsking && !cur.stoppedByRestart
+    const sameAskAsBefore = itsAskMayStillShow(cur)
     const at = sameAskAsBefore ? cur.at : Date.now()
     const event: AttentionEvent = { ...subject, tabId, kind: 'approval', at }
     this.pending.set(tabId, event)
@@ -96,7 +101,7 @@ export class AttentionTracker {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
-      const mayAskAgain = cur?.wasAsking && !cur.stoppedByRestart && this.outlivesKoloft(tabId)
+      const mayAskAgain = itsAskMayStillShow(cur) && this.outlivesKoloft(tabId)
       if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
       else this.askKeptThroughWorking.add(tabId)
       return
@@ -118,7 +123,7 @@ export class AttentionTracker {
 
   awaitingVerdict(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    return cur?.kind === 'turn-done' && !cur.wasAsking
+    return !!cur && isAFinishedTurn(cur)
   }
 
   seen(tabId: string, sessionId?: string): void {

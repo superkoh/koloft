@@ -721,10 +721,14 @@ export function isUnseenNews(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'see
 export function sessionsAskingTheOwner<E extends AttentionEvent>(pending: readonly E[]): E[] {
   const asking = new Map<string, E>()
   for (const e of [...pending].sort((a, b) => a.at - b.at)) {
-    const session = e.sessionId ?? e.tabId
+    const session = e.sessionId || e.tabId
     if (asksTheOwner(e) && !asking.has(session)) asking.set(session, e)
   }
   return [...asking.values()]
+}
+
+export function isAFinishedTurn(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): boolean {
+  return e.kind === 'turn-done' && !e.wasAsking
 }
 
 export interface OsOutletsSeenByTests {

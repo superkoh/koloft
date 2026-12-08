@@ -230,13 +230,17 @@ export function tabOfMark<T extends { id: string; sessionId?: string }>(
   return tabs.find((t) => markOn(mark, t.id, t.sessionId))
 }
 
-export function nextAsking(
+export function askingInTurnAfter(
   pending: readonly AttentionEvent[],
   activeTab: { id: string; sessionId?: string } | undefined
-): AttentionEvent | undefined {
+): AttentionEvent[] {
   const asking = sessionsAskingTheOwner(pending)
   const here = asking.findIndex((e) => !!activeTab && markOn(e, activeTab.id, activeTab.sessionId))
-  return asking[(here + 1) % asking.length]
+  return [...asking.slice(here + 1), ...asking.slice(0, here + 1)]
+}
+
+export function mostPressing(marks: readonly AttentionEvent[]): AttentionEvent | undefined {
+  return marks.find(asksTheOwner) ?? marks.find(isUnseenNews) ?? marks[0]
 }
 
 export function liveTabOf(
@@ -317,7 +321,7 @@ export function rowLookups<S extends { sessionId: string; tabId: string; alive: 
       return liveTabOfSession.get(row.id)?.tabId ?? openTabOfSession.get(row.id)?.id
     },
     sessionOn: (tabId) => sessionOnTab.get(tabId),
-    attentionOn: (rowId, tabId) => attention.find((e) => markOn(e, tabId, rowId)),
+    attentionOn: (rowId, tabId) => mostPressing(attention.filter((e) => markOn(e, tabId, rowId))),
     hasAliveTab: (sessionId) => aliveTabSessions.has(sessionId)
   }
 }
