@@ -8,9 +8,14 @@ if [ -n "$log" ]; then
   printf '%s\n' "$logged" >> "$log" 2>/dev/null
 fi
 id="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversation_id" *: *"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')"
-shown="$KOLOFT_NOTICE.shown-conversation"
-if [ -n "$id" ] && [ -n "$KOLOFT_NOTICE" ] && [ "$(cat "$shown" 2>/dev/null)" != "$id" ]; then
-  printf '%s' "$id" > "$shown" 2>/dev/null
+notice="$KOLOFT_NOTICE"
+shown="$notice.shown"; left="$notice.left"
+was="$([ -n "$notice" ] && cat "$shown" 2>/dev/null)"
+if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
+  if [ -n "$was" ]; then
+    { grep -v -x -F "$id" "$left" 2>/dev/null; printf '%s\n' "$was"; } | tail -n 20 > "$left.$$" && mv -f "$left.$$" "$left"
+  fi
+  printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
 fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
   if [ -n "$id" ]; then

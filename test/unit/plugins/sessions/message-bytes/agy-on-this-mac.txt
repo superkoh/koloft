@@ -1,7 +1,7 @@
 === koloft session send from a Claude Code session on this Mac, the target idle ===
 the sender sees: exit 0: Sent to Target.
 agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"(From the session \"Claude sender\", id <session id>:) Please check the build."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-Koloft noted in pty-target.notice.shown-conversation: "<session id>"
+Koloft noted in pty-target.notice.shown: "<session id>"
 
 === koloft session send from a Codex session on this Mac, the target idle ===
 the sender sees: exit 0: Sent to Target.
