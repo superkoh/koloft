@@ -308,6 +308,15 @@ export async function sessionInRow(page: Page, row: Locator): Promise<string | u
   return boundSessionId(page, await row.getAttribute('data-tab-id'))
 }
 
+export async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  return page.evaluate(
+    (id) =>
+      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
+    tabId
+  )
+}
+
 export async function untilTheRowHoldsANewSession(
   page: Page,
   row: Locator,
