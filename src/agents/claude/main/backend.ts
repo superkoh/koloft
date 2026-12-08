@@ -551,7 +551,7 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
-    return this.startingOccupantOf(target)
+    return this.startingOccupantOf(realThroughItsParent(target))
   }
 
   private startingOccupantOf(dir: string): string | null {
@@ -559,15 +559,18 @@ export class ClaudeBackend implements SessionBackend {
     return null
   }
 
-  private async inFolder<R extends { ok: true; id: string } | { ok: false }>(
+  private async inFolder(
     at: string,
-    start: () => Promise<R>
-  ): Promise<R> {
+    start: () => Promise<CreateTabResult>
+  ): Promise<CreateTabResult> {
     const tree = worktreeFolderAround(barePath(at))
     if (!tree) return start()
-    const place: { folder: string; tabId?: string } = { folder: this.d.hosts.of(at).keyed(tree) }
+    const folder = isRemoteKey(at)
+      ? this.d.hosts.of(at).keyed(tree)
+      : realThroughItsParent(path.resolve(tree))
+    const place: { folder: string; tabId?: string } = { folder }
     this.startingIn.add(place)
-    let made: R | undefined
+    let made: CreateTabResult | undefined
     try {
       return (made = await start())
     } finally {
@@ -576,7 +579,7 @@ export class ClaudeBackend implements SessionBackend {
     }
   }
 
-  private trackerKnows(tabId: string): void {
+  private noLongerStarting(tabId: string): void {
     for (const place of this.startingIn) if (place.tabId === tabId) this.startingIn.delete(place)
   }
 
@@ -692,6 +695,7 @@ export class ClaudeBackend implements SessionBackend {
     }
     this.d.pty.kill(tabId)
     this.d.tracker.untrack(tabId)
+    this.noLongerStarting(tabId)
   }
 
   private rememberClosedClaude(sessionId: string): void {
@@ -754,7 +758,7 @@ export class ClaudeBackend implements SessionBackend {
     if (!registeredByTabRoot(obj.pid, this.d.pty.pidOf(obj.tabId))) return
     const cwd = obj.cwd && obj.cwd.length ? obj.cwd : os.homedir()
     this.d.tracker.track(obj.tabId, cwd)
-    this.trackerKnows(obj.tabId)
+    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -766,7 +770,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   onPtyExit(tabId: string, crashed: boolean): void {
-    this.trackerKnows(tabId)
+    this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1283,8 +1287,7 @@ export class ClaudeBackend implements SessionBackend {
 
   async resume(req: SessionResumeRequest): Promise<SessionResumeResult> {
     try {
-      const at = typeof req?.cwd === 'string' ? req.cwd : ''
-      return await this.inFolder(at, () => this.resumeTab(req))
+      return await this.resumeTab(req)
     } catch (error) {
       return { ok: false, code: 'backend', message: errorText(error) }
     }
