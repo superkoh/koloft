@@ -22,7 +22,7 @@ const ALLOWANCE_USED_UP = 0.99
 const FULL_IDS_ASKED: Partial<Record<AgentId, string[]>> = {
   claude: ['claude-fable-5'],
   codex: ['gpt-5-luna'],
-  agy: ['gemini-pro-orchestrator-neon']
+  agy: ['gemini-9-neon']
 }
 
 function claudePickerWithItsAllowance(left: boolean): AccountPicker {
