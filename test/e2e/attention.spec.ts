@@ -353,7 +353,7 @@ test.describe('attention markers come from real session-status transitions (shim
   })
 
   for (const parent of EVERY_TAB_KIND) {
-    test(`a ${parent.kind} turn that ends while a session it started still works is only news, told by code alone: looking at it clears the dot`, async ({
+    test(`a ${parent.kind} turn that ends while a session it started still works is only news, told by code alone: looking at it clears the dot; the first turn of the session it started is only news too, as it is the starter’s to ask about, and a turn the owner types into that session is not`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -365,6 +365,7 @@ test.describe('attention markers come from real session-status transitions (shim
         const parentTab = await parent.start(page, env)
         const parentAt = page.locator(`.ws .ws-tab[data-tab-id="${parentTab}"]`)
         const markAt = async (tab: string): Promise<number> => (await markOn(page, tab))?.at ?? 0
+        const beforeTheHelper = await markAt(parentTab)
 
         expect(
           await koloftInSession(
@@ -383,6 +384,17 @@ test.describe('attention markers come from real session-status transitions (shim
 
         const hasEndedATurn = async (tab: string): Promise<boolean> => (await markAt(tab)) > 0
         await expect.poll(() => hasEndedATurn(helperTab), { timeout: 60_000 }).toBe(true)
+        await expect
+          .poll(() => markAt(parentTab), { timeout: 60_000 })
+          .toBeGreaterThan(beforeTheHelper)
+        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect((await markOn(page, helperTab))?.fyi).toBe(true)
+        const firstTurnEndedAt = await markAt(helperTab)
+        await typeToHelper(parent.remote ? '/busy' : '/answer what the owner typed here')
+        await expect
+          .poll(() => markAt(helperTab), { timeout: 90_000 })
+          .toBeGreaterThan(firstTurnEndedAt)
+        expect((await markOn(page, helperTab))?.fyi).toBeUndefined()
         const starter = (await sessionAsMainSeesIt(page, parentTab))!
         const beforeTheReport = await markAt(parentTab)
         await typeToHelper(

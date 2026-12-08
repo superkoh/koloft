@@ -210,6 +210,7 @@ export const start: StartAgent = (koloft) => {
         worktreesBeingPrepared: k.stored.worktreesOfEveryAgent.preparing,
         events: k.stored.events,
         messaged: k.messaged,
+        sentItself: k.sentItself,
         error: k.stored.error,
         messages: {
           writeLineInTurn,
