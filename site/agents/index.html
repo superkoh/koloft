@@ -169,14 +169,7 @@
           The session then waits for you at the Mac the way it does when you are there: a
           <a href="../sessions/#red-dots">red dot</a> on its row and a card in the
           <a href="../sessions/#inbox">Inbox</a>. Koloft does this the same way for every agent, on
-          this Mac and in a <a href="../remote/">remote folder</a>. While you
-          <a href="../sessions/#asleep">sleep</a> (the moon in the sidebar is on), all four are
-          refused at once:
-          <code
-            >koloft: the owner is asleep and cannot give a password or a code now. Skip this step,
-            go on with the rest, and say in your report that it waits for the owner.</code
-          >
-          (for <code class="nowrap">page tap</code>: <code>cannot tap the page now</code>).
+          this Mac and in a <a href="../remote/">remote folder</a>.
         </p>
 
         <h3>Scheduled jobs</h3>
@@ -227,15 +220,22 @@
             <code>koloft session read</code> — print what a session said in its last turns, open or
             closed
           </li>
-          <li>
+          <li id="session-send">
             <code>koloft session send</code> — Codex: message another Codex session (a Claude
             session uses its own SendMessage tool). Any session: report back to the session or
             butler that started it, by the id it was given. If that one is asleep or its tab was
             closed, Koloft starts it again first. The report arrives marked
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
             <code class="nowrap">session new</code> started ends its first turn without reporting,
-            Koloft hands its reply to the starter by itself, the same way; a reply already sent with
-            <code class="nowrap">session send</code> is not sent twice.
+            Koloft hands its reply to the starter by itself, the same way. Its later turns go back
+            too, as long as the starter is still running. If its own
+            <code class="nowrap">session send</code> report has already reached a running starter by
+            then, Koloft does not hand that turn's reply over as well. While the starter is running,
+            such a turn is the starter's to ask you about, so the started session's row gets only a
+            <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you type a message
+            of your own into its tab after a turn has ended, its turns are its own again, until its
+            starter writes to it or it reports to its starter. Answering a question it asks does not
+            count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
