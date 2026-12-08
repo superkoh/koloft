@@ -83,7 +83,7 @@ describe('DiscordLink: a card longer than one message', () => {
       const url = req.url ?? ''
       if (url.endsWith('/users/@me')) return reply(200, { id: 'bot', username: 'bot' })
       if (url.endsWith('/oauth2/applications/@me')) return reply(200, { id: 'app', flags: 1 << 19 })
-      if (req.method === 'POST' && url.endsWith('/channels/c1/messages')) {
+      if (req.method === 'POST' && url.endsWith('/channels/100/messages')) {
         if (posted.length === 2) return reply(403, { message: 'Missing Access', code: 50001 })
         posted.push(`m${posted.length + 1}`)
         return reply(200, { id: posted.at(-1) })
@@ -98,12 +98,13 @@ describe('DiscordLink: a card longer than one message', () => {
     try {
       const card = { accent: 0, header: 'Long', body: 'word '.repeat(2000), buttons: [] }
       expect(cardMessages(card).length).toBeGreaterThan(2)
-      await expect(link.card('c1', card)).rejects.toThrow()
+      await expect(link.card('100', card)).rejects.toThrow()
       expect(posted).toEqual(['m1', 'm2'])
-      expect(deleted.sort()).toEqual(['m1', 'm2'])
+      await expect.poll(() => [...deleted].sort()).toEqual(['m1', 'm2'])
     } finally {
       link.stop()
-      server.close()
+      server.closeAllConnections()
+      await new Promise((r) => server.close(r))
     }
   })
 })

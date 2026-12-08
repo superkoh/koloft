@@ -446,21 +446,21 @@ export class DiscordLink {
   }
 
   async card(channelId: string, card: Card): Promise<string[]> {
+    const api = this.api()
     const ids: string[] = []
     try {
       for (const message of cardMessages(card)) {
-        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
+        const sent = (await this.postMessage(channelId, message, api)) as
+          { id?: string } | undefined
         if (sent?.id) ids.push(sent.id)
       }
     } catch (error) {
-      await Promise.allSettled(ids.map((id) => this.deleteMessage(channelId, id)))
+      // PLATFORM§39
+      for (const id of ids)
+        void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
       throw error
     }
     return ids
-  }
-
-  private async deleteMessage(channelId: string, messageId: string): Promise<void> {
-    await this.api().request('DELETE', `/channels/${channelId}/messages/${messageId}`)
   }
 
   // PLATFORM§39
@@ -513,9 +513,9 @@ export class DiscordLink {
     return this.api().request('PUT', `/channels/${threadId}/thread-members/${userId}`)
   }
 
-  private async postMessage(channelId: string, body: unknown): Promise<unknown> {
+  private async postMessage(channelId: string, body: unknown, api = this.api()): Promise<unknown> {
     try {
-      const sent = await this.api().request('POST', `/channels/${channelId}/messages`, body)
+      const sent = await api.request('POST', `/channels/${channelId}/messages`, body)
       if (this.failing.delete(channelId)) this.d.push(this.status())
       return sent
     } catch (error) {
