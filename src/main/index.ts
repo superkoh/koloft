@@ -789,6 +789,10 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
+    for (const typed of [wordsTypedAt, enterPressedAt]) {
+      const at = typed.get(oldId)
+      if (at !== undefined) typed.set(newId, at)
+    }
     if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
     void askAgainIfKoloftClosedItsQuestion(newId)
   }
@@ -829,8 +833,13 @@ function followItsAsk(tabId: string): void {
     tabId,
     true,
     { ...attentionSubjectOf(tabId), asked: askingOf(tabId) },
-    nudge.asksForANudge(tabId) && shownAskKindOf(tabId) === 'questions'
+    whetherItAsksTheQuestionOfANudge(tabId)
   )
+}
+function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
+  const shown = shownAskKindOf(tabId)
+  if (shown && shown !== 'questions') return false
+  return nudge.asksForANudge(tabId) || undefined
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
@@ -860,7 +869,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       status === 'approval' ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
-    if (!notNow && attention.askedAgain(tabId)) nudge.askAgain(tabId)
+    if (!notNow && (await nudge.askAgain(tabId))) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
   }
@@ -2652,6 +2661,7 @@ app.whenReady().then(() => {
   runtime.on('status', (t: StateChanged) => {
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
+    if (t.next === 'waiting' || t.next === 'idle') void askAgainIfKoloftClosedItsQuestion(t.tabId)
   })
 
   const userData = app.getPath('userData')

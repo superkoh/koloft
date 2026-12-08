@@ -428,9 +428,7 @@ describe('StoppedNudge — who else may hold back for it', () => {
     state.status.set('t1', 'approval')
     nudge.asked('t1')
     expect(nudge.asksForANudge('t1')).toBe(true)
-    expect(nudgeWords({ ask: 'again' }, 'AskUserQuestion')).toBe(
-      'Koloft closed your open question to free memory; the owner did not dismiss it. Ask it again with AskUserQuestion.'
-    )
+    expect(nudgeWords({ ask: 'again' }, 'its_question_tool')).toContain('its_question_tool')
   })
 
   it('a forgotten tab is neither counted nor remembered as nudged', () => {

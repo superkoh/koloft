@@ -546,11 +546,25 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(next.asksAgainOnceOpened('tab-A')).toBe(true)
   })
 
-  it('a tab that binds another session drops the question it was asking', () => {
+  it('a tab that binds another session drops the question it was asking, and one binding its own session again drops a question that was not a nudge’s', () => {
     const t = askingForANudge()
     t.sleepsAsking('tab-A')
     t.clear('tab-A', 'sid-new')
     expect(t.list()).toEqual([])
+
+    const { t: own } = makeTracker([
+      { tabId: 'tab-A', sessionId: 'sid-A', kind: 'approval', at: 1, asked: 'Ship it?' }
+    ])
+    own.clear('tab-A', 'sid-A')
+    expect(own.list()).toEqual([])
+  })
+
+  it('the nudge’s question mark goes once the ask on screen is something else, and stays while what is shown is not known', () => {
+    const t = askingForANudge()
+    t.asking('tab-A', true, { asked: 'Next step?' })
+    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    t.asking('tab-A', true, { asked: 'Run echo hi?' }, false)
+    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
   })
 
   it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {

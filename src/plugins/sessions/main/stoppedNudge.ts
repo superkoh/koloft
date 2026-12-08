@@ -90,8 +90,8 @@ export class StoppedNudge {
     return this.asksForANudgeNow.has(tabId)
   }
 
-  askAgain(tabId: string): void {
-    this.tell(tabId, { ask: 'again' })
+  askAgain(tabId: string): Promise<boolean> {
+    return this.tell(tabId, { ask: 'again' })
   }
 
   didSomething(tabId: string): void {
@@ -164,7 +164,7 @@ export class StoppedNudge {
       if (now - since < this.d.quietMs) continue
       this.quietSince.delete(tabId)
       const nudge = this.nudgeOf(tabId)
-      if (nudge) this.tell(tabId, nudge)
+      if (nudge) void this.tell(tabId, nudge)
     }
   }
 
@@ -173,16 +173,17 @@ export class StoppedNudge {
     return nudgeFor(this.d.stopped(tabId))
   }
 
-  private tell(tabId: string, nudge: Nudge): void {
+  private tell(tabId: string, nudge: Nudge): Promise<boolean> {
     const at = this.d.now()
     this.toldAt.set(tabId, at)
     this.askedInItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
-    const notTold = (): void => {
+    const notTold = (): false => {
       if (this.toldAt.get(tabId) === at) this.toldAt.delete(tabId)
+      return false
     }
-    void this.d.tell(tabId, nudge).then((told) => told || notTold(), notTold)
+    return this.d.tell(tabId, nudge).then((told) => told || notTold(), notTold)
   }
 }

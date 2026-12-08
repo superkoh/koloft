@@ -91,21 +91,22 @@ export class AttentionTracker {
     tabId: string,
     asks: boolean,
     subject: AttentionSubject = {},
-    questionOfANudge = false
+    questionOfANudge?: boolean
   ): void {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
       const asked = subject.asked || cur.asked
-      const ofANudge = questionOfANudge || !!cur.questionOfANudge
+      const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
       if (asked === cur.asked && ofANudge === !!cur.questionOfANudge) return
-      this.pending.set(tabId, { ...cur, asked, ...(ofANudge && { questionOfANudge: true }) })
+      const { questionOfANudge: _, ...rest } = cur
+      this.pending.set(tabId, { ...rest, asked, ...(ofANudge && { questionOfANudge: true }) })
       return this.onChange(this.list(), null)
     }
     if (!asks) return
     const sameAskAsBefore = itsAskMayStillShow(cur)
     const at = sameAskAsBefore ? cur.at : Date.now()
-    const ofANudge = questionOfANudge || (sameAskAsBefore && !!cur.questionOfANudge)
+    const ofANudge = questionOfANudge ?? (sameAskAsBefore && !!cur.questionOfANudge)
     const event: AttentionEvent = {
       ...subject,
       tabId,
@@ -187,8 +188,9 @@ export class AttentionTracker {
 
   clear(tabId: string, boundTo?: string): void {
     const cur = this.pending.get(tabId)
-    const itsOwnSessionsAskComesBack = !!boundTo && cur?.wasAsking && cur.sessionId === boundTo
-    if (!itsOwnSessionsAskComesBack && !this.asleep(tabId)) this.drop(tabId)
+    const itsSessionIsToBeAskedAgain =
+      !!boundTo && cur?.sessionId === boundTo && this.asksAgainOnceOpened(tabId)
+    if (!itsSessionIsToBeAskedAgain && !this.asleep(tabId)) this.drop(tabId)
   }
 
   private drop(tabId: string): void {
