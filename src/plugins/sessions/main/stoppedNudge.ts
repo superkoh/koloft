@@ -1,14 +1,16 @@
 import type { SessionStatus } from '@shared/types'
 import type { Turn } from '@shared/turns'
-import { askTheOwnerWhatIsNext, askYourQuestionAgain, reportToYourStarter } from '../shared/nudgeWords'
+import {
+  askTheOwnerWhatIsNext,
+  askYourQuestionAgain,
+  reportToYourStarter
+} from '../shared/nudgeWords'
 
 export const NUDGED_AFTER_QUIET_MS = 60_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 
 export type Nudge =
-  | { ask: 'the-owner' }
-  | { ask: 'again' }
-  | { report: 'to-its-starter'; starterSessionId: string }
+  { ask: 'the-owner' } | { ask: 'again' } | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
   koloftsOwn: boolean

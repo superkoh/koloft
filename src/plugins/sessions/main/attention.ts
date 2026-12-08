@@ -46,7 +46,11 @@ export class AttentionTracker {
         title,
         sessionId,
         ...(asksTheOwner(saved)
-          ? { wasAsking: true, ...(asked && { asked }), ...(questionOfANudge && { questionOfANudge }) }
+          ? {
+              wasAsking: true,
+              ...(asked && { asked }),
+              ...(questionOfANudge && { questionOfANudge })
+            }
           : seen && { seen }),
         ...(stoppedByRestart && { stoppedByRestart })
       }

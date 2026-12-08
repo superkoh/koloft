@@ -429,7 +429,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       runHook('UserPromptSubmit', { session_id: thread.id, cwd: thread.cwd, prompt: text })
       const asksWhenKoloftSpeaks = read('fake-codex-asks-when-koloft-speaks')
-      if (text.startsWith(SAID_BY_KOLOFT) && asksWhenKoloftSpeaks) text = asksWhenKoloftSpeaks
+      if (text.includes(SAID_BY_KOLOFT) && asksWhenKoloftSpeaks) text = asksWhenKoloftSpeaks
       if (text.startsWith('open ')) {
         const shell = spawnSync(SHELL, [SHELL_FLAG, text], {
           ...inThread(thread),

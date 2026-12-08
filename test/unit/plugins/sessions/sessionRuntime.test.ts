@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRuntime, type TurnOverEdge } from '../../../../src/core/agent/sessionRuntime'
 
 const runtime = new SessionRuntime()
@@ -64,5 +64,28 @@ describe('a session takes typing once its turn is over, whatever background work
     runtime.recordCompaction(TAB, { type: 'compacted' })
     expect(runtime.statusOf(TAB)).toBe('working')
     expect(runtime.turnOver(TAB)).toBe(true)
+  })
+})
+
+describe('a session left asking goes to sleep only when what it asks need not keep it awake', () => {
+  const HALF_AN_HOUR_AND_A_BIT_MS = 31 * 60_000
+  afterEach(() => vi.useRealTimers())
+
+  it('a question that keeps its tab awake holds it there however long it waits, and one that need not lets it sleep after the usual half hour, the second notify of the same question keeping the clock', async () => {
+    vi.useFakeTimers()
+    const asking = new SessionRuntime()
+    let keepsItAwake = true
+    asking.needsUser = () => keepsItAwake
+    const slept: string[] = []
+    asking.on('auto-close', ({ tabId }) => slept.push(tabId))
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(3 * HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([])
+
+    keepsItAwake = false
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([TAB])
+    asking.forget(TAB)
   })
 })

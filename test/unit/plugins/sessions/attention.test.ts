@@ -487,3 +487,70 @@ describe('attention — clearing', () => {
     expect(changes.length).toBe(before)
   })
 })
+
+describe('attention — the question a nudge had a session ask outlives its process', () => {
+  const asleep = new Set<string>()
+  function askingForANudge(): AttentionTracker {
+    const { t } = makeTracker()
+    t.asleep = (tabId) => asleep.has(tabId)
+    t.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Next step?' }, true)
+    return t
+  }
+
+  it("only a nudge's question lets its tab sleep, and once asleep it still asks with the same sentence, through every edge its ending process sends", () => {
+    const own = makeTracker().t
+    own.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Ship it?' })
+    expect(own.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
+
+    const t = askingForANudge()
+    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    asleep.add('tab-A')
+    t.sleepsAsking('tab-A')
+    t.asking('tab-A', false)
+    t.onStatusChange('tab-A', 'working', 'waiting')
+    t.onStatusChange('tab-A', 'waiting', 'working')
+    t.onExited('tab-A')
+    t.tabStopping('tab-A', false)
+    expect(t.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-A',
+        asked: 'Next step?',
+        wasAsking: true,
+        questionOfANudge: true
+      })
+    ])
+    expect(asksTheOwner(t.list()[0])).toBe(true)
+    asleep.delete('tab-A')
+  })
+
+  it('a woken tab is asked again once: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
+    const t = askingForANudge()
+    asleep.add('tab-A')
+    t.sleepsAsking('tab-A')
+    asleep.delete('tab-A')
+    t.rehome('tab-A', 'tab-B')
+    t.bound('tab-B', 'sid-A')
+    expect(t.asksAgainOnceOpened('tab-B')).toBe(true)
+    expect(t.askedAgain('tab-B')).toBe(true)
+    expect(t.askedAgain('tab-B')).toBe(false)
+    expect(t.list()[0]).toMatchObject({ tabId: 'tab-B', wasAsking: true })
+    t.asking('tab-B', true, { asked: 'Next step?' }, true)
+    expect(t.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+  })
+
+  it("after a relaunch the nudge's question of last run still asks and is still to be asked again", () => {
+    const t = askingForANudge()
+    const { t: next } = makeTracker(t.list() as SavedMark[])
+    expect(next.list()[0]).toMatchObject({ wasAsking: true, questionOfANudge: true })
+    expect(next.asksAgainOnceOpened('tab-A')).toBe(true)
+  })
+
+  it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {
+    const t = askingForANudge()
+    const { t: next } = makeTracker(t.list() as SavedMark[])
+    next.asking('tab-B', true, { sessionId: 'sid-A', asked: 'Next step?' })
+    next.bound('tab-B', 'sid-A')
+    expect(next.asksAgainOnceOpened('tab-B')).toBe(false)
+    expect(next.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+  })
+})

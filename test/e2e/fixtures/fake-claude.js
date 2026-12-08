@@ -891,7 +891,7 @@ function peerTurn(content) {
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
   if (plan !== undefined) return handleLine(`/plan ${plan}`)
   const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
-  if (content.startsWith(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks))
+  if (content.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks))
     return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim())
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })

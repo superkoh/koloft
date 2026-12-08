@@ -1811,7 +1811,7 @@ const SCENARIOS = {
 async function runTurn(said, origin = {}) {
   const asksWhenKoloftSpeaks = sentinel('fake-agy-asks-when-koloft-speaks')
   const text =
-    said.startsWith(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks)
+    said.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks)
       ? fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim()
       : said
   turnRunning = true
