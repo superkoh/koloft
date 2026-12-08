@@ -358,11 +358,11 @@
             when it ends while the session waits on other work Koloft can see (a session it started,
             or wrote to with <code>koloft session send</code> or Claude's own SendMessage, that is
             still busy; or a background job it left running), when its reply goes back to the
-            session that started it (see <a href="../agents/">agents</a>), or when its last line is
-            a set phrase saying nothing is left for you, such as
-            <code>Next for you: nothing.</code> Koloft spots that phrase itself, with no AI. It also
-            counts when Assist reads the reply as asking you for nothing. Hover the dot: it says
-            "just letting you know".
+            session that started it while that one is still running (see
+            <a href="../agents/#session-send">agents</a>), or when its last line is a set phrase
+            saying nothing is left for you, such as <code>Next for you: nothing.</code> Koloft spots
+            that phrase itself, with no AI. It also counts when Assist reads the reply as asking you
+            for nothing. Hover the dot: it says "just letting you know".
           </li>
           <li>
             The number on the Dock icon counts these dots. Turn off Dock badge in Settings ▸

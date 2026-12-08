@@ -220,20 +220,21 @@
             <code>koloft session read</code> — print what a session said in its last turns, open or
             closed
           </li>
-          <li>
+          <li id="session-send">
             <code>koloft session send</code> — Codex: message another Codex session (a Claude
             session uses its own SendMessage tool). Any session: report back to the session or
             butler that started it, by the id it was given. If that one is asleep or its tab was
             closed, Koloft starts it again first. The report arrives marked
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
-            <code class="nowrap">session new</code> started ends a turn without reporting, Koloft
-            hands its reply to the starter by itself, as long as the starter is still running; a
-            reply already sent with <code class="nowrap">session send</code> is not sent twice. Such
-            a turn is the starter's to ask you about, so the started session's row gets only a
-            <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you send it a
-            message of your own after a turn has ended, its turns are its own again, until its
-            starter writes to it or it reports to its starter. Answering a question it asks does not
-            count.
+            <code class="nowrap">session new</code> started ends its first turn without reporting,
+            Koloft hands its reply to the starter by itself, the same way. Its later turns go back
+            too, as long as the starter is still running. A reply already sent with
+            <code class="nowrap">session send</code> is not sent twice. While the starter is
+            running, such a turn is the starter's to ask you about, so the started session's row
+            gets only a <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you
+            send it a message of your own (in its tab after a turn has ended, or from the Inbox at
+            any time), its turns are its own again, until its starter writes to it or it reports to
+            its starter. Answering a question it asks does not count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
