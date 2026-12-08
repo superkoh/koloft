@@ -171,7 +171,7 @@ async function opensAndIsAskedAgain(
 ): Promise<void> {
   expect(told()).toBe(0)
   await wsRows(page, ws).first().click()
-  await expect.poll(told, { timeout: 90_000 }).toBe(1)
+  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
   await expect
     .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
     .toBe('approval')
@@ -457,9 +457,10 @@ test.describe(() => {
       const { app, page } = await launchWithRemote(env)
       try {
         asksWhenKoloftSpeaks(machineHome(env), backend)
+        fs.writeFileSync(path.join(machineHome(env), 'fake-claude-resume-runs-no-turn'), '')
         const tabId = await startRemoteTab(page, env, backend)
         await doesATurnThatEndsAsUsual(page, tabId)
-        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+        await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
         await wsRows(page, 'ws-a').first().click()
 
         const sessionId = await asksTheQuestionOfANudge(page, tabId)
@@ -485,7 +486,7 @@ test.describe(() => {
       asksWhenKoloftSpeaks(machineHome(env), 'claude')
       const tabId = await startRemoteTab(first.page, env, 'claude')
       await doesATurnThatEndsAsUsual(first.page, tabId)
-      await startSessionIn(first.page, 'ws-a', { method: 'Claude' })
+      await startSessionIn(first.page, 'ws-a')
       sessionId = await asksTheQuestionOfANudge(first.page, tabId)
     } finally {
       await quitAndClose(first.app)

@@ -185,8 +185,10 @@ export class AttentionTracker {
     if (changed) this.onChange(this.list(), null)
   }
 
-  clear(tabId: string): void {
-    if (!this.asleep(tabId)) this.drop(tabId)
+  clear(tabId: string, boundTo?: string): void {
+    const cur = this.pending.get(tabId)
+    const itsOwnSessionsAskComesBack = !!boundTo && cur?.wasAsking && cur.sessionId === boundTo
+    if (!itsOwnSessionsAskComesBack && !this.asleep(tabId)) this.drop(tabId)
   }
 
   private drop(tabId: string): void {

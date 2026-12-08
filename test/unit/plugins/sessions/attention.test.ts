@@ -523,13 +523,14 @@ describe('attention — the question a nudge had a session ask outlives its proc
     asleep.delete('tab-A')
   })
 
-  it('a woken tab is asked again once: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
+  it('a woken tab is asked again once, its mark kept through the clear its own session binding again sends: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
     const t = askingForANudge()
     asleep.add('tab-A')
     t.sleepsAsking('tab-A')
     asleep.delete('tab-A')
     t.rehome('tab-A', 'tab-B')
     t.bound('tab-B', 'sid-A')
+    t.clear('tab-B', 'sid-A')
     expect(t.asksAgainOnceOpened('tab-B')).toBe(true)
     expect(t.askedAgain('tab-B')).toBe(true)
     expect(t.askedAgain('tab-B')).toBe(false)
@@ -543,6 +544,13 @@ describe('attention — the question a nudge had a session ask outlives its proc
     const { t: next } = makeTracker(t.list() as SavedMark[])
     expect(next.list()[0]).toMatchObject({ wasAsking: true, questionOfANudge: true })
     expect(next.asksAgainOnceOpened('tab-A')).toBe(true)
+  })
+
+  it('a tab that binds another session drops the question it was asking', () => {
+    const t = askingForANudge()
+    t.sleepsAsking('tab-A')
+    t.clear('tab-A', 'sid-new')
+    expect(t.list()).toEqual([])
   })
 
   it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {

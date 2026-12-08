@@ -485,7 +485,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     attention.onExited(tabId, subject)
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
-  clearAttention: (tabId) => attention.clear(tabId),
+  clearAttention: (tabId, boundTo) => attention.clear(tabId, boundTo),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
     openInWorkbench(tabId, routeFor(target, 'agent'), 'agent', target)

@@ -135,7 +135,7 @@ export interface SessionLifecycle {
   didSomething(tabId: string): void
   bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
-  clearAttention(tabId: string): void
+  clearAttention(tabId: string, boundTo?: string): void
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn): void
   asked(tabId: string, id: string): void
@@ -176,7 +176,7 @@ export class SessionBackends {
     switch (event.type) {
       case 'bound':
         this.cleanExitAt.delete(tabId)
-        if (!event.idleCompaction) this.lifecycle.clearAttention(tabId)
+        if (!event.idleCompaction) this.lifecycle.clearAttention(tabId, event.key)
         return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction, !!event.startedOver)
       case 'exited':
         return this.exited(tabId, event.clean, { title: event.title, sessionId: event.sessionId })
