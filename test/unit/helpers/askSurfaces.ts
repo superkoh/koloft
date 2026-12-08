@@ -249,6 +249,7 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      ownerTookOver: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {

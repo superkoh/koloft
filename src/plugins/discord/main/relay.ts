@@ -94,6 +94,7 @@ export interface RelayDeps {
   withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
+  ownerTookOver(tabId: string): void
   attachmentsDir: string
 }
 
@@ -155,6 +156,7 @@ export class DiscordRelay {
     let turnsEnded = 0
     return {
       handing: (tab) => {
+        this.d.ownerTookOver(tab)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)

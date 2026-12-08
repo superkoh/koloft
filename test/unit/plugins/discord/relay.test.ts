@@ -178,6 +178,7 @@ function setup(
       ...more
     }).send,
     modeOf: () => 'bypass',
+    ownerTookOver: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
@@ -1102,6 +1103,28 @@ describe('DiscordRelay: a session’s room', () => {
     await vi.waitFor(() => expect(sent.map((s) => s.tab)).toEqual([ROOM_TAB, TAB]), {
       timeout: 3000
     })
+  })
+
+  it('the owner’s words handed from the room make that session’s turns the owner’s, as Enter at the Mac does; Koloft’s own notice does not', async () => {
+    const tookOver: string[] = []
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => ROOM_TAB,
+      open: async () => ROOM_TAB,
+      typeCommand: async () => undefined,
+      seen: () => {}
+    }
+    const { relay, handOver, sent } = setup({}, [], {
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      ownerTookOver: (tab) => void tookOver.push(tab)
+    })
+    await handOver.tell(room, '[Koloft] a note', relay.quietMarks)
+    expect(tookOver).toEqual([])
+    relay.onMessage(roomMessage('803', 'take it from here'))
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(tookOver).toEqual([ROOM_TAB])
   })
 
   it('a question Koloft cannot read gets one card in the room that sends the owner to the butler’s channel to have its keys pressed', () => {

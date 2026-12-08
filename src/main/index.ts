@@ -2948,6 +2948,7 @@ app.whenReady().then(() => {
     ...tabState,
     asks,
     handOver: handOverNow,
+    ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     link,
     download: async (url) => {
       const res = await fetch(url)
