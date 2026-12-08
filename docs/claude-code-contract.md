@@ -383,6 +383,18 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` turns off the new exit 1 of a `-p` run
   auto mode could not check an action of (the changelog); `CLAUDE_CODE_ARTIFACT_PREVIEW`,
   `…_PREVIEW_EMULATOR` and `…_ARTIFACT_ROOM` gone, none of them used by Koloft.
+- **2.1.339 takes the same 35 hook events and fires the same SessionStart sources and
+  SessionEnd reasons.** 2026-12-08, CC 2.1.337 and 2.1.339 linux-arm64 in the e2e SSH lab
+  image, a stand-in API, one run per line. `-p` with `--settings` listing the 35 names
+  above was taken with nothing on stderr on both; one made-up name more got `Unknown hook
+  event … was ignored` on both (the "Valid events:" list it prints is cut at
+  `InstructionsLo` on both builds, so a 36th name cannot be ruled out this way). A logging
+  hook saw `startup` … `other` for a `-p` start, `resume` … `other` for `-p --resume`,
+  `clear` / `clear` (a new id) for `/clear` in a TUI `--resume`, and `prompt_input_exit`
+  for `/exit`, the same on both. Every env name Koloft passes is in both binaries'
+  bytes. macOS `strings` fails on the 2.1.339 binary ("malformed object"), which is
+  compiled ahead of time; `grep -a` reads its strings, but they run together in one table,
+  so a full list of names added and gone was not made.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -480,6 +492,10 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
 - **Over-long cwds get a truncated slug plus a 6-char suffix** (measured
   `…-sequential-bak-ezjn6r`) — `encodeCwd` direct concatenation can miss; matching
   needs a prefix match plus a read-back of the jsonl's first `cwd`. (2026-08-08.)
+  Rechecked 2026-12-08: CC 2.1.337 and 2.1.339 linux-arm64 (the e2e SSH lab image, one `-p`
+  run each) both wrote a 210-char cwd's transcript under its first 200 slug chars plus
+  `-1r7vc7`. The 2.1.339 changelog's "conversations not being saved on encrypted Linux home
+  folders when the project path is long" was not probed: no encrypted home was at hand.
 - **Per-session scratchpad on disk**:
   `<resolved /tmp>/claude-<uid>/<slug>/<sessionId>/scratchpad` (lazily created —
   usually absent at bind time). **The slug is not always the jsonl's**: `scratchpad/`
@@ -865,6 +881,24 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   session resumed interactively with `--resume <id>` showed none. The dialog was never
   seen live, even with the tier variable set, so its screen, what Enter does and whether
   `-p` skips it are read, not run.
+- **A conversation started on one token resumes on another with no question; only a start
+  on the saved login records an owner.** 2026-12-08, CC 2.1.337 and 2.1.339 linux-arm64,
+  the e2e SSH lab image, `--network none`, user `node`, a stand-in API on TLS 443 reached
+  as `api.anthropic.com` (`--add-host` and a scratch CA) answering as organization A or B,
+  made-up tokens; one run per case. Started on `CLAUDE_CODE_OAUTH_TOKEN` A and resumed on
+  token B (tmux, a bare pty, `-p --resume`), started on the saved login (org A) and
+  resumed on token B or `ANTHROPIC_API_KEY` B, or with the saved login moved to an org-B
+  account between runs: each resume answered on the new credential with no question. Only
+  a start on the saved login writes `{"type":"session-owner","accountUuid",
+  "organizationUuid"}` into the transcript; a token start writes none. The "This session
+  belongs to another account" question (exit, change login, continue in a copy, continue
+  and don't ask again; the 2.1.339 changelog's new prompt) is in 2.1.337's code too, behind
+  the server flag `tengu_serene_hammock` (off by default) and off when
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` is set; it never drew, even with that flag,
+  `tengu_snuggly_meadow`, `tengu_mellow_petal` and `tengu_steady_anchor` served as on.
+  Its code has a branch for a credential that is not the saved login, so whether a token
+  tab is spared once the server turns it on is inferred, not checked. Not probed: macOS, a
+  run with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`.
 - **`--resume <id> -w <name>` compose**: CC creates (or enters) the named worktree and
   resumes there with full history (E4); an existing name is entered and used as-is.
 - **Resume with a binding, worktree present** → CC re-enters it; **worktree missing** →
@@ -1370,6 +1404,18 @@ file with the field kept carries on both builds.
   drawn only inside the conversation view (`strings`: the glyph is a `"∷"` constant
   used by the TUI's notice components); the exit lines are printed by the same code as
   2.1.336, with no mark, also in the linux-arm64 build (`strings`, not run).
+- Rechecked 2026-12-08 on CC 2.1.339 beside 2.1.337 (linux-arm64 in the e2e SSH lab image,
+  tmux with Koloft's tmux.conf, the output caught with `pipe-pane` and compared byte for
+  byte, not replayed through `WorktreeRemovalWatch`; a stand-in API, a one-commit repo,
+  `claude -w wtp`, one turn, `/exit`; one run per case): a clean exit, a dirty one
+  answered `2` and a dirty one answered `1` wrote the same bytes on both builds but for
+  the session id — `ESC ] 0 ; BEL`, `Resume this session with:` / `claude --resume <id>`,
+  `Removing worktree…`, then `Worktree removed (no changes)` / `Worktree removed.
+  Uncommitted changes were discarded.`, or `claude --worktree "wtp" --resume <id>` and
+  `Worktree kept. Your work is saved at … on branch worktree-wtp`; `git worktree list`
+  and the branches matched each case. darwin-arm64 was not run. The 2.1.339 changelog's
+  "worktrees being removed although work had just been saved in them, a workflow was
+  running in them, or the session was launched in them" was not probed.
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
@@ -2143,7 +2189,12 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   `CLAUDE_CODE_OAUTH_TOKEN`: `/remote-control` answered "Remote Control requires a
   full-scope login token. Long-lived tokens (from claude setup-token or
   CLAUDE_CODE_OAUTH_TOKEN) are limited to inference-only…". So Claude's own phone remote
-  does not work for a Koloft session.
+  does not work for a Koloft session. 2.1.339's changelog "Changed Remote Control to ask in
+  the terminal before it turns on by default" drew no question at startup: 2026-12-08, CC
+  2.1.339 linux-arm64, the e2e SSH lab image, tmux, a stand-in API, one fresh start on an
+  env token and one on a saved login with only `user:inference user:profile` scopes; the
+  only startup notice was "Auto mode is now Claude Code's default permission mode". A login
+  with Remote Control rights was not tried.
 - **Model prices** (USD per million tokens, input/output, and context window): Fable 5.2
   $8/$40, 1M (cache read $0.20) — the default `fable` since CC 2.1.321 (changelog: "Added
   Claude Fable 5.2 (`claude-fable-5-2`), now the default Fable model — 1M context, $8/$40
@@ -5167,6 +5218,17 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   stamp `2.1.318` only), and on 2026-11-07 `2.1.319/linux-arm64/claude` with
   339,797,432 bytes (ETag the file's MD5, strings stamp `2.1.319` only) — each ran as
   the lab's remote `claude`. `linux-x64` is inferred from the same shape, not checked.
+- **2.1.339 prints `2.1.339 (Claude Code)` and, on Linux, will not start under a 512 KiB
+  stack limit.** 2026-12-08, the linux-arm64 builds in the e2e SSH lab image, user
+  `node`, `ulimit -s 512`, one run each: `claude --version` printed `2.1.337 (Claude
+  Code)` on 2.1.337 and exited 1 on 2.1.339 with `RangeError: Maximum call stack size
+  exceeded.` and `Bun v1.4.6 (Linux arm64)`, before printing anything. With the image's
+  default limit, 2.1.339 printed `2.1.339 (Claude Code)`. The changelog: "Changed the
+  binaries for every platform to be compiled ahead of time; they ignore `BUN_INSPECT` and
+  most `BUN_OPTIONS` flags, and on Linux and macOS need a stack limit of at least 540
+  KB". Koloft sets neither variable nor a stack limit; that a remote machine whose login
+  sets a smaller one shows this error at the shim's version check is inferred, not
+  checked. macOS under a small limit was not run.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -6098,6 +6160,15 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   (`permission_mode: "default"` in a manual-mode tab; the acceptEdits tabs' value was not
   kept). The auto tabs had neither, and each command's output (the page title, the
   snapshot's button, the click) was in the transcript.
+- **Since 2.1.339 auto mode reads outside the working directories with no box.** 2026-12-08,
+  CC 2.1.337 and 2.1.339 linux-arm64, the e2e SSH lab image, tmux, a fresh start in auto
+  mode, a stand-in API answering one `Read /etc/hostname`; one run each. 2.1.337 drew the
+  four-option "Read outside the working directories" box; 2.1.339 ran the read and drew
+  only `∷ Auto mode allowed a read outside the working directories · set
+  permissions.blockReadsOutsideWorkingDirectories to true in settings to block such reads`
+  (the changelog: "Removed auto mode's one-time question before its first read outside the
+  working directories"). Koloft's `Read(…)` allow rules are unaffected; `default` and
+  `acceptEdits` were not rechecked.
 
 Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, which
 `writeTabHookSettings` (a tab on this Mac, `playwrightOutputDir` of
