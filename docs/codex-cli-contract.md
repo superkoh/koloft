@@ -3526,7 +3526,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `tool_timeout_sec` was left unset, except in one 0.174.0 run where it was 400.
   - The request had no field like `isBlocking` or `autoResolutionMs`: `{id: 0, method:
     "mcpServer/elicitation/request", params: {threadId, turnId, serverName: "probe",
-    environmentId: null, mode: "form", _meta: null, message, requestedSchema}}`, and `codex
+    environmentId: null, mode: "form", _meta: null, message, requestedSchema}}` (read in
+    full on 0.174.0), and `codex
     app-server generate-json-schema` on 0.174.0 lists none for
     `McpServerElicitationRequestParams`.
   - Screens taken 5, 30, 60, 90, 115, 125 and 140 s after the request were the same: the
