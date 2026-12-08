@@ -7,13 +7,10 @@ import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import {
   claudePlaywrightServers,
   claudePluginServers,
-  claudeServers
+  claudeServers,
+  type PluginSwitches
 } from '../../src/agents/claude/main/claudeCatalog'
-import {
-  codexProjectServers,
-  codexServers,
-  trustedLayers
-} from '../../src/agents/codex/main/codexCatalog'
+import { codexServers, trustedLayers } from '../../src/agents/codex/main/codexCatalog'
 import {
   agyPluginServers,
   workspacePluginsNotShadowed,
@@ -22,7 +19,7 @@ import {
 
 describe('the MCP servers koloft todo lists for the workspaces on this Mac', () => {
   // CC§22 CC§35 AGY§30 CODEX§15 CODEX§40
-  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json, every .mcp.json up to /, and its turned-on plugins’ servers as plugin:<plugin>:<server>, read from a local marketplace’s folder or else the install; Codex’s config.toml and each trusted .codex/config.toml up to the repository’s top; Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins, linked or not, and the workspace’s own plugins whose folder is inside it, in that order; a folder without plugin.json is no plugin and hides none', async () => {
+  it('reads each agent’s own files for each workspace: Claude Code’s ~/.claude.json, every .mcp.json up to /, and its turned-on plugins’ servers as plugin:<plugin>:<server> — from .mcp.json with or without its mcpServers key and from each file or object the manifest names, marked off or not, none set up exactly like a server already there — read from a local marketplace’s folder (under its pluginRoot) or else the install; Codex’s config.toml and each trusted .codex/config.toml up to the repository’s top; Antigravity’s own settings, every .agents/mcp_config.json up to the repository’s top, its own turned-on plugins, linked or not, and the workspace’s own plugins whose folder is inside it, in that order; a folder without plugin.json is no plugin and hides none', async () => {
     const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mcp-')))
     const json = (file: string, value: unknown): void => {
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -75,14 +72,16 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     })
     json(path.join(top, 'market', '.claude-plugin', 'marketplace.json'), {
       name: 'local',
-      plugins: [{ name: 'tracker', source: './tracker' }]
+      metadata: { pluginRoot: './plugins' },
+      plugins: [{ name: 'tracker', source: 'tracker' }]
     })
-    json(path.join(top, 'market', 'tracker', '.mcp.json'), servers('linear'))
-    json(path.join(top, 'market', 'tracker', '.claude-plugin', 'plugin.json'), {
+    const tracker = path.join(top, 'market', 'plugins', 'tracker')
+    json(path.join(tracker, '.mcp.json'), { linear: { command: 'linear' } })
+    json(path.join(tracker, '.claude-plugin', 'plugin.json'), {
       name: 'tracker',
-      mcpServers: './more.json'
+      mcpServers: ['./more.json', { notes: { command: 'notes' } }]
     })
-    json(path.join(top, 'market', 'tracker', 'more.json'), servers('jira'))
+    json(path.join(tracker, 'more.json'), servers('jira'))
     const cached = (plugin: string): string => path.join(claudeDir, 'plugins', 'cache', plugin)
     json(path.join(claudeDir, 'plugins', 'installed_plugins.json'), {
       version: 2,
@@ -97,7 +96,11 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
     json(path.join(cached('gh'), '.mcp.json'), servers('ghFile'))
     json(path.join(cached('gh'), '.claude-plugin', 'plugin.json'), {
       name: 'gh',
-      mcpServers: { inline: {}, gone: { disabled: true } }
+      mcpServers: {
+        inline: { command: 'inline' },
+        markedOff: { command: 'off', disabled: true },
+        sameAsEverywhere: {}
+      }
     })
     json(path.join(cached('off'), '.mcp.json'), servers('offSrv'))
     json(path.join(cached('proj'), '.mcp.json'), servers('projSrv'))
@@ -169,12 +172,14 @@ describe('the MCP servers koloft todo lists for the workspaces on this Mac', () 
         { name: 'aboveFile', backend: 'claude', onlyIn: lone },
         { name: 'plugin:tracker:linear', backend: 'claude' },
         { name: 'plugin:tracker:jira', backend: 'claude' },
+        { name: 'plugin:tracker:notes', backend: 'claude' },
         { name: 'plugin:gh:ghFile', backend: 'claude', onlyIn: inRepo },
         { name: 'plugin:gh:inline', backend: 'claude', onlyIn: inRepo },
+        { name: 'plugin:gh:markedOff', backend: 'claude', onlyIn: inRepo },
         { name: 'plugin:proj:projSrv', backend: 'claude', onlyIn: lone },
         { name: 'cx', backend: 'codex' },
-        { name: 'cxApp', backend: 'codex', onlyIn: inRepo },
         { name: 'cxRepo', backend: 'codex', onlyIn: inRepo },
+        { name: 'cxApp', backend: 'codex', onlyIn: inRepo },
         { name: 'agyEverywhere', backend: 'agy' },
         { name: 'agyApp', backend: 'agy', onlyIn: inRepo },
         { name: 'agyRepo', backend: 'agy', onlyIn: inRepo },
@@ -344,33 +349,56 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
   })
 
   // CC§35
-  it('Claude: a plugin turned on in ~/.claude/settings.json reaches every folder unless a folder turns it off; a folder’s .claude/settings.local.json wins over its .claude/settings.json, which wins over the user’s, and a plugin on only in some folders reaches only those', () => {
+  it('Claude: a plugin turned on in ~/.claude/settings.json reaches every folder unless a folder turns it off; a folder’s .claude/settings.local.json wins over its .claude/settings.json, which wins over the user’s, and a plugin on only in some folders reaches only those; a plugin server set up exactly like a server already reaching that folder, or like an earlier plugin’s, is left out there', () => {
     const on = (switches: Record<string, boolean>): string =>
       JSON.stringify({ enabledPlugins: switches })
-    const serversOf = new Map([
-      ['linear@m', ['issues']],
-      ['jira@m', ['tickets']],
-      ['notes@m', ['pad']]
+    const linear = { command: 'npx', args: ['linear-mcp'] }
+    const serversOf = new Map<string, [string, unknown][]>([
+      ['linear@m', [['issues', linear]]],
+      ['jira@m', [['tickets', { command: 'jira' }]]],
+      ['notes@m', [['pad', { command: 'pad' }]]],
+      [
+        'copy@m',
+        [
+          ['again', linear],
+          ['own', { command: 'npx', args: ['linear-mcp'], env: { A: '1' } }]
+        ]
+      ]
     ])
+    const plain = (folder: string, ...texts: (string | null)[]): PluginSwitches => ({
+      folder,
+      texts,
+      entriesReachingIt: []
+    })
     expect(
       claudePluginServers(
-        on({ 'linear@m': true, 'jira@m': true, 'notes@m': false }),
+        on({ 'linear@m': true, 'jira@m': true, 'notes@m': false, 'copy@m': true }),
+        [],
         [
-          { folder: '/work/shop', texts: [on({ 'jira@m': false }), on({ 'jira@m': true })] },
-          { folder: '/work/blog', texts: [on({ 'jira@m': false, 'notes@m': true }), null] }
+          plain('/work/shop', on({ 'jira@m': false }), on({ 'jira@m': true })),
+          plain('/work/blog', on({ 'jira@m': false, 'notes@m': true }), null)
         ],
         serversOf
       )
     ).toEqual([
       { name: 'plugin:linear:issues', backend: 'claude' },
+      { name: 'plugin:copy:own', backend: 'claude' },
       { name: 'plugin:jira:tickets', backend: 'claude', onlyIn: '/work/shop' },
       { name: 'plugin:notes:pad', backend: 'claude', onlyIn: '/work/blog' }
     ])
-    expect(claudePluginServers(null, [{ folder: '/w', texts: ['{'] }], serversOf)).toEqual([])
+    expect(
+      claudePluginServers(
+        on({ 'linear@m': true }),
+        [linear],
+        [plain('/work/shop'), { ...plain('/work/blog'), entriesReachingIt: [{ command: 'jira' }] }],
+        serversOf
+      )
+    ).toEqual([])
+    expect(claudePluginServers(null, [], [plain('/w', '{')], serversOf)).toEqual([])
   })
 
   // CODEX§40
-  it('Codex: a folder’s .codex/config.toml counts when that folder is trusted, or has no trust entry and its repository’s top is trusted; a server the shared config.toml names is listed only from there', () => {
+  it('Codex: a folder’s .codex/config.toml counts when that folder is trusted, or has no trust entry and its repository’s top is trusted; a server’s tables merge from config.toml down to the nearest layer, the last enabled written deciding, so a server on everywhere but turned off in one folder reaches only the others', () => {
     const trust = (...entries: [string, string][]): string =>
       entries
         .map(([folder, level]) => `[projects."${folder}"]\ntrust_level = "${level}"\n`)
@@ -382,12 +410,31 @@ describe('the MCP servers koloft todo reads from each agent’s own config', () 
       '/r/mid/leaf'
     ])
     expect(trustedLayers(null, ['/lone'])).toEqual([])
+    const home = [
+      '[mcp_servers.linear]',
+      'command = "x"',
+      '[mcp_servers.jira]',
+      'command = "j"',
+      'enabled = false'
+    ].join('\n')
     expect(
-      codexProjectServers('[mcp_servers.linear]\ncommand = "x"\n', [
-        { onlyIn: '/r', text: '[mcp_servers.linear]\ncommand = "y"\n[mcp_servers.jira]\n' },
-        { onlyIn: '/r', text: null }
+      codexServers(home, [
+        {
+          onlyIn: '/r',
+          nearestFirst: [
+            '[mcp_servers.notes]\nenabled = true\n',
+            '[mcp_servers.jira]\ncommand = "k"\n[mcp_servers.notes]\ncommand = "n"\nenabled = false\n',
+            null
+          ]
+        },
+        { onlyIn: '/s', nearestFirst: ['[mcp_servers.linear]\nenabled = false\n'] },
+        { onlyIn: '/t', nearestFirst: [] }
       ])
-    ).toEqual([{ name: 'jira', backend: 'codex', onlyIn: '/r' }])
+    ).toEqual([
+      { name: 'linear', backend: 'codex', onlyIn: '/r' },
+      { name: 'notes', backend: 'codex', onlyIn: '/r' },
+      { name: 'linear', backend: 'codex', onlyIn: '/t' }
+    ])
   })
 
   // CC§22 AGY§30 CODEX§40

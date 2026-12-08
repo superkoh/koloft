@@ -5427,6 +5427,14 @@ same folder in every case run both ways.
   trusted and the top `untrusted`, gave only `leaf`'s. A folder above the top level was
   never read, and outside a repository only the cwd's own, when trusted (a trusted folder's
   sub-folder got none). `config/read {cwd}` returned the project servers too.
+- **A server's tables merge field by field, from the home's `config.toml` down to the
+  nearest layer, and the last `enabled` written decides.** With the home turning `homeon` on
+  and `homeoff` off, and the repository's top layer writing `[mcp_servers.homeon] enabled =
+  false`, `[mcp_servers.homeoff]` with a new `args` and no `enabled`, `repooff` (`enabled =
+  false`) and `repoon`, then `<repo>/sub`'s writing `repooff` `enabled = true` and `repoon`
+  `enabled = false`: run at the top, `homeon` off, `homeoff` off with the top's `args`,
+  `repooff` off, `repoon` on; run in `sub`, `repooff` on and `repoon` off; run outside, only
+  `homeon`, on.
 - **A server named in both the home's `config.toml` and a plugin is listed once**, the
   `config.toml` one.
 - **Plugins carry MCP servers, under their own names.** A marketplace is a folder (or a git
@@ -5455,7 +5463,7 @@ same folder in every case run both ways.
 - Not probed: a linked worktree's trust key, a plugin manifest's `mcpServers` object, and
   the remote curated plugins a signed-in start fetches (section 15).
 
-Koloft dependents: `trustedLayers` and `codexProjectServers` in
+Koloft dependents: `trustedLayers` and `codexServers` in
 `src/agents/codex/main/codexCatalog.ts`, which `koloft todo` lists per workspace; no plugin
 server is listed, since a tab on a Koloft account home does not load one (issue #3203);
 `foldersUpToRepoTop` in `src/main/mcpServers.ts`.

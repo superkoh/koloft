@@ -6,6 +6,7 @@ import type { ModelAndEffort } from '@core/assistModels'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 import {
   asRecord,
+  byReach,
   foldersUpToRoot,
   jsonServers,
   listed,
@@ -81,54 +82,79 @@ const PLUGIN_MANIFEST = '.claude-plugin/plugin.json'
 // CC§35
 const MARKETPLACE_MANIFEST = '.claude-plugin/marketplace.json'
 
-export interface FolderSwitches {
+export interface PluginSwitches {
   folder: string
   texts: (string | null)[]
+  entriesReachingIt: unknown[]
 }
+
+export type PluginServerEntries = ReadonlyMap<string, [string, unknown][]>
+
+const PLUGIN_ID = /^(.+)@([^@]+)$/
 
 const switchesIn = (texts: (string | null)[]): Record<string, unknown> =>
   Object.assign({}, ...texts.map((text) => asRecord(parsed(text).enabledPlugins)))
 
 const onIn = (switches: Record<string, unknown>): string[] =>
-  Object.keys(switches).filter((id) => switches[id] === true)
+  Object.keys(switches).filter((id) => switches[id] === true && PLUGIN_ID.test(id))
+
+const pluginName = (id: string): string => PLUGIN_ID.exec(id)?.[1] ?? id
+
+// CC§35
+function pluginServerNamesOn(
+  ids: string[],
+  serversOf: PluginServerEntries,
+  entriesReachingIt: unknown[]
+): string[] {
+  const loaded = new Set(entriesReachingIt.map((entry) => JSON.stringify(entry)))
+  return ids.flatMap((id) =>
+    (serversOf.get(id) ?? []).flatMap(([server, entry]) => {
+      const same = JSON.stringify(entry)
+      if (loaded.has(same)) return []
+      loaded.add(same)
+      return [`plugin:${pluginName(id)}:${server}`]
+    })
+  )
+}
 
 // CC§35
 export function claudePluginServers(
   userSettings: string | null,
-  folders: FolderSwitches[],
-  serversOf: ReadonlyMap<string, string[]>
+  userWideEntries: unknown[],
+  folders: PluginSwitches[],
+  serversOf: PluginServerEntries
 ): McpServer[] {
-  const user = switchesIn([userSettings])
-  const each = folders.map(({ folder, texts }) => ({
-    folder,
-    on: onIn(switchesIn([userSettings, ...texts]))
-  }))
-  const named = (id: string, onlyIn?: string): McpServer[] =>
-    (serversOf.get(id) ?? []).map((server) => ({
-      name: `plugin:${id.slice(0, id.lastIndexOf('@'))}:${server}`,
-      backend: 'claude' as const,
-      ...(onlyIn && { onlyIn })
+  return byReach(
+    'claude',
+    pluginServerNamesOn(onIn(switchesIn([userSettings])), serversOf, userWideEntries),
+    folders.map(({ folder, texts, entriesReachingIt }) => ({
+      onlyIn: folder,
+      on: pluginServerNamesOn(onIn(switchesIn([userSettings, ...texts])), serversOf, [
+        ...userWideEntries,
+        ...entriesReachingIt
+      ])
     }))
-  const everywhere = onIn(user).filter((id) => each.every(({ on }) => on.includes(id)))
-  return [
-    ...everywhere.flatMap((id) => named(id)),
-    ...each.flatMap(({ folder, on }) =>
-      on.filter((id) => !everywhere.includes(id)).flatMap((id) => named(id, folder))
-    )
-  ]
+  )
 }
 
-const serversIn = async (file: string): Promise<unknown> =>
-  parsed(await textOrNull(file)).mcpServers
+// CC§35
+const serverMap = (doc: Record<string, unknown>): Record<string, unknown> =>
+  'mcpServers' in doc ? asRecord(doc.mcpServers) : doc
+
+const fileServers = async (file: string): Promise<Record<string, unknown>> =>
+  serverMap(parsed(await textOrNull(file)))
 
 // CC§35
-async function pluginServerNames(folder: string): Promise<string[]> {
+async function pluginServerEntries(folder: string): Promise<[string, unknown][]> {
   const declared = parsed(await textOrNull(path.join(folder, PLUGIN_MANIFEST))).mcpServers
-  const lists = await Promise.all([
-    serversIn(path.join(folder, PROJECT_MCP_FILE)),
-    typeof declared === 'string' ? serversIn(path.resolve(folder, declared)) : declared
+  const maps = await Promise.all([
+    fileServers(path.join(folder, PROJECT_MCP_FILE)),
+    ...(Array.isArray(declared) ? declared : [declared]).map((piece) =>
+      typeof piece === 'string' ? fileServers(path.resolve(folder, piece)) : asRecord(piece)
+    )
   ])
-  return [...new Set(lists.flatMap((list) => turnedOn(list).map(([name]) => name)))]
+  const all = maps.flatMap((map) => Object.entries(map))
+  return all.filter(([name], i) => all.findIndex(([other]) => other === name) === i)
 }
 
 // CC§35
@@ -137,23 +163,32 @@ async function pluginFolder(
   installed: Record<string, unknown>,
   marketplaces: Record<string, unknown>
 ): Promise<string | null> {
-  const name = id.slice(0, id.lastIndexOf('@'))
-  const market = asRecord(marketplaces[id.slice(id.lastIndexOf('@') + 1)])
+  const market = asRecord(marketplaces[PLUGIN_ID.exec(id)?.[2] ?? ''])
   const where = market.installLocation
   if (asRecord(market.source).source === 'directory' && typeof where === 'string') {
-    const listed = parsed(await textOrNull(path.join(where, MARKETPLACE_MANIFEST))).plugins
-    const entry = (Array.isArray(listed) ? listed : []).map(asRecord).find((p) => p.name === name)
-    if (typeof entry?.source === 'string') return path.resolve(where, entry.source)
+    const doc = parsed(await textOrNull(path.join(where, MARKETPLACE_MANIFEST)))
+    const root = asRecord(doc.metadata).pluginRoot
+    const entry = (Array.isArray(doc.plugins) ? doc.plugins : [])
+      .map(asRecord)
+      .find((p) => p.name === pluginName(id))
+    if (typeof entry?.source === 'string')
+      return path.resolve(where, typeof root === 'string' ? root : '.', entry.source)
   }
   const installs = installed[id]
   const installPath = asRecord(Array.isArray(installs) ? installs[0] : undefined).installPath
   return typeof installPath === 'string' ? installPath : null
 }
 
+interface OwnersPlugins {
+  userSettings: string | null
+  switches: { folder: string; texts: (string | null)[] }[]
+  serversOf: PluginServerEntries
+}
+
 // CC§35
-async function ownersPluginServers(folders: readonly string[]): Promise<McpServer[]> {
+async function ownersPlugins(folders: readonly string[]): Promise<OwnersPlugins> {
   const claudeDir = path.join(os.homedir(), '.claude')
-  const [userSettings, installed, marketplaces, switches] = await Promise.all([
+  const [userSettings, installedText, marketplacesText, switches] = await Promise.all([
     textOrNull(path.join(claudeDir, 'settings.json')),
     textOrNull(path.join(claudeDir, 'plugins', 'installed_plugins.json')),
     textOrNull(path.join(claudeDir, 'plugins', 'known_marketplaces.json')),
@@ -166,23 +201,26 @@ async function ownersPluginServers(folders: readonly string[]): Promise<McpServe
       }))
     )
   ])
+  const installed = asRecord(parsed(installedText).plugins)
+  const marketplaces = parsed(marketplacesText)
   const ids = [
-    ...new Set(switches.flatMap(({ texts }) => onIn(switchesIn([userSettings, ...texts]))))
+    ...new Set([
+      ...onIn(switchesIn([userSettings])),
+      ...switches.flatMap(({ texts }) => onIn(switchesIn([userSettings, ...texts])))
+    ])
   ]
   const serversOf = new Map(
     await Promise.all(
-      ids.map(async (id): Promise<[string, string[]]> => {
-        const folder = await pluginFolder(
-          id,
-          asRecord(parsed(installed).plugins),
-          parsed(marketplaces)
-        )
-        return [id, folder ? await pluginServerNames(folder) : []]
+      ids.map(async (id): Promise<[string, [string, unknown][]]> => {
+        const folder = await pluginFolder(id, installed, marketplaces)
+        return [id, folder ? await pluginServerEntries(folder) : []]
       })
     )
   )
-  return claudePluginServers(userSettings, switches, serversOf)
+  return { userSettings, switches, serversOf }
 }
+
+const entriesOf = (raw: unknown): unknown[] => turnedOn(raw).map(([, entry]) => entry)
 
 // CC§9
 const CLAUDE_ONE_SHOT = (system: string, launch: ModelAndEffort): string[] => [
@@ -217,15 +255,35 @@ export const claudeCatalog: AgentCatalog = {
   // CC§22 CC§35
   mcpServersOn: async (folders) => {
     const walks = folders.map((onlyIn) => ({ onlyIn, folders: foldersUpToRoot(onlyIn) }))
-    const [claudeJson, projectFiles, pluginServers] = await Promise.all([
+    const [claudeJson, projectFiles, plugins] = await Promise.all([
       textOrNull(claudeJsonPath()),
       textsIn(walks, PROJECT_MCP_FILE),
-      ownersPluginServers(folders)
+      ownersPlugins(folders)
     ])
     const claudeFolders = folders.map((folder) => ({
       folder,
       projectKey: claudeProjectKey(folder)
     }))
-    return [...claudeServers(claudeJson, projectFiles, claudeFolders), ...pluginServers]
+    const doc = parsed(claudeJson)
+    const projects = asRecord(doc.projects)
+    const pluginFolders = plugins.switches.map(({ folder, texts }, i) => ({
+      folder,
+      texts,
+      entriesReachingIt: [
+        ...entriesOf(asRecord(projects[claudeFolders[i].projectKey]).mcpServers),
+        ...projectFiles
+          .filter((file) => file.onlyIn === folder)
+          .flatMap((file) => entriesOf(parsed(file.text).mcpServers))
+      ]
+    }))
+    return [
+      ...claudeServers(claudeJson, projectFiles, claudeFolders),
+      ...claudePluginServers(
+        plugins.userSettings,
+        entriesOf(doc.mcpServers),
+        pluginFolders,
+        plugins.serversOf
+      )
+    ]
   }
 }

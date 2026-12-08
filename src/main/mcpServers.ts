@@ -48,6 +48,25 @@ export function jsonServers(backend: BackendId, files: ConfigText[]): McpServer[
   return files.flatMap((f) => listed(backend, parsed(f.text).mcpServers, f.onlyIn))
 }
 
+export interface OnInFolder {
+  onlyIn: string
+  on: string[]
+}
+
+export function byReach(
+  backend: BackendId,
+  onWithNoProject: string[],
+  folders: OnInFolder[]
+): McpServer[] {
+  const everywhere = onWithNoProject.filter((name) => folders.every(({ on }) => on.includes(name)))
+  return [
+    ...everywhere.map((name) => ({ name, backend })),
+    ...folders.flatMap(({ onlyIn, on }) =>
+      on.filter((name) => !everywhere.includes(name)).map((name) => ({ name, backend, onlyIn }))
+    )
+  ]
+}
+
 export const textOrNull = (file: string): Promise<string | null> =>
   fs.promises.readFile(file, 'utf8').catch(() => null)
 

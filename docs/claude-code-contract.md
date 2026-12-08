@@ -6249,12 +6249,15 @@ add`, `claude plugin install`/`disable` and `claude mcp list`/`get` (no login ne
 throwaway `HOME` with every `ANTHROPIC_*`, `CLAUDE*`, `KOLOFT_*` and `MCP_*` variable removed;
 stdio servers whose command was `true` with a distinct argument each; one run per case.
 
-- **A turned-on plugin's servers load as `plugin:<plugin>:<server>`, from three places
-  alike:** `<plugin>/.mcp.json` (`{"mcpServers": {…}}`), an `mcpServers` object in
-  `<plugin>/.claude-plugin/plugin.json`, and an `mcpServers` string there naming a file (read
-  like `.mcp.json`, relative to the plugin). A plugin with both a `.mcp.json` and an
-  `mcpServers` object loaded both. `mcp get` called each `Scope: Dynamic config (from command
-  line)`.
+- **A turned-on plugin's servers load as `plugin:<plugin>:<server>`, from every place
+  alike:** `<plugin>/.mcp.json`, written as `{"mcpServers": {…}}` or with the servers at its
+  top level; an `mcpServers` object in `<plugin>/.claude-plugin/plugin.json`; an
+  `mcpServers` string there naming a file (read like `.mcp.json`, relative to the plugin);
+  and an `mcpServers` array of such strings and objects, each loaded. A plugin's `.mcp.json`
+  loaded beside an `mcpServers` object and beside an `mcpServers` string. A server marked
+  `disabled: true` in a plugin was still listed. An `mcpServers` string starting
+  `${CLAUDE_PLUGIN_ROOT}/` made `claude plugin install` fail (`mcpServers: Invalid string:
+  must start with "./"`). `mcp get` called each `Scope: Dynamic config (from command line)`.
 - **Which plugins are on:** `enabledPlugins` (`"<plugin>@<marketplace>": true|false`) of
   `~/.claude/settings.json`, then the cwd's own `.claude/settings.json`, then its
   `.claude/settings.local.json`, the later winning: a project `false` turned off a plugin the
@@ -6264,7 +6267,8 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
   plugin turned off (`claude plugin disable`) lists none of its servers.
 - **Where a plugin's files are read:** for a marketplace added from a local folder
   (`known_marketplaces.json` `source.source: "directory"`) the plugin folder named by that
-  marketplace's `.claude-plugin/marketplace.json` entry (`source: "./x"`) under its
+  marketplace's `.claude-plugin/marketplace.json` entry (`source: "./x"`, or `source: "x"`
+  under its `metadata.pluginRoot: "./plugins"`, read from `plugins/x`) under its
   `installLocation`, read live: a server added there after the install was listed, one added
   to the install cache was not, and a plugin turned on in a project's settings but never
   installed was listed. For any other marketplace, `installPath` of the plugin's entry in
@@ -6274,20 +6278,24 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
   was not, and a plugin turned on there with no `installed_plugins.json` entry listed nothing.
   That marketplace was a `github` entry written by hand into `known_marketplaces.json`, with
   the clone and cache seeded by hand, not one `claude plugin` fetched. A `file://` git URL
-  was refused (`Invalid marketplace source format`).
+  was refused (`Invalid marketplace source format`). A marketplace added from a
+  `marketplace.json` file (`source.source: "file"`) is not read live: its plugin turned on
+  but never installed listed nothing.
 - **One install serves every project:** a plugin installed with `--scope project` in one
   folder (`installed_plugins.json` entry with that `projectPath`) loaded in another folder
   whose own settings turned it on.
-- **A plugin server with the same command and arguments as another server is left out:**
-  three plugins whose servers all ran `true` with no arguments listed one, and a plugin
-  server matching a `~/.claude.json` server listed only the latter. Which fields make two
-  servers the same was not probed beyond that.
+- **A plugin server set up exactly like another server is left out:** three plugins whose
+  servers all ran `true` with no arguments listed one, and a plugin server written the same
+  as a `~/.claude.json` server (`{"command": "true", "args": ["userdup"]}`) listed only the
+  latter. Two
+  plugin servers with the same command and arguments but a different `env` were both
+  listed. Which other fields count was not probed.
 - **Started as Koloft starts a tab, it loads them:** `claude --settings <file> --plugin-dir
   <a plugin of skills only> -p hi --debug-file <f>` (an API-key variable set, the API URL
   closed) logged `MCP server "plugin:tracker:linear": Starting connection` in a folder, and
   no such line where that folder's settings turned the plugin off.
-- Not probed: two `installed_plugins.json` entries for one plugin, managed settings, a
-  linked worktree, and `/mcp` in the TUI.
+- Not probed: two `installed_plugins.json` entries for one plugin, managed settings,
+  `CLAUDE_CONFIG_DIR`, a linked worktree, and `/mcp` in the TUI.
 
 Koloft dependents: `claudePluginServers` and `ownersPluginServers` in
 `src/agents/claude/main/claudeCatalog.ts`, which `koloft todo` lists beside the servers of
