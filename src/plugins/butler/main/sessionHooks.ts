@@ -11,7 +11,7 @@ import {
   type MadeLater,
   type Moments
 } from '@core/moment'
-import { BUTLER_SAYS_OPENING, ownerSays } from '@shared/agentGuide'
+import { ownerSays } from '@shared/agentGuide'
 import { plugin } from '../plugin'
 
 export function tellEachHelperItsRole(moments: Moments, role: () => string): void {
@@ -65,6 +65,5 @@ export function butlerFollowsEachTurn(
 }
 
 export const butlersWords = {
-  says: ownerSays,
-  wrote: (said: string): boolean => said.startsWith(BUTLER_SAYS_OPENING)
+  says: ownerSays
 }

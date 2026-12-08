@@ -35,7 +35,7 @@ export interface PickDeps {
   probe(a: AccountMeta, secret: string): Promise<ProbeResult>
   onProbeOutcome(name: string, kind: AccountKind, result: ProbeResult): void
   launchedSessions(): LaunchedSession[]
-  recordPick(tabId: string, account: string): void
+  recordPick(tabId: string, account: string, kind: AccountKind): void
   now(): number
 }
 
@@ -194,7 +194,7 @@ export class AccountPicker {
     }
 
     const res = this.keepResumed(subs, resumedOn) ?? this.decide(subs, apis, tabId)
-    if (tabId && res.account) this.deps.recordPick(tabId, res.account)
+    if (tabId && res.account) this.deps.recordPick(tabId, res.account, res.kind)
     return res
   }
 
