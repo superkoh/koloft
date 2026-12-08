@@ -112,7 +112,8 @@ if [ "$1" = "stop" ]; then
 fi
 prompt_body() {
   printf '%s' "$input" |
-    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p'
+    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' |
+    LC_ALL=C sed -E 's/^([[:space:]]|\\[nrtfb]|\\u(00[01][0-9a-fA-F]|00[aA]0|200[bB]|3000|[fF][eE][fF][fF])| |​|　|﻿)+//'
 }
 quote_prompt() {
   prompt_body |

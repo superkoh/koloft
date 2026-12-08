@@ -175,7 +175,10 @@ export function messageArms(indent: string, bodies: ArmBodies): string {
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
 
-export const CUT_LEADING_BLANKS = `'s/^([[:space:]]|\\\\[nrt])+//'`
+const BLANKS_JSON_KEEPS_RAW = [0xa0, 0x200b, 0x3000, 0xfeff].map((c) => String.fromCodePoint(c))
+const BLANKS_JSON_ESCAPES =
+  '\\\\[nrtfb]|\\\\u(00[01][0-9a-fA-F]|00[aA]0|200[bB]|3000|[fF][eE][fF][fF])'
+export const CUT_LEADING_BLANKS = `'s/^([[:space:]]|${BLANKS_JSON_ESCAPES}|${BLANKS_JSON_KEEPS_RAW.join('|')})+//'`
 
 // CC§19
 export const QUOTE_PROMPT_FN = `prompt_body() {
