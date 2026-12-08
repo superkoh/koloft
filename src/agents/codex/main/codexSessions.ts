@@ -106,11 +106,7 @@ import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
 import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
-import {
-  bashEnvFileIn,
-  loginShellIsBash,
-  unlessInAKoloftRunsShim
-} from '../../../main/openShimScript'
+import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
@@ -1042,7 +1038,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const openShim = machine
       ? undefined
       : this.startOpenShim(
-          unlessInAKoloftRunsShim(process.env.ZDOTDIR),
+          process.env.ZDOTDIR,
           (target) => observe({ type: 'open', target }),
           agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
           rules
@@ -1052,7 +1048,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ...this.envFor(home),
           ZDOTDIR: openShim.zdotDir,
           ...(loginShellIsBash() &&
-            !unlessInAKoloftRunsShim(processEnv?.BASH_ENV) && {
+            !processEnv?.BASH_ENV && {
               BASH_ENV: bashEnvFileIn(openShim.shimDir)
             })
         }
