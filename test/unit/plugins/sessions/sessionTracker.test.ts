@@ -2099,6 +2099,46 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
+  const promptsThatOpenNoLine: [string, unknown][] = [
+    [
+      'a slash command’s echo',
+      { type: 'user', isSidechain: false, message: { role: 'user', content: '/ask Which size?' } }
+    ],
+    [
+      'a task notification',
+      {
+        type: 'user',
+        isSidechain: false,
+        origin: { kind: 'task-notification' },
+        message: { role: 'user', content: '<task-notification><status>completed</status>' }
+      }
+    ]
+  ]
+  promptsThatOpenNoLine.forEach(([name, prompt], p) =>
+    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const replies: string[] = []
+      tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+      tracker.track('tabGlue', cwd)
+      const sid = `68200000-000${p}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabGlue', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabGlue' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      append(prompt, said(askTool, 33), toolResult(34), said(text('Picked: Large'), 35))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
+      expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
+    })
+  )
+
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
@@ -2169,6 +2209,57 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       await expect
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small', 'Picked: Circle'])
+    })
+
+    it('a Stop that finds no turn ends the turn whose lines come after it at a prompt that opens no line, when the next turn’s lines come in the same pull', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-888888888889')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('pick a colour', 30),
+        said(text('Picked: Green'), 31),
+        promptsThatOpenNoLine[0][1],
+        said(askTool, 32),
+        toolResult(33),
+        said(text('Picked: Large'), 34)
+      )
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Large'])
+    })
+
+    it('a /compact typed while a turn waits on its tool does not end that turn at its echo, though the turn’s Stop came before its lines', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888a')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('check the build', 30),
+        said(bash, 31),
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
+      expect(ended.map((e) => e.turn.said.map((l) => l.text))).toEqual([['check the build']])
+    })
+
+    it('a /compact echo that reaches the mirror after the Stop of a turn waiting for its last words does not end that turn before them', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888b')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('check the build', 30), said(bash, 31))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 6))
+      append(
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
     })
 
     it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
