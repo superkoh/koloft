@@ -31,6 +31,13 @@ export function messageArrivesRules(): HookMomentRule[] {
   ]
 }
 
+export function openingsThatAreNotTheOwnersWords(): string[] {
+  return messageArrivesRules()
+    .filter(isAnOpeningRule)
+    .filter((r) => r.countsAs === 'not-the-owners-words')
+    .map(textOf)
+}
+
 export function openingsKoloftMustHaveSent(): string[] {
   return messageArrivesRules().filter(isAnOpeningRule).map(textOf)
 }

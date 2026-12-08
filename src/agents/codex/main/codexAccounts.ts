@@ -5,6 +5,8 @@ import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@sha
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { setUpAccountFolder } from '../../kit/main/accountFolder'
+import { agent } from '../agent'
 import {
   addHomeKey,
   answerOfTerminalPick,
@@ -84,6 +86,10 @@ function shareFolder(own: string, shared: string): void {
 
 // CODEX§15
 export function prepareCodexHome(home: string, sharedConfig: string): void {
+  setUpAccountFolder(agent.name, home, () => linkCodexHome(home, sharedConfig))
+}
+
+function linkCodexHome(home: string, sharedConfig: string): void {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
   const sharedHome = path.dirname(sharedConfig)
   for (const folder of FOLDERS_EVERY_HOME_SHARES)

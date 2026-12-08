@@ -51,6 +51,7 @@ import {
   agyBrain,
   ancestryOfAgyConversation,
   diffCounts,
+  doneToolCalls,
   historyEntries,
   lastDiffFor,
   listAgyConversations,
@@ -323,6 +324,8 @@ interface AgyRun extends StoredRun {
   terminalTurnStarts?: number
   compacting?: { shown: boolean; timer?: ReturnType<typeof setTimeout> }
   transcript?: TranscriptFollower
+  writeStepsListed?: Set<number>
+  lastLiveWrite?: string
 }
 
 function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): ProgramStatus[] {
@@ -515,6 +518,35 @@ function argOf(args: Record<string, unknown>, name: string): string | undefined 
   } catch {
     return value
   }
+}
+
+// AGY§13
+function countsFromArgs(
+  name: string,
+  args: Record<string, unknown>
+): { added: number; removed: number } | undefined {
+  if (name === 'write_to_file')
+    return { added: lineCount(argOf(args, 'CodeContent') ?? ''), removed: 0 }
+  if (name === 'write_file') return { added: lineCount(argOf(args, 'Content') ?? ''), removed: 0 }
+  if (name === 'edit_file')
+    return replacementCounts(argOf(args, 'Target') ?? '', argOf(args, 'Replacement') ?? '')
+  return undefined
+}
+
+// AGY§8
+function listedFirstTime(run: AgyRun, step: unknown): boolean {
+  const index = typeof step === 'string' && step !== '' ? Number(step) : step
+  if (typeof index !== 'number' || !Number.isInteger(index)) return true
+  const listed = (run.writeStepsListed ??= new Set())
+  if (listed.has(index)) return false
+  listed.add(index)
+  return true
+}
+
+function writtenFile(cwd: string, target: string): { written: string; file: string } {
+  const where = parseRemoteKey(cwd)
+  const written = where ? path.posix.resolve(where.path, target) : path.resolve(cwd, target)
+  return { written, file: where ? formatRemoteKey(where.host, written) : written }
 }
 
 function lineCount(text: string): number {
@@ -900,8 +932,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return pick.account
   }
 
-  protected runDetails(run: AgyRun): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
-    return { pickedAccount: run.account }
+  protected runDetails(
+    run: AgyRun
+  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+    return run.account ? { pickedAccount: run.account, pickedAccountKind: 'agy-home' } : {}
   }
 
   // AGY§8 AGY§19
@@ -2087,6 +2121,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.workingTitleChasedFor = undefined
     run.touched.clear()
     run.liveWrites = 0
+    run.writeStepsListed = undefined
+    run.lastLiveWrite = undefined
     this.resetTransientForSwitch(run, conversationId)
     this.clearForeignTimers(run)
     run.foreignChecked = undefined
@@ -2112,6 +2148,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       historyReadable
     )
     this.bind(run, known ?? { id: conversationId, cwd: run.cwd }, switched ? 'switch' : 'replace')
+    if (historyReadable)
+      void this.listWritesFromBefore(run, conversationId, historyReadable).catch(() => undefined)
     this.watchApiState(run)
     if (earlyHooks?.length) {
       for (const hook of earlyHooks) {
@@ -2676,26 +2714,53 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.publishWrite(run, shellWrote[shellWrote.length - 1])
     }
     if (!WRITING_TOOLS.has(name) || !target || input.error) return
-    const written = where ? path.posix.resolve(where.path, target) : path.resolve(run.cwd, target)
-    const file = where ? formatRemoteKey(where.host, written) : written
-    let counts = { added: 0, removed: 0 }
-    if (name === 'write_to_file')
-      counts = { added: lineCount(argOf(args, 'CodeContent') ?? ''), removed: 0 }
-    else if (name === 'write_file')
-      counts = { added: lineCount(argOf(args, 'Content') ?? ''), removed: 0 }
-    else if (name === 'edit_file')
-      counts = replacementCounts(argOf(args, 'Target') ?? '', argOf(args, 'Replacement') ?? '')
-    else if (run.info) {
+    const { written, file } = writtenFile(run.cwd, target)
+    const fromArgs = countsFromArgs(name, args)
+    let counts = fromArgs ?? { added: 0, removed: 0 }
+    if (!fromArgs && run.info) {
+      const boundTo = run.transcript
       if (run.remote) await this.deps.remote.nextPull(run.remote.host)
       const transcript = agyTranscript(this.geminiOf(run.cwd), run.info.nativeSessionId!)
       const diff = await lastDiffFor(transcript, written)
+      if (run.transcript !== boundTo) return
       if (diff) counts = diffCounts(diff)
     }
-    noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
+    if (listedFirstTime(run, input.stepIdx))
+      noteWrite(run.touched, file, counts.added, counts.removed, Date.now())
     this.publishWrite(run, file)
   }
 
+  // AGY§8 AGY§12
+  private async listWritesFromBefore(
+    run: AgyRun,
+    conversationId: string,
+    readable: Promise<void>
+  ): Promise<void> {
+    const boundTo = run.transcript
+    await readable
+    const transcript = agyTranscript(this.geminiOf(run.cwd), conversationId)
+    const calls = await doneToolCalls(transcript, WRITING_TOOLS)
+    if (run.transcript !== boundTo || run.stopping || this.runs.get(run.tabId) !== run) return
+    let listed = false
+    for (const call of calls) {
+      const target = argOf(call.args, 'TargetFile') ?? argOf(call.args, 'Path')
+      if (!target || !listedFirstTime(run, call.step)) continue
+      const counts = countsFromArgs(call.name, call.args) ?? diffCounts(call.result)
+      noteWrite(
+        run.touched,
+        writtenFile(run.cwd, target).file,
+        counts.added,
+        counts.removed,
+        call.at
+      )
+      listed = true
+    }
+    if (listed)
+      this.deps.events(run.tabId, wroteEvent(run.touched, run.lastLiveWrite, run.liveWrites))
+  }
+
   private publishWrite(run: AgyRun, last: string): void {
+    run.lastLiveWrite = last
     this.deps.events(run.tabId, wroteEvent(run.touched, last, ++run.liveWrites))
   }
 

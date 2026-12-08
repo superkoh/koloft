@@ -105,7 +105,13 @@ export const start: StartAgent = (koloft) => {
             .then((codex) => {
               if (!codex.available) return
               // CODEX§15
-              for (const home of codexHomes(userData)) prepareCodexHome(home, sharedConfig())
+              for (const home of codexHomes(userData)) {
+                try {
+                  prepareCodexHome(home, sharedConfig())
+                } catch (error) {
+                  k.stored.error(String(error))
+                }
+              }
               return built.refreshHistory()
             })
             .catch((error) => k.stored.error(String(error)))

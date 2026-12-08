@@ -235,6 +235,7 @@ import {
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
+  endpointAccountThatSetsAModel,
   launchUsageProbe,
   noAccountMessage,
   SHIM_FOUND_NO_ACCOUNT_EXIT,
@@ -362,6 +363,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
+import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -680,18 +682,23 @@ function openTabOf(s: SessionInfo): OpenTab {
 
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsRestored || quitCommitted) return
-  const live = all.filter((s) => s.alive && s.sessionId).map(openTabOf)
+  const live = all
+    .filter((s) => s.alive && s.sessionId)
+    .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
     if (!h.alive || !h.resumeSessionId || !kind) continue
-    live.push({
-      sessionId: h.resumeSessionId,
-      kind,
-      title: '',
-      cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id),
-      startedUnder: startedUnderOf(h.id)
-    })
+    live.push([
+      h.id,
+      {
+        sessionId: h.resumeSessionId,
+        kind,
+        title: '',
+        cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
+        tabIds: tabIdsOf(h.id),
+        startedUnder: startedUnderOf(h.id)
+      }
+    ])
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -699,7 +706,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, [...sleepers.values()], active))
+  openTabsFile.write(openTabsNow(live, sleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -1049,6 +1056,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
+forgetAnOuterKoloftsShellFiles(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
@@ -2135,6 +2143,7 @@ const teardownKilledPtys = new Set<string>()
 
 function rendererTeardown(): void {
   rendererReady = false
+  cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
   closeAllDirWatchers()
   closeAllFileWatchers()
@@ -3119,16 +3128,11 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
-    endpointAccountWithModelOf: (tabId) => {
-      const agent = sessionBackends.ownerOfTab(tabId)
-      const name = agent?.accountItPicked(tabId)
-      if (!agent || !name) return undefined
-      return ACCOUNT_KINDS_OF[agent.id].some(
-        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
-      )
-        ? name
-        : undefined
-    },
+    endpointAccountWithModelOf: (tabId) =>
+      endpointAccountThatSetsAModel(
+        sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
+        listAccounts()
+      ),
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,
@@ -4580,6 +4584,7 @@ function registerIpc(): void {
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
     rendererReady = true
+    cdpOps.windowGone()
     if (probeOnceTheRendererIsUp) {
       void LAUNCH_PROBES[probeOnceTheRendererIsUp]().catch(() => {})
       probeOnceTheRendererIsUp = null

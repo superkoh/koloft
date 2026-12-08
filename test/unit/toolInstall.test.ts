@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { execFileSync } from 'child_process'
 import { describe, it, expect } from 'vitest'
 import { RunningInstalls, installThen, pathWithInstallDir } from '../../src/main/toolInstall'
@@ -11,7 +12,7 @@ function runInstallThen(installerScript: string, then: (binary: string) => strin
     const installer = path.join(home, 'installer')
     fs.writeFileSync(installer, installerScript, { mode: 0o755 })
     return execFileSync('/bin/sh', ['-c', `${installThen('codex', then, installer)}; true`], {
-      env: { ...process.env, HOME: home },
+      env: { ...envOutsideATab(), HOME: home },
       encoding: 'utf8'
     })
   } finally {

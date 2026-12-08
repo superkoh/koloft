@@ -20,6 +20,8 @@ import {
   windowLabel
 } from '@shared/accountUsage'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { setUpAccountFolder } from '../../kit/main/accountFolder'
+import { agent } from '../agent'
 import {
   addHomeKey,
   answerOfTerminalPick,
@@ -95,26 +97,7 @@ function linkTo(own: string, owners: string): void {
 
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
-  try {
-    linkAgyHome(home, ownersGemini)
-  } catch (e) {
-    const err = e as NodeJS.ErrnoException & { dest?: string }
-    let where = err.dest ?? err.path ?? home
-    if (err.code === 'ENOTDIR')
-      while (!fs.existsSync(where) && path.dirname(where) !== where) where = path.dirname(where)
-    throw new Error(
-      `Koloft could not set up the folder of Antigravity account "${path.basename(home)}": ${whyNotSetUp(err.code, where, err.message)}`,
-      { cause: e }
-    )
-  }
-}
-
-function whyNotSetUp(code: string | undefined, where: string, message: string): string {
-  if (code === 'EEXIST' || code === 'ENOTDIR')
-    return `a file is in the way at ${where}. Move it, then try again.`
-  if (code === 'EACCES' || code === 'EPERM')
-    return `Koloft may not write to ${where}. Fix its permissions, then try again.`
-  return `${where} could not be made (${message}).`
+  setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
 }
 
 function linkAgyHome(home: string, ownersGemini: string): void {
@@ -565,22 +548,28 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const acct = findAccount(name, 'agy-home')
     if (!acct) return
     agyProbedAt.set(name, Date.now())
-    const home = agyHomeFor(name)
-    const apiKey = await agyApiKeyOf(name)
-    const signedIn = agySignedIn(home, !!apiKey)
-    foldHomeSignIn(name, 'agy-home', signedIn)
     const key = viewKey(name, 'agy-home')
-    if (apiKey) usageViews.set(key, { apiKey: true })
-    else if (signedIn) {
-      const quota = await agyUsage(home)
-      if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
-      usageViews.set(
-        key,
-        Array.isArray(quota)
-          ? { quota, quotaAt: Date.now() }
-          : { ...usageViews.get(key), probeError: quota }
-      )
-    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+    try {
+      const home = agyHomeFor(name)
+      const apiKey = await agyApiKeyOf(name)
+      const signedIn = agySignedIn(home, !!apiKey)
+      foldHomeSignIn(name, 'agy-home', signedIn)
+      if (apiKey) usageViews.set(key, { apiKey: true })
+      else if (signedIn) {
+        const quota = await agyUsage(home)
+        if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
+        usageViews.set(
+          key,
+          Array.isArray(quota)
+            ? { quota, quotaAt: Date.now() }
+            : { ...usageViews.get(key), probeError: quota }
+        )
+      } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+    } catch (err) {
+      console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
+      agyProbedAt.set(name, Date.now())
+      usageViews.set(key, { ...usageViews.get(key), probeError: 'unknown' })
+    }
     pushHomeAccount(name, 'agy-home')
   }
 

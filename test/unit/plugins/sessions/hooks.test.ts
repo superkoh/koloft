@@ -34,6 +34,7 @@ import {
   seedOwnerWords
 } from '../../../../src/main/hookFiles'
 import { setupHookScripts } from '../../helpers/hookScripts'
+import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import {
   OWNER_WORDS_QUOTED_CHARS,
@@ -77,12 +78,7 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('KOLOFT_') && !key.startsWith('TMUX') && key !== 'ANT_ACCOUNT')
-      env[key] = value
-  }
-  return { ...env, ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
 }
 
 function fire(
