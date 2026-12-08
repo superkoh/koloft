@@ -62,7 +62,8 @@ import type { SessionStarted, SessionStarting } from '@core/moment'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT } from '../shared/messageOpenings'
-import { A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS } from '@shared/koloftOpenings'
+import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   OWNER_WORDS_QUOTED_CHARS,
   handoverInOwnersLanguage,
@@ -407,7 +408,6 @@ export interface Overseer {
   target(ref: string): Target | undefined
   folder(): string
   says(text: string): string
-  wrote(said: string): boolean
 }
 
 export type SessionScreen = { lines: string[]; notes: string[] } | { error: string }
@@ -576,17 +576,20 @@ async function startSibling(
 interface HeldName {
   name: string
   tabId?: string
+  workspace?: string
 }
 
 interface LaunchNames {
   own(name: string): HeldName
   pick(title: string): HeldName
+  worktree(workspace: string, wished: string | undefined): Promise<HeldName>
   launched(held: HeldName, tabId: string | null): void
   moved(oldTabId: string, newTabId: string): void
 }
 
 function launchNames(d: SessionVerbDeps): LaunchNames {
   const held = new Set<HeldName>()
+  const heldTrees = new Set<HeldName>()
   const letGo = (): SessionInfo[] => {
     const listed = d.allSessions()
     for (const h of held) {
@@ -612,12 +615,25 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
       for (const h of held) taken.add(h.name)
       return hold(distinctTitle(title, taken))
     },
+    worktree: async (workspace, wished) => {
+      const taken = (await d.worktrees(workspace)).map((w) => w.name)
+      for (const h of heldTrees) {
+        if (h.tabId !== undefined && !d.tabOpen(h.tabId)) heldTrees.delete(h)
+        else if (h.workspace === workspace) taken.push(h.name)
+      }
+      const h = { workspace, name: freshWorktreeName(taken, Date.now(), wished) }
+      heldTrees.add(h)
+      return h
+    },
     launched: (h, tabId) => {
       if (tabId) h.tabId = tabId
-      else held.delete(h)
+      else {
+        held.delete(h)
+        heldTrees.delete(h)
+      }
     },
     moved: (oldTabId, newTabId) => {
-      for (const h of held) if (h.tabId === oldTabId) h.tabId = newTabId
+      for (const h of [...held, ...heldTrees]) if (h.tabId === oldTabId) h.tabId = newTabId
     }
   }
 }
@@ -642,6 +658,7 @@ async function launchSibling(
     ownerWords
   }
   let held: HeldName | undefined
+  let tree: HeldName | undefined
   let tabId: string | null = null
   try {
     const gitWorkspace = d
@@ -659,11 +676,7 @@ async function launchSibling(
     const name = held?.name
     const preamble = [...told, handover].join('\n\n')
     const worktree = wantsWorktree
-      ? freshWorktreeName(
-          await d.worktrees(workspace),
-          Date.now(),
-          args.worktree ?? assistNamed ?? undefined
-        )
+      ? (tree = await names.worktree(workspace, args.worktree ?? assistNamed ?? undefined)).name
       : args.worktree
     tabId = await d.launch({
       kind: backend,
@@ -681,6 +694,7 @@ async function launchSibling(
     })
   } finally {
     if (held) names.launched(held, tabId)
+    if (tree) names.launched(tree, tabId)
   }
   if (!tabId) return null
   oweReply(tabId)
@@ -937,26 +951,16 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
-const ASSIST_SAYS_OPENING_IN_OLDER_TRANSCRIPTS = "(From Assist, Koloft's AI, for your owner."
-
-const KOLOFT_ENVELOPES = [
-  SESSION_SAYS_OPENING,
-  ASSIST_SAYS_OPENING_IN_OLDER_TRANSCRIPTS,
-  FROM_KOLOFT,
-  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS
-]
-
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
+  const notTheOwners = [
+    ...openingsThatAreNotTheOwnersWords(),
+    ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
+  ]
   const words = turns
     .flatMap((t) => t.said)
-    .filter(
-      (l) =>
-        l.who === 'owner' &&
-        !KOLOFT_ENVELOPES.some((e) => l.text.startsWith(e)) &&
-        !d.overseer.wrote(l.text)
-    )
+    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
     .map((l) => d.ownersWords(l.text).trim())
     .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
@@ -1518,6 +1522,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       (aboutRow ? identityOf(aboutRow)?.backendId : undefined) ??
       AGENT_PICKED_ON_FIRST_OPEN
     const held = spec.name ? names.own(spec.name) : undefined
+    let tree: HeldName | undefined
     let tabId: string | null = null
     try {
       const gitWorkspace = d
@@ -1525,7 +1530,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         .some((w) => w.workspace.path === workspace && w.workspace.isGit)
       const worktree =
         gitWorkspace && spec.worktree
-          ? freshWorktreeName(await d.worktrees(workspace), Date.now(), spec.worktree)
+          ? (tree = await names.worktree(workspace, spec.worktree)).name
           : undefined
       tabId = await d
         .launch({
@@ -1542,6 +1547,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         .catch(() => null)
     } finally {
       if (held) names.launched(held, tabId)
+      if (tree) names.launched(tree, tabId)
     }
     if (!tabId) return { ok: false, why: 'Koloft could not start the session' }
     repliesOwed.oweListener(tabId, onReply)
