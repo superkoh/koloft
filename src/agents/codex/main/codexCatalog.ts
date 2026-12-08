@@ -5,6 +5,7 @@ import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { repoKeyOf } from '../../../main/gitRepoKey'
 import { byReach, foldersUpToRepoTop, textOrNull } from '../../../main/mcpServers'
 import { folderTrustLevel } from './codexConfigTables.mjs'
 
@@ -79,13 +80,26 @@ export function codexServers(configToml: string | null, folders: CodexLayers[] =
 const PROJECT_CONFIG = '.codex/config.toml'
 
 // CODEX§40
-export function trustedLayers(configToml: string | null, upToRepoTop: string[]): string[] {
-  const levelOf = (folder: string): string | undefined => folderTrustLevel(configToml ?? '', folder)
+export function trustedLayers(
+  configToml: string | null,
+  upToRepoTop: string[],
+  mainCheckout: string | null
+): string[] {
+  const levelOf = (folder: string | null): string | undefined =>
+    folder === null ? undefined : folderTrustLevel(configToml ?? '', folder)
   const top = upToRepoTop[upToRepoTop.length - 1]
-  return upToRepoTop.filter((folder) => (levelOf(folder) ?? levelOf(top)) === 'trusted')
+  return upToRepoTop.filter(
+    (folder) => (levelOf(folder) ?? levelOf(top) ?? levelOf(mainCheckout)) === 'trusted'
+  )
 }
 
 const realPath = (p: string): Promise<string> => fs.promises.realpath(p).catch(() => p)
+
+// CODEX§40
+async function mainCheckoutOf(top: string): Promise<string | null> {
+  const commonGitDir = await repoKeyOf(top)
+  return commonGitDir && path.basename(commonGitDir) === '.git' ? path.dirname(commonGitDir) : null
+}
 
 export const codexCatalog = (
   sharedConfig: () => string,
@@ -102,8 +116,11 @@ export const codexCatalog = (
     const layers = await Promise.all(
       folders.map(async (onlyIn) => {
         const upToTop = await foldersUpToRepoTop(await realPath(onlyIn), holdsGit)
+        const top = upToTop[upToTop.length - 1]
+        const mainCheckout =
+          folderTrustLevel(configToml ?? '', top) === undefined ? await mainCheckoutOf(top) : null
         const nearestFirst = await Promise.all(
-          trustedLayers(configToml, upToTop).map((folder) =>
+          trustedLayers(configToml, upToTop, mainCheckout).map((folder) =>
             textOrNull(path.join(folder, PROJECT_CONFIG))
           )
         )

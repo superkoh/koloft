@@ -6254,7 +6254,8 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
   top level; an `mcpServers` object in `<plugin>/.claude-plugin/plugin.json`; an
   `mcpServers` string there naming a file (read like `.mcp.json`, relative to the plugin);
   and an `mcpServers` array of such strings and objects, each loaded. A plugin's `.mcp.json`
-  loaded beside an `mcpServers` object and beside an `mcpServers` string. A server marked
+  loaded beside an `mcpServers` object and beside an `mcpServers` string; a server named in
+  both `.mcp.json` and the manifest's object ran the manifest's. A server marked
   `disabled: true` in a plugin was still listed. An `mcpServers` string starting
   `${CLAUDE_PLUGIN_ROOT}/` made `claude plugin install` fail (`mcpServers: Invalid string:
   must start with "./"`). `mcp get` called each `Scope: Dynamic config (from command line)`.
@@ -6268,7 +6269,8 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
 - **Where a plugin's files are read:** for a marketplace added from a local folder
   (`known_marketplaces.json` `source.source: "directory"`) the plugin folder named by that
   marketplace's `.claude-plugin/marketplace.json` entry (`source: "./x"`, or `source: "x"`
-  under its `metadata.pluginRoot: "./plugins"`, read from `plugins/x`) under its
+  under its `metadata.pluginRoot: "./plugins"`, read from `plugins/x`; with that
+  `pluginRoot`, `source: "./tools/x"` was still read from `tools/x`) under its
   `installLocation`, read live: a server added there after the install was listed, one added
   to the install cache was not, and a plugin turned on in a project's settings but never
   installed was listed. For any other marketplace, `installPath` of the plugin's entry in
@@ -6284,12 +6286,17 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
 - **One install serves every project:** a plugin installed with `--scope project` in one
   folder (`installed_plugins.json` entry with that `projectPath`) loaded in another folder
   whose own settings turned it on.
-- **A plugin server set up exactly like another server is left out:** three plugins whose
-  servers all ran `true` with no arguments listed one, and a plugin server written the same
-  as a `~/.claude.json` server (`{"command": "true", "args": ["userdup"]}`) listed only the
-  latter. Two
-  plugin servers with the same command and arguments but a different `env` were both
-  listed. Which other fields count was not probed.
+- **A plugin server that runs the same thing as another server is left out:** three plugins
+  whose servers all ran `true` with no arguments listed one, and a plugin server written the
+  same as a `~/.claude.json` server (`{"command": "true", "args": ["userdup"]}`) listed only
+  the latter. The match is on what runs, not on how it is written: a plugin's
+  `{"args": ["ko"], "command": "true"}` was left out beside the `{"type": "stdio", "command":
+  "true", "args": ["ko"], "env": {}}` that `claude mcp add --scope user` wrote. Two plugin
+  servers with the same command and arguments but a different `env` were both listed, and
+  so were two plugins' `{"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/s.js"]}`, each
+  shown with its own plugin's folder filled in. A project `.mcp.json` server waiting for
+  approval (`⏸ Pending approval`) did not hide a plugin server set up the same. Not probed:
+  an approved `.mcp.json` server, a `~/.claude.json` project server, and `url` servers.
 - **Started as Koloft starts a tab, it loads them:** `claude --settings <file> --plugin-dir
   <a plugin of skills only> -p hi --debug-file <f>` (an API-key variable set, the API URL
   closed) logged `MCP server "plugin:tracker:linear": Starting connection` in a folder, and
@@ -6297,6 +6304,6 @@ stdio servers whose command was `true` with a distinct argument each; one run pe
 - Not probed: two `installed_plugins.json` entries for one plugin, managed settings,
   `CLAUDE_CONFIG_DIR`, a linked worktree, and `/mcp` in the TUI.
 
-Koloft dependents: `claudePluginServers` and `ownersPluginServers` in
+Koloft dependents: `claudePluginServers`, `ownersPlugins` and `mcpServersOn` in
 `src/agents/claude/main/claudeCatalog.ts`, which `koloft todo` lists beside the servers of
 CC§22.

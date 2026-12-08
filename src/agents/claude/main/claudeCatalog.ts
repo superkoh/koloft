@@ -101,15 +101,25 @@ const onIn = (switches: Record<string, unknown>): string[] =>
 const pluginName = (id: string): string => PLUGIN_ID.exec(id)?.[1] ?? id
 
 // CC§35
+function whatItRuns(entry: unknown): string {
+  const e = asRecord(entry)
+  return JSON.stringify(
+    typeof e.url === 'string'
+      ? [e.url]
+      : [e.command, Array.isArray(e.args) ? e.args : [], Object.entries(asRecord(e.env)).sort()]
+  )
+}
+
+// CC§35
 function pluginServerNamesOn(
   ids: string[],
   serversOf: PluginServerEntries,
   entriesReachingIt: unknown[]
 ): string[] {
-  const loaded = new Set(entriesReachingIt.map((entry) => JSON.stringify(entry)))
+  const loaded = new Set(entriesReachingIt.map(whatItRuns))
   return ids.flatMap((id) =>
     (serversOf.get(id) ?? []).flatMap(([server, entry]) => {
-      const same = JSON.stringify(entry)
+      const same = whatItRuns(entry)
       if (loaded.has(same)) return []
       loaded.add(same)
       return [`plugin:${pluginName(id)}:${server}`]
@@ -138,6 +148,9 @@ export function claudePluginServers(
 }
 
 // CC§35
+const PLUGIN_ROOT_VARIABLE = '${CLAUDE_PLUGIN_ROOT}'
+
+// CC§35
 const serverMap = (doc: Record<string, unknown>): Record<string, unknown> =>
   'mcpServers' in doc ? asRecord(doc.mcpServers) : doc
 
@@ -153,8 +166,11 @@ async function pluginServerEntries(folder: string): Promise<[string, unknown][]>
       typeof piece === 'string' ? fileServers(path.resolve(folder, piece)) : asRecord(piece)
     )
   ])
-  const all = maps.flatMap((map) => Object.entries(map))
-  return all.filter(([name], i) => all.findIndex(([other]) => other === name) === i)
+  const inFolder = JSON.stringify(folder).slice(1, -1)
+  return Object.entries(Object.assign({}, ...maps)).map(([name, entry]) => [
+    name,
+    JSON.parse(JSON.stringify(entry ?? null).replaceAll(PLUGIN_ROOT_VARIABLE, inFolder))
+  ])
 }
 
 // CC§35
@@ -168,11 +184,15 @@ async function pluginFolder(
   if (asRecord(market.source).source === 'directory' && typeof where === 'string') {
     const doc = parsed(await textOrNull(path.join(where, MARKETPLACE_MANIFEST)))
     const root = asRecord(doc.metadata).pluginRoot
-    const entry = (Array.isArray(doc.plugins) ? doc.plugins : [])
+    const source = (Array.isArray(doc.plugins) ? doc.plugins : [])
       .map(asRecord)
-      .find((p) => p.name === pluginName(id))
-    if (typeof entry?.source === 'string')
-      return path.resolve(where, typeof root === 'string' ? root : '.', entry.source)
+      .find((p) => p.name === pluginName(id))?.source
+    if (typeof source === 'string')
+      return path.resolve(
+        where,
+        typeof root === 'string' && !source.startsWith('./') ? root : '.',
+        source
+      )
   }
   const installs = installed[id]
   const installPath = asRecord(Array.isArray(installs) ? installs[0] : undefined).installPath
@@ -269,12 +289,7 @@ export const claudeCatalog: AgentCatalog = {
     const pluginFolders = plugins.switches.map(({ folder, texts }, i) => ({
       folder,
       texts,
-      entriesReachingIt: [
-        ...entriesOf(asRecord(projects[claudeFolders[i].projectKey]).mcpServers),
-        ...projectFiles
-          .filter((file) => file.onlyIn === folder)
-          .flatMap((file) => entriesOf(parsed(file.text).mcpServers))
-      ]
+      entriesReachingIt: entriesOf(asRecord(projects[claudeFolders[i].projectKey]).mcpServers)
     }))
     return [
       ...claudeServers(claudeJson, projectFiles, claudeFolders),

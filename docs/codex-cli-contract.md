@@ -5427,6 +5427,15 @@ same folder in every case run both ways.
   trusted and the top `untrusted`, gave only `leaf`'s. A folder above the top level was
   never read, and outside a repository only the cwd's own, when trusted (a trusted folder's
   sub-folder got none). `config/read {cwd}` returned the project servers too.
+- **A linked worktree with no trust entry of its own follows its main checkout's.** With
+  only the main checkout trusted, `mcp list` in a linked worktree (`git worktree add`, its
+  `.codex/config.toml` checked out) listed that file's server; a second linked worktree with
+  its own `untrusted` entry listed none.
+- **A `[mcp_servers.<name>]` table that ends up with no `command` or `url` breaks the whole
+  config:** a trusted project layer with `[mcp_servers.x] enabled = true` (or only `args`)
+  and no `x` anywhere else made `codex mcp list` fail (`failed to load bootstrap
+  configuration … invalid transport in mcp_servers.x`), in the repository and its linked
+  worktree.
 - **A server's tables merge field by field, from the home's `config.toml` down to the
   nearest layer, and the last `enabled` written decides.** With the home turning `homeon` on
   and `homeoff` off, and the repository's top layer writing `[mcp_servers.homeon] enabled =
@@ -5460,10 +5469,10 @@ same folder in every case run both ways.
   signed-in start installs it there was not probed.
 - `config/read` returned no plugin server, so a reader of `config.mcp_servers` (section 26)
   never sees one.
-- Not probed: a linked worktree's trust key, a plugin manifest's `mcpServers` object, and
+- Not probed: a trust key written under a symlinked path, a plugin manifest's `mcpServers` object, and
   the remote curated plugins a signed-in start fetches (section 15).
 
-Koloft dependents: `trustedLayers` and `codexServers` in
+Koloft dependents: `trustedLayers`, `mainCheckoutOf` and `codexServers` in
 `src/agents/codex/main/codexCatalog.ts`, which `koloft todo` lists per workspace; no plugin
 server is listed, since a tab on a Koloft account home does not load one (issue #3203);
 `foldersUpToRepoTop` in `src/main/mcpServers.ts`.
