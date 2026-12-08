@@ -28,6 +28,7 @@ export async function stampRelease({
         ? `the merge lock is held by a ${holder.kind} (pid ${holder.pid}), not by --release-hold`
         : 'nobody holds the merge lock: start --release-hold first and wait for its "holding" line'
     }
+  const stillHeld = () => lockHolder(lockFile)?.pid === holder.pid
   if (!(await github.hasCommit(sha)))
     return {
       ok: false,
@@ -50,6 +51,13 @@ export async function stampRelease({
   log(formatVerify(result))
   if (!result.ok || result.head !== full)
     return { ok: false, why: `local-verify failed on ${full}; nothing stamped` }
+  await g(['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`])
+  const tipAfter = await g(['rev-parse', `refs/remotes/origin/${base}`])
+  if (!stillHeld() || tipAfter !== tip)
+    return {
+      ok: false,
+      why: `the release hold ended or ${base} moved (${tip} → ${tipAfter}) while ${full} was verified; nothing stamped`
+    }
   await stamp({
     sha: full,
     verified: result,

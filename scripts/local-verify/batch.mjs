@@ -4,11 +4,13 @@ import { verify, formatVerify } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
 import { e2eRecordHolds, runE2eSpecs } from './e2e.mjs'
+import { isAlive } from '../worktree-deps-state.mjs'
 import { OUTCOME, dropHanded, readHanded, recordResult, writeHanded } from './queue.mjs'
 
 export const SKIP_CI = '[skip ci]'
 const FAILURE_LINES_IN_A_COMMENT = 60
 const HEARTBEAT_MS = 60_000
+const LIVE_BATCH_POLL_MS = 5_000
 
 class Halt extends Error {
   constructor(cause) {
@@ -65,7 +67,8 @@ export function makeBatch({
   runE2e = (d, specs) => runE2eSpecs(d, specs, { run }),
   ensureDeps = async () => {},
   log = console.log,
-  now = () => new Date()
+  now = () => new Date(),
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 }) {
   const baseRef = `refs/remotes/origin/${base}`
   const ledger = (entry) => appendLedger(entry, { cwd: dir, run, now })
@@ -118,29 +121,42 @@ export function makeBatch({
     }
   }
 
+  async function checkBase(why) {
+    const head = await fetchBase()
+    await checkOut(head)
+    const result = await verifyHere(`verifying ${base} ${why}`)
+    log(formatVerify(result))
+    if (!result.ok) log(`!!! ${base} at ${head} FAILS local-verify ${why}.`)
+    return { head, ok: result.ok }
+  }
+
   async function recoverOpenBatches() {
-    let broken = null
-    for (const open of openBatches(await readLedger({ cwd: dir, run }))) {
-      log(
-        `A batch started at ${open.at} (${open.batch}) never finished. Verifying ${base} as it stands now, before anything else:`
-      )
-      const head = await fetchBase()
-      await checkOut(head)
-      const result = await verifyHere(`verifying ${base} after the unfinished batch`)
-      log(formatVerify(result))
-      if (!result.ok) {
-        log(`!!! ${base} at ${head} FAILS local-verify after an unfinished batch.`)
-        broken = `${base} at ${head} fails local-verify after a batch that never finished; fix ${base} first.`
+    const rows = await readLedger({ cwd: dir, run })
+    const open = openBatches(rows)
+    let baseVerified = null
+    for (const o of open) {
+      while (o.pid !== process.pid && isAlive(o.pid)) {
+        log(`A batch from pid ${o.pid} (${o.batch}) is still running; waiting for it to end …`)
+        await wait(LIVE_BATCH_POLL_MS)
       }
+      log(
+        `A batch started at ${o.at} (${o.batch}) never finished. Verifying ${base} as it stands now, before anything else:`
+      )
+      baseVerified = await checkBase('after the unfinished batch')
       await ledger({
         kind: LEDGER_KIND.batchEnd,
-        batch: open.batch,
+        batch: o.batch,
         outcome: 'interrupted',
         found: batchId,
-        baseVerified: { head, ok: result.ok }
+        baseVerified
       })
     }
-    return broken
+    const last = rows.filter((e) => e.baseVerified).at(-1)
+    if (open.length === 0 && last?.baseVerified.ok === false) {
+      log(`${base} failed local-verify at ${last.baseVerified.head} last time; verifying it again:`)
+      baseVerified = await checkBase('since it failed last time')
+    }
+    return baseVerified
   }
 
   async function fetchPrs(prs) {
@@ -202,7 +218,7 @@ export function makeBatch({
     return steps
   }
 
-  async function verifyBatch(steps) {
+  async function verifyBatch(steps, inherited) {
     const names = steps.map((s) => `#${s.number}`).join(' ')
     log(`Verifying ${names} on ${base} …`)
     let result = await verifyHere(`verifying ${names}`)
@@ -220,7 +236,7 @@ export function makeBatch({
           }
         ]
       }
-    const specs = pickE2eSpecs(steps)
+    const specs = [...new Set([...pickE2eSpecs(steps), ...inherited])].sort()
     if (result.ok && specs.length > 0) {
       log(`Running e2e: ${specs.join(' ')}`)
       const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs))
@@ -251,7 +267,7 @@ export function makeBatch({
         ])
         await g(['push', '--quiet', 'origin', `${commit}:refs/heads/${s.headRefName}`])
         const handed = readHanded(folder, s.number)
-        if (handed) writeHanded(folder, { ...handed, pr: s.number, head: commit })
+        if (handed?.head === s.head) writeHanded(folder, { ...handed, pr: s.number, head: commit })
         await stamp({
           sha: commit,
           verified,
@@ -285,6 +301,14 @@ export function makeBatch({
         log(`✓ #${s.number} merged as ${expected}`)
         await github.removeLabel(s.number, label).catch(() => {})
         await g(['fetch', '--quiet', 'origin', expected])
+        const [landed, meant] = await Promise.all([
+          g(['rev-parse', `${expected}^{tree}`]),
+          g(['rev-parse', `${s.tip}^{tree}`])
+        ])
+        if (landed !== meant)
+          throw new Error(
+            `${base} at ${expected} does not hold the files verified for it (${s.tip}); something else reached ${base} meanwhile`
+          )
       } catch (error) {
         throw new Halt(new Error(`#${s.number}: ${error.message}`))
       }
@@ -303,10 +327,10 @@ export function makeBatch({
     return expected
   }
 
-  async function attempt(prs, baseHead) {
+  async function attempt(prs, baseHead, inherited = []) {
     const steps = await stitch(prs, baseHead)
     if (steps.length === 0) return baseHead
-    const { result, specs } = await verifyBatch(steps)
+    const { result, specs } = await verifyBatch(steps, inherited)
     if (result.ok) return land(steps, baseHead, result, specs)
     if (steps.length === 1) {
       await reject(
@@ -322,40 +346,47 @@ export function makeBatch({
         .map((s) => `#${s.number}`)
         .join(' ')} first.`
     )
-    const after = await attempt(steps.slice(0, half), baseHead)
-    return attempt(steps.slice(half), after)
+    const after = await attempt(steps.slice(0, half), baseHead, specs)
+    return attempt(steps.slice(half), after, specs)
   }
 
   async function haltReport(error, prs) {
     log(`!!! The batch stopped half way: ${error.message}`)
-    const head = await fetchBase()
-    await checkOut(head)
-    const result = await verifyHere(`verifying ${base} after the stop`)
-    log(formatVerify(result))
+    let baseVerified
+    try {
+      baseVerified = await checkBase('after the stop')
+    } catch (e) {
+      log(`!!! Could not verify ${base} after the stop: ${e.message}`)
+      baseVerified = { head: null, ok: false }
+    }
     const merged = prs.filter((p) => resolved.get(p.number) === OUTCOME.merged).map((p) => p.number)
     const left = prs.filter((p) => !resolved.has(p.number))
     for (const p of left) settle(p, OUTCOME.left, error.message)
     log(
       `Merged: ${merged.map((n) => `#${n}`).join(' ') || 'none'}. Not merged, still queued: ${left.map((p) => `#${p.number}`).join(' ') || 'none'}.`
     )
-    if (!result.ok) log(`!!! ${base} at ${head} FAILS local-verify.`)
-    return { merged, left: left.map((p) => p.number), baseVerified: { head, ok: result.ok } }
+    return { merged, left: left.map((p) => p.number), baseVerified }
   }
 
   return async function runBatch({ id }) {
     batchId = id
-    const broken = await recoverOpenBatches()
+    const checked = await recoverOpenBatches()
+    const noteBase = (outcome) =>
+      checked && ledger({ kind: LEDGER_KIND.batchEnd, batch: id, outcome, baseVerified: checked })
     const queued = await github.queued({ label, base })
     if (queued.length === 0) {
       log(`Nothing is queued with ${label} for ${base}.`)
-      return { ok: !broken, merged: [] }
+      await noteBase('nothing queued')
+      return { ok: checked?.ok !== false, merged: [] }
     }
-    const ci = broken ? null : await github.lastFinishedCi(base)
-    if (broken || ci?.conclusion === 'failure') {
-      const why =
-        broken ?? `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
+    const ci = checked?.ok === false ? null : await github.lastFinishedCi(base)
+    if (checked?.ok === false || ci?.conclusion === 'failure') {
+      const why = ci
+        ? `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
+        : `${base} at ${checked.head} fails local-verify; fix ${base} first.`
       log(`!!! ${why}`)
       for (const p of queued) settle(p, OUTCOME.stopped, why)
+      await noteBase('stopped')
       return { ok: false, why }
     }
     const baseHead = await fetchBase()
@@ -397,7 +428,15 @@ export function makeBatch({
     const rejected = queued
       .filter((p) => resolved.get(p.number) === OUTCOME.rejected)
       .map((p) => p.number)
-    await ledger({ kind: LEDGER_KIND.batchEnd, batch: id, outcome, merged, rejected, ...halted })
+    await ledger({
+      kind: LEDGER_KIND.batchEnd,
+      batch: id,
+      outcome,
+      merged,
+      rejected,
+      ...(checked && { baseVerified: checked }),
+      ...halted
+    })
     return { ok: outcome === 'done', merged, rejected, halted }
   }
 }

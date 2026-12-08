@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { isAlive } from '../worktree-deps-state.mjs'
 import { exec, git } from './exec.mjs'
 
@@ -22,6 +23,12 @@ function readText(file) {
   }
 }
 
+function startedAfter(pid, since) {
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
+  const started = Date.parse(r.stdout ?? '')
+  return Number.isFinite(started) && Number.isFinite(since) && started > since
+}
+
 function holderIn(text, now) {
   if (text === undefined) return null
   let holder
@@ -31,6 +38,7 @@ function holderIn(text, now) {
     return null
   }
   if (!(holder.pid > 0) || !isAlive(holder.pid)) return null
+  if (startedAfter(holder.pid, Date.parse(holder.since))) return null
   if (holder.until && Date.parse(holder.until) <= now) return null
   return holder
 }
@@ -47,16 +55,21 @@ export function tryLock(file, { pid = process.pid, kind, until = null, now = Dat
   fs.writeFileSync(mine, text)
   try {
     if (linked(mine, file)) return true
-    if (holderIn(readText(file), now)) return false
-    const takeover = `${file}.takeover`
-    if (!holderIn(readText(takeover), -Infinity)) fs.rmSync(takeover, { force: true })
-    if (!linked(mine, takeover)) return false
+    const stale = readText(file)
+    if (holderIn(stale, now)) return false
+    const aside = `${file}.aside.${pid}.${process.hrtime.bigint()}`
     try {
-      if (holderIn(readText(file), now)) return false
-      fs.rmSync(file, { force: true })
+      fs.renameSync(file, aside)
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e
       return linked(mine, file)
+    }
+    try {
+      if (readText(aside) === stale) return linked(mine, file)
+      linked(aside, file)
+      return false
     } finally {
-      fs.rmSync(takeover, { force: true })
+      fs.rmSync(aside, { force: true })
     }
   } finally {
     fs.rmSync(mine, { force: true })

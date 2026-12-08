@@ -13,6 +13,7 @@ import { auditLedger, formatAudit } from './audit.mjs'
 export const DEFAULT_BASE = 'main'
 export const DEFAULT_LABEL = 'merge-queue'
 export const DEFAULT_RELEASE_HOLD_MINUTES = 120
+export const MAX_RELEASE_HOLD_MINUTES = 24 * 60
 export const DEFAULT_AUDIT_HOURS = 36
 export const FROM_COPY_ENV = 'LOCAL_VERIFY_FROM_COPY'
 const POLL_MS = 15_000
@@ -193,7 +194,6 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
         if (!ok) process.exitCode = 1
         return
       }
-      continue
     }
     if (Date.now() - said >= PROGRESS_MS) {
       said = Date.now()

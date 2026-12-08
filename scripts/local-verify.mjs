@@ -16,6 +16,7 @@ import {
   DEFAULT_BASE,
   DEFAULT_LABEL,
   DEFAULT_RELEASE_HOLD_MINUTES,
+  MAX_RELEASE_HOLD_MINUTES,
   Stop,
   auditCommand,
   batchCommand,
@@ -46,23 +47,23 @@ const USAGE = `Usage:
                                                     never finished, from the last <n> hours (default ${DEFAULT_AUDIT_HOURS})
   node scripts/local-verify.mjs --release-hold [--max-minutes <n>]
                                                     take the merge lock for a release and hold it until --release-end,
-                                                    or <n> minutes at most (default ${DEFAULT_RELEASE_HOLD_MINUTES})
+                                                    or <n> minutes at most (default ${DEFAULT_RELEASE_HOLD_MINUTES}, up to ${MAX_RELEASE_HOLD_MINUTES})
   node scripts/local-verify.mjs --release-stamp <sha>
                                                     while --release-hold holds the lock: verify a pushed commit whose
                                                     parent is <base>'s tip, stamp it, and write it to the ledger
   node scripts/local-verify.mjs --release-end       end --release-hold, giving the merge lock back
-Every --merge, --audit and --release-* form takes --base <branch> (default ${DEFAULT_BASE});
+--merge, --audit and --release-stamp take --base <branch> (default ${DEFAULT_BASE});
 --merge also takes --label <name>, the queue's label (default ${DEFAULT_LABEL}).`
 
-const TAKES_BASE = new Set([
-  'e2e-status',
+const MERGER_MODES = new Set([
   'merge',
+  'batch',
   'audit',
   'release-hold',
   'release-stamp',
-  'release-end',
-  'batch'
+  'release-end'
 ])
+const TAKES_BASE = new Set(['e2e-status', 'merge', 'audit', 'release-stamp', 'batch'])
 const RUNS_FROM_COPY = new Set(['merge'])
 const SELF = fileURLToPath(import.meta.url)
 
@@ -95,7 +96,9 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--base') args.base = valueAfter(argv, i++, a)
-    else if (a === '--label' && args.mode === 'merge') args.label = valueAfter(argv, i++, a)
+    else if (a === '--label') args.label = valueAfter(argv, i++, a)
+    else if (a === '--since-hours') args.hours = wholeNumberAfter(argv, i++, a)
+    else if (a === '--max-minutes') args.minutes = wholeNumberAfter(argv, i++, a)
     else if (a === '--merge') {
       args.mode = 'merge'
       listing = 'prs'
@@ -109,24 +112,27 @@ function parseArgs(argv) {
       listing = null
     } else if (a === '--e2e-status') args.mode = 'e2e-status'
     else if (a === '--audit') args.mode = 'audit'
-    else if (a === '--since-hours' && args.mode === 'audit')
-      args.hours = wholeNumberAfter(argv, i++, a)
     else if (a === '--release-hold') args.mode = 'release-hold'
-    else if (a === '--max-minutes' && args.mode === 'release-hold')
-      args.minutes = wholeNumberAfter(argv, i++, a)
     else if (a === '--release-stamp') {
       args.mode = 'release-stamp'
       args.sha = valueAfter(argv, i++, a)
     } else if (a === '--release-end') args.mode = 'release-end'
     else if (a === '--batch') args.mode = 'batch'
-    else if (a === '--label' && args.mode === 'batch') args.label = valueAfter(argv, i++, a)
     else if (a === '--help' || a === '-h') args.mode = 'help'
     else if (listing === 'prs' && /^\d+$/.test(a)) args.prs.push(Number(a))
     else if (listing === 'specs' && !a.startsWith('-')) args.specs.push(a)
     else stop(`Unknown argument: ${a}\n${USAGE}`)
   }
   if (args.base !== null && !TAKES_BASE.has(args.mode))
-    stop(`--base goes only with --e2e-status, --merge, --audit and --release-*.\n${USAGE}`)
+    stop(`--base goes only with --e2e-status, --merge, --audit and --release-stamp.\n${USAGE}`)
+  if (args.label !== null && args.mode !== 'merge' && args.mode !== 'batch')
+    stop(`--label goes only with --merge.\n${USAGE}`)
+  if (argv.includes('--since-hours') && args.mode !== 'audit')
+    stop(`--since-hours goes only with --audit.\n${USAGE}`)
+  if (argv.includes('--max-minutes') && args.mode !== 'release-hold')
+    stop(`--max-minutes goes only with --release-hold.\n${USAGE}`)
+  if (args.minutes > MAX_RELEASE_HOLD_MINUTES)
+    stop(`--max-minutes goes up to ${MAX_RELEASE_HOLD_MINUTES}.\n${USAGE}`)
   if (args.specs.length > 0 && args.reason !== null)
     stop(`Give --e2e or --no-e2e, not both.\n${USAGE}`)
   if (args.mode === 'merge' && args.e2eGiven && args.specs.length === 0)
@@ -209,7 +215,7 @@ async function main(argv) {
   if (args.mode === 'e2e') await recordE2e(root, args.specs)
   if (args.mode === 'no-e2e') await recordNoE2e(root, args.reason)
   if (args.mode === 'e2e-status') await e2eStatus(root, args.base)
-  if (!TAKES_BASE.has(args.mode) || args.mode === 'e2e-status') return
+  if (!MERGER_MODES.has(args.mode)) return
   if (RUNS_FROM_COPY.has(args.mode)) {
     const status = await relaunchFromCopy({ root, argv, self: SELF })
     if (status !== null) {

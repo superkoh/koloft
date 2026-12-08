@@ -62,7 +62,12 @@ export function latestResult(folder, pr, since) {
   let latest = null
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
-    const r = JSON.parse(line)
+    let r
+    try {
+      r = JSON.parse(line)
+    } catch {
+      continue
+    }
     if (r.pr === pr && r.at >= since) latest = r
   }
   return latest
