@@ -25,7 +25,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   it renders with `@testing-library/react` and calls `cleanup` in `afterEach` (vitest
   globals are off, so nothing cleans up for it) — sessionBackendIcon.test.tsx. Every
   other file runs in plain Node.
-- There is no global `$HOME` sandbox (vitest has no setupFiles). Anything a module
+- In every unit file the callback `fs.watch` is a polling stand-in
+  (`setup/pollingFsWatch.ts`, vitest's one setup file), since the real one loses events
+  while the process opens and closes other watchers (platform ledger §40), which the
+  suite does all the time. `fs.promises.watch` is not replaced. The real watcher is
+  tested in e2e only; `vi.spyOn(fs, 'watch')` still works over the stand-in.
+- There is no global `$HOME` sandbox. Anything a module
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
   set *before dynamically importing* the module under test (pattern:
