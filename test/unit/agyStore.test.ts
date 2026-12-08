@@ -8,6 +8,7 @@ import {
   ancestryOfAgyConversation,
   annotationFile,
   diffCounts,
+  doneToolCalls,
   lastDiffFor,
   listAgyConversations,
   ownersWords,
@@ -198,6 +199,27 @@ describe('the transcript (AGY§8)', () => {
   it("reads the owner's words out of agy's USER_REQUEST wrapper, and takes unwrapped text as it is", () => {
     expect(ownersWords(ownerTyped('先别改代码'))).toBe('先别改代码')
     expect(ownersWords('  /compact \n')).toBe('/compact')
+  })
+
+  it("pairs each tool call with agy's result line for it by order, with that line's step and time, past any other line between them; a response short of a result line pairs none of its calls, so no result goes to the wrong call", async () => {
+    const write = (p: string) => ({ name: 'write_file', args: { Path: JSON.stringify(p) } })
+    appendTranscript(transcript, [
+      { step_index: 0, type: 'USER_INPUT', content: ownerTyped('go') },
+      { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [write('/a'), write('/b')] },
+      { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: '2026-12-07T13:31:44Z' },
+      { step_index: 3, type: 'EPHEMERAL_MESSAGE' },
+      { step_index: 4, type: 'GENERIC', status: 'DONE' },
+      { step_index: 5, type: 'PLANNER_RESPONSE', tool_calls: [write('/lost'), write('/c')] },
+      { step_index: 6, type: 'GENERIC', status: 'DONE' },
+      { step_index: 7, type: 'PLANNER_RESPONSE', tool_calls: [write('/d')] },
+      { step_index: 8, type: 'GENERIC', status: 'CANCELED' }
+    ])
+    const done = await doneToolCalls(transcript, new Set(['write_file']))
+    expect(done.map((c) => [JSON.parse(String(c.args.Path)), c.step])).toEqual([
+      ['/a', 2],
+      ['/b', 4]
+    ])
+    expect(done[0].at).toBe(Date.parse('2026-12-07T13:31:44Z'))
   })
 
   it('pairs each owner message with the replies after it, skipping tool steps, and keeps the last n turns', async () => {

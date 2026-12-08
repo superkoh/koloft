@@ -19,6 +19,7 @@ import { REMOTE_CLAUDE_PROJECTS } from '../../src/agents/claude/main/claudeMirro
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
   toolShellsSaid,
@@ -486,7 +487,7 @@ describe('the hook bell on the machine', () => {
     const log = path.join(hookDir, 't1.status.jsonl')
     fs.writeFileSync(log, '{"event":"prompt"}\n')
     const lines: string[] = []
-    bell = spawn('sh', ['-c', hookBellCmd()], { env: { ...process.env, HOME: home } })
+    bell = spawn('sh', ['-c', hookBellCmd()], { env: { ...envOutsideATab(), HOME: home } })
     readline.createInterface({ input: bell.stdout! }).on('line', (line) => lines.push(line))
     await expect.poll(() => lines.includes(HOOKS_CHANGED), { timeout: 5000 }).toBe(true)
     lines.length = 0
@@ -527,7 +528,10 @@ describe('the heartbeat question', () => {
 
   const ask = (paths: string[], watched: string[] = []): ReturnType<typeof parseHeartbeat> => {
     const cmd = heartbeatCmd(PIECES, paths, watched)
-    const res = spawnSync('sh', ['-c', cmd], { encoding: 'utf8' })
+    const res = spawnSync('sh', ['-c', cmd], {
+      encoding: 'utf8',
+      env: { ...envOutsideATab(), HOME: dir }
+    })
     expect(res.status).toBe(0)
     return parseHeartbeat(res.stdout, PIECES)
   }
@@ -593,7 +597,7 @@ describe('the heartbeat question', () => {
     const onLinux = (env: Record<string, string>): string | undefined => {
       const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [])], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, ...env }
+        env: { ...envOutsideATab(), PATH: `${fakeBin}:${process.env.PATH}`, ...env }
       })
       return claudesTmp(parseHeartbeat(res.stdout, PIECES))?.tmpRoot
     }
@@ -628,7 +632,7 @@ describe('the heartbeat question', () => {
     const mirrors = (): ReturnType<typeof parseHeartbeat>['mirrors'] => {
       const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
         encoding: 'utf8',
-        env: { ...process.env, HOME: home }
+        env: { ...envOutsideATab(), HOME: home }
       })
       expect(res.status).toBe(0)
       return parseHeartbeat(res.stdout, PIECES).mirrors
@@ -677,7 +681,7 @@ describe('the heartbeat question', () => {
         [],
         ['.gemini/antigravity/brain', 'other', 'gone']
       )
-      const res = spawnSync('sh', ['-c', cmd], { env: { ...process.env, HOME: home } })
+      const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
       expect(res.status).toBe(0)
       return parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
     }
@@ -697,7 +701,7 @@ describe('the heartbeat question', () => {
     const home = fs.mkdtempSync(path.join(dir, 'bare-home-'))
     const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
       encoding: 'utf8',
-      env: { ...process.env, HOME: home }
+      env: { ...envOutsideATab(), HOME: home }
     })
     expect(res.status).toBe(0)
     const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
@@ -712,7 +716,7 @@ describe('the heartbeat question', () => {
     const res = spawnSync(
       'sh',
       ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API, ['brain'])],
-      { encoding: 'utf8', env: { ...process.env, HOME: home } }
+      { encoding: 'utf8', env: { ...envOutsideATab(), HOME: home } }
     )
     expect(res.status).toBe(0)
     const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
@@ -786,17 +790,22 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output, never its child, a subshell it forked, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const shellOut = path.join(tasks, 'bshell.output')
     const serverOut = path.join(tasks, 'bserver.output')
     const strayOut = path.join(tasks, 'bstray.output')
+    const redirectedOut = path.join(tasks, 'bloop.output')
+    const loopLog = path.join(fs.realpathSync(dir), 'loop.log')
     fs.writeFileSync(shellOut, 'twelve bytes')
     const started: number[] = []
     const holding = (file: string | null, script: string): void => {
       const fd = file ? fs.openSync(file, 'a') : 'ignore'
-      const child = spawn('/bin/sh', ['-c', script], { stdio: ['ignore', fd, 'ignore'] })
+      const child = spawn('/bin/sh', ['-c', script], {
+        stdio: ['ignore', fd, 'ignore'],
+        env: envOutsideATab()
+      })
       if (typeof fd === 'number') fs.closeSync(fd)
       if (child.pid) started.push(child.pid)
     }
@@ -814,14 +823,20 @@ describe('the heartbeat question', () => {
       )
       holding(strayOut, 'perl -e "sleep 60"; :')
       holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
+      holding(
+        redirectedOut,
+        `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${strayOut}' > '${loopLog}' 2>&1; :`
+      )
       await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
       await expect
         .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
         .toEqual([
+          [redirectedOut, false],
           [serverOut, true],
           [shellOut, false]
         ])
-      const shell = mine()[1]
+      expect(mine()[0].pid).toBe(started[4])
+      const shell = mine()[2]
       expect(shell.pid).toBe(started[0])
       expect(shell.outputBytes).toBe(12)
       const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
@@ -829,6 +844,11 @@ describe('the heartbeat question', () => {
         [started[0], Number(perl.stdout.trim())].sort()
       )
     } finally {
+      const childrenOf = (pid: number): string[] =>
+        spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+          .stdout.split('\n')
+          .filter(Boolean)
+      for (const pid of childrenOf(started[4])) spawnSync('pkill', ['-P', pid])
       for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
       for (const pid of started) spawnSync('kill', [String(pid)])
     }

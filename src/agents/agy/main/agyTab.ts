@@ -79,6 +79,8 @@ export function agyCostName(tabId: string): string {
 // AGY§11
 export const AGY_KEEP_COST_SH = `f="${REMOTE_TABS_DIR}/$1"; cat > "$f.$$" && mv -f "$f.$$" "$f" || rm -f "$f.$$"`
 
+export const AGY_DROP_COST_SH = `rm -f "${REMOTE_TABS_DIR}/$1"`
+
 // AGY§11
 export function agyLogPointer(conversationId: string): string {
   return `k-${conversationId}${AGY_LOG_POINTER_SUFFIX}`

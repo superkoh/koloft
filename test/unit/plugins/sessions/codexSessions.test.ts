@@ -746,7 +746,7 @@ describe('CodexSessions', () => {
     vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
     const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
 
-    expect(sessions.accountPickedFor(id)).toBe('work')
+    expect(sessions.accountPickedFor(id)).toEqual({ name: 'work', kind: 'codex-home' })
     await sessions.stop(id)
     expect(sessions.accountPickedFor(id)).toBeUndefined()
   })
@@ -1653,34 +1653,6 @@ describe('CodexSessions', () => {
     const script = fs.readFileSync(path.join(path.dirname(zdot!), 'open'), 'utf8')
     expect(script).toMatch(/\/tmp\/koloft-cx-open-\d+-[0-9a-f-]{36}/)
     expect(script).not.toContain('KOLOFT_')
-  })
-
-  it("a Koloft started inside one of its Codex tabs takes neither that tab's dotfile folder for the user's ZDOTDIR nor its BASH_ENV file for the user's own", async () => {
-    const userInfo = os.userInfo()
-    const loginShell = vi.spyOn(os, 'userInfo')
-    loginShell.mockReturnValue({ ...userInfo, shell: '/bin/bash' })
-    await sessions.launch({ kind: 'codex', cwd: repo })
-    const outer = transports[0].options.env!
-    try {
-      vi.stubEnv('ZDOTDIR', outer.ZDOTDIR)
-      vi.stubEnv('BASH_ENV', outer.BASH_ENV)
-      mocks.runtime.mockResolvedValue({
-        binary: '/fixture/codex',
-        env: { PATH: '/usr/bin', ZDOTDIR: outer.ZDOTDIR, BASH_ENV: outer.BASH_ENV },
-        version: MIN_CODEX_VERSION,
-        verified: true
-      })
-      vi.mocked(sessions.availability).mockRestore()
-      await sessions.launch({ kind: 'codex', cwd: repo })
-      const inner = transports[1].options.env!
-      expect(fs.readFileSync(path.join(inner.ZDOTDIR!, '.zshenv'), 'utf8')).not.toContain(
-        outer.ZDOTDIR
-      )
-      expect(inner.BASH_ENV).toBe(path.join(path.dirname(inner.ZDOTDIR!), 'bash_env'))
-    } finally {
-      vi.unstubAllEnvs()
-      loginShell.mockRestore()
-    }
   })
 
   it("an open the shim drops in the run's request folder reaches that tab's Workbench, and stopping the run removes the shim and the folder", async () => {

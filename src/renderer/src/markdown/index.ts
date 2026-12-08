@@ -51,7 +51,7 @@ purify.addHook('afterSanitizeAttributes', (node) => {
 })
 
 export function cleanBlock(html: string): DocumentFragment {
-  return purify.sanitize(html, SANITIZE)
+  return purify.sanitize(html, SANITIZE) ?? document.createDocumentFragment()
 }
 
 let katexStyle: Promise<unknown> | null = null

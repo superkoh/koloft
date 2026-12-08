@@ -14,6 +14,7 @@ vi.mock('electron', async () => {
 
 import { setupShim } from '../../src/main/shim'
 import { everyAgentsShimScripts } from './helpers/agentShims'
+import { envOutsideATab } from './helpers/envOutsideATab'
 
 let shimDir: string
 let openDir: string
@@ -92,7 +93,7 @@ function runOpenShim(
     cwd,
     timeout: EXEC_LOOP_FAILS_LOUD_TIMEOUT_MS,
     env: {
-      ...process.env,
+      ...envOutsideATab(),
       PATH: (pathDirs ?? [shimDir, recordingRealOpenDir, '/usr/bin', '/bin']).join(':'),
       PWD: cwd,
       KOLOFT_TAB_ID: 'tab-open',
