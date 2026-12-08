@@ -82,6 +82,7 @@ import type { StatuslinePaths } from '../../../main/statuslineParts'
 import { setupAgyStatusline } from './agyStatusline'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
+import { sleep } from '@core/sleep'
 import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import { isNewer } from '../../../main/releaseNotes'
@@ -96,6 +97,7 @@ import {
   type PendingInteraction
 } from './agyApi'
 import {
+  AGY_DROP_COST_SH,
   AGY_HOOK_FILE,
   AGY_KEEP_COST_SH,
   AGY_KEY_FROM_KOLOFT,
@@ -273,7 +275,7 @@ interface AgyRun extends StoredRun {
   pid?: number
   api?: AgyApi
   dir?: string
-  remote?: { host: string; tmuxName: string; costFile: string }
+  remote?: { host: string; tmuxName: string; costFile: string; costWrite?: Promise<unknown> }
   shown?: string
   lastTitleState?: string
   statesBeforeBind?: ProgramStatus[]
@@ -284,6 +286,7 @@ interface AgyRun extends StoredRun {
   titleChase?: { id: string; readsLeft: number; timer?: ReturnType<typeof setTimeout> }
   workingTitleChasedFor?: string
   leftForTheResumePicker?: boolean
+  readingAsk?: Promise<void>
   touched: Map<string, FileAcc>
   liveWrites: number
   unattributedBackground?: boolean
@@ -364,6 +367,7 @@ const AGY: CliSpec = {
 
 // AGY§3
 const TICK_MS = 500
+const A_QUESTION_READ_IS_AWAITED_FOR_MS = 2000
 // AGY§17
 const COMPACTION_SHOWS_AFTER_MS = 500
 const CONTEXT_SUMMARY = 'context_summary'
@@ -1248,6 +1252,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
     await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId)
+    await run.remote.costWrite
+    await machine.sh(AGY_DROP_COST_SH, [run.remote.costFile]).catch(() => undefined)
   }
 
   private tick(): void {
@@ -2797,7 +2803,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         this.publishBackground(run)
       }
     }
-    if (status.state === 'blocked' && status.kind !== 'auth') void this.readAsk(run, status)
+    if (status.state === 'blocked' && status.kind !== 'auth')
+      run.readingAsk = this.readAsk(run, status).catch((error) => this.deps.error(String(error)))
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
@@ -2831,8 +2838,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)
       fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
-    else if (costUsd !== undefined && run.remote)
-      void this.deps.remote
+    else if (costUsd !== undefined && run.remote && !(run.explicitStop && !this.shuttingDown))
+      run.remote.costWrite = this.deps.remote
         .machine(run.remote.host)
         .sh(AGY_KEEP_COST_SH, [run.remote.costFile], { input: Buffer.from(String(costUsd)) })
         .catch(() => undefined)
@@ -3256,6 +3263,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§14 AGY§16 AGY§19
   async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
     const run = this.runs.get(tabId)
+    const shown = run?.waiting
+    if (run && shown?.question && !shown.pending) {
+      await this.questionReadSettled(run)
+      if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
+        return false
+    }
     const ask = run?.waiting
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
@@ -3297,6 +3310,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (viaApi) return { taken: 'now' }
     this.deps.pty.write(tabId, yes ? KEYS.yes : (ask.noKey ?? KEYS.noCommand))
     return takenAfterTheNoKey(reply)
+  }
+
+  private async questionReadSettled(run: AgyRun): Promise<void> {
+    const givenUpAt = Date.now() + A_QUESTION_READ_IS_AWAITED_FOR_MS
+    let reading: Promise<void> | undefined
+    while (run.readingAsk !== reading && Date.now() < givenUpAt) {
+      reading = run.readingAsk
+      await Promise.race([reading, sleep(givenUpAt - Date.now())])
+    }
   }
 
   // AGY§15 AGY§16

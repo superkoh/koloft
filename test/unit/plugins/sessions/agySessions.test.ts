@@ -25,6 +25,7 @@ import type {
   AgyMachinePlan,
   RemoteAgyConfig
 } from '../../../../src/agents/agy/main/agyTab'
+import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
@@ -128,6 +129,7 @@ let machine: {
   alive: Set<string>
   attach: boolean
   tmuxThere: string | null
+  sh: { script: string; args: string[] }[]
 }
 let mirror: string
 let mirrorLookedBefore: number
@@ -135,6 +137,8 @@ let mirrorLookedBefore: number
 let server: http.Server
 let apiAnswers: boolean
 let trajectory: unknown
+let trajectoryHeldUntil: Promise<void> | undefined
+let letTheTrajectoryGo = (): void => {}
 let backgroundTasks: unknown
 let streamHandler: ((res: http.ServerResponse) => void) | undefined
 let apiCalls: { method: string; body: unknown }[]
@@ -151,7 +155,7 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
+    req.on('end', async () => {
       if (!apiAnswers) {
         res.writeHead(503)
         return res.end('down')
@@ -160,6 +164,7 @@ beforeAll(async () => {
       if (method === 'StreamAgentStateUpdates')
         return streamHandler ? streamHandler(res) : res.end()
       apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+      if (method === 'GetCascadeTrajectory') await trajectoryHeldUntil
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -261,6 +266,7 @@ beforeEach(() => {
   skipPermissions = false
   assist = undefined
   apiAnswers = false
+  trajectoryHeldUntil = undefined
   trajectory = undefined
   backgroundTasks = {}
   streamHandler = undefined
@@ -281,7 +287,8 @@ beforeEach(() => {
     held: false,
     alive: new Set(),
     attach: false,
-    tmuxThere: null
+    tmuxThere: null,
+    sh: []
   }
   mirror = path.join(home, 'mirror-hooks')
   fs.mkdirSync(mirror)
@@ -352,6 +359,10 @@ beforeEach(() => {
           }),
           runScript: async (script: string) =>
             script === TAB_TMUX_NAME_SH ? machine.tmuxThere : null,
+          sh: async (script: string, args: string[]) => {
+            machine.sh.push({ script, args })
+            return { code: 0, stdout: Buffer.from(''), stderr: '' }
+          },
           tmux: {
             end: async (name: string) => {
               machine.ended.push(name)
@@ -377,6 +388,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  letTheTrajectoryGo()
   await sessions.stopAll()
   process.env.PATH = REAL_PATH
   await BackgroundFile.whenAllWritten()
@@ -3513,6 +3525,49 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.type).not.toHaveBeenCalled()
   })
 
+  it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
+    apiAnswers = true
+    trajectoryHeldUntil = new Promise((resolve) => (letTheTrajectoryGo = resolve))
+    trajectory = waitingStep({
+      askQuestion: {
+        questions: [
+          {
+            question: 'Which fruit?',
+            options: [
+              { id: 'a', text: 'Apple' },
+              { id: 'b', text: 'Banana' }
+            ]
+          }
+        ]
+      }
+    })
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() =>
+      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
+    )
+    const answering = sessions.answer(id, '2')
+    letTheTrajectoryGo()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          askQuestion: { responses: [{ question: 'Which fruit?', selectedOptionIds: ['b'] }] }
+        }
+      }
+    ])
+  })
+
   it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {
     const id = await boundTab()
     hook(id, 'PreToolUse', {
@@ -3806,6 +3861,42 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(pty.write.mock.calls).toEqual([[id, `${ESC}[200~/review${ESC}[201~\r`]])
     )
+  })
+
+  // AGY§11
+  it("keeps each turn's cost in the tab's cost file there while the tab is open, writes none for a turn that ends as the tab closes, and removes the file once the tab is closed", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const costFile = `${id}.agy-cost`
+    const costCalls = (): string[] =>
+      machine.sh
+        .filter((c) => c.args[0] === costFile)
+        .map((c) =>
+          c.script === AGY_KEEP_COST_SH ? 'keep' : c.script === AGY_DROP_COST_SH ? 'drop' : '?'
+        )
+    const turn = (said: string): void => {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped(said) },
+        { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+      ])
+      mirrored(id, [
+        { conversation_id: A, agent_state: 'working', model: { id: 'gemini-3.1-pro-low' } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+    }
+    turn('first')
+    await vi.waitFor(() => expect(costCalls()).toEqual(['keep']))
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    turn('second')
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    const closed = sessions.stop(id)
+    pulled()
+    await closed
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+    expect(costCalls()).toEqual(['keep', 'drop'])
   })
 
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
