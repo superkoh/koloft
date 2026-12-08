@@ -1,9 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
-import { A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS } from '@shared/koloftOpenings'
+import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
 import { nonEmptyString, record } from '@core/unknownValue'
-import { isAnOpeningRule, messageArrivesRules, textOf } from '@core/hookMoments'
+import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   CUT_AN_ENGLISH_HANDOVER,
   CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS,
@@ -43,11 +43,8 @@ type AgyHookName = (typeof EVENTS)[number]
 
 // AGY§8 ADR-0028 ADR-0031
 const NOT_THE_OWNERS_WORDS = [
-  ...messageArrivesRules()
-    .filter(isAnOpeningRule)
-    .filter((r) => r.countsAs === 'not-the-owners-words')
-    .map(textOf),
-  A_HELPER_HAS_IT_IN_OLDER_TRANSCRIPTS
+  ...openingsThatAreNotTheOwnersWords(),
+  ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
 ]
   .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
   .join(' ')

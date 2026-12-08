@@ -540,6 +540,47 @@ only downloaded the public release.
     `transcript_full.jsonl`, the path hooks receive, they are typed
     (`"Overwrite":true`). Both are also kept in `logs/chunks/{transcript,
     transcript_full}/00000000.jsonl`.
+  - **Each file write stays in the transcript with its path and its outcome, and a
+    resume keeps every earlier line**, so the files a conversation wrote can be read
+    back when it is resumed. Measured 2026-12-07, agy 1.5.24 Linux arm64 in Docker
+    (`--network none`, plain user), `agy -p … --dangerously-skip-permissions` against a
+    fake Gemini server whose model called `write_file`, `edit_file` (once on a file
+    that is there, once on one that is not), `write_file` with a relative `Path`, and
+    one response holding two calls; then `agy -c -p` on the same conversation; one run:
+    - The `PLANNER_RESPONSE` line holds `tool_calls:[{name, args}]` with every arg value
+      JSON-encoded again: `"Path":"\"/home/u/proj/a.txt\""`,
+      `"Content":"\"one\\ntwo\\n\""`.
+    - Each call gets one `GENERIC` line right after it, in call order, also for two
+      calls in one response. A call that worked is `status: "DONE"`; one that failed is
+      `"ERROR"` with an `error` field (a missing file, a relative `Path`: "must be an
+      absolute path"), and one with bad args is `"INVALID"`. `write_file`'s result
+      reads only `Created file.`, with no path; `edit_file`'s reads `Made 1 replacement
+      in <path> starting at line 2 (+2/-1 lines).`.
+    - `-c` appended to the same `transcript.jsonl`: steps 0–11 stayed as they were, and
+      the resumed turn went on from `step_index` 12, with a `SYSTEM_MESSAGE` step ("All
+      your subagents and background tasks have been stopped due to server restart")
+      before its reply.
+    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`).
+    - The TUI writes the same lines (same day and build, the TUI in tmux 160×50 in its
+      default mode, a `PreToolUse` and `PostToolUse` hook logging every input; one
+      run): a `write_file` the owner allowed with `1` on "Allow creation of this
+      file?" has its one `GENERIC` line `DONE`, written once after the answer
+      ("Completed At" 8 s after "Created At"), never `RUNNING` first; one declined with
+      Esc is `"CANCELED"`, content "Step was canceled", with a `PreToolUse` and no
+      `PostToolUse`. After `/exit`, `agy --conversation=<id>` (the way Koloft resumes)
+      appended steps 7–11 to the same file and left steps 0–6 byte for byte.
+    - **A hook's `stepIdx` is the `step_index` of the call's `GENERIC` result line**,
+      not of its `PLANNER_RESPONSE`: the three writes above had `PreToolUse` and
+      `PostToolUse` `stepIdx` 2, 6 and 10, their results' lines 2, 6 and 10.
+    - Not probed: an in-TUI `/resume`, a call cut off by a crash, the older
+      `write_to_file` / `replace_file_content` names, macOS.
+
+    Koloft dependent: a resumed tab lists the files its conversation wrote before from
+    these lines, pairing each call with its result by position (a response with fewer
+    result lines than calls pairs none) and counting only `DONE`. A write is counted once by its result's `step_index`, whether the
+    transcript or the live `PostToolUse` hook brings it first. A file a shell command
+    wrote is known only from the hook's `wrote` field (§12), which the transcript does
+    not hold, so it is not read back.
   - `!cmd` (a shell command the user types) and slash commands other than `/compact`
     are not recorded.
   - Lines are only ever appended, each written once (2026-11-10, agy 1.5.0, 46 real

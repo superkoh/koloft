@@ -778,7 +778,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§9
-  test("closing the remote tab ends agy's tmux session there; its row stays, cold, and clicking it resumes the same conversation on the machine, whose resuming mask lifts once the tab binds to it", async ({
+  test("closing the remote tab ends agy's tmux session there; its row stays, cold, and clicking it resumes the same conversation on the machine, whose resuming mask lifts once the tab binds to it, with the file it wrote before listed again as the session's", async ({
     env
   }) => {
     setUp(env)
@@ -791,6 +791,10 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await runIn(page, centerTerm(page), 'keep remote')
       const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      await runIn(page, centerTerm(page), '/write remote-notes.txt')
+      await expect(row.locator('.ws-tab-act')).toHaveText('Last: Wrote remote-notes.txt', {
+        timeout: 60_000
+      })
       const { id } = await boundRemoteSession(page, 'agy')
       await sendShortcut(app, 'shortcut:close-tab')
       await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).not.toContain(`k-${id}`)
@@ -802,6 +806,23 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(page.locator('.term-wrap:visible .empty', { hasText: 'Resuming' })).toHaveCount(
         0
       )
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              (conversation) =>
+                window.api.sessions.list().then(
+                  (all) =>
+                    all
+                      .find((s) => s.alive && s.nativeSessionId === conversation)
+                      ?.files?.filter((f) => f.access === 'wrote')
+                      .map((f) => f.label) ?? []
+                ),
+              id
+            ),
+          { timeout: 30_000 }
+        )
+        .toEqual(['remote-notes.txt'])
     } finally {
       await quitAndClose(app)
     }

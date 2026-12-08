@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountMeta, AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import {
   hardLimited,
   meterLevel,
@@ -17,7 +17,8 @@ import {
   noAccountMessage,
   NO_USABLE_ACCOUNT,
   launchLine,
-  launchUsageProbe
+  launchUsageProbe,
+  endpointAccountThatSetsAModel
 } from '../../src/shared/accountUsage'
 import {
   FABLE_STOP,
@@ -960,5 +961,29 @@ describe('sublineFor — the resident reset subline has a state for every situat
       epoch: NOW_SEC + 100,
       tone: 'faint'
     })
+  })
+})
+
+describe('endpointAccountThatSetsAModel — which account a scheduled task says set its model', () => {
+  const account = (over: Partial<AccountMeta>): AccountMeta => ({
+    name: 'work',
+    kind: 'oauth',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0,
+    ...over
+  })
+  const accounts = [
+    account({}),
+    account({ kind: 'custom', baseUrl: 'https://llm.example', model: 'glm' })
+  ]
+
+  it('names nothing for a tab on a sign-in account, though an endpoint account of the same name sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'work', kind: 'oauth' }, accounts)).toBeUndefined()
+  })
+
+  it('names the endpoint account a tab really runs on when it sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'Work', kind: 'custom' }, accounts)).toBe('Work')
   })
 })
