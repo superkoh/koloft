@@ -381,6 +381,15 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
+function aPromptThatOpensNoLine(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true || obj.isMeta || compactionSummary(obj))
+    return false
+  const content = obj.message?.content
+  if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return false
+  const raw = messageText(content)
+  return raw !== null && !INTERRUPT_TEXTS.has(raw) && claudeTurnPieces(obj).length === 0
+}
+
 export function lastTurnsOfLines(
   lines: string[],
   n: number
@@ -494,6 +503,7 @@ interface Tracked {
   turns: TurnLog
   replyDone: boolean
   endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
+  repliedBeforeAPrompt?: TalkTurn
   stopsBeforeTheirLines: number[]
   promptSinceLastStop: boolean
   promptedSinceBind: boolean
@@ -776,12 +786,18 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private endOpenTurn(t: Tracked, turn: TalkTurn): void {
-    if (t.replyDone) return this.finishTurn(t, turn)
+    if (t.replyDone || t.repliedBeforeAPrompt === turn) return this.finishTurn(t, turn)
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
+  }
+
+  private closeTheTurnBeforeAPrompt(t: Tracked): void {
+    const open = t.turns.open()
+    if (t.endingTurn) this.finishTurn(t, t.endingTurn.turn)
+    else if (open && t.replyDone) t.repliedBeforeAPrompt = open
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
@@ -1686,6 +1702,7 @@ export class SessionTracker extends EventEmitter<{
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
+    if (aPromptThatOpensNoLine(obj)) this.closeTheTurnBeforeAPrompt(t)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)

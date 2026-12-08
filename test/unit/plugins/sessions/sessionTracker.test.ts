@@ -2070,6 +2070,62 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
+  const promptsThatOpenNoLine: [string, unknown][] = [
+    [
+      'a slash command’s echo',
+      { type: 'user', isSidechain: false, message: { role: 'user', content: '/ask Which size?' } }
+    ],
+    [
+      'a task notification',
+      {
+        type: 'user',
+        isSidechain: false,
+        origin: { kind: 'task-notification' },
+        message: { role: 'user', content: '<task-notification><status>completed</status>' }
+      }
+    ]
+  ]
+  promptsThatOpenNoLine.forEach(([name, prompt], p) =>
+    ['before it', 'after the next turn’s tool call'].forEach((stop, s) =>
+      it(`${name} ends the turn before it when that turn’s Stop comes ${stop}, so the next turn’s reply is a turn of its own`, async () => {
+        const cwd = makeWorkspace({})
+        const tracker = newTracker()
+        const replies: string[] = []
+        tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+        tracker.track('tabGlue', cwd)
+        const sid = `68200000-000${p}-400${s}-8222-222222222222`
+        const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+        tracker.bindSession('tabGlue', file, sid, cwd)
+        await waitFor(tracker, (x) => x.tabId === 'tabGlue' && x.title === 'earlier question')
+        const append = (...lines: unknown[]): void =>
+          fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+        const aMoment = (): Promise<void> =>
+          new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+
+        if (stop === 'before it') {
+          append(
+            human('Set up the notes', 30),
+            said(text('Creating NOTES.md.'), 31),
+            said(bash, 32)
+          )
+          tracker.receive('tabGlue', { type: 'stop' })
+          await aMoment()
+          append(prompt, said(askTool, 33))
+        } else {
+          append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31))
+          append(prompt, said(askTool, 33))
+          tracker.receive('tabGlue', { type: 'stop' })
+          await aMoment()
+        }
+        append(toolResult(34), said(text('Picked: Large'), 35))
+        tracker.receive('tabGlue', { type: 'stop' })
+        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
+        expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
+      })
+    )
+  )
+
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
