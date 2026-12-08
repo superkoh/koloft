@@ -253,18 +253,22 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
     }
   })
 
-  test('reaching a machine removes the owner-asleep switch file an older Koloft left in its hook folder, so a session still running there is no longer told the owner sleeps', async ({
+  test('reaching a machine removes the owner-asleep switch file an older Koloft left in its hook folder, and no other file there, so a session still running there is no longer told the owner sleeps', async ({
     env
   }) => {
     const { app, page } = await launchWithRemote(env)
     try {
-      const left = path.join(machineHome(env), '.koloft', 'hook-sessions', 'owner-asleep')
-      fs.mkdirSync(path.dirname(left), { recursive: true })
+      const hooks = path.join(machineHome(env), '.koloft', 'hook-sessions')
+      const left = path.join(hooks, 'owner-asleep')
+      const anotherTabsNotice = path.join(hooks, 'pty-other-1.notice')
+      fs.mkdirSync(hooks, { recursive: true })
       fs.writeFileSync(left, '')
+      fs.writeFileSync(anotherTabsNotice, '')
       await addRemoteWorkspace(page, env)
       await expect
         .poll(() => fs.existsSync(left), { timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS })
         .toBe(false)
+      expect(fs.existsSync(anotherTabsNotice)).toBe(true)
     } finally {
       await quitAndClose(app)
     }

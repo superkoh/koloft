@@ -75,11 +75,14 @@ function sanitizeButlerSession(raw: unknown, olderRecords: readonly unknown[]): 
   ])
 }
 
+const handsNothingOver = (): unknown[] => []
+
 export const SETTINGS = {
   butler: setting<ButlerSetting>({
     default: { name: DEFAULT_BUTLER_NAME, formerNames: [] },
     clean: sanitizeButler,
-    keptOnReset: true
+    keptOnReset: true,
+    retires: { ownerAsleepSince: handsNothingOver }
   }),
   butlerSession: setting<ButlerSession>({
     default: { sessionIds: [] },
