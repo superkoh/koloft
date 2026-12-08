@@ -88,7 +88,6 @@ export const agent = {
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES },
-    judgesAReply: { model: 'haiku' },
     picksFromAList: { model: 'sonnet', effort: 'low' }
   },
   ownSettings: { fablePriority: { default: true, keptOnReset: true } },

@@ -96,7 +96,6 @@ export const agent = {
   // CODEX§15
   smallJobModels: {
     smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES, effort: 'low' },
-    judgesAReply: { model: 'gpt-6.1-sol', effort: 'medium' },
     picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' }
   },
   ownSettings: {},

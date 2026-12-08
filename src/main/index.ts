@@ -332,7 +332,7 @@ import {
 import type { MainIpc } from '@core/ipc'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { koloftPrompt } from '@plugins/sessions/api'
+import { NUDGED_AFTER_QUIET_MS, koloftPrompt, nudgeWords } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
@@ -460,15 +460,19 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
-  turnEnded: (tabId, turn) => announceNow(TURN_ENDED, { tabId, turn }),
+  turnEnded: (tabId, turn) =>
+    announceNow(TURN_ENDED, { tabId, turn, ...nudge.turnEnded(tabId, turn) }),
   prompted: (tabId) => {
     consumeOutletDedupe(tabId)
+    nudge.turnStarted(tabId)
     announceNow(TURN_STARTED, tabId)
   },
+  didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
+    if (startedOver) nudge.forget(tabId)
     followItsAsk(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
@@ -503,10 +507,28 @@ function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }
 
-const newsJudgeDeps: PluginStartDeps['sessions']['newsJudge'] = {
-  judge: (turn) => judgeTurn(assist, turn),
-  awaitingVerdict: (tabId) => attention.awaitingVerdict(tabId),
-  onVerdict: (tabId, verdict) => koloftInbox.judged(tabId, verdict)
+const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
+const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
+  now: Date.now,
+  quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
+  statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
+  watching: watchedTab,
+  ownerHasUnsentWords: (tabId) => slashDeps.ownerHasUnsentWords(tabId),
+  waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
+  stopped: (tabId) => ({
+    koloftsOwn: butlerSide(tabId),
+    closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
+    replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId),
+    openStarter: sessionCommand.openStarterOf(tabId)
+  }),
+  tell: (tabId, told) => {
+    const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
+    if (!backend) return Promise.resolve(false)
+    return sessionCommand.tellFromKoloft(
+      tabId,
+      nudgeWords(told, agentManifest(backend).questionToolName)
+    )
+  }
 }
 
 // CC§14
@@ -612,7 +634,6 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   lastRun: loadLastRunAttention(),
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
-  turnDone: (tabId) => newsJudge.marked(tabId),
   // ADR-0039
   outlivesKoloft: (tabId) => !!remoteHostOfTab(tabId),
   waitsOnAnother: (tabId) => {
@@ -1792,9 +1813,7 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
-  butlerSide,
-  watching: () => attention.watching()
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId)
 }
 
 async function answerSession(
@@ -3011,8 +3030,7 @@ app.whenReady().then(() => {
       return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
     },
     touchedBeforeLeaving: () => touchedBefore(presence.lastHandsAt()),
-    judging: (tabId) => newsJudge.judging(tabId),
-    onlyReports: (tabId) => newsJudge.onlyReports(tabId),
+    aboutToAsk: (tabId) => nudge.willNudge(tabId),
     sessionOf: (mark) => {
       const s = sessionOfTab(mark.tabId)
       const workspace = sessionBackends.workspaceOfTab(mark.tabId)
@@ -3032,6 +3050,10 @@ app.whenReady().then(() => {
   })
   const digest = awayDigest
   setInterval(() => digest.marked(), AWAY_CHECKED_EVERY_MS).unref()
+  setInterval(
+    () => nudge.check(),
+    nudgeDeps.quietMs / QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE
+  ).unref()
   const pruneAttachments = (): void => pruneStale(attachmentsDir, ATTACHMENTS_KEPT_MS, true)
   pruneAttachments()
   setInterval(pruneAttachments, ATTACHMENTS_PRUNED_EVERY_MS).unref()
@@ -4993,7 +5015,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       backendLifecycle,
       backendHooks,
       startedSessionsFile,
-      newsJudge: newsJudgeDeps,
+      nudge: nudgeDeps,
       slash: slashDeps,
       sleepers: sleepersDeps,
       sessionSync: sessionSyncDeps,
@@ -5154,6 +5176,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       helperRole: () => helperRoleOf(loadSettings().butler),
       eachTurn: {
         tookTheTurn: (tabId) => startedPlugins.sessions.tookTheTurn(tabId),
+        startedByANudge: (tabId) => nudge.inANudgedTurn(tabId),
         butlerTabChanged: syncAnswerable
       },
       channels: {
@@ -5170,7 +5193,6 @@ const startedPlugins: PluginsStarted = startPlugins(
     inbox: {
       cards: inboxCards,
       koloft: inboxKoloft,
-      tookTheTurn: (tabId) => startedPlugins.sessions.tookTheTurn(tabId),
       toast: (text) => sendToRenderer(CH.toast.show, text)
     },
     'scheduled-tasks': {
@@ -5288,7 +5310,7 @@ const {
   sessionBackends,
   subscribeTabSubsystems,
   startedSessions,
-  newsJudge,
+  nudge,
   slash,
   tabLifecycle,
   sleepers,
@@ -5325,7 +5347,6 @@ const {
   A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS,
   findSessionRow,
   toCaller,
-  judgeTurn,
   waitsOnOtherWork,
   savedFromTheDialog,
   workspaceBlock,

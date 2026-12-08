@@ -2034,6 +2034,35 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     )
   })
 
+  // CC§34
+  it('a turn the model API ended with an error ends saying it failed; a subagent’s error and a turn that ended as usual say nothing of it', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: (string | undefined)[] = []
+    tracker.on('turn-ended', (e: { turn: { cutShort?: string } }) => ended.push(e.turn.cutShort))
+    tracker.track('tabFailed', cwd)
+    const sid = '66666666-6666-4666-8666-666666666666'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabFailed', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabFailed' && x.title === 'earlier question')
+    const apiError = (s: number, more: object = {}): unknown => ({
+      ...(said(text('API Error: Request rejected (429)'), s) as object),
+      isApiErrorMessage: true,
+      ...more
+    })
+
+    fs.appendFileSync(file, JSON.stringify(human('fix the login', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(apiError(31)) + '\n')
+    tracker.receive('tabFailed', { type: 'stop' })
+    await expect.poll(() => ended).toEqual(['failed'])
+
+    fs.appendFileSync(file, JSON.stringify(human('try again', 40)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(apiError(41, { isSidechain: true })) + '\n')
+    fs.appendFileSync(file, JSON.stringify(said(text('Fixed.'), 42)) + '\n')
+    tracker.receive('tabFailed', { type: 'stop' })
+    await expect.poll(() => ended).toEqual(['failed', undefined])
+  })
+
   it('a Stop that comes before the reply is on disk waits for it, ends the turn once, and the live log keeps the history read at bind', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
@@ -2390,11 +2419,13 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   })
 
   // CC§14
-  it('any tool call, a question or a command, raises tool-done with its name and input once its result lands, but one finished before the bind does not', async () => {
+  it('any tool call, a question or a command, raises tool-done with its name and input once its result lands, but one finished before the bind does not; only the command counts as something the session did', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
     const answered: unknown[] = []
+    const did: unknown[] = []
     tracker.on('tool-done', (e: unknown) => answered.push(e))
+    tracker.on('did', (e: unknown) => did.push(e))
     tracker.track('tabAsk', cwd)
     const sid = '44444444-4444-4444-8444-444444444444'
     const ask = (id: string, s: number): unknown =>
@@ -2422,16 +2453,19 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         { tabId: 'tabAsk', name: 'Bash', input: { command: 'sleep 15' } },
         { tabId: 'tabAsk', name: 'AskUserQuestion', input: {} }
       ])
+    expect(did).toEqual([{ tabId: 'tabAsk', what: 'Ran sleep 15' }])
   })
 
   // CC§2
-  it('the row line says a command the session ran once its result lands, and never one the person turned down', async () => {
+  it('the row line says a command the session ran once its result lands, and never one the person turned down, which is not something the session did either', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
     const done: string[] = []
+    const did: string[] = []
     tracker.on('tool-done', (e: { input: { command?: string } }) =>
       done.push(e.input.command ?? '')
     )
+    tracker.on('did', (e: { what: string }) => did.push(e.what))
     tracker.track('tabDid', cwd)
     const sid = '55555555-5555-4555-8555-555555555555'
     const run = (id: string, command: string, s: number): unknown =>
@@ -2459,5 +2493,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       .list()
       .find((x) => x.tabId === 'tabDid')
     expect(info?.lastAction).toBe('Ran npm test')
+    expect(did).toEqual(['Ran npm test'])
   })
 })

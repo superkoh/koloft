@@ -11,7 +11,7 @@ import {
 import { PLUGINS } from '../../src/plugins/list'
 import { followEachState } from '../../src/plugins/sessions/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
-import { cardEachTurnAndQuestion } from '../../src/plugins/inbox/main/sessionHooks'
+import { cardEachQuestion } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
 import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
 
@@ -31,6 +31,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
+    nudge: { asked: say('nudge.asked') },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
         say('attention.stateChanged')(tabId, prev, next)
@@ -40,12 +41,10 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     butler: () => null,
     digest: () => ({ turnEnded: () => {}, prompted: () => {}, marked: say('digest.marked') }),
     tookTheTurn: () => false,
+    startedByANudge: () => false,
     butlerTabChanged: () => {}
   })
-  cardEachTurnAndQuestion(moments, {
-    inbox: { turnEnded: () => {}, asked: () => {}, rebound: () => {}, sync: say('inbox.sync') },
-    tookTheTurn: () => false
-  })
+  cardEachQuestion(moments, { asked: () => {}, rebound: () => {}, sync: say('inbox.sync') })
   followEachRun(
     moments,
     () => ({
@@ -86,7 +85,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     ])
   })
 
-  it('a question on a tab the owner answers on Discord sends the agent’s question as a card, or a note when it cannot be read', async () => {
+  it('a question tells the nudger the session asked before attention marks it; on a tab the owner answers on Discord it sends the agent’s question as a card, or a note when it cannot be read', async () => {
     for (const [pendingAsk, sent] of [
       ['allow rm?', 'relay.askedAtItsState t1 allow rm?'],
       [undefined, 'askUnreadablySoon t1']
@@ -95,6 +94,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'working', next: 'approval' })
       await settle()
       expect(calls).toEqual([
+        'nudge.asked t1',
         'attention.stateChanged t1 working approval',
         'cron.onStatus t1 working approval',
         'buttons.check t1',

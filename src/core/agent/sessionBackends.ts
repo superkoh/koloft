@@ -132,6 +132,7 @@ const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
   prompted(tabId: string): void
+  didSomething(tabId: string): void
   bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
   clearAttention(tabId: string): void
@@ -187,6 +188,9 @@ export class SessionBackends {
         return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
+        break
+      case 'did':
+        if (event.what !== undefined) this.lifecycle.didSomething(tabId)
     }
     this.ownerOfTab(tabId)?.observe(tabId, event)
   }

@@ -5,7 +5,7 @@ import { INBOX_SENDER, Inbox, type InboxHost } from './inbox'
 import { flushInbox, loadInbox, saveInbox } from './inboxFile'
 import { registerInboxCommand } from './inboxVerb'
 import { askFrom, inboxFooter, where, KoloftInbox, type KoloftInboxDeps } from './koloftInbox'
-import { cardEachTurnAndQuestion } from './sessionHooks'
+import { cardEachQuestion } from './sessionHooks'
 
 type SendToSession = InboxHost['sendToSession']
 
@@ -17,7 +17,6 @@ export interface InboxStartDeps {
   koloft: Omit<KoloftInboxDeps, 'inbox' | 'askOf'> & {
     pendingAskOf(tabId: string): Promise<PendingAsk | undefined>
   }
-  tookTheTurn: Parameters<typeof cardEachTurnAndQuestion>[1]['tookTheTurn']
   toast(text: string): void
 }
 
@@ -58,7 +57,7 @@ export const start: PluginStart<
     }
   })
 
-  cardEachTurnAndQuestion(moments, { inbox: koloftInbox, tookTheTurn: d.tookTheTurn })
+  cardEachQuestion(moments, koloftInbox)
   registerInboxCommand(commands, {
     inbox: () => inbox,
     whereOf: (caller) => {

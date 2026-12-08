@@ -60,9 +60,9 @@ describe('the model and thinking a job runs with', () => {
   const on = (assist: AssistSetting) => withAccounts(assist)
 
   it('come from Koloft’s table for that job and tool while the job has no pick', () => {
-    expect(assistLaunchOn('turn', 'codex', on({ backend: 'codex' }))).toEqual({
+    expect(assistLaunchOn('route', 'codex', on({ backend: 'codex' }))).toEqual({
       model: 'gpt-6.1-sol',
-      effort: 'medium',
+      effort: 'low',
       modelFromTheTable: true,
       effortFromTheTable: true
     })
@@ -75,12 +75,12 @@ describe('the model and thinking a job runs with', () => {
 
   it('take the job’s own model and thinking each on its own, and only on the tool the pick names, even after Assist moves to another tool', () => {
     const rows = {
-      turn: { backend: 'claude' as const, model: 'opus' },
+      title: { backend: 'claude' as const, model: 'opus' },
       route: { backend: 'claude' as const, effort: 'high' as const }
     }
     for (const backend of ['claude', 'codex'] as const) {
       const s = on({ backend, rows })
-      expect(assistLaunchOn('turn', 'claude', s)).toEqual({
+      expect(assistLaunchOn('title', 'claude', s)).toEqual({
         model: 'opus',
         modelFromTheTable: false,
         effortFromTheTable: true
@@ -91,19 +91,19 @@ describe('the model and thinking a job runs with', () => {
         modelFromTheTable: true,
         effortFromTheTable: false
       })
-      expect(assistLaunchOn('turn', 'codex', s)).toMatchObject({
+      expect(assistLaunchOn('route', 'codex', s)).toMatchObject({
         model: 'gpt-6.1-sol',
-        effort: 'medium',
+        effort: 'low',
         modelFromTheTable: true
       })
-      expect(assistBackendsFor('turn', s)[0]).toBe('claude')
+      expect(assistBackendsFor('title', s)[0]).toBe('claude')
     }
   })
 
   // AGY§21
   it('drop a thinking level the model does not take', () => {
-    const s = on({ rows: { turn: { backend: 'agy', model: 'gemini-3.1-pro', effort: 'medium' } } })
-    expect(assistLaunchOn('turn', 'agy', s)).toEqual({
+    const s = on({ rows: { title: { backend: 'agy', model: 'gemini-3.1-pro', effort: 'medium' } } })
+    expect(assistLaunchOn('title', 'agy', s)).toEqual({
       model: 'gemini-3.1-pro',
       modelFromTheTable: false,
       effortFromTheTable: false
@@ -111,7 +111,7 @@ describe('the model and thinking a job runs with', () => {
   })
 
   it('offer a small job every level but Max, and the butler all of them', () => {
-    expect(assistEfforts('turn', 'claude', 'haiku')).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(assistEfforts('title', 'claude', 'haiku')).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(assistEfforts('butler', 'claude', undefined)).toContain('max')
   })
 
@@ -119,9 +119,9 @@ describe('the model and thinking a job runs with', () => {
     const offered = (row: string, backend: BackendId): string[] =>
       assistModels(row, backend).map((m) => m.id)
     expect(offered('butler', 'claude')).toEqual(['fable', 'opus', 'sonnet'])
-    expect(offered('turn', 'claude')).toEqual(['haiku', 'fable', 'opus', 'sonnet'])
-    expect(offered('turn', 'codex')).toEqual(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna'])
-    expect(offered('turn', 'agy')).toEqual([
+    expect(offered('title', 'claude')).toEqual(['haiku', 'fable', 'opus', 'sonnet'])
+    expect(offered('title', 'codex')).toEqual(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna'])
+    expect(offered('title', 'agy')).toEqual([
       'gemini-4-carbon',
       'gemini-4-neon',
       'gemini-4-hydrogen'
@@ -131,14 +131,14 @@ describe('the model and thinking a job runs with', () => {
 
 describe('saving a job’s pick', () => {
   it('keeps the other jobs’ picks, and a pick emptied back to Default leaves no record', () => {
-    const picked = withAssistPick({ backend: 'codex' }, 'turn', {
+    const picked = withAssistPick({ backend: 'codex' }, 'title', {
       model: 'opus',
       backend: 'claude'
     })
     expect(picked).toEqual({
       backend: 'codex',
-      rows: { turn: { model: 'opus', backend: 'claude' } }
+      rows: { title: { model: 'opus', backend: 'claude' } }
     })
-    expect(withAssistPick(picked, 'turn', undefined)).toEqual({ backend: 'codex' })
+    expect(withAssistPick(picked, 'title', undefined)).toEqual({ backend: 'codex' })
   })
 })

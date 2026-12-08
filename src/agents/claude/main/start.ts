@@ -232,6 +232,7 @@ export const start: StartAgent = (koloft) => {
           tracker.on('update', () => k.stored.changed())
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
+          tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)

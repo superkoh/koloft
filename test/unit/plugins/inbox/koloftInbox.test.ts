@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { AttentionEvent, BackendId } from '../../../../src/shared/types'
 import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
-import { pickToPress, UNDO_MS, type InboxAnswers } from '../../../../src/shared/inbox'
+import { UNDO_MS, type InboxAnswers } from '../../../../src/shared/inbox'
 import {
   ANSWER_NOT_TAKEN_ON_A_CARD,
   ASKED_BEFORE_IT_STOPPED,
@@ -74,8 +74,6 @@ function world(over: Partial<KoloftInboxDeps> = {}) {
       answered.push([tabId, reply])
       return undefined
     },
-    butlerSide: () => false,
-    watching: () => null,
     ...over
   }
   const koloft = new KoloftInbox(deps)
@@ -264,69 +262,25 @@ describe('Koloft source — a session waiting on the owner is a card, and the ca
     sessionId: `s-${tabId}`
   })
 
-  it('a turn judged as needing the owner gets a card with that turn’s reply and a reply box, only once the verdict is in', () => {
+  it('a finished turn gets no card', () => {
     const w = world()
     w.mark([finished('t1')])
-    w.koloft.turnEnded('t1', 'Done. Shall I merge it?', false)
-    expect(w.inbox.all()).toEqual([])
-    w.koloft.judged('t1', { news: false })
-    expect(w.inbox.all()[0]).toMatchObject({
-      title: '“Fix login” finished and waits for you',
-      blocks: [
-        { type: 'quote', text: 'Done. Shall I merge it?' },
-        { type: 'input', id: 'reply' }
-      ]
-    })
-  })
-
-  it('replies the Assist offered for a turn are one pick-one question whose pick sends at once, and the owner may still write their own', () => {
-    const w = world()
-    w.mark([finished('t1')])
-    w.koloft.turnEnded('t1', 'PR #12 is green. Merge it?', false)
-    w.koloft.judged('t1', {
-      news: false,
-      choices: { question: 'Merge PR #12?', options: ['Merge it', 'Not yet'] }
-    })
-    const card = w.inbox.all()[0]
-    expect(card.blocks[1]).toMatchObject({
-      type: 'choice',
-      questions: [
-        {
-          text: 'Merge PR #12?',
-          multi: false,
-          ownAnswer: true,
-          options: [{ label: 'Merge it' }, { label: 'Not yet' }]
-        }
-      ]
-    })
-    expect(pickToPress(card)?.action.id).toBe('reply')
-  })
-
-  it('a finished turn gets no card when it is only news, its reply went to another session, it is the butler’s, or the owner is watching it', () => {
-    const w = world({ butlerSide: (tabId) => tabId === 't3', watching: () => 't4' })
-    w.mark(['t1', 't2', 't3', 't4'].map(finished))
-    w.koloft.turnEnded('t1', 'All done.', false)
-    w.koloft.judged('t1', { news: true })
-    w.koloft.turnEnded('t2', 'Here is what you asked for.', true)
-    w.koloft.judged('t2', { news: false })
-    w.koloft.turnEnded('t3', 'Hello from the butler.', false)
-    w.koloft.judged('t3', { news: false })
-    w.koloft.turnEnded('t4', 'Which one?', false)
-    w.koloft.judged('t4', { news: false })
     expect(w.inbox.all()).toEqual([])
   })
 
-  it('a question from the butler or its helpers gets a card too', async () => {
-    const w = world({ butlerSide: () => true })
-    w.mark([asking])
-    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
-  })
-
-  it('a finished-turn card closes once the session works again', () => {
+  it('a finished-turn card kept from before finished turns stopped getting cards stays while its mark stands, and closes once the session works again', () => {
     const w = world()
+    w.inbox.add(
+      { source: KOLOFT_SOURCE.id },
+      {
+        key: 'done:s-t1:7',
+        title: '“Fix login” finished and waits for you',
+        level: 'normal',
+        session: 's-t1'
+      }
+    )
     w.mark([finished('t1')])
-    w.koloft.turnEnded('t1', 'Which branch?', false)
-    w.koloft.judged('t1', { news: false })
+    expect(w.inbox.all()[0]).toMatchObject({ state: 'needs-you' })
     w.mark([])
     expect(w.inbox.all()[0]).toMatchObject({ state: 'closed', status: 'It went on' })
   })
@@ -418,9 +372,7 @@ describe('koloft inbox — a session posts and moves its own cards', () => {
       sessionOfTab: () => undefined,
       liveTabOf: () => undefined,
       askOf: async () => undefined,
-      answer: async () => undefined,
-      butlerSide: () => false,
-      watching: () => null
+      answer: async () => undefined
     })
     const run = inboxVerb({ inbox: () => inbox, whereOf: () => ({ workspace: 'koloft' }) })
     return { inbox, koloft, run }

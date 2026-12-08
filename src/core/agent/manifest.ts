@@ -76,7 +76,7 @@ export interface InputBoxKeys {
   backToAnEmptyBox: readonly string[]
 }
 
-export type SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
+export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]

@@ -2832,13 +2832,6 @@ other bullets of §9 were not re-measured on this build.
   {…}`. Assist reads "issue with the selected model" as that refusal and, when the
   model came from Koloft's own table, runs once more on `haiku` inside the same wait;
   any other failure is not run again.
-- **On 86 real end-of-turn replies Sonnet judged no better than Haiku.** Same day and
-  build, the owner's hand-labelled set, `src/plugins/sessions/main/turnNews.ts` as shipped, three runs
-  each, four at a time: `haiku` with no effort 82 / 83 / 83 right, one reply that asks
-  the owner read as news in every run, no call over 7.2 s; `sonnet` at `medium` 82 / 81
-  / 76 right, none read as news, but 9 of 195 calls over 15 s, 7 of them killed at 60 s
-  (two replies in two runs each; a Codex set ran beside it, so a rate limit is not
-  ruled out). The turn judgement therefore stays on `haiku`.
 - **Assist's one-shot deletes no old transcript.** With `cleanupPeriodDays: 365` in
   the user settings and transcripts 45 and 400 days old under `~/.claude/projects/`,
   Assist's exact argv (`--setting-sources ''` among it), signed in and not, left every
@@ -6240,4 +6233,6 @@ normal streamed reply for the control. One run per line.
 Koloft dependents: `hookSettings` in `src/agents/claude/main/claudeHooks.ts` sends
 `StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`
 and reports the rest as the turn's `stop`, without first handing back a waiting notice
-(CC§21), for a tab on this Mac and on a machine alike; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
+(CC§21), for a tab on this Mac and on a machine alike; `ingestLine` in
+`src/agents/claude/main/sessionTracker.ts` reads the main thread's `isApiErrorMessage`
+record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.

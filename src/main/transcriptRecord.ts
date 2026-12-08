@@ -45,7 +45,7 @@ export interface ToolUseResult {
   agentId?: string
 }
 
-// CC§1 CC§2 CC§8 CC§9 CC§13
+// CC§1 CC§2 CC§8 CC§9 CC§13 CC§34
 export interface TranscriptRecord {
   type?: string
   cwd?: string
@@ -53,6 +53,7 @@ export interface TranscriptRecord {
   requestId?: string
   isSidechain?: boolean
   isMeta?: boolean
+  isApiErrorMessage?: boolean
   isCompactSummary?: boolean
   origin?: Origin
   message?: {
