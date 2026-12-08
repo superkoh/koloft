@@ -174,15 +174,8 @@ export function distinctName(name: string, taken: string[]): string {
   return `${name}-${n}`
 }
 
-export function freshWorktreeName(
-  worktrees: { name: string }[],
-  now: number,
-  wished?: string
-): string {
-  return distinctName(
-    wished ?? worktreeBase('session', now),
-    worktrees.map((w) => w.name)
-  )
+export function freshWorktreeName(taken: string[], now: number, wished?: string): string {
+  return distinctName(wished ?? worktreeBase('session', now), taken)
 }
 
 function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {

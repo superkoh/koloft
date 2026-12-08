@@ -21,6 +21,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/unit/**/*.test.{ts,tsx}'],
+    setupFiles: ['test/unit/setup/pollingFsWatch.ts'],
     execArgv: ['--experimental-sqlite'],
     // PLATFORM§65
     env: { ELECTRON_OVERRIDE_DIST_PATH: resolve(__dirname, 'test/unit/no-electron-binary') },

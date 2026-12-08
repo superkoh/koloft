@@ -100,8 +100,29 @@ const ZSH_FILES_AFTER_PATH_HELPER = ['.zprofile', '.zshrc', '.zlogin']
 const USER_ZDOTDIR_VAR = 'koloft_user_zdotdir'
 const FOUND_ZDOTDIR_VAR = 'koloft_found_zdotdir'
 
-export function unlessInAKoloftRunsShim(file: string | undefined): string | undefined {
-  return file && OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file))) ? undefined : file
+const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
+const USER_ZDOTDIR_LINE = new RegExp(`^${USER_ZDOTDIR_VAR}='((?:[^']|'\\\\'')*)'$`, 'm')
+
+function userZdotdirBehind(zdotDir: string): string | undefined {
+  try {
+    const line = fs.readFileSync(path.join(zdotDir, '.zshenv'), 'utf8').match(USER_ZDOTDIR_LINE)
+    return line?.[1].replace(/'\\''/g, "'") || undefined
+  } catch {
+    return undefined
+  }
+}
+
+const inAKoloftRunsShim = (file: string): boolean =>
+  OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))
+
+export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
+  for (const name of SHELL_FILE_VARS) {
+    const file = env[name]
+    if (!file || !inAKoloftRunsShim(file)) continue
+    const users = name === 'ZDOTDIR' ? userZdotdirBehind(file) : undefined
+    if (users && !inAKoloftRunsShim(users)) env[name] = users
+    else delete env[name]
+  }
 }
 
 // PLATFORM§2 CODEX§12

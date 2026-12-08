@@ -28,7 +28,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, codexPromptsSent, type CodexWireLine } from './helpers/codex'
-import { runGit } from './helpers/gitFixture'
+import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   auxIcon,
   centerTerm,
@@ -274,6 +274,19 @@ function untilThere(env: E2EEnv, file: string): string {
   return `while [ ! -f ${path.join(env.home, file)} ]; do sleep 0.2; done`
 }
 
+const RUN_BOUND = 'run-bound'
+
+function onceTheRunIsBound(env: E2EEnv, command: string): string {
+  return `${untilThere(env, RUN_BOUND)}; ${command}`
+}
+
+async function letTheRunGoOnOnceItIsBound(page: Page, env: E2EEnv, wsName: string): Promise<void> {
+  await expect(cronRows(page, wsName)).toHaveClass(/\bst-(working|waiting)\b/, {
+    timeout: 120_000
+  })
+  fs.writeFileSync(path.join(env.home, RUN_BOUND), '')
+}
+
 const START_A_KID =
   'koloft session new --backend claude --model sonnet --effort low --name kid -- hello'
 
@@ -299,7 +312,7 @@ function startAKidOnlyInTheFirstRun(env: E2EEnv, backend: BackendId = 'claude'):
     backend === 'claude'
       ? START_A_KID
       : `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
-  return `[ -f ${once} ] || { touch ${once}; ${startAKid}; }`
+  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKid)}; }`
 }
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'
@@ -319,6 +332,7 @@ async function theRunIsHeldByTheSessionItStarted(
   wsName: string,
   job: string
 ): Promise<void> {
+  await letTheRunGoOnOnceItIsBound(page, env, wsName)
   const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
   fs.writeFileSync(path.join(env.home, 'go-run'), '')
@@ -364,6 +378,7 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
   job: string,
   kidBackend: BackendId = 'claude'
 ): Promise<void> {
+  await letTheRunGoOnOnceItIsBound(page, env, wsName)
   const kidRow = plainRows(page, wsName).filter({ hasText: 'kid' })
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
   const kidTab = await kidRow.getAttribute('data-tab-id')
@@ -768,7 +783,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(branchOf(env.workspaces.a, wt)).toBe('')
+      await expectBranchGone(env.workspaces.a, `worktree-${wt}`)
       await openCron(page, 'ws-a')
       await expect
         .poll(async () => (await histLines(page))[0], { timeout: 20_000 })
@@ -868,7 +883,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
       const tree = runTree(env.workspaces.a, wt)
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(branchOf(env.workspaces.a, wt)).toBe('')
+      await expectBranchGone(env.workspaces.a, `worktree-${wt}`)
 
       const dlg2 = await openCron(page, 'ws-a')
       await expect(dlg2).toBeVisible()
@@ -988,7 +1003,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toHaveLength(0)
       await expect(row).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(env.workspaces.a, 'branch', '--list', `worktree-${wt}`).trim()).toBe('')
+      await expectBranchGone(env.workspaces.a, `worktree-${wt}`)
       await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
       expect((await histLines(page))[0]).toMatchObject({
         state: 'Done — closed itself',
@@ -1032,7 +1047,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const dlg = await openCron(page, 'ws-a')
       await createClosingJob(dlg, {
         name: 'Nightly report',
-        task: `/run ${START_A_KID}; ${untilThere(env, 'go-run')}`
+        task: `/run ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`
       })
       await clickRunNow(page, 'Nightly report')
       await theRunIsHeldByTheSessionItStarted(page, env, 'ws-a', 'Nightly report')
@@ -1127,7 +1142,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toHaveLength(0)
       await expect(row).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(env.workspaces.a, 'branch', '--list', branch).trim()).toBe('')
+      await expectBranchGone(env.workspaces.a, branch)
     } finally {
       await quitAndClose(app)
     }
@@ -1713,7 +1728,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await createClosingJob(dlg, {
           agent,
           name: 'Nightly report',
-          task: `${shell} ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+          task: `${shell} ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`,
           permission
         })
         await clickRunNow(page, 'Nightly report')
@@ -2541,7 +2556,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
       await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
-      expect(branchOf(remoteDir(env), wt)).toBe('')
+      await expectBranchGone(remoteDir(env), `worktree-${wt}`)
       expect((await histLines(page))[0]).toMatchObject({
         state: 'Done — closed itself',
         wt: ` · ${wt}`,
@@ -2750,7 +2765,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await createClosingJob(dlg, {
             agent,
             name: 'Remote report',
-            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${START_A_KID}; ${untilThere(env, 'go-run')}`,
+            task: `${shell} until koloft session list > /dev/null; do sleep 0.5; done; ${onceTheRunIsBound(env, START_A_KID)}; ${untilThere(env, 'go-run')}`,
             permission
           })
           await clickRunNow(page, 'Remote report')

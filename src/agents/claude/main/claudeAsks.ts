@@ -26,7 +26,12 @@ import {
   type Question
 } from '@core/agent/ask'
 import { toolFilePath, withoutMcpServer, WRITE_TOOLS } from './claudeTouchedFiles'
-import { watchJsonDrops, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+import {
+  watchAndSweepJsonDrops,
+  writeWholeBeforeVisible,
+  type DropHandlerFor
+} from '../../../main/jsonDrops'
+import { pidAlive } from '../../../main/leftovers'
 
 // CC§14
 export function questionsOf(p: AskPayload): Question[] {
@@ -233,6 +238,12 @@ export function markAnswerable(regDir: string, tabId: string, on: boolean): void
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
 
+function askFileParts(name: string): { tab: string; hook: string } | undefined {
+  if (!name.endsWith(ASK_SUFFIX)) return undefined
+  const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
+  return hook ? { tab: tab!, hook } : undefined
+}
+
 const AN_ASK_TRAILS_ITS_STATUS_POLLS = 8
 const AN_ASK_POLL_MS = 250
 
@@ -257,11 +268,12 @@ export interface ClaudeAskDeps {
 export class ClaudeAsks implements AgentAsks {
   private asks = new Map<string, OpenClaudeAsk>()
   private askHooks = new Map<string, Set<string>>()
-  private answerable = new Set<string>()
+  private answerable = new Map<string, number>()
   private listeners: AskEvents[] = []
   private watcher: fs.FSWatcher | null = null
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
+  private askFilesRaised = new Map<string, string>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -326,17 +338,36 @@ export class ClaudeAsks implements AgentAsks {
     }
   }
 
-  // CC§14
+  // CC§14 PLATFORM§28
   private watchAsks(): fs.FSWatcher | null {
-    return watchJsonDrops(this.d.regDir(), (name) => {
-      if (!name.endsWith(ASK_SUFFIX)) return null
-      const [tab, hook] = name.slice(0, -ASK_SUFFIX.length).split('.')
-      if (!hook) return null
-      if (fs.existsSync(path.join(this.d.regDir(), name)))
-        return (obj): void => this.onAsk(tab, obj as AskPayload, hook)
-      if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
-      return null
-    })
+    const dir = this.d.regDir()
+    const askFileWritten =
+      (writtenNoSoonerThan: number): DropHandlerFor =>
+      (name) => {
+        const parts = askFileParts(name)
+        if (!parts) return null
+        const { tab, hook } = parts
+        if (fs.existsSync(path.join(dir, name)))
+          return (obj, full): void => {
+            const st = fs.statSync(full, { throwIfNoEntry: false })
+            if (!st || st.mtimeMs < writtenNoSoonerThan) return
+            const written = `${st.ino}:${st.mtimeMs}`
+            if (this.askFilesRaised.get(name) === written) return
+            this.askFilesRaised.set(name, written)
+            this.onAsk(tab, obj as AskPayload, hook)
+          }
+        this.askFilesRaised.delete(name)
+        if (this.askHooks.get(tab)?.delete(hook)) for (const l of this.listeners) l.changed(tab)
+        return null
+      }
+    const askOfALiveHookSinceItsTabWasMarked: DropHandlerFor = (name) => {
+      const parts = askFileParts(name)
+      const markedAt = parts && this.answerable.get(parts.tab)
+      return markedAt !== undefined && pidAlive(Number(parts!.hook))
+        ? askFileWritten(markedAt)(name)
+        : null
+    }
+    return watchAndSweepJsonDrops(dir, askFileWritten(0), askOfALiveHookSinceItsTabWasMarked)
   }
 
   heard(tab: string, event: SessionEvent): void {
@@ -470,7 +501,7 @@ export class ClaudeAsks implements AgentAsks {
   answersMayComeFromElsewhere(tab: string, on: boolean): void {
     if (!this.d.regDir() || (on && !this.d.onThisMac(tab)) || on === this.answerable.has(tab))
       return
-    if (on) this.answerable.add(tab)
+    if (on) this.answerable.set(tab, Date.now())
     else this.answerable.delete(tab)
     markAnswerable(this.d.regDir(), tab, on)
   }
