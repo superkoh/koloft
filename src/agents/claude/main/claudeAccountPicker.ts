@@ -26,7 +26,7 @@ export const PROBE_TIMEOUT_MS = 10_000
 export const METERED_MAX_AGE_MS = 120_000
 export const FABLE_EXHAUSTED_LINE =
   'koloft: this account has no fable allowance left -- running fable now will be billed to usage credits'
-const STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT: ModelPick = { model: 'opus', effort: 'xhigh' }
+const STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT: ModelPick = { model: 'opus', effort: 'max' }
 
 export interface PickDeps {
   listAccounts(): AccountMeta[]

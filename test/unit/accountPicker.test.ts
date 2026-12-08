@@ -104,8 +104,8 @@ describe('U4 · selection + banner', () => {
   })
 })
 
-describe('U4 · whether a fable task runs on opus at xhigh instead', () => {
-  const ON_OPUS = { model: 'opus', effort: 'xhigh' }
+describe('U4 · whether a fable task runs on opus at max instead', () => {
+  const ON_OPUS = { model: 'opus', effort: 'max' }
 
   it('no while an account is still unprobed or holds allowance, yes once every account was probed and has none or has spent it', async () => {
     const h = makeHarness([meta({ name: 'burned' }), meta({ name: 'plain' })])
