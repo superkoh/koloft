@@ -472,6 +472,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
+    if (startedOver) nudge.forget(tabId)
     followItsAsk(tabId)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
