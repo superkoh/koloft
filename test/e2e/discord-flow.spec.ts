@@ -96,6 +96,7 @@ const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const AWAY_DIGEST_GATHERS_MS = 500
+const A_STOPPED_SESSION_IS_TOLD_TO_ASK_AFTER_MS = 1000
 const AWAY_DIGEST_OPENS = 'The owner is away from Koloft, and these sessions changed'
 const SHORT_BIND_DEADLINE_MS = 5_000
 const DEADLINE_FIRED_SETTLE_MS = 1_500
@@ -411,9 +412,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     ['claude', 'codex', true],
     ['claude', 'agy', true]
   ] as const)
-    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session that finishes its turn is told to a ${conductor} butler in one quiet message that names it; the butler’s answer to that message is not posted to Discord, its answer to the owner still is`, async ({
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session that finishes its turn, and answers Koloft’s nudge to ask with words only, is told to a ${conductor} butler in one quiet message that names it; the butler’s answer to that message is not posted to Discord, its answer to the owner still is`, async ({
       env
     }) => {
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(A_STOPPED_SESSION_IS_TOLD_TO_ASK_AFTER_MS)
       const used = new Set<string>([conductor, reported])
       if (remote) installFakeRemote(env)
       const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
