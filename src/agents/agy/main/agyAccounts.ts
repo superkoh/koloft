@@ -565,22 +565,28 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     const acct = findAccount(name, 'agy-home')
     if (!acct) return
     agyProbedAt.set(name, Date.now())
-    const home = agyHomeFor(name)
-    const apiKey = await agyApiKeyOf(name)
-    const signedIn = agySignedIn(home, !!apiKey)
-    foldHomeSignIn(name, 'agy-home', signedIn)
     const key = viewKey(name, 'agy-home')
-    if (apiKey) usageViews.set(key, { apiKey: true })
-    else if (signedIn) {
-      const quota = await agyUsage(home)
-      if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
-      usageViews.set(
-        key,
-        Array.isArray(quota)
-          ? { quota, quotaAt: Date.now() }
-          : { ...usageViews.get(key), probeError: quota }
-      )
-    } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+    try {
+      const home = agyHomeFor(name)
+      const apiKey = await agyApiKeyOf(name)
+      const signedIn = agySignedIn(home, !!apiKey)
+      foldHomeSignIn(name, 'agy-home', signedIn)
+      if (apiKey) usageViews.set(key, { apiKey: true })
+      else if (signedIn) {
+        const quota = await agyUsage(home)
+        if (!Array.isArray(quota)) agyProbedAt.set(name, Date.now())
+        usageViews.set(
+          key,
+          Array.isArray(quota)
+            ? { quota, quotaAt: Date.now() }
+            : { ...usageViews.get(key), probeError: quota }
+        )
+      } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+    } catch (err) {
+      console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
+      agyProbedAt.set(name, Date.now())
+      usageViews.set(key, { ...usageViews.get(key), probeError: 'unknown' })
+    }
     pushHomeAccount(name, 'agy-home')
   }
 
