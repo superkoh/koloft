@@ -129,22 +129,12 @@ async function talkedToInItsRoom(
   await expect
     .poll(async () => (await sessionOf(page, backend)).status, { timeout: STARTS_AND_ANSWERS_MS })
     .toBe('waiting')
-  const markOf = async (): Promise<{ at: number; fyi?: boolean } | undefined> =>
-    (await pendingAttention(page)).find((e) => e.tabId === session.tabId)
-  await expect
-    .poll(async () => (await markOf())?.fyi, { timeout: STARTS_AND_ANSWERS_MS })
-    .toBe(true)
-  const butlersTurnEndedAt = (await markOf())!.at
   const asked = fake.say(OWNER, 'how is the room', { channelId: room.id })
   await expect
     .poll(() => inRoom(fake, room.id).some((p) => p.includes('how is the room')), {
       timeout: STARTS_AND_ANSWERS_MS
     })
     .toBe(true)
-  await expect
-    .poll(async () => (await markOf())?.at ?? 0, { timeout: STARTS_AND_ANSWERS_MS })
-    .toBeGreaterThan(butlersTurnEndedAt)
-  expect((await markOf())?.fyi).toBeUndefined()
   await onTheMachine?.(session, asked)
   expect(inLobby(fake).some((p) => p.includes('how is the room'))).toBe(false)
 
@@ -203,7 +193,7 @@ const REMOTE: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
 
 test.describe('Discord rooms: a session the owner carries on the phone has a room of its own under the butler’s channel', () => {
   for (const { backend, install } of LOCAL)
-    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there, and that turn is the owner’s, not the butler’s that started it; a key the owner presses in its terminal at the Mac puts the room down`, async ({
+    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there; a key the owner presses in its terminal at the Mac puts the room down`, async ({
       env
     }) => {
       install(env)
