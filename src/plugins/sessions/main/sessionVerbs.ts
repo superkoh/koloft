@@ -985,7 +985,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   turnEnded(tabId: string, turn: Turn): boolean
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
-  prompted(tabId: string): void
+  ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
@@ -1013,24 +1013,9 @@ export function sessionVerb(d: SessionVerbDeps): {
     const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
     return open.find((s) => s.alive && starters.includes(s.sessionId))
   }
-  const inATurn = (tab: string): boolean => {
-    const status = d.allSessions().find((s) => s.tabId === tab)?.status
-    return status === 'working' || status === 'approval'
-  }
-  const noteItWasMessaged = (tab: string, from: string): void => {
-    messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
-  }
   const messaged = (tab: string, from: string): void => {
-    noteItWasMessaged(tab, from)
-    if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab, inATurn(tab))
-  }
-  const prompted = (tab: string): void => {
-    const backend = d.allSessions().find((s) => s.tabId === tab)?.backendId
-    starterTurns.prompted(
-      tab,
-      inATurn(tab),
-      !!backend && !aMessageDuringATurnWaitsForItsOwnTurn(backend)
-    )
+    messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
+    if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
     const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
@@ -1089,18 +1074,11 @@ export function sessionVerb(d: SessionVerbDeps): {
           asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
         }
       : undefined
-    const fromItsStarter = openStarterOf(tab)?.sessionId === from
-    if (fromItsStarter) starterTurns.starterSpoke(tab, false)
-    try {
-      const sent = await repliesOwed.owing(tab, owed, () =>
-        sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
-      )
-      noteItWasMessaged(tab, from)
-      return sent
-    } catch (error) {
-      if (fromItsStarter) starterTurns.starterDidNotSpeak(tab)
-      throw error
-    }
+    const sent = await repliesOwed.owing(tab, owed, () =>
+      sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
+    )
+    messaged(tab, from)
+    return sent
   }
 
   const sendInto = async (
@@ -1138,7 +1116,8 @@ export function sessionVerb(d: SessionVerbDeps): {
     t: Target,
     text: string,
     caller: Pick<AgentCaller, 'tabId' | 'session'>,
-    fromAssist: boolean
+    fromAssist: boolean,
+    onceItIsThere = (): void => {}
   ): Promise<AgentReply> => {
     const cannotHold = textItCannotHold(t.backend, text)
     if (cannotHold)
@@ -1159,6 +1138,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         true,
         assist
       )
+      onceItIsThere()
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
     void sendNow(
@@ -1170,7 +1150,9 @@ export function sessionVerb(d: SessionVerbDeps): {
       caller.session.sessionId,
       true,
       assist
-    ).catch((error: unknown) => d.undelivered(caller.tabId, t, errorText(error)))
+    )
+      .then(onceItIsThere)
+      .catch((error: unknown) => d.undelivered(caller.tabId, t, errorText(error)))
     return answered(`Will deliver when ${t.name} is ready.`)
   }
 
@@ -1416,7 +1398,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         ownerWords,
         (tab) => {
           repliesOwed.oweSession(tab, { owner: caller.session.sessionId })
-          starterTurns.starterSpoke(tab, false)
+          starterTurns.starterSpoke(tab)
         },
         !!helper
       )
@@ -1444,9 +1426,10 @@ export function sessionVerb(d: SessionVerbDeps): {
       const to = starter(ref)
       if (to) {
         repliesOwed.forgetSession(caller.tabId)
-        const reply = await deliver('send', to, said, caller, false)
-        if (reply.exit === 0 && to.tabId) sentItself(to.tabId, caller.session.sessionId)
-        return reply
+        const toTab = to.tabId
+        return deliver('send', to, said, caller, false, () => {
+          if (toTab) sentItself(toTab, caller.session.sessionId)
+        })
       }
       if (forTheOwner || matchOpen(open, ref) === null)
         return sessionAct(sub, rest, caller, forTheOwner)
@@ -1543,6 +1526,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       Date.now() +
       (busy || woke ? WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS : REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS)
     try {
+      if (t.tabId) starterTurns.ownerTookOver(t.tabId)
       await sendNow(t, text, sender, modeFor, until, sender, false)
       return {
         ok: true,
@@ -1617,7 +1601,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     turnEnded,
     waitsOnAnother,
     turnIsItsStarters,
-    prompted,
+    ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
     messaged,
     sentItself,
     startHelper,

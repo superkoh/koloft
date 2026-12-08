@@ -170,7 +170,7 @@ export class AskSurfaces {
     followEachTurn(this.moments, {
       judge: { prompted: () => {}, turnEnded: () => {} },
       slash: { turnEnded: () => {}, bound: () => {} },
-      replies: { turnEnded: () => false, prompted: () => {} },
+      replies: { turnEnded: () => false },
       asks: () => this.asks,
       askBeforeAsksAreMade: () => {}
     })

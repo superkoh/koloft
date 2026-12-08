@@ -43,8 +43,7 @@ function wired(
       turnEnded: (tabId) => {
         say('replies.turnEnded')(tabId)
         return !!o.handsOff
-      },
-      prompted: () => {}
+      }
     },
     asks: () => (o.asksMade === false ? null : {}),
     askBeforeAsksAreMade: say('row shows the ask')
@@ -125,7 +124,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
         prompted: () => {}
       },
       slash: { turnEnded: () => {}, bound: () => {} },
-      replies: { turnEnded: () => handsOff, prompted: () => {} },
+      replies: { turnEnded: () => handsOff },
       asks: () => null,
       askBeforeAsksAreMade: () => {}
     })
