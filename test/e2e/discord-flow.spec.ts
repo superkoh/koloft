@@ -710,7 +710,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       expect(card()!.buttons?.map((b) => b.label)).toEqual(['1. Red', '2. Green'])
       const colourCard = card()!
       fake.press(OWNER, colourCard.buttons![1], CHANNEL)
-      await expect.poll(() => said(fake).join('\n')).toContain('Picked: Green')
+      await expect.poll(() => said(fake)).toContain('Picked: Green')
       expect(fake.callbacks.map((c) => c.type)).toEqual([6])
       await expect
         .poll(() =>
@@ -723,7 +723,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const sizeCard = fake.posted.find((p) => p.content.includes('Which size?'))!
       expect(sizeCard.buttons?.length).toBe(2)
       const answer = fake.say(OWNER, '2')
-      await expect.poll(() => said(fake).join('\n')).toContain('Picked: Large')
+      await expect.poll(() => said(fake)).toContain('Picked: Large')
       await expect
         .poll(() => fake.reactions)
         .toContainEqual({ messageId: answer, emoji: '✅', on: true })
