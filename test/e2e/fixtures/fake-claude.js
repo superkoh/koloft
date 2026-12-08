@@ -1088,7 +1088,8 @@ function questionDialogKeys(questions) {
       row = 0
       return undefined
     }
-    if (at === questions.length) return reviewPage && key === '1' ? answers() : undefined
+    if (at === questions.length)
+      return reviewPage && (key === '1' || key === '\r') ? answers() : undefined
     press(key)
     return at === questions.length && !reviewPage ? answers() : undefined
   }

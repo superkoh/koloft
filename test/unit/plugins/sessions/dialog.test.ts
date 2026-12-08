@@ -257,11 +257,12 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
   const ups = (n: number): string[] => Array<string>(n).fill(UP)
   const CTRL_U = '\x15'
   const SHIFT_TAB = '\x1b[Z'
-  const toTheEmptiedField = [...downs(3 + 2), ...ups(1), CTRL_U]
-  const toTheEmptiedFieldOfManyPicks = [...downs(3 + 3), ...ups(2), CTRL_U]
+  const LETTER = 'x'
+  const toTheEmptiedField = [...downs(3 + 2), ...ups(1), LETTER, CTRL_U]
+  const toTheEmptiedFieldOfManyPicks = [...downs(3 + 3), ...ups(2), LETTER, CTRL_U]
 
   // CC§14
-  it('before an answer the highlight goes to the bottom row and up to the own-words field to empty it, then one row up onto an option, so a highlight or text the owner left there does not eat or spoil the answer', () => {
+  it('before an answer the highlight goes to the bottom row and up to the own-words field, or to the last option where no row sits under the field, where a letter jumps into it, to empty it, then one row up onto an option, so a highlight or text the owner left there does not eat or spoil the answer', () => {
     expect(claudeKeysFor(colour, '2')).toEqual({ ok: true, value: [...toTheEmptiedField, UP, '2'] })
   })
 
@@ -282,7 +283,7 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
   })
 
   // CC§14
-  it('several questions take one line each, after a way back to question 1 and with each question emptied first when the owner pressed keys since it was asked, else with only question 1 emptied: a pick moves on, picks of a many-pick question are ticked and Tab moves on, own words go in its field, and 1 on the review page sends them all', () => {
+  it('several questions take one line each, after a way back to question 1 and with each question emptied first when the owner pressed keys since it was asked, else with only question 1 emptied: a pick moves on, picks or own words of a many-pick question are left from an option row by Tab, own words of a one-pick question by Enter, and 1 on the review page sends them all, while Enter sends a lone many-pick question', () => {
     const [q] = colour.tool_input.questions
     const fruit = {
       question: 'Which fruits?',
@@ -291,14 +292,18 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     }
     const ask = (...questions: object[]): typeof colour =>
       ({ ...colour, tool_input: { questions } }) as typeof colour
-    const backToTheFirst = (tabs: number): string[] => {
-      const pass = [...downs(3 + 3), ...ups(3), ...Array<string>(tabs).fill(SHIFT_TAB)]
+    const backToTheFirst = (tabs: number, upsOntoAnOption: number[]): string[] => {
+      const pass = upsOntoAnOption.flatMap((n) => [
+        ...downs(3 + 3),
+        ...ups(n),
+        ...Array<string>(tabs).fill(SHIFT_TAB)
+      ])
       return [...pass, ...pass]
     }
     expect(claudeKeysFor(ask(q, fruit), '2\n1, cherry')).toEqual({
       ok: true,
       value: [
-        ...backToTheFirst(2),
+        ...backToTheFirst(2, [2, 3]),
         ...toTheEmptiedField,
         UP,
         '2',
@@ -313,11 +318,11 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     expect(claudeKeysFor(ask(fruit, q), 'Mango juice\nPurple')).toEqual({
       ok: true,
       value: [
-        ...backToTheFirst(2),
+        ...backToTheFirst(2, [3, 2]),
         ...toTheEmptiedFieldOfManyPicks,
         'Mango juice',
+        UP,
         '\t',
-        '\r',
         ...toTheEmptiedField,
         'Purple',
         '\r',
@@ -330,18 +335,7 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     })
     expect(claudeKeysFor(ask(q, fruit), 'Purple\nMango juice', false)).toEqual({
       ok: true,
-      value: [
-        ...toTheEmptiedField,
-        'Purple',
-        '\r',
-        DOWN,
-        DOWN,
-        DOWN,
-        'Mango juice',
-        '\t',
-        '\r',
-        '1'
-      ]
+      value: [...toTheEmptiedField, 'Purple', '\r', ...downs(3), 'Mango juice', UP, '\t', '1']
     })
     expect(claudeKeysFor(ask(q, q), '1\nPurple', false)).toEqual({
       ok: true,
@@ -349,11 +343,22 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     })
     expect(claudeKeysFor(ask(fruit), '3, 1, 3,')).toEqual({
       ok: true,
-      value: [...backToTheFirst(1), ...toTheEmptiedFieldOfManyPicks, UP, '1', '3', '\t', '1']
+      value: [...backToTheFirst(1, [3]), ...toTheEmptiedFieldOfManyPicks, UP, '1', '3', '\t', '\r']
     })
     expect(claudeKeysFor(ask(fruit), '1\ncherry')).toEqual({
       ok: true,
-      value: [...backToTheFirst(1), ...toTheEmptiedFieldOfManyPicks, UP, '1', '3', '\t', '1']
+      value: [...backToTheFirst(1, [3]), ...toTheEmptiedFieldOfManyPicks, UP, '1', '3', '\t', '\r']
+    })
+    expect(claudeKeysFor(ask(fruit), 'Mango juice')).toEqual({
+      ok: true,
+      value: [
+        ...backToTheFirst(1, [3]),
+        ...toTheEmptiedFieldOfManyPicks,
+        'Mango juice',
+        UP,
+        '\t',
+        '\r'
+      ]
     })
     expect(claudeKeysFor(colour, 'Purple\nstripes')).toEqual({
       ok: true,

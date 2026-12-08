@@ -4608,6 +4608,91 @@ below was one run.
     (`claudeKeysFor`) sent what was asked on one question, on two questions (one-pick, then
     many-pick) untouched, after Right, Down×3 and `hello` on tab 2 (the way back first),
     and on one many-pick question.
+- **2.1.339 drops the `Chat about this` row and sends a letter typed on any option into the
+  own-words field, so Koloft's emptying run ended on an option and left the field's text; a
+  letter typed there before Ctrl+U empties the field on both layouts.** 2026-12-08, CC 2.1.339
+  beside 2.1.337 (darwin-arm64 native binaries), a python pty 120×40 drawn through `pyte`,
+  scratch `HOME` and `CLAUDE_CONFIG_DIR` (`.claude.json` seeded with `hasSeenAutoDefaultNudge:
+  true`, else both builds draw "Make auto mode your default permission mode?" after every turn),
+  `--permission-mode default`, a local fake Messages API (an `apiKeyHelper` key) answering one
+  canned tool call and logging every request, keys 300 ms apart; one run per build per line
+  unless it says more.
+  - Rows on 2.1.339: one pick `1. Red`, `2. Green`, `3. Type something else`, nothing under it,
+    header `Ask · Colour`, hint `↑/↓ to navigate · Enter to select · Esc to cancel`; a lone
+    many-pick question `1. [ ] Apple` … `4. [ ] Type something else`, `Submit`, hint `… Space
+    to toggle …`, with no tab strip and no review page (Tab moves to `Submit`, Enter there sends);
+    two questions still draw tabs and a review page. 2.1.337 draws the rows of the bullet above.
+    Down stops on the last row (the field of a one-pick question, `Submit` of a many-pick one);
+    Up from option 1 still goes to the field; Ctrl+U does nothing on an option row and empties
+    the field; Home on the field did nothing. The Bash, Write and plan rows are unchanged (the
+    hint now reads `Tab to amend · Esc to cancel`, the plan's ends `· Esc to cancel`): `1` ran
+    the command and wrote the file, Esc refused both, Koloft's plan run approved with no text
+    untouched and with `hello` left in row 3.
+  - A letter typed on an option row (`abc`) jumps to the field (`❯ 3. abc`); CR then sends it,
+    and a digit after it is typed there (`abc2`). Text left in the field goes along with a pick
+    as notes: `2` sent `"Green" notes: abc`. One Esc with text in the field declines the question
+    and moves the text into the prompt box (`❯ abc`). 2.1.337 drops letters on an option row (CR
+    then sent `Red`) and its Esc leaves the box empty.
+  - Koloft's keys before this round (`claudeKeysFor`, both `keysPressedSinceAsked` values, the
+    64 cells of the next bullet, one run each per build): 2.1.337 sent what was asked in 64 of
+    64, 2.1.339 in 32 of 64. With `stale` in a one-pick field it sent `"Green" notes: stale`,
+    `stalePurple`, `stale7 shades`, `stale2 shades`, and the same on tab 2 (`"Tall" notes:
+    stale`, `staleHuge`) (14 cells); with `stale` ticked in a many-pick field (Down × 3, typed;
+    `4. [✔] stale` on both builds) it sent `staleMango juice`, `stale1 more`, `Apple, Cherry,
+    stale` (10 cells of 10); a lone many-pick question sent nothing for picks (the last `1`
+    landed on `Submit` and unticked Apple) and sent own words but left `1` in the prompt box
+    (6 cells); from tab 2 of a many-pick-then-one-pick dialog, highlight on its field, the way
+    back stuck in that field: `"Green" notes: 13` and, for own words, nothing sent and
+    `Mango juice1` in the box (2 cells).
+  - Koloft's keys after it (the letter `x` between the Down/Up run and Ctrl+U; the way back makes
+    one pass per kind of question, Up 2 and Up 3; many-pick own words leave the field by Up, then
+    Tab; a lone many-pick question ends with Enter, which also sends 2.1.337's review page): 64
+    of 64 per build sent what was asked and left no key in the prompt box — a pick, own words,
+    `7 shades` and `2 shades` on one question, untouched, after keys, and with `stale` in the
+    field (highlight back on option 1 or left on the field); many-pick picks, own words and
+    `1 more`, also with `stale` ticked in its field, alone and as tab 1; one-pick then many-pick
+    and many-pick then one-pick, picks and own words; two one-pick questions also with `stale`
+    in tab 2's field, from the review page's Cancel and from tab 2's last row; mixed dialogs
+    from tab 2 (highlight on the many-pick field, or on a one-pick option after a pick); `deny`
+    (Esc) declined, and on 2.1.339 a `stale` field then sat in the prompt box. Entering a fresh
+    later one-pick tab by its digit N+1 still works on both. The permission mode stayed
+    `manual` in every run though the way back sends Shift+Tab. Builds older than 2.1.337 were
+    not run with these keys: there the run ends in the field as before, so the letter lands in
+    it and Ctrl+U takes it out (inferred, not checked).
+  - A draft in the prompt box, typed while the turn ran, when a Bash or question dialog came:
+    on both builds the `blocked:kind=…` frame came and `PermissionRequest` fired. 2.1.339 drew
+    the rows with no highlight and `Send or clear your message to answer · ctrl+s to stash`, and
+    every key went into the box: `1` left `my draft1`, `2` the same, Koloft's question run
+    emptied the draft with its Ctrl+U, then the dialog said `You can answer in a moment` and the
+    next key went into the box again (`2` left, dialog open); nothing was answered (4 of 4). Esc
+    still declined (the Bash call `Interrupted`, the question declined) and kept the draft.
+    2.1.337 answered all of them as with no draft. Ctrl+S stashed the draft (`draft stashed`):
+    a key 0.3 or 0.6 s later went into the box (`❯ 1`), 1.0 or 1.5 s later answered (1 run each);
+    Ctrl+S then a key 1 s later answered, the draft out of the box (4 of 4 per build, Bash and
+    question), and Ctrl+S on an empty box then a key 0.3 s later answered (4 of 4 per build).
+    An answer held by a hook is not touched by the draft (next bullet).
+  - Text typed at an open Bash dialog on 2.1.339 — letters, typed Chinese, a bracketed paste of
+    either — goes into the prompt box and the dialog then waits as above (`1` appended, 4 of 4);
+    letters then CR sent them as a queued message (`❯ use pnpm` in the conversation, no model
+    request) and the dialog took keys again. 2.1.337 dropped the text and `1` ran the command
+    (4 of 4); CR after letters ran it.
+  - Keys at first paint, both builds alike (a logging `PermissionRequest` hook on): with the
+    prompt typed (`go`, CR 0.6 s later) the `blocked` frame came ~0.6 s before the rows drew;
+    `1` on a Bash dialog and `2` on a one-pick question written 0 or 100 ms after the rows drew
+    did nothing, 200 or 500 ms after answered (2 of 2 per cell, 16 runs per build); with the
+    prompt given on the command line the frame came with the rows and a key at 0, 100, 200 or
+    500 ms answered (16 of 16 per build). The changelog's "menus, lists and forms ignoring keys
+    and clicks just after they open" changed neither.
+  - A `PermissionRequest` hook answering an `AskUserQuestion` with `allow` and `updatedInput`
+    = the input plus `answers` (Koloft's shape) sent `"Which colour do you prefer?"="Green"` in
+    a default and an auto session and with `my draft` in the box, which stayed there (1 run each
+    per build); no warning drew. A Bash `allow` with a changed command ran it in default mode on
+    both; in auto mode the `touch` ran with no ask, so that hook never fired. From the binary,
+    not run: "Auto mode's built-in safety check ends by <date>, and only your admin can change
+    it" and "After that, an action that a hook changes is refused once, and Claude has to send it
+    again with the change. If Claude can't repeat the change, the action doesn't run. Hooks that
+    only allow or block actions aren't affected." Whether an `AskUserQuestion` answered through
+    `updatedInput` counts as a change once that check ends is inferred, not checked.
 - **A key that reaches a dialog within about 100 ms of its first paint is dropped, on
   2.1.336 and 2.1.337 alike.** 2026-12-05, the setup above, the key written from the pty
   reader the moment a regex matched the drawn screen or the OSC 7501 frame. The `blocked`
