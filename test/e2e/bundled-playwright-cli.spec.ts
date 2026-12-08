@@ -14,6 +14,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { startEchoServer } from './helpers/fixtureServer'
+import { agyReady } from './helpers/remote'
 
 const A_CLI_STEP_FINISHES_WITHIN_MS = 60_000
 const PRINTS_SH_EXIT_THOUGH_THE_TYPED_LINE_DOES_NOT_READ_SO = 'echo "sh exit"=$?'
@@ -43,6 +44,7 @@ const BACKENDS: Backend[] = [
     },
     start: async (page) => {
       await newSessionInWith(page, 'ws-a', 'Antigravity')
+      await agyReady(page)
       await runIn(page, centerTerm(page), 'warm up')
       return (await agyConversationOnceFirstTurnEnded(page)).tabId
     },
