@@ -1229,9 +1229,39 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   default command timeout is also 30 s.
 - **`playwright-cli` gives each action 5 s by default** (`timeouts.action: 5e3`,
   navigation 60 s), read 2026-10-21 in the default config of the playwright-core that
-  `@playwright/cli` bundles in this repo's `node_modules`. A relay that holds a click
-  longer than that makes the agent's action fail on its side while the command still
-  runs later.
+  `@playwright/cli` bundles in this repo's `node_modules`; read again 2026-12-07 in
+  `coreBundle.js` of @playwright/cli 0.1.23 (playwright-core 1.65.0-alpha-2026-10-30),
+  still `action: 5e3`, and the same in playwright-core 1.66.0-alpha-2026-11-18, which
+  @playwright/cli 0.1.25 depends on (`npm view`, then `npm pack`). A relay that holds a click longer than that makes the agent's
+  action fail on its side while the command still runs later.
+- **What a click sends, and what it sends once it timed out.** A Playwright
+  `page.click` (playwright-core 1.65 alpha through Koloft's relay, hidden e2e window,
+  2026-12-07, `KOLOFT_CDP_LOG`) on a button ready to click sends six
+  `Runtime.callFunctionOn`, `DOM.scrollIntoViewIfNeeded` and `DOM.getContentQuads`,
+  then three `Input.dispatchMouseEvent` (moved, pressed, released); the whole action
+  took 12–25 ms, 6 of 6. With a word open in another page from before the click, the
+  relay held its first `Runtime.callFunctionOn`, the click failed at 5 s with "Timeout
+  5000ms exceeded", and once the word was picked the held command ran and nothing more
+  came: no `Input.*`, and the button's click count did not change. So for a click,
+  only an `Input.*` command that was itself held, because the word opened in the
+  middle of the action, can land after the client gave up. Actions that change the
+  page with no `Input.*` command (`selectOption`, `setInputFiles`) are not probed yet.
+- **An action's commands come with gaps of at most 500 ms between them, unless the
+  caller asks for a longer `delay`; separate actions have a pause between them.** Between two tries of one action Playwright
+  waits 0, 20, 100, 100, then 500 ms (`_retryAction`'s `waitTime`, read 2026-12-07 in
+  the `coreBundle.js` of playwright-core 1.65.0-alpha-2026-10-30). The other
+  `progress.wait` calls there are a `delay` the caller asks for (the `delay` option of
+  `type`, `press` and `click`, as long as the caller sets it), a wait run alongside a
+  double `requestAnimationFrame` evaluate that is underway the whole time, and waits
+  outside CDP (HTTP retries, Android). Read only, not run. Through Koloft's
+  relay the same day (hidden e2e window, a relay trace that marked each command
+  arriving after more than 1 s with none of that client's commands underway): a
+  click on a button shown only 3 s after the page asked for it took 1.8 s and was
+  one such run; a click after 1.5 s or 5 s of no activity started a new run each
+  time, so no command stays unanswered between actions; two clicks sent back to back
+  made one run with the click before them. That run used the Playwright library as the
+  client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
+  inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
 - **Target id must equal main-frame id.** Playwright stores a page's session by target
   id and looks it up by main-frame id (crPage.ts); in Chrome both are the same 32-hex
   string, so made-up target ids break every page action with "Frame has been detached"
