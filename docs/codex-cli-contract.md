@@ -3511,6 +3511,35 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `Question 1/1`). That an answer typed by Koloft never lands in that hidden window is
   **inferred, not checked**: Koloft types a digit only when the owner pressed no key since
   the question came, and an answer from Discord or the butler comes later than 0.9 s.
+- **An MCP server's form does not count down: it stays until a key answers it.**
+  2026-12-08, codex-cli 0.169.0 (one run) and 0.174.0 (the npm `darwin-arm64` build, two
+  runs). A throwaway `HOME` and `CODEX_HOME` with no login, `model_provider` a fake
+  Responses server on localhost (`wire_api = "responses"`, a made-up `env_key`) that
+  answered the first turn with a call to the MCP tool; `[mcp_servers.probe]` a stdio MCP
+  server written as plain JSON-RPC (no SDK, so no timer of its own) whose one tool
+  `ask_colour` (`readOnlyHint: true`, `default_tools_approval_mode = "approve"`) sent
+  `elicitation/create` with the Red / Green schema above and logged every line in and out;
+  `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"`. The real TUI ran
+  in a python pty (120×40, `pyte`) with `--remote ws://…` to a relay in front of `codex
+  app-server` (stdio) that logged every frame with its direction and time.
+  `tool_timeout_sec` was left unset, except in one 0.174.0 run where it was 400.
+  - The request had no field like `isBlocking` or `autoResolutionMs`: `{id: 0, method:
+    "mcpServer/elicitation/request", params: {threadId, turnId, serverName: "probe",
+    environmentId: null, mode: "form", _meta: null, message, requestedSchema}}`, and `codex
+    app-server generate-json-schema` on 0.174.0 lists none for
+    `McpServerElicitationRequestParams`.
+  - Screens taken 5, 30, 60, 90, 115, 125 and 140 s after the request were the same: the
+    form, no "auto-resolves" and no timer. The TUI sent no frame for request `0` and the
+    MCP server got nothing for 150 s, in every run, `tool_timeout_sec` set or not.
+  - `2` at 150.0 s sent `{id: 0, result: {action: "accept", content: {colour: "Green"},
+    _meta: null}}`; `serverRequest/resolved` came, the MCP server got `{action: "accept",
+    content: {colour: "Green"}}` and the turn completed ("Worked for 2m 30s"). Not tried:
+    Codex's own tool-approval form (§26), which comes as the same request.
+  - 0.174.0 draws the form with a `Server: probe` line under "Field 1/1 (1 required
+    unanswered)", and its footer reads "enter to submit | f6 to decline | esc to cancel"
+    (0.169.0: "enter to submit | esc to cancel"). What F6 sends was not tried.
+  So the relay leaves this request as it is (`questionThatWaitsForTheOwner` rewrites only
+  `item/tool/requestUserInput`).
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, and
   an elicitation `mode` other than `form`.
 
