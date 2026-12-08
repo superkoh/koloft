@@ -350,7 +350,10 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
         typeof bucket.reset_time === 'string'
           ? Math.floor(Date.parse(bucket.reset_time) / 1000)
           : NaN
-      const minutes = typeof bucket.window === 'string' ? WINDOW_MINUTES[bucket.window] : undefined
+      const minutes =
+        typeof bucket.window === 'string' && Object.hasOwn(WINDOW_MINUTES, bucket.window)
+          ? WINDOW_MINUTES[bucket.window]
+          : undefined
       const label = [group.name, minutes ? windowLabel(minutes) : bucket.name]
         .filter((n) => typeof n === 'string' && n)
         .join(' · ')
