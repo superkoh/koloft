@@ -14,3 +14,8 @@ export {
   E2E_RECORD_MARK
 } from './e2e.mjs'
 export { CI_CHECKS, stopRunningScripts } from '../dev-checks.mjs'
+export { makeBatch, pickE2eSpecs, openBatches, SKIP_CI } from './batch.mjs'
+export { tryLock, lockHolder, unlock, LOCK_KIND } from './lock.mjs'
+export { stampRelease } from './release.mjs'
+export { auditLedger } from './audit.mjs'
+export { writeHanded, readHanded, latestResult, OUTCOME } from './queue.mjs'

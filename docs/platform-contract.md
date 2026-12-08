@@ -2254,6 +2254,31 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   '.[] | {…}'`** prints one compact JSON object a line across all pages; an issue
   comment's `author_association` is `OWNER` for the repo owner. (2026-12-07, gh 2.104.0,
   by hand against superkoh/koloft.)
+- **`gh pr list --label <l>` reads a search index that lags**: two PRs labelled one after
+  the other, the list taken a second later held only the first; and about two minutes
+  after one of them merged (and lost its branch), the list still gave it as open and
+  labelled. `gh pr view <n> --json state,labels` gave the true state at once. So a list
+  by label is only a list of PRs to look at one by one.
+- **`gh label create <name>` for a label that exists** exits 1 with `label with name
+  "<name>" already exists; use \`--force\` to update its color and description`.
+- **`repos/o/r/issues/<n>/events`** lists a `labeled` event per label added, with
+  `.label.name` and `created_at` to the second.
+- **`gh run list --branch <b> --workflow ci.yml --json status,conclusion`**: a run a
+  newer push cancelled is `status: completed` with `conclusion: cancelled` (5 of the 7
+  newest runs on `main`); a branch with no runs prints `[]`.
+- **`gh pr view <n> --json mergeCommit`** prints `{"mergeCommit":{"oid":"<sha>"}}` once
+  merged.
+- **`[skip ci]` in a PR's head commit message skips the `pull_request` workflows too**:
+  no `pr-title.yml` run came for PRs whose only commit carried it, neither on opening nor
+  when a merge-in commit that also carried it was pushed. So the title check never runs
+  on the commit a `--merge` batch pushes; a ruleset that requires it is passed only with
+  `--admin`.
+- **The repo squashes with `COMMIT_OR_PR_TITLE` / `COMMIT_MESSAGES`, and GitHub does not
+  count a merge commit**: a PR of one commit plus a pushed merge of its base squashed to
+  `<that commit's subject> (#N)`, as a one-commit PR does, and the merge commit's own
+  message (`… [skip ci]`) did not reach the squash, so `main`'s CI still runs on it.
+- The seven bullets above: 2026-12-07, gh 2.104.0, against superkoh/koloft and throwaway
+  `verify-probe/lv-*` branches and PRs #3130–#3132, closed and deleted after.
 
 ## §33 ssh
 
@@ -4684,3 +4709,16 @@ since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of
 
 Koloft dependents: the Claude Code ask hook (`src/agents/claude/main/claudeHooks.ts`)
 waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder is gone.
+
+## §82 Vitest in a checkout whose path runs through a `.git` folder
+
+- **A worktree placed under a `.git` folder fails part of the unit suite**: with the same
+  commit and the same `node_modules`, a worktree at `<clone>/.git/local-verify/batch` ran
+  439 files and failed 26 of them, each with `Cannot find module
+  '/test/unit/setup/pollingFsWatch.ts'` (the vitest setup file), while a worktree of the
+  same clone outside `.git` passed all 7,209 tests; the seven CI checks passed in both.
+  That Vite's default `server.fs.deny` list (which holds `**/.git/**`) is the cause is
+  inferred, not checked. (2026-12-07, vitest 5.1.2, vite 7.3.7, Node 24.22.3.)
+
+Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
+`<repo>/.local-verify/batch`, beside the git folder, not inside it.
