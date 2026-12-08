@@ -124,7 +124,7 @@ export function hookAnswer(
 }
 
 // CC§14
-function drawsTabs(qs: Question[]): boolean {
+function endsWithASubmit(qs: Question[]): boolean {
   return qs.length !== 1 || qs[0]!.picksSeveral
 }
 
@@ -218,7 +218,7 @@ export function claudeKeysFor(
     const answers = qs.flatMap((q, i) =>
       questionKeys(q, lines[i]!, keysPressedSinceAsked || i === 0)
     )
-    if (!drawsTabs(qs)) return { keys: answers }
+    if (!endsWithASubmit(qs)) return { keys: answers }
     const wayBack = keysPressedSinceAsked ? backToTheFirstQuestion(qs) : []
     const submit = qs.length === 1 ? SUBMIT_A_LONE_MANY_PICK_QUESTION : SUBMIT_ON_THE_REVIEW_PAGE
     return { keys: [...wayBack, ...answers, submit] }
