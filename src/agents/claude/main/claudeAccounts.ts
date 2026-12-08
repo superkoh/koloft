@@ -92,7 +92,7 @@ export interface ClaudeAccountDeps {
   savedUsage: UsageSnapshots
   tracker: {
     launchedSessions(): LaunchedSession[]
-    setPickedAccount(tabId: string, account: string): void
+    setPickedAccount(tabId: string, account: string, kind: AccountKind): void
   }
   sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): string | undefined }
   claudeBackend: {
@@ -166,7 +166,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         }),
       onProbeOutcome: foldProbeResult,
       launchedSessions: () => tracker.launchedSessions(),
-      recordPick: (tabId, account) => tracker.setPickedAccount(tabId, account),
+      recordPick: (tabId, account, kind) => tracker.setPickedAccount(tabId, account, kind),
       now: () => Date.now()
     },
     savedUsage
