@@ -1108,7 +1108,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('a Claude session’s question draws on its screen and never reaches Discord; the butler answers it with koloft session answer, and the reply that ends that turn is handed to the butler, whose answer reaches the owner in the channel unasked; koloft session keys picks the option of the next one; the butler’s own words answer the one after; a dialog of two questions, the second taking several picks, is answered with one line per question', async ({
+  test('a Claude session’s question draws on its screen and never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
     env
   }) => {
     test.setTimeout(FOUR_ANSWERS_HANDED_BACK_CASE_MS)
@@ -1124,18 +1124,24 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const dialogs = async (): Promise<number> =>
         (await terminalText(page, managedTab)).split(DIALOG_ON_SCREEN).length - 1
       const asks = async (shown: number): Promise<void> => {
-        await expect.poll(dialogs).toBe(shown)
+        await expect.poll(dialogs, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe(shown)
         await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-approval\b/, {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
       }
-      const handedBack = (picked: string): string => `, id ${managed}:) ${picked}`
-      const reachesTheChannel = (picked: string): Promise<void> =>
-        expect
-          .poll(() => said(fake).some((s) => s.includes(handedBack(picked))), {
+      const reachesTheChannel = async (picked: string): Promise<void> => {
+        const handedBack = `, id ${managed}:) ${picked}`
+        await expect
+          .poll(() => peerMessages(env).some((m) => m.includes(handedBack)), {
             timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
           })
           .toBe(true)
+        await expect
+          .poll(() => said(fake).some((s) => s.includes(handedBack)), {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+      }
 
       await type('/ask Which colour?|Red|Green')
       await asks(1)
@@ -1143,11 +1149,6 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Green')
-      await expect
-        .poll(() => peerMessages(env).some((m) => m.includes(handedBack('Picked: Green'))), {
-          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
-        })
-        .toBe(true)
       await reachesTheChannel('Picked: Green')
 
       await type('/ask Which shape?|Round|Square')
