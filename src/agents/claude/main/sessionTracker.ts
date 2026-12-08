@@ -381,13 +381,13 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
-function aPromptThatOpensNoLine(obj: TranscriptRecord): boolean {
-  if (obj.type !== 'user' || obj.isSidechain === true || obj.isMeta || compactionSummary(obj))
-    return false
+function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
+  if (pieces.length || obj.type !== 'user' || obj.isSidechain === true) return false
+  if (obj.isMeta || compactionSummary(obj)) return false
   const content = obj.message?.content
   if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return false
   const raw = messageText(content)
-  return raw !== null && !INTERRUPT_TEXTS.has(raw) && claudeTurnPieces(obj).length === 0
+  return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
 export function lastTurnsOfLines(
@@ -503,7 +503,6 @@ interface Tracked {
   turns: TurnLog
   replyDone: boolean
   endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
-  repliedBeforeAPrompt?: TalkTurn
   stopsBeforeTheirLines: number[]
   promptSinceLastStop: boolean
   promptedSinceBind: boolean
@@ -786,7 +785,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private endOpenTurn(t: Tracked, turn: TalkTurn): void {
-    if (t.replyDone || t.repliedBeforeAPrompt === turn) return this.finishTurn(t, turn)
+    if (t.replyDone) return this.finishTurn(t, turn)
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
@@ -794,10 +793,10 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private closeTheTurnBeforeAPrompt(t: Tracked): void {
+  private closeTheTurnItsStopEnded(t: Tracked): void {
     const open = t.turns.open()
     if (t.endingTurn) this.finishTurn(t, t.endingTurn.turn)
-    else if (open && t.replyDone) t.repliedBeforeAPrompt = open
+    else if (open && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
@@ -1690,7 +1689,8 @@ export class SessionTracker extends EventEmitter<{
         t.lastMainActivityTs = recTs
       }
     }
-    for (const piece of claudeTurnPieces(obj)) {
+    const pieces = claudeTurnPieces(obj)
+    for (const piece of pieces) {
       if (piece === 'tool') t.replyDone = false
       else {
         const before = t.turns.open()
@@ -1702,7 +1702,7 @@ export class SessionTracker extends EventEmitter<{
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
-    if (aPromptThatOpensNoLine(obj)) this.closeTheTurnBeforeAPrompt(t)
+    if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)

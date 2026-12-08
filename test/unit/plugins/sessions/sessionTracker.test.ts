@@ -2087,43 +2087,27 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ]
   ]
   promptsThatOpenNoLine.forEach(([name, prompt], p) =>
-    ['before it', 'after the next turn’s tool call'].forEach((stop, s) =>
-      it(`${name} ends the turn before it when that turn’s Stop comes ${stop}, so the next turn’s reply is a turn of its own`, async () => {
-        const cwd = makeWorkspace({})
-        const tracker = newTracker()
-        const replies: string[] = []
-        tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
-        tracker.track('tabGlue', cwd)
-        const sid = `68200000-000${p}-400${s}-8222-222222222222`
-        const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
-        tracker.bindSession('tabGlue', file, sid, cwd)
-        await waitFor(tracker, (x) => x.tabId === 'tabGlue' && x.title === 'earlier question')
-        const append = (...lines: unknown[]): void =>
-          fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
-        const aMoment = (): Promise<void> =>
-          new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const replies: string[] = []
+      tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+      tracker.track('tabGlue', cwd)
+      const sid = `68200000-000${p}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabGlue', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabGlue' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
 
-        if (stop === 'before it') {
-          append(
-            human('Set up the notes', 30),
-            said(text('Creating NOTES.md.'), 31),
-            said(bash, 32)
-          )
-          tracker.receive('tabGlue', { type: 'stop' })
-          await aMoment()
-          append(prompt, said(askTool, 33))
-        } else {
-          append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31))
-          append(prompt, said(askTool, 33))
-          tracker.receive('tabGlue', { type: 'stop' })
-          await aMoment()
-        }
-        append(toolResult(34), said(text('Picked: Large'), 35))
-        tracker.receive('tabGlue', { type: 'stop' })
-        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
-        expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
-      })
-    )
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      append(prompt, said(askTool, 33), toolResult(34), said(text('Picked: Large'), 35))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
+      expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
+    })
   )
 
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
@@ -2196,6 +2180,23 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       await expect
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small', 'Picked: Circle'])
+    })
+
+    it('a Stop that finds no turn ends the turn whose lines come after it at a prompt that opens no line, when the next turn’s lines come in the same pull', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-888888888889')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('pick a colour', 30),
+        said(text('Picked: Green'), 31),
+        promptsThatOpenNoLine[0][1],
+        said(askTool, 32),
+        toolResult(33),
+        said(text('Picked: Large'), 34)
+      )
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Large'])
     })
 
     it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
