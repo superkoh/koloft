@@ -1,0 +1,657 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import { execFileSync, spawnSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+// @ts-expect-error
+import * as untyped from '../../scripts/local-verify/index.mjs'
+
+type RunResult = { status: number | null; stdout: string; stderr: string }
+type Run = (cmd: string, args: string[], o?: { cwd?: string; env?: object }) => Promise<RunResult>
+type Step = { name: string; ran: boolean; ok: boolean; failure?: string }
+type Verified = { ok: boolean; head: string; ms: number; steps: Step[] }
+type E2e = { specs: string[]; mustRun: boolean; reason?: string }
+type LedgerEntry = { kind: string; [k: string]: unknown }
+type BatchResult = { ok: boolean; merged: number[]; rejected: number[] }
+type Pr = {
+  number: number
+  headRefName: string
+  isCrossRepository: boolean
+  state: string
+  labels: { name: string }[]
+  labeledAt: string
+  mergeCommit: { oid: string } | null
+}
+type Github = {
+  pr: (n: number) => Promise<Pr>
+  queued: () => Promise<Pr[]>
+  removeLabel: (n: number) => Promise<void>
+  comment: (n: number, body: string) => Promise<void>
+  e2eRecord: (n: number) => Promise<object | null>
+  lastFinishedCi: () => Promise<{ conclusion: string; url: string } | null>
+  merge: (n: number, head: string) => Promise<string>
+  hasCommit: (sha: string) => Promise<boolean>
+  mergedSince: () => Promise<{ number: number; headRefOid: string }[]>
+  stampOn: (sha: string) => Promise<object | null>
+}
+
+const lv = untyped as {
+  exec: Run
+  makeBatch: (o: {
+    dir: string
+    base: string
+    label: string
+    folder: string
+    github: Github
+    run: Run
+    verifyDir: (d: string) => Promise<Verified>
+    runE2e: (d: string, specs: string[]) => Promise<{ why: string | null }>
+    log: (s: string) => void
+  }) => (o: { id: string }) => Promise<BatchResult>
+  pickE2eSpecs: (prs: { e2e: E2e }[]) => string[]
+  readLedger: (o: { cwd: string }) => Promise<LedgerEntry[]>
+  appendLedger: (e: object, o: { cwd: string }) => Promise<void>
+  tryLock: (file: string, o: { pid?: number; kind: string; until?: string | null }) => boolean
+  lockHolder: (file: string) => { pid: number; kind: string } | null
+  unlock: (file: string, pid?: number) => void
+  stampRelease: (o: {
+    sha: string
+    base: string
+    dir: string
+    lockFile: string
+    github: Github
+    run: Run
+    verifyDir: (d: string) => Promise<Verified>
+    log: (s: string) => void
+  }) => Promise<{ ok: boolean; why?: string; sha?: string }>
+  auditLedger: (o: {
+    base: string
+    since: string
+    cwd: string
+    github: Github
+    run: Run
+  }) => Promise<{ unledgered: { sha: string }[]; unfinished: { batch: string }[] }>
+  writeHanded: (
+    folder: string,
+    h: { pr: number; head: string; specs?: string[]; reason?: string }
+  ) => void
+  readHanded: (folder: string, pr: number) => { head: string; specs?: string[] } | null
+  latestResult: (folder: string, pr: number, since: string) => { outcome: string } | null
+  SKIP_CI: string
+}
+
+const cli = path.resolve(__dirname, '../../scripts/local-verify.mjs')
+
+const LABEL = 'merge-queue'
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.com'
+}
+
+const createdDirs: string[] = []
+afterEach(() => {
+  for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
+
+function tmp(prefix: string): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+  createdDirs.push(dir)
+  return dir
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    env: { ...process.env, ...GIT_ENV },
+    encoding: 'utf8'
+  }).trim()
+}
+
+function deadPid(): number {
+  return spawnSync(process.execPath, ['-e', '0']).pid!
+}
+
+function rig() {
+  const root = tmp('koloft-lvmerge-')
+  const origin = path.join(root, 'origin.git')
+  git(root, 'init', '-q', '--bare', '-b', 'main', origin)
+  const work = path.join(root, 'work')
+  git(root, 'clone', '-q', origin, work)
+  fs.writeFileSync(path.join(work, 'shared.txt'), 'one\ntwo\nthree\n')
+  git(work, 'add', '-A')
+  git(work, 'commit', '-q', '-m', 'base')
+  git(work, 'push', '-q', 'origin', 'HEAD:main')
+  const dir = path.join(root, 'batch')
+  git(root, 'clone', '-q', origin, dir)
+  const folder = path.join(root, 'lv')
+
+  const stamps = new Set<string>()
+  const comments: { pr: number; body: string }[] = []
+  const prs = new Map<number, Pr>()
+  const records = new Map<number, object>()
+  const verifies: string[] = []
+  const e2eRuns: string[][] = []
+  let ci: { conclusion: string; url: string } | null = null
+  let afterMerge: (n: number) => void = () => {}
+  let duringVerify: () => void = () => {}
+  let refuseMerge: (n: number) => string | null = () => null
+  let e2eFailure: (d: string) => string | null = () => null
+
+  const run: Run = async (cmd, args, o = {}) => {
+    if (cmd === 'gh') {
+      const status = args.find((a) => a.includes('/statuses/'))
+      if (status) stamps.add(status.split('/statuses/')[1])
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    return lv.exec(cmd, args, { ...o, env: { ...GIT_ENV, ...(o.env ?? {}) } })
+  }
+
+  const originHead = (): string => git(origin, 'rev-parse', 'main')
+
+  const github: Github = {
+    pr: async (n) => prs.get(n)!,
+    queued: async () =>
+      [...prs.values()].filter((p) => p.state === 'OPEN' && p.labels.some((l) => l.name === LABEL)),
+    removeLabel: async (n) => {
+      const p = prs.get(n)!
+      p.labels = p.labels.filter((l) => l.name !== LABEL)
+    },
+    comment: async (pr, body) => {
+      comments.push({ pr, body })
+    },
+    e2eRecord: async (n) => records.get(n) ?? null,
+    lastFinishedCi: async () => ci,
+    merge: async (n, head) => {
+      const p = prs.get(n)!
+      const refused = refuseMerge(n)
+      if (refused) throw new Error(refused)
+      const prHead = git(origin, 'rev-parse', `refs/heads/${p.headRefName}`)
+      const base = originHead()
+      const upToDate =
+        spawnSync('git', ['merge-base', '--is-ancestor', base, head], { cwd: origin }).status === 0
+      if (prHead !== head || !stamps.has(head) || !upToDate)
+        throw new Error('Required status check "local-verify" is expected.')
+      const squash = git(origin, 'commit-tree', `${head}^{tree}`, '-p', base, '-m', `#${n}`)
+      git(origin, 'update-ref', 'refs/heads/main', squash, base)
+      p.state = 'MERGED'
+      p.mergeCommit = { oid: squash }
+      afterMerge(n)
+      return p.mergeCommit!.oid
+    },
+    hasCommit: async () => true,
+    mergedSince: async () =>
+      [...prs.values()]
+        .filter((p) => p.state === 'MERGED')
+        .map((p) => ({
+          number: p.number,
+          headRefOid: git(origin, 'rev-parse', `refs/heads/${p.headRefName}`)
+        })),
+    stampOn: async (sha) => (stamps.has(sha) ? { state: 'success', description: 'x' } : null)
+  }
+
+  function commitOn(branch: string, from: string, files: Record<string, string>): string {
+    git(work, 'fetch', '-q', 'origin')
+    git(work, 'checkout', '-q', '-B', branch, from)
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(work, f), text)
+    git(work, 'add', '-A')
+    git(work, 'commit', '-q', '-m', `${branch}: ${Object.keys(files).join(' ')}`)
+    git(work, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch}`)
+    return git(work, 'rev-parse', 'HEAD')
+  }
+
+  function openPr(n: number, files: Record<string, string>): string {
+    const head = commitOn(`pr-${n}`, 'origin/main', files)
+    prs.set(n, {
+      number: n,
+      headRefName: `pr-${n}`,
+      isCrossRepository: false,
+      state: 'OPEN',
+      labels: [{ name: LABEL }],
+      labeledAt: `2026-12-07T00:00:0${prs.size}Z`,
+      mergeCommit: null
+    })
+    records.set(n, { head, reason: 'test PR' })
+    return head
+  }
+
+  const verifyDir = async (d: string): Promise<Verified> => {
+    const head = git(d, 'rev-parse', 'HEAD')
+    verifies.push(head)
+    duringVerify()
+    const broken = fs.existsSync(path.join(d, 'broken.txt'))
+    return {
+      ok: !broken,
+      head,
+      ms: 0,
+      steps: [{ name: 'test:unit', ran: true, ok: !broken, failure: 'broken.txt is here' }]
+    }
+  }
+
+  function runBatch(): Promise<BatchResult> {
+    return lv.makeBatch({
+      dir,
+      base: 'main',
+      label: LABEL,
+      folder,
+      github,
+      run,
+      verifyDir,
+      runE2e: async (_d, specs) => {
+        e2eRuns.push(specs)
+        return { why: e2eFailure(_d) }
+      },
+      log: () => {}
+    })({ id: `batch-${Date.now()}` })
+  }
+
+  return {
+    origin,
+    dir,
+    folder,
+    work,
+    prs,
+    records,
+    stamps,
+    comments,
+    verifies,
+    e2eRuns,
+    github,
+    run,
+    verifyDir,
+    originHead,
+    commitOn,
+    openPr,
+    runBatch,
+    pushToMain: (files: Record<string, string>) => {
+      const c = commitOn('intruder', 'origin/main', files)
+      git(work, 'push', '-q', 'origin', `${c}:refs/heads/main`)
+      return c
+    },
+    setCi: (c: typeof ci) => (ci = c),
+    onAfterMerge: (f: typeof afterMerge) => (afterMerge = f),
+    onDuringVerify: (f: typeof duringVerify) => (duringVerify = f),
+    onMerge: (f: typeof refuseMerge) => (refuseMerge = f),
+    onE2e: (f: typeof e2eFailure) => (e2eFailure = f),
+    file: (rev: string, f: string) =>
+      spawnSync('git', ['show', `${rev}:${f}`], { cwd: origin, encoding: 'utf8' }).stdout,
+    parents: (sha: string) =>
+      git(origin, 'rev-list', '--parents', '-n', '1', sha).split(' ').slice(1),
+    branchHead: (n: number) => git(origin, 'rev-parse', `refs/heads/pr-${n}`)
+  }
+}
+
+describe('a batch merged one PR at a time (way A)', () => {
+  it('verifies the PRs stitched onto the base once, then merges each, leaving the base holding exactly what was verified', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [1, 2] })
+    expect(r.verifies).toHaveLength(1)
+    expect(r.file('main', 'a.txt')).toBe('a\n')
+    expect(r.file('main', 'b.txt')).toBe('b\n')
+    expect(git(r.origin, 'rev-parse', 'main^{tree}')).toBe(
+      git(r.dir, 'rev-parse', `${r.verifies[0]}^{tree}`)
+    )
+    expect((await lv.readLedger({ cwd: r.dir })).map((e) => [e.kind, e.pr ?? null])).toEqual([
+      ['batch-start', null],
+      ['stamp', 1],
+      ['stamp', 2],
+      ['batch-end', null]
+    ])
+  })
+
+  it('rule 1: the merge-in commit names the recorded base as its parent, so a base someone moved meanwhile gets the merge refused, not overwritten', async () => {
+    const r = rig()
+    const recordedBase = r.originHead()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    let intruder = ''
+    r.onDuringVerify(() => {
+      if (!intruder) intruder = r.pushToMain({ 'other.txt': 'merged by someone else\n' })
+    })
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.prs.get(1)!.state).toBe('OPEN')
+    expect(r.parents(r.branchHead(1))[1]).toBe(recordedBase)
+    expect(r.originHead()).toBe(intruder)
+    expect(r.file('main', 'other.txt')).toBe('merged by someone else\n')
+  })
+
+  it("rule 2: the next PR builds on the last PR's merge commit as GitHub named it, not on whatever the base is by then", async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    r.onAfterMerge((n) => {
+      if (n === 1) r.pushToMain({ 'other.txt': 'slipped in after #1\n' })
+    })
+    const result = await r.runBatch()
+    expect(result.merged).toEqual([1])
+    expect(r.prs.get(2)!.state).toBe('OPEN')
+    expect(r.parents(r.branchHead(2))[1]).toBe(r.prs.get(1)!.mergeCommit!.oid)
+  })
+
+  it('rule 3: pushes to the PR branch without force, so a push the author made after the stitch stops the batch and stays on the branch', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    let late = ''
+    r.onDuringVerify(() => {
+      if (!late) late = r.commitOn('pr-1', 'origin/pr-1', { 'a.txt': 'a, changed later\n' })
+    })
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.branchHead(1)).toBe(late)
+    expect(r.prs.get(1)!.state).toBe('OPEN')
+  })
+
+  it('rule 4: the merge-in commit it makes carries [skip ci] in its message', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    await r.runBatch()
+    expect(git(r.origin, 'log', '-1', '--format=%B', r.branchHead(1))).toContain(lv.SKIP_CI)
+  })
+
+  it('rule 5: a stop half way verifies the base as it stands, says what merged and what did not, and writes it to the ledger', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    r.onMerge((n) => (n === 2 ? 'HTTP 502: Bad Gateway' : null))
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.verifies.at(-1)).toBe(r.originHead())
+    const end = (await lv.readLedger({ cwd: r.dir })).at(-1)!
+    expect(end).toMatchObject({
+      kind: 'batch-end',
+      outcome: 'halted',
+      merged: [1],
+      left: [2],
+      baseVerified: { head: r.originHead(), ok: true }
+    })
+    expect(lv.latestResult(r.folder, 2, '')).toMatchObject({ outcome: 'left' })
+    expect(r.prs.get(2)!.labels.map((l) => l.name)).toEqual([LABEL])
+  })
+
+  it('splits a failing batch in halves until it finds the broken PR, merges the others and sends that one back', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'broken.txt': 'x\n' })
+    r.openPr(3, { 'c.txt': 'c\n' })
+    r.openPr(4, { 'd.txt': 'd\n' })
+    const result = await r.runBatch()
+    expect(result.merged).toEqual([1, 3, 4])
+    expect(result.rejected).toEqual([2])
+    expect(r.prs.get(2)!.labels).toEqual([])
+    expect(r.comments.find((c) => c.pr === 2)!.body).toContain('broken.txt is here')
+    expect(r.file('main', 'broken.txt')).toBe('')
+    expect(git(r.origin, 'rev-parse', 'main^{tree}')).toBe(
+      git(r.dir, 'rev-parse', `${r.verifies.at(-1)}^{tree}`)
+    )
+  })
+
+  it('sends back a PR that conflicts with one ahead of it and merges the rest', async () => {
+    const r = rig()
+    r.openPr(1, { 'shared.txt': 'one\nTWO from #1\nthree\n' })
+    r.openPr(2, { 'shared.txt': 'one\nTWO from #2\nthree\n' })
+    r.openPr(3, { 'c.txt': 'c\n' })
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ merged: [1, 3], rejected: [2] })
+    expect(r.comments.find((c) => c.pr === 2)!.body).toMatch(/does not merge cleanly/)
+    expect(r.prs.get(2)!.labels).toEqual([])
+  })
+
+  it('sends back a PR whose branch is gone and merges the rest', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    git(r.origin, 'update-ref', '-d', 'refs/heads/pr-1')
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [2], rejected: [1] })
+  })
+
+  it('stops before stitching anything when the last finished CI run on the base failed', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.setCi({ conclusion: 'failure', url: 'https://ci/1' })
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.verifies).toEqual([])
+    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
+  })
+
+  it('stitches nothing when the base fails after a batch that never finished, and keeps the PRs queued', async () => {
+    const r = rig()
+    await lv.appendLedger(
+      { kind: 'batch-start', batch: 'old', pid: deadPid(), base: r.originHead(), prs: [9] },
+      { cwd: r.dir }
+    )
+    r.pushToMain({ 'broken.txt': 'half a batch\n' })
+    r.openPr(1, { 'a.txt': 'a\n' })
+    const result = await r.runBatch()
+    expect(result.ok).toBe(false)
+    expect(r.verifies).toHaveLength(1)
+    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
+    expect(r.prs.get(1)!.labels.map((l) => l.name)).toEqual([LABEL])
+    expect((await r.runBatch()).ok).toBe(false)
+    expect(r.verifies).toEqual([r.originHead(), r.originHead()])
+    expect(r.stamps.size).toBe(0)
+  })
+
+  it('stops instead of landing the next PR when the base the last merge made holds more than was verified', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.openPr(2, { 'b.txt': 'b\n' })
+    r.onAfterMerge((n) => {
+      if (n !== 1) return
+      const c = r.commitOn('outside', 'origin/main', { 'x.txt': 'x\n' })
+      git(r.origin, 'update-ref', 'refs/heads/main', c)
+      r.prs.get(1)!.mergeCommit = { oid: c }
+    })
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: false, merged: [1] })
+    expect(r.prs.get(2)!.state).toBe('OPEN')
+    expect(r.file('main', 'x.txt')).toBe('x\n')
+  })
+
+  it('keeps running the e2e specs a failed batch ran when it splits it, so the pair that failed them together never both land', async () => {
+    const r = rig()
+    const a = r.openPr(1, { 'a.txt': 'a\n' })
+    const b = r.openPr(2, { 'b.txt': 'b\n' })
+    r.records.set(1, { head: a, specs: ['test/e2e/s.spec.ts'] })
+    r.records.set(2, { head: b, specs: ['test/e2e/s.spec.ts'] })
+    r.onE2e((d) =>
+      fs.existsSync(path.join(d, 'a.txt')) && fs.existsSync(path.join(d, 'b.txt'))
+        ? 's.spec.ts failed'
+        : null
+    )
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ merged: [1], rejected: [2] })
+    expect(r.e2eRuns).toEqual(Array(3).fill(['test/e2e/s.spec.ts']))
+  })
+
+  it('keeps an e2e list handed in for a PR left by a stop, moved onto the merge-in commit it pushed', async () => {
+    const r = rig()
+    const head = r.openPr(1, { 'a.txt': 'a\n' })
+    lv.writeHanded(r.folder, { pr: 1, head, specs: ['test/e2e/x.spec.ts'] })
+    r.onMerge(() => 'HTTP 502: Bad Gateway')
+    await r.runBatch()
+    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'left' })
+    expect(lv.readHanded(r.folder, 1)).toEqual({
+      head: r.branchHead(1),
+      specs: ['test/e2e/x.spec.ts']
+    })
+  })
+
+  it('verifies the base first when the ledger holds a batch that never finished, closes it, and stitches anew', async () => {
+    const r = rig()
+    const head = r.originHead()
+    await lv.appendLedger(
+      { kind: 'batch-start', batch: 'old', pid: deadPid(), base: head, prs: [9] },
+      { cwd: r.dir }
+    )
+    r.openPr(1, { 'a.txt': 'a\n' })
+    const result = await r.runBatch()
+    expect(result.merged).toEqual([1])
+    expect(r.verifies[0]).toBe(head)
+    expect(await lv.readLedger({ cwd: r.dir })).toContainEqual(
+      expect.objectContaining({ kind: 'batch-end', batch: 'old', outcome: 'interrupted' })
+    )
+  })
+})
+
+describe('which e2e specs a batch runs', () => {
+  const pr = (specs: string[], mustRun = false): { e2e: E2e } => ({ e2e: { specs, mustRun } })
+
+  it('runs a spec two PRs both recorded, and the whole list of a PR whose record no longer counts, nothing else', () => {
+    expect(
+      lv.pickE2eSpecs([
+        pr(['test/e2e/a.spec.ts', 'test/e2e/b.spec.ts']),
+        pr(['test/e2e/b.spec.ts']),
+        pr(['test/e2e/c.spec.ts']),
+        pr(['test/e2e/d.spec.ts', 'test/e2e/e.spec.ts'], true)
+      ])
+    ).toEqual(['test/e2e/b.spec.ts', 'test/e2e/d.spec.ts', 'test/e2e/e.spec.ts'])
+  })
+
+  it('sends back a PR with no e2e record, and runs the list handed in with --merge for one', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    const head2 = r.openPr(2, { 'b.txt': 'b\n' })
+    r.records.delete(1)
+    r.records.delete(2)
+    lv.writeHanded(r.folder, { pr: 2, head: head2, specs: ['test/e2e/x.spec.ts'] })
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ merged: [2], rejected: [1] })
+    expect(r.comments.find((c) => c.pr === 1)!.body).toMatch(/No e2e record counts/)
+    expect(r.e2eRuns).toEqual([['test/e2e/x.spec.ts']])
+  })
+
+  it("reruns a PR's recorded list once a commit landed after its record", async () => {
+    const r = rig()
+    const recorded = r.openPr(1, { 'a.txt': 'a\n' })
+    r.records.set(1, { head: recorded, specs: ['test/e2e/a.spec.ts'] })
+    r.commitOn('pr-1', 'origin/pr-1', { 'a.txt': 'a, changed after the record\n' })
+    await r.runBatch()
+    expect(r.e2eRuns).toEqual([['test/e2e/a.spec.ts']])
+  })
+})
+
+describe('the merge lock', () => {
+  it('lets one holder in, keeps a live holder, and frees itself once the holder is gone or its time is up', () => {
+    const file = path.join(tmp('koloft-lvlock-'), 'merge.lock')
+    expect(lv.tryLock(file, { kind: 'batch' })).toBe(true)
+    expect(lv.tryLock(file, { pid: process.ppid, kind: 'batch' })).toBe(false)
+    expect(lv.lockHolder(file)).toMatchObject({ pid: process.pid, kind: 'batch' })
+    lv.unlock(file)
+    expect(lv.lockHolder(file)).toBeNull()
+
+    expect(lv.tryLock(file, { pid: deadPid(), kind: 'batch' })).toBe(true)
+    expect(lv.tryLock(file, { kind: 'batch' })).toBe(true)
+    lv.unlock(file)
+
+    const past = new Date(Date.now() - 1000).toISOString()
+    expect(lv.tryLock(file, { pid: process.ppid, kind: 'release', until: past })).toBe(true)
+    expect(lv.tryLock(file, { kind: 'batch' })).toBe(true)
+  })
+})
+
+describe('a release commit', () => {
+  function released(r: ReturnType<typeof rig>, parent: string): string {
+    return r.commitOn('release-tmp', parent, { 'package.json': '{"version":"9.9.9"}\n' })
+  }
+
+  it('is stamped and written to the ledger only while a release holds the lock and it sits right on the base tip', async () => {
+    const r = rig()
+    const lockFile = path.join(r.folder, 'merge.lock')
+    const sha = released(r, 'origin/main')
+    const stampIt = (): Promise<{ ok: boolean; why?: string }> =>
+      lv.stampRelease({
+        sha,
+        base: 'main',
+        dir: r.dir,
+        lockFile,
+        github: r.github,
+        run: r.run,
+        verifyDir: r.verifyDir,
+        log: () => {}
+      })
+    expect((await stampIt()).why).toMatch(/nobody holds the merge lock/)
+    lv.tryLock(lockFile, { kind: 'batch' })
+    expect((await stampIt()).why).toMatch(/held by a batch/)
+    lv.unlock(lockFile)
+    lv.tryLock(lockFile, { kind: 'release' })
+    expect(await stampIt()).toMatchObject({ ok: true })
+    expect(r.verifies).toEqual([sha])
+    expect([...r.stamps]).toEqual([sha])
+    expect(sha).not.toBe(r.originHead())
+    expect(await lv.readLedger({ cwd: r.dir })).toContainEqual(
+      expect.objectContaining({ kind: 'stamp', sha, release: true })
+    )
+  })
+
+  it('is refused when the base moved past its parent', async () => {
+    const r = rig()
+    const lockFile = path.join(r.folder, 'merge.lock')
+    const sha = released(r, 'origin/main')
+    r.pushToMain({ 'other.txt': 'moved on\n' })
+    lv.tryLock(lockFile, { kind: 'release' })
+    const result = await lv.stampRelease({
+      sha,
+      base: 'main',
+      dir: r.dir,
+      lockFile,
+      github: r.github,
+      run: r.run,
+      verifyDir: r.verifyDir,
+      log: () => {}
+    })
+    expect(result.why).toMatch(/must sit right on top of main/)
+    expect(r.stamps.has(sha)).toBe(false)
+  })
+})
+
+describe('scripts/local-verify.mjs', () => {
+  const runCli = (cwd: string, ...args: string[]): ReturnType<typeof spawnSync> =>
+    spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
+
+  it('ends --release-end without an error when no release holds the lock any more', () => {
+    const r = rig()
+    const ended = runCli(r.dir, '--release-end')
+    expect(ended.status).toBe(0)
+    expect(ended.stdout).toMatch(/nothing to end/)
+  })
+
+  it.each([
+    ['--e2e with no spec', ['--merge', '12', '--e2e'], /--e2e needs at least one spec/],
+    ['--no-e2e with an empty reason', ['--merge', '12', '--no-e2e', ' '], /--no-e2e needs a reason/]
+  ])('refuses --merge with %s before handing anything in', (_, args, said) => {
+    const r = rig()
+    const refused = runCli(r.dir, ...args)
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(said)
+  })
+})
+
+describe('the ledger audit', () => {
+  it('names a stamped commit the ledger never recorded, and a batch whose merger died', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    await r.runBatch()
+    const forged = r.openPr(2, { 'b.txt': 'b\n' })
+    r.stamps.add(forged)
+    r.prs.get(2)!.state = 'MERGED'
+    await lv.appendLedger(
+      { kind: 'batch-start', batch: 'dead', pid: deadPid(), base: r.originHead(), prs: [3] },
+      { cwd: r.dir }
+    )
+    const result = await lv.auditLedger({
+      base: 'main',
+      since: '2000-01-01T00:00:00Z',
+      cwd: r.dir,
+      github: r.github,
+      run: r.run
+    })
+    expect(result.unledgered.map((u) => u.sha)).toEqual([forged])
+    expect(result.unfinished.map((b) => b.batch)).toEqual(['dead'])
+  })
+})

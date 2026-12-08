@@ -43,3 +43,6 @@ npm-debug.log*
 Thumbs.db
 *.swp
 .idea/
+
+# The merge script's batch checkout (scripts/local-verify/home.mjs)
+.local-verify/
