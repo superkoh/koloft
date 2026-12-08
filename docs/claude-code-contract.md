@@ -4656,9 +4656,20 @@ below was one run.
     from tab 2 (highlight on the many-pick field, or on a one-pick option after a pick); `deny`
     (Esc) declined, and on 2.1.339 a `stale` field then sat in the prompt box. Entering a fresh
     later one-pick tab by its digit N+1 still works on both. The permission mode stayed
-    `manual` in every run though the way back sends Shift+Tab. Builds older than 2.1.337 were
-    not run with these keys: there the run ends in the field as before, so the letter lands in
-    it and Ctrl+U takes it out (inferred, not checked).
+    `manual` in every run though the way back sends Shift+Tab. The same 64 cells with these
+    keys, one run each, sent what was asked on 2.1.293 (the oldest Koloft supports) and on
+    2.1.321, 64 of 64 on each, the permission mode staying `manual`; both draw 2.1.337's rows,
+    with a review page for a lone many-pick question, and 2.1.293 records a refusal as `User
+    declined to answer questions`. Run in a fresh `HOME`, 2.1.293 took ~15 s to start while it
+    set up `~/Applications/Claude Code URL Handler.app`, and a question drawn in that time lost
+    some of the keys sent 300 ms apart (3 of 6 cells); every cell above had the stand-in API
+    hold the question 15 s.
+  - A lone many-pick question left on its review page by a first answer whose last key was
+    lost, answered again with the same keys (`keysPressedSinceAsked` true), was sent with its
+    own words on 2.1.293, 2.1.337 and 2.1.339, with the highlight on `Submit answers` or moved
+    to `Cancel` (the way back leaves the review page first). Picks were not sent: the digits
+    ticked a second time untick them, so 2.1.293 and 2.1.337 sent `The user did not answer the
+    questions.` and 2.1.339 waited on a review page reading `Fruit: Not answered` (1 run each).
   - A draft in the prompt box, typed while the turn ran, when a Bash or question dialog came:
     on both builds the `blocked:kind=…` frame came and `PermissionRequest` fired. 2.1.339 drew
     the rows with no highlight and `Send or clear your message to answer · ctrl+s to stash`, and
