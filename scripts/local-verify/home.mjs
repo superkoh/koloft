@@ -23,7 +23,7 @@ function keepOutOfStatus(commonDir) {
   fs.appendFileSync(exclude, `${text === '' || text.endsWith('\n') ? '' : '\n'}${line}\n`)
 }
 
-// ADR-0056 PLATFORM§81
+// ADR-0056 PLATFORM§82
 export async function batchCheckout({ folder, base, cwd, run = exec }) {
   const commonDir = path.dirname(folder)
   const dir = path.join(path.dirname(commonDir), BATCH_CHECKOUT_FOLDER, 'batch')
