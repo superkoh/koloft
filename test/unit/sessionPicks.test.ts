@@ -19,7 +19,11 @@ import { meta, NOW_MS, usage } from './helpers/accounts'
 const PINNED = './session-picks-text'
 const ALLOWANCE_USED_LEFT = 0.2
 const ALLOWANCE_USED_UP = 0.99
-const FULL_IDS_ASKED: Partial<Record<AgentId, string[]>> = { claude: ['claude-fable-5'] }
+const FULL_IDS_ASKED: Partial<Record<AgentId, string[]>> = {
+  claude: ['claude-fable-5'],
+  codex: ['gpt-5-luna'],
+  agy: ['gemini-pro-orchestrator-neon']
+}
 
 function claudePickerWithItsAllowance(left: boolean): AccountPicker {
   const account = meta({ name: 'only' })

@@ -178,8 +178,22 @@ export const listsModels = (backend: BackendId): boolean =>
 const familyItEndsIn = (backend: BackendId, id: string): string | undefined =>
   familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
 
+const familyOfANamedModel = (backend: BackendId, id: string): string | undefined =>
+  namedModel(backend, id) ? familyItEndsIn(backend, id) : undefined
+
 const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string | undefined =>
   namedModel(backend, id)?.notOnEveryAccount ? familyItEndsIn(backend, id) : undefined
+
+function runsOnAsked(
+  backend: BackendId,
+  named: string,
+  models: ListedModel[],
+  familyOf: (backend: BackendId, id: string) => string | undefined
+): { model?: ListedModel; fellBack: boolean } {
+  const wanted = models.some((m) => m.id === named) ? named : (familyOf(backend, named) ?? named)
+  const ran = runsOn(backend, wanted, models)
+  return { model: ran.model, fellBack: ran.fellBack || wanted !== named }
+}
 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
@@ -198,12 +212,7 @@ export function resolveOwnPick(
     return { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
   const read = !!listed?.length
   const models = read ? listed! : lastKnown(backend)
-  const wanted = models.some((m) => m.id === named)
-    ? named
-    : (familyOfAModelSomeAccountsLack(backend, named) ?? named)
-  const ran = runsOn(backend, wanted, models)
-  const model = ran.model
-  const fellBack = ran.fellBack || wanted !== named
+  const { model, fellBack } = runsOnAsked(backend, named, models, familyOfAModelSomeAccountsLack)
   if (!model) {
     const pick = ownPickOf(undefined, takenEffort(backend, undefined, asked.effort)) ?? {}
     return { pick, note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`) }
@@ -236,12 +245,7 @@ export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): 
   const named = asked.model.endsWith(namesItsEffort)
     ? asked.model.slice(0, -namesItsEffort.length)
     : asked.model
-  const wanted = listed.some((m) => m.id === named)
-    ? named
-    : (familyItEndsIn(backend, named) ?? named)
-  const ran = runsOn(backend, wanted, listed)
-  const model = ran.model
-  const fellBack = ran.fellBack || wanted !== named
+  const { model, fellBack } = runsOnAsked(backend, named, listed, familyOfANamedModel)
   if (!model)
     return {
       ok: false,
