@@ -2215,6 +2215,24 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(ended.map((e) => e.turn.said.map((l) => l.text))).toEqual([['check the build']])
     })
 
+    it('a /compact echo that reaches the mirror after the Stop of a turn waiting for its last words does not end that turn before them', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888b')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('check the build', 30), said(bash, 31))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 6))
+      append(
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
+    })
+
     it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
       const tracker = await remoteTurnTab('12121212-1212-4121-8121-121212121212')
       await stopBeforeAnyLine(tracker)
