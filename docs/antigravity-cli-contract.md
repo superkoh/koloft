@@ -1669,6 +1669,35 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   equalled the sent text byte for byte; the second model call came after the first
   answer. Koloft dependent: the butler's owed reply from an Antigravity tab is paid only
   by a turn whose words hold the text it sent.
+- **What the owner half typed: typing a message takes it along, the API never does.**
+  agy 1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
+  checked), Docker `--network none`, tmux 3.3a, the API-key route against a fake Gemini
+  server logging every request body, 2026-12-07; 1 run each, the API cases (idle and mid-turn)
+  run again on 1.5.10 alike. `OWNER HALF` typed into the box with no Enter, agy idle:
+  - Koloft's way of typing (a bracketed paste of `\n\n[Discord] HELLO-A`, a lone CR 300 ms
+    later) sent one prompt, `OWNER HALF\n\n[Discord] HELLO-A`, and emptied the box.
+  - `SendUserCascadeMessage` with `[Discord] HELLO-B` ran a turn on `[Discord] HELLO-B`
+    alone; `OWNER HALF` was in no request and stayed in the box, unsent. The same sent 2 s
+    into a 10 s turn, and `OWNER HALF` typed during that turn, also left it there.
+  - Two messages sent 0.5 s apart through the API while the first prompt's turn ran were
+    two `USER_INPUT` steps, answered by one model call after the first answer (contents
+    `user, model, user, user`), with one 7501 `done`. The same two typed Koloft's way 1.3 s
+    apart showed as two "▸" queued lines but went as one `USER_INPUT`, `MSG-1\nMSG-2`.
+  Koloft dependent: a message handed to an Antigravity tab (a Discord message, Koloft's
+  notice to the butler) goes through the API once the tab has a conversation, and is typed
+  only before that or when the API does not take it.
+- **After `/clear`, the old conversation still takes a send, out of sight.** Same build and
+  setup, title and status-line scripts logging their stdin, 2026-12-07, 1 run each. After
+  the first turn, `/clear` and Enter: both scripts ran at about +20 ms and +320 ms with the
+  old `conversation_id`, then at about +330 ms with the new one (never `""`); the new
+  conversation's `.db` was there at once, and `GetCascadeTrajectory` on it gave 0 steps and
+  no `userConfig`. `SendUserCascadeMessage` to the old id with its `userConfig` → `200 {}`:
+  the model got the old history plus the text, the old transcript gained the turn, and the
+  screen, 7501 and the scripts showed nothing. Sent instead to the new id (with the old
+  `userConfig`), it ran on screen as the new conversation's first turn, `working` then
+  `done`. Koloft dependent: a tab moves to the new id at the first script run that names it,
+  and until then a message Koloft sends through the API lands in the old conversation; the
+  new one has no `userConfig`, so its first message is typed.
 - **Renaming over ssh works the same way.** The same lookup, then
   `UpdateConversationAnnotations` with the title, sent from the Mac through one
   `ssh host node …` call after the first turn ended, on the agy Google's installer put on
