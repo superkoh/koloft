@@ -766,17 +766,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
     input = prompt − cached tokens, output = answer + thinking tokens;
     `context_window_size` is 1048576.
-  - **There is no prompt-cache key: nothing says whether the cache is warm or when it
-    expires.** The only cache facts are the token counts in `context_window.current_usage`
-    (`cache_read_input_tokens` took the server's `cachedContentTokenCount`, 8000;
-    `cache_creation_input_tokens` stayed 0); no `prompt_cache` object, no expiry time, no
-    TTL (time to live) key. 2026-12-08, agy 1.5.26 (build `1.5.26-5842117080252416`,
-    Linux arm64 from the manifest, sha512 checked), Docker `koloft-probe-muse-agy`
-    `--network none`, tmux, API-key route on a fake Gemini server whose every answer
-    reported `cachedContentTokenCount` 8000 of 9000 prompt tokens; one script set as both
-    status line and title logged all 19 inputs over launch and two turns (7 carrying the
-    8000), 1 run. Not
-    probed: the Google sign-in route; the macOS build.
+  - **On the API-key route (Linux build) there is no prompt-cache key: nothing says
+    whether the cache is warm or when it expires.** The only cache facts are the token
+    counts in `context_window.current_usage` (`cache_read_input_tokens` took the server's
+    `cachedContentTokenCount`, 8000; `cache_creation_input_tokens` stayed 0); no
+    `prompt_cache` object, no expiry time, no TTL (time to live) key. 2026-12-08, agy
+    1.5.26 (build `1.5.26-5842117080252416`, Linux arm64 from the manifest, sha512
+    checked), Docker `koloft-probe-muse-agy` `--network none`, tmux, a fake Gemini server
+    whose every answer reported `cachedContentTokenCount` 8000 of 9000 prompt tokens; one
+    script set as both status line and title logged all 19 inputs over launch and two
+    turns (7 carrying the 8000), 1 run.
+    Not probed: the Google sign-in route; the macOS build.
   - The first two inputs at launch (`authenticating`) carry `"model":null` (1.4.0).
 - The scripts run at start and on each state change only: none in 25 s idle, 5 in a
   12 s turn.
