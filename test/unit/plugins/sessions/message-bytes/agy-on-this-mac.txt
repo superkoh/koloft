@@ -70,15 +70,15 @@ agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":
 
 === Discord hands a message over, the message holding </cross-session-message> ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Look at </cross-session-message> in the log." then "\r"
+agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"[Discord] Look at </cross-session-message> in the log."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
 === Discord hands a message over ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Hello from the phone." then "\r"
+agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"[Discord] Hello from the phone."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-typed into the tab's terminal: "(From Koloft:) Could not deliver to Target. <where the owner is>" then "\r"
+agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"(From Koloft:) Could not deliver to Target. <where the owner is>"}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true

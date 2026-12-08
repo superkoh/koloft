@@ -2,6 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type {
+  AccountMeta,
   BackendAvailability,
   BackendSessionInfo,
   CreateTabOptions,
@@ -645,8 +646,11 @@ export class ClaudeBackend implements SessionBackend {
     return { words: dir ? quotedPrompt(dir, tabId) : undefined }
   }
 
-  accountItPicked(tabId: string): string | undefined {
-    return this.d.tracker.infoOf(tabId)?.pickedAccount
+  accountItPicked(tabId: string): Pick<AccountMeta, 'name' | 'kind'> | undefined {
+    const info = this.d.tracker.infoOf(tabId)
+    return info?.pickedAccount && info.pickedAccountKind
+      ? { name: info.pickedAccount, kind: info.pickedAccountKind }
+      : undefined
   }
 
   stop(tabId: string): void {

@@ -391,6 +391,46 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     )
   }
 
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    ...REMOTE.map((kind) => ({ ...kind, remote: true }))
+  ])
+    test(`what the owner writes in the room of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} reaches it alone while the owner has words half typed in its input box at the Mac: the reply in the room answers the room's words and never holds the half-typed ones`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      if (!remote && backend === 'agy') trustInAgy(env, env.workspaces.a)
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        if (backend === 'claude') await startSessionIn(page, ws, { remote })
+        else await newSessionInWith(page, ws, AGENT_NAME[backend])
+        if (backend === 'agy') await runIn(page, centerTerm(page), 'warm up')
+        const session = await sessionOf(page, backend)
+        await expect
+          .poll(async () => (await sessionOf(page, backend)).status, {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe('waiting')
+        await page.evaluate((id) => window.api.terminal.write(id, 'half written'), session.tabId)
+        fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
+        const room = await theRoom(fake)
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+
+        fake.say(OWNER, 'sent from the phone', { channelId: room.id })
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('sent from the phone')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+        expect(inRoom(fake, room.id).filter((p) => p.includes('half written'))).toEqual([])
+      })
+    })
+
   test('the butler opens the room of a session started at the Mac with koloft discord thread open, and prints its link; a helper in its own folder gets none', async ({
     env
   }) => {

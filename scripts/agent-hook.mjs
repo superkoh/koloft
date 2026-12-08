@@ -63,7 +63,14 @@ function beforeShellCommand() {
     process.exit(2)
   }
   const said = systemMessageIn(r.stdout)
-  if (said && agent === 'codex') tellCodex('PreToolUse', said)
+  if (!said) return
+  if (agent === 'codex') return tellCodex('PreToolUse', said)
+  tellAgyAtItsNextModelCall(said)
+}
+
+function tellAgyAtItsNextModelCall(said) {
+  if (input.artifactDirectoryPath)
+    fs.appendFileSync(path.join(input.artifactDirectoryPath, AGY_NOTES_FILE), `${said}\n`)
 }
 
 function editedFiles() {
@@ -86,8 +93,7 @@ function afterFileEdit() {
   if (problems.length === 0) return
   const said = problems.join('\n')
   if (agent === 'codex') return tellCodex('PostToolUse', said)
-  if (input.artifactDirectoryPath)
-    fs.appendFileSync(path.join(input.artifactDirectoryPath, AGY_NOTES_FILE), `${said}\n`)
+  tellAgyAtItsNextModelCall(said)
 }
 
 function beforeModelCall() {

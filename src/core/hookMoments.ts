@@ -45,6 +45,13 @@ export function turnAboutToEndRules(): TurnAboutToEndRule[] {
   return everyRule().filter((r): r is TurnAboutToEndRule => r.moment === 'turn-about-to-end')
 }
 
+export function openingsThatAreNotTheOwnersWords(): string[] {
+  return messageArrivesRules()
+    .filter(isAnOpeningRule)
+    .filter((r) => r.countsAs === 'not-the-owners-words')
+    .map(textOf)
+}
+
 export function openingsKoloftMustHaveSent(): string[] {
   return messageArrivesRules().filter(isAnOpeningRule).map(textOf)
 }

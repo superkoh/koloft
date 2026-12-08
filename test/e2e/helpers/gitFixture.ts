@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { expect } from '@playwright/test'
 import type { E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
 
@@ -39,6 +40,16 @@ export function runGit(dir: string, ...args: string[]): string {
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER_FOR_TENS_OF_MB_DIFFS
   })
+}
+
+const A_CLOSED_WORKTREE_BRANCH_GOES_WITHIN_MS = 30_000
+
+export async function expectBranchGone(dir: string, branch: string): Promise<void> {
+  await expect
+    .poll(() => runGit(dir, 'branch', '--list', branch).trim(), {
+      timeout: A_CLOSED_WORKTREE_BRANCH_GOES_WITHIN_MS
+    })
+    .toBe('')
 }
 
 export function tryGit(dir: string, ...args: string[]): { ok: boolean; out: string } {

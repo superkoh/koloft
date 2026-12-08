@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import {
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   LIVE_REGISTRY_ON_A_MACHINE_SH,
@@ -159,7 +160,7 @@ describe("claude's own session registry: the socket a session takes messages on"
 describe('the registry of a claude on another machine, read through ssh', () => {
   const readOnMachine = (home: string): string =>
     execFileSync('sh', ['-c', LIVE_REGISTRY_ON_A_MACHINE_SH], {
-      env: { ...process.env, HOME: home }
+      env: { ...envOutsideATab(), HOME: home }
     }).toString()
 
   it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind nor a /fork copy’s', () => {
@@ -190,7 +191,7 @@ describe('the registry of a claude on another machine, read through ssh', () => 
   describe('whether a claude Koloft did not start still runs the session there', () => {
     const listOnMachine = (home: string): string =>
       execFileSync('sh', ['-c', LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH], {
-        env: { ...process.env, HOME: home }
+        env: { ...envOutsideATab(), HOME: home }
       }).toString()
     const startAsTheMachineReportsIt = (pid: number): string => {
       const stat = `/proc/${pid}/stat`

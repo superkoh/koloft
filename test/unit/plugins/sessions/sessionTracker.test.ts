@@ -1564,8 +1564,8 @@ describe('SessionTracker.launchedSessions — which account each running launch 
   it('lists a pick before its tab registers, once after it does, and drops it when the tab dies unregistered', () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
-    tracker.setPickedAccount('tabLS1', 'koh')
-    tracker.setPickedAccount('tabLS2', 'nb')
+    tracker.setPickedAccount('tabLS1', 'koh', 'oauth')
+    tracker.setPickedAccount('tabLS2', 'nb', 'oauth')
     expect(tracker.launchedSessions()).toEqual([
       { tabId: 'tabLS1', account: 'koh' },
       { tabId: 'tabLS2', account: 'nb' }
@@ -1580,12 +1580,31 @@ describe('SessionTracker.launchedSessions — which account each running launch 
 
   it('a remote pick held under its launch key moves to its tab and counts once', () => {
     const tracker = newTracker()
-    tracker.setPickedAccount('launch-sid1', 'koh')
+    tracker.setPickedAccount('launch-sid1', 'koh', 'oauth')
     tracker.track('tabLS3', '/w', { host: 'devbox', projectsRoot: '/mirror', tmuxName: 'k-sid1' })
     tracker.movePick('launch-sid1', 'tabLS3')
     expect(tracker.launchedSessions()).toEqual([
       { tabId: 'tabLS3', account: 'koh', status: undefined }
     ])
+  })
+
+  it('keeps the kind of the picked account beside its name, so a same-name account of another kind is never taken for it', () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const pickOf = (tabId: string) => {
+      const info = tracker.infoOf(tabId)
+      return { name: info?.pickedAccount, kind: info?.pickedAccountKind }
+    }
+    tracker.setPickedAccount('tabLS4', 'work', 'oauth')
+    tracker.track('tabLS4', cwd)
+    expect(pickOf('tabLS4')).toEqual({ name: 'work', kind: 'oauth' })
+    tracker.setPickedAccount('tabLS4', 'work', 'custom')
+    expect(pickOf('tabLS4')).toEqual({ name: 'work', kind: 'custom' })
+
+    tracker.setPickedAccount('launch-sid2', 'work', 'oauth')
+    tracker.track('tabLS5', '/w', { host: 'devbox', projectsRoot: '/mirror', tmuxName: 'k-sid2' })
+    tracker.movePick('launch-sid2', 'tabLS5')
+    expect(pickOf('tabLS5')).toEqual({ name: 'work', kind: 'oauth' })
   })
 })
 
