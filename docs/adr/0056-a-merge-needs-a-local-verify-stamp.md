@@ -42,7 +42,7 @@ moved on by clean merges of `main` alone.
   and the next one first verifies `main` and closes the unfinished batch in the ledger,
   never reusing what the dead one stitched.
 - It stitches in a worktree of its own beside the git folder (not in any session's, and
-  not under `.git`, PLATFORM§81), and runs the newest script from a copy of `scripts/`
+  not under `.git`, PLATFORM§82), and runs the newest script from a copy of `scripts/`
   per `main` commit: a waiting command reading the batch checkout would load unmerged
   code from the PRs stitched there.
 - An e2e list handed in with `--merge N --e2e …` waits in a file on the merger's Mac and
