@@ -214,6 +214,7 @@ const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
 const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
+const A_STARTING_SESSION = 'a starting Claude Code session'
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
   const n = note as { event?: string; [START_IN_STATUS_LOG]?: unknown } | null
@@ -292,6 +293,7 @@ export class ClaudeBackend implements SessionBackend {
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private startingIn = new Set<{ folder: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private messages?: SessionMessages
@@ -549,7 +551,33 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
+    return this.startingOccupantOf(target)
+  }
+
+  private startingOccupantOf(dir: string): string | null {
+    for (const { folder } of this.startingIn) if (folder === dir) return A_STARTING_SESSION
     return null
+  }
+
+  private async inFolder<R extends { ok: true; id: string } | { ok: false }>(
+    at: string,
+    start: () => Promise<R>
+  ): Promise<R> {
+    const tree = worktreeFolderAround(barePath(at))
+    if (!tree) return start()
+    const place: { folder: string; tabId?: string } = { folder: this.d.hosts.of(at).keyed(tree) }
+    this.startingIn.add(place)
+    let made: R | undefined
+    try {
+      return (made = await start())
+    } finally {
+      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      else this.startingIn.delete(place)
+    }
+  }
+
+  private trackerKnows(tabId: string): void {
+    for (const place of this.startingIn) if (place.tabId === tabId) this.startingIn.delete(place)
   }
 
   accountUsable(): boolean {
@@ -726,6 +754,7 @@ export class ClaudeBackend implements SessionBackend {
     if (!registeredByTabRoot(obj.pid, this.d.pty.pidOf(obj.tabId))) return
     const cwd = obj.cwd && obj.cwd.length ? obj.cwd : os.homedir()
     this.d.tracker.track(obj.tabId, cwd)
+    this.trackerKnows(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -737,6 +766,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   onPtyExit(tabId: string, crashed: boolean): void {
+    this.trackerKnows(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1223,6 +1253,10 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   async create(opts: CreateTabOptions): Promise<CreateTabResult> {
+    return this.inFolder(typeof opts.cwd === 'string' ? opts.cwd : '', () => this.startTab(opts))
+  }
+
+  private async startTab(opts: CreateTabOptions): Promise<CreateTabResult> {
     const asked = typeof opts.cwd === 'string' ? opts.cwd : ''
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
@@ -1249,7 +1283,8 @@ export class ClaudeBackend implements SessionBackend {
 
   async resume(req: SessionResumeRequest): Promise<SessionResumeResult> {
     try {
-      return await this.resumeTab(req)
+      const at = typeof req?.cwd === 'string' ? req.cwd : ''
+      return await this.inFolder(at, () => this.resumeTab(req))
     } catch (error) {
       return { ok: false, code: 'backend', message: errorText(error) }
     }
@@ -1400,7 +1435,7 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
-    return null
+    return this.startingOccupantOf(dir)
   }
 
   private homeOf(sessionId?: string): string | undefined {
