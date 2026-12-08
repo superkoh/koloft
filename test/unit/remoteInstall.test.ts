@@ -837,6 +837,11 @@ describe('the heartbeat question', () => {
         [started[0], Number(perl.stdout.trim())].sort()
       )
     } finally {
+      const childrenOf = (pid: number): string[] =>
+        spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+          .stdout.split('\n')
+          .filter(Boolean)
+      for (const pid of childrenOf(started[4])) spawnSync('pkill', ['-P', pid])
       for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
       for (const pid of started) spawnSync('kill', [String(pid)])
     }

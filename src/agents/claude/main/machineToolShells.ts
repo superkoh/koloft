@@ -37,8 +37,9 @@ const ONE_TASK_OUTPUT_PER_SHELL =
   `{ p = $1; f = $2; sub(/^[^ ]+ [^ ]+ /, ""); if (!(p in o) || f == "1") o[p] = $0 } END { for (p in o) print p, o[p] }`
 // CC§8 PLATFORM§67
 export const TOOL_SHELLS_IN_FLIGHT =
-  `if [ -d /proc ]; then ts="$(find /proc/self/fd/1 /proc/[0-9]*/fd/1 /proc/[0-9]*/fd/1[0-9] -maxdepth 0 ` +
-  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( -lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
+  `if [ -d /proc ]; then ts="$(find /proc/self/fd/1 /proc/[0-9]*/fd -maxdepth 1 ` +
+  `\\( -path /proc/self/fd/1 -printf '${LOOKED}\\n' \\) -o \\( \\( -name 1 -o -name '[1-9][0-9]*' \\) ` +
+  `-lname '*/tasks/*.output' -printf '%h %f %l\\n' \\) 2>/dev/null | ` +
   `while read -r td tf tl; do d="\${td%/fd}"; if [ "$td" = ${LOOKED} ]; then echo ${LOOKED}; ` +
   `else grep -qs shell-snapshots "$d/cmdline" && echo "\${d#/proc/} $tf $tl"; fi; done | awk '${ONE_TASK_OUTPUT_PER_SHELL}')"; ` +
   `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +

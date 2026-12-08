@@ -2339,12 +2339,13 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `for` loop on fds 10 and 11, and Debian bookworm's bash 5.2 (the lab image's shell, in
   Docker) on fds 10 and 11, seen in `/proc/<pid>/fd`. A subshell such a loop forks keeps
   the same command line and the saved fds; a file the loop reads from (`done < f`) sits on
-  fd 0. In that container with about 1050 processes (50 of them holding 200 fds each),
-  `find` over fd 1 and fds 10–19 of every process took 14–15 ms (three runs), against
-  21–39 ms for every fd of every process, 4–5 ms for fd 1 alone, and 6–7 ms for
-  `grep -ls` over every `/proc/*/cmdline` first and then only those shells' fds; reading
-  every process's `cmdline` was not kept, as one process stuck in the kernel can hold that
-  read.
+  fd 0; a shell that already holds fds 10–29 saves on 30 and 31. In that container with
+  about 1050 processes (50 of them holding 200 fds each), `find /proc/[0-9]*/fd
+  -maxdepth 1` keeping fd 1 and fds of 10 or more by name took 20–38 ms (three runs),
+  against 15–16 ms for fd 1 and fds 10–19 named one by one (a glob ten times as long, that
+  a host with thousands of processes can push past the argument limit), 4–5 ms for fd 1
+  alone, and 6–7 ms for `grep -ls` over every `/proc/*/cmdline` first and then only those
+  shells' fds (not kept: one process stuck in the kernel can hold a `cmdline` read).
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at
