@@ -9,8 +9,6 @@ const PAGE_USAGE =
   'koloft: usage: koloft page tap <css selector> -- "<one line that tells the owner what to do>"'
 const NO_SUCH_PART =
   "koloft: no single element matches that selector in this session's Workbench pages, or it is not valid CSS. Give a selector that matches exactly one element: the smallest one that holds what the owner must tap, usually the check's <iframe>."
-const OWNER_ASLEEP_TAP =
-  'koloft: the owner is asleep and cannot tap the page now. Skip this step, go on with the rest, and say in your report that it waits for the owner.'
 export const TAPS_PASSED =
   'The owner said it passed. Look at the page to see whether it went through.'
 export const DONE_AT_THE_MAC =
@@ -48,7 +46,6 @@ export interface TapPage {
 export interface PageVerbDeps {
   sessionTab(tabId: string): string
   ask(a: SecretAsk & { taps: TapRounds }): Promise<SecretAnswer>
-  ownerAsleep(): boolean
   pages(tabId: string): TapPage[]
   draw(png: Buffer, grid: Grid): Promise<PictureFile>
   sleep(ms: number): Promise<void>
@@ -108,7 +105,6 @@ async function tapAsk(
   selector: string,
   what: string
 ): Promise<AgentReply> {
-  if (d.ownerAsleep()) return refused(OWNER_ASLEEP_TAP)
   const pages = d.pages(at.tabId)
   const found = await Promise.all(
     pages.map((p) => p.find(selector, false).catch(() => NOTHING_FOUND))

@@ -2,7 +2,6 @@ import {
   ATTENTION_CHANGED,
   SESSION_BOUND,
   SESSION_STARTING,
-  STATE_CHANGED,
   TAB_EXITED,
   TAB_FORGOTTEN,
   TAB_TORN_DOWN,
@@ -43,7 +42,6 @@ export function butlerFollowsEachTurn(
       marked(): void
     }>
     tookTheTurn(tabId: string): boolean
-    asleep: { awakeTabsChanged(): void; asks(tabId: string): Promise<void> }
     butlerTabChanged(): void
   }
 ): void {
@@ -54,12 +52,7 @@ export function butlerFollowsEachTurn(
   moments.listen(plugin.id, SESSION_BOUND, ({ tabId, key }) => {
     const butler = d.butler()
     butler?.onBound(tabId, key)
-    if (!butler?.isButlerTab(tabId)) return
-    d.asleep.awakeTabsChanged()
-    d.butlerTabChanged()
-  })
-  moments.listen(plugin.id, STATE_CHANGED, ({ tabId, next }) => {
-    if (next === 'approval') void d.asleep.asks(tabId)
+    if (butler?.isButlerTab(tabId)) d.butlerTabChanged()
   })
   moments.listen(plugin.id, ATTENTION_CHANGED, () => d.digest()?.marked())
 }

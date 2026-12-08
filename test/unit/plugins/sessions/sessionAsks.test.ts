@@ -867,7 +867,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
 })
 
 // CC§14
-describe('Claude Code: an ask its hook holds for an answer from Discord or the owner-asleep butler', () => {
+describe('Claude Code: an ask its hook holds for an answer from Discord', () => {
   it('a tab on this Mac gets the marker that makes its hook hold the ask, and loses it when the tab ends; a tab on another machine never gets it, as its hook only records the ask', () => {
     const claude = new ClaudeAsks({
       regDir: () => dir,

@@ -46,16 +46,8 @@ take_notice() {
   rm -f "$notice.$$"
 }
 keep_going_for_the_notice() {
-  pushed="$notice.asleep"
-  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) [ -z "$notice" ] || rm -f "$pushed"; return 1 ;; esac
+  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) return 1 ;; esac
   told="$(take_notice)"
-  asleep="${notice%/*}/owner-asleep"
-  if [ -n "$notice" ] && [ -f "$asleep" ] && ! grep -qxF "${notice##*/}" "$asleep" 2>/dev/null; then
-    if [ -f "$pushed" ]; then rm -f "$pushed"
-    else told="$told"'(From Koloft:) The owner is asleep: until they write to you themself, they cannot answer, approve or check anything. Do not stop to wait for them. If there is more you can do toward your task, do it now: where you would ask the owner, choose what you would recommend and note the choice in your report. Leave for the owner only what cannot be undone (merging, releasing, pushing to main, deleting on GitHub, spending money, accounts and passwords) and go on with the rest. If the task is done, or you truly cannot go on, end your turn and say plainly what is left and what the owner must do.\n\n'; : > "$pushed"
-    fi
-  elif [ -n "$notice" ]; then rm -f "$pushed"
-  fi
   [ -n "$told" ] || return 1
   printf '{"decision":"block","reason":"%s"}\n' "$told"
 }
@@ -252,7 +244,6 @@ case "$event" in
     # CC§34
     if [ "$event" = "stop-failed" ]; then
       case "$input" in *'"agent_id"'*) exit 0 ;; esac
-      rm -f "$notice.asleep"
       event="stop"
     fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tr -d '"\\[:cntrl:]')"

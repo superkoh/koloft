@@ -6162,5 +6162,4 @@ normal streamed reply for the control. One run per line.
 Koloft dependents: `hookSettings` in `src/agents/claude/main/claudeHooks.ts` sends
 `StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`
 and reports the rest as the turn's `stop`, without first handing back a waiting notice
-(CC§21) and clearing the mark that the owner-asleep push was made, for a tab on this Mac
-and on a machine alike; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
+(CC§21), for a tab on this Mac and on a machine alike; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.

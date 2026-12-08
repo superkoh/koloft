@@ -40,7 +40,6 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     butler: () => null,
     digest: () => ({ turnEnded: () => {}, prompted: () => {}, marked: say('digest.marked') }),
     tookTheTurn: () => false,
-    asleep: { awakeTabsChanged: () => {}, asks: async (tabId) => say('asleep.asks')(tabId) },
     butlerTabChanged: () => {}
   })
   cardEachTurnAndQuestion(moments, {
@@ -87,7 +86,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     ])
   })
 
-  it('a question on a tab the owner answers on Discord wakes the asleep watch and sends the agent’s question as a card, or a note when it cannot be read', async () => {
+  it('a question on a tab the owner answers on Discord sends the agent’s question as a card, or a note when it cannot be read', async () => {
     for (const [pendingAsk, sent] of [
       ['allow rm?', 'relay.askedAtItsState t1 allow rm?'],
       [undefined, 'askUnreadablySoon t1']
@@ -97,7 +96,6 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       await settle()
       expect(calls).toEqual([
         'attention.stateChanged t1 working approval',
-        'asleep.asks t1',
         'cron.onStatus t1 working approval',
         'buttons.check t1',
         'typing.refresh t1',

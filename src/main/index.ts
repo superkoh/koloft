@@ -98,6 +98,7 @@ import {
   pageForwardsFile,
   mirrorHookDir,
   remoteShellPidFile,
+  REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT,
   tabPackageDir
 } from './remote/paths'
 import { RemoteSync } from './remote/sync'
@@ -290,8 +291,7 @@ import {
   DIGEST_GATHERS_MS,
   GUIDE_MOVED_NEWS,
   helperRoleOf,
-  pluginsChangedNews,
-  THIS_MAC
+  pluginsChangedNews
 } from '@plugins/butler/api'
 import { switchesThatAct } from '@core/switches'
 import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
@@ -442,10 +442,9 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
+const { askingOf, pendingAskOf, shownAskOf } = askWiring({
   runtime: () => runtime,
-  agents: () => sessionBackends,
-  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
+  agents: () => sessionBackends
 })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
@@ -788,8 +787,6 @@ function attentionSubjectOf(tabId: string): AttentionSubject {
 const presence = new OwnerPresence({
   now: Date.now,
   macIdleSeconds: () => powerMonitor.getSystemIdleTime(),
-  asleepSince: loadSettings().ownerAsleepSince,
-  wake: () => commitSettings({ ownerAsleepSince: null }),
   awayForTests: () => {
     const pretend = process.env.KOLOFT_TEST_PRESENCE_FILE
     if (pretend)
@@ -800,31 +797,6 @@ const presence = new OwnerPresence({
 const AWAY_CHECKED_EVERY_MS = 30_000
 function handsOnKoloft(_e: unknown, input: { type: string }): void {
   if (isHandsOn(input.type)) presence.handsOn()
-}
-const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
-  presence,
-  machines: () => [THIS_MAC, ...sessionBackends.machinesWithTabs()],
-  mark: async (machine, awakeTabs) => {
-    if (machine !== THIS_MAC) return hosts.machine(machine).markOwnerAsleep(awakeTabs)
-    if (hookRegDir) markOwnerAsleep(hookRegDir, awakeTabs)
-    return !!hookRegDir
-  },
-  awakeTabs: () => {
-    const tab = butler?.liveTab()
-    return tab ? [tab] : []
-  },
-  tabs: agentTabIds,
-  asked: ownerAsleepAsked,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, true, askId),
-  titleOf: (tabId) => sessionOfTab(tabId)?.title ?? 'A session',
-  changedSince: (since) => awayDigest?.changedSince(since) ?? [],
-  report: (text) => void handOver?.tell(butlerRecipient(), text),
-  now: Date.now,
-  answeredFile: path.join(app.getPath('userData'), 'owner-asleep-answers.json')
-}
-
-function ownerCameBack(): void {
-  presence.ownerWrote()
 }
 
 function ownerAway(): boolean {
@@ -1206,8 +1178,7 @@ function syncAnswerable(): void {
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
     if (!s.alive) continue
-    const on =
-      ownerAsleep.answersFor(s.tabId) || (discordConnected() && !!binding.channelOfTab(s.tabId))
+    const on = discordConnected() && !!binding.channelOfTab(s.tabId)
     sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
@@ -1812,8 +1783,7 @@ const ownerAsks = {
   ask: (a: OwnerAsk): Promise<SecretAnswer> =>
     secretAsks
       ? secretAsks.ask(a, OWNER_TYPES_A_SECRET_WITHIN_MS)
-      : Promise.resolve({ ended: 'timeout' }),
-  ownerAsleep: (): boolean => presence.asleep()
+      : Promise.resolve({ ended: 'timeout' })
 }
 
 const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
@@ -2926,7 +2896,6 @@ app.whenReady().then(() => {
       ptyMgr.wakeReady(tabId)
       void buttons.check(tabId)
       showAskOnItsRow(tabId)
-      void ownerAsleep.asks(tabId)
     },
     answered: (tabId, reply) => buttons.answered(tabId, reply)
   })
@@ -2968,7 +2937,6 @@ app.whenReady().then(() => {
   instructionCards = instructionCardsNow
   buildInteractions({
     owner: () => bindingNow.owner(),
-    ownerWrote: ownerCameBack,
     submit: (i) => cards.submit(i),
     respond: (i, body) => link.respond(i, body)
   })
@@ -2987,7 +2955,6 @@ app.whenReady().then(() => {
     },
     owner: () => bindingNow.owner(),
     ownerAway,
-    ownerWrote: ownerCameBack,
     butlerName: butlerNameNow,
     replyChannelOf: phoneChannelOf,
     askChannelOf: askChannelOfTab,
@@ -3028,11 +2995,7 @@ app.whenReady().then(() => {
     gatherMs: cronTestMs('KOLOFT_AWAY_DIGEST_MS', DIGEST_GATHERS_MS)
   })
   const digest = awayDigest
-  setInterval(() => {
-    digest.marked()
-    void ownerAsleep.reconcile()
-  }, AWAY_CHECKED_EVERY_MS).unref()
-  void ownerAsleep.reconcile()
+  setInterval(() => digest.marked(), AWAY_CHECKED_EVERY_MS).unref()
   const pruneAttachments = (): void => pruneStale(attachmentsDir, ATTACHMENTS_KEPT_MS, true)
   pruneAttachments()
   setInterval(pruneAttachments, ATTACHMENTS_PRUNED_EVERY_MS).unref()
@@ -3086,7 +3049,10 @@ app.whenReady().then(() => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
-    onConnected: (host) => void freshness?.machineUp(host),
+    onConnected: (host) => {
+      void freshness?.machineUp(host)
+      void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
+    },
     onConnectedRound: (host) => {
       void pageForwards.checkMaster(host)
       void browserTunnels.sync(
@@ -3205,7 +3171,7 @@ app.whenReady().then(() => {
     },
     loadSettings().keepAwake
   )
-  holdMacAwake(loadSettings().keepAwake)
+  applyKeepAwake(loadSettings().keepAwake)
 
   pageTools.watchKeys()
 
@@ -3421,10 +3387,6 @@ function ptyTabIds(): string[] {
     .list()
     .filter((p) => !p.util)
     .map((p) => p.id)
-}
-
-function agentTabIds(): string[] {
-  return ptyMgr.list().flatMap((p) => (p.alive && !p.util && p.kind !== 'shell' ? [p.id] : []))
 }
 
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
@@ -4232,7 +4194,6 @@ function ownersPermission(): 'bypass' | 'default' {
 }
 
 const OWNER_IS: Record<OwnerWhere, string> = {
-  asleep: '(Koloft: the owner is asleep right now.)',
   away: '(Koloft: the owner is away from the Mac right now.)',
   'at-the-mac': '(Koloft: the owner is at the Mac right now.)'
 }
@@ -4448,15 +4409,9 @@ function commitSettings(patch: Partial<Settings>): Settings {
   sendToRenderer(CH.settings.update, s)
   updateDockBadge(attention.list())
   setRelayEnabled(s.browserControl, ptyTabIds())
-  presence.asleepSinceIs(s.ownerAsleepSince)
-  holdMacAwake(s.keepAwake)
+  applyKeepAwake(s.keepAwake)
+  setKeepAwakeChecked(s.keepAwake)
   return s
-}
-
-function holdMacAwake(keepAwake: boolean): void {
-  const asleep = presence.asleep()
-  applyKeepAwake(keepAwake || asleep)
-  setKeepAwakeChecked(keepAwake || asleep, !asleep)
 }
 
 const BAD_GIT_STEP: { ok: false; reason: string } = { ok: false, reason: 'bad request' }
@@ -4558,10 +4513,7 @@ function registerIpc(): void {
     const live = sleepers.liveTabOf(id)
     const now = Date.now()
     if (ownerTyped(data)) void guard?.free(live)
-    if (ownerTyped(data) && data.includes('\r')) {
-      ownerCameBack()
-      enterPressed(live, now)
-    }
+    if (ownerTyped(data) && data.includes('\r')) enterPressed(live, now)
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
@@ -4577,10 +4529,7 @@ function registerIpc(): void {
     const live = sleepers.liveTabOf(id)
     const now = Date.now()
     void guard?.free(live)
-    if (typedAfter?.includes('\r')) {
-      ownerCameBack()
-      enterPressed(live, now)
-    }
+    if (typedAfter?.includes('\r')) enterPressed(live, now)
     ownerTouched(live)
     ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
@@ -5176,9 +5125,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         save: (butler) => {
           commitSettings({ butler })
         }
-      },
-      ownerAsleep: ownerAsleepDeps,
-      afterSleepChanged: syncAnswerable
+      }
     },
     inbox: {
       cards: inboxCards,
@@ -5314,13 +5261,11 @@ const {
   sessionCommand,
   pushToSessions,
   A_HELPER_HAS_IT,
-  dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
   everyWorkspaceSavedByTheOwner,
   forgetAssistMarkers,
   localNotice,
-  markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,
   noticeFile,
@@ -5355,7 +5300,7 @@ const {
   writeSudoShims,
   SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS
 } = startedPlugins.passwords
-const { buildButler, buildDigest, ownerAsleep } = startedPlugins.butler
+const { buildButler, buildDigest } = startedPlugins.butler
 const {
   channels: {
     roomOf: roomOfTab,

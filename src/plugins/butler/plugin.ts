@@ -2,7 +2,6 @@ import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
   ATTENTION_CHANGED,
   SESSION_BOUND,
-  STATE_CHANGED,
   SESSION_STARTING,
   TAB_EXITED,
   TAB_FORGOTTEN,
@@ -22,18 +21,17 @@ export const BUTLER_STRIP = 'butler-strip'
 export const BUTLER_INSTRUCTIONS = 'butler-instructions'
 export const BUTLER_FRESH = 'butler-fresh'
 export const BUTLER_PAGE = 'butler'
-export const OWNER_ASLEEP_SWITCH = 'owner-asleep'
 
 export const plugin: PluginManifest = {
   formatVersion: PLUGIN_FORMAT_VERSION,
   id: 'butler',
   name: 'Butler',
-  does: '{{butler-name}}’s row and page, his helpers, Ask AI in ⌘P, the away digest and the morning report.',
+  does: '{{butler-name}}’s row and page, his helpers, Ask AI in ⌘P and the away digest.',
   mandatory: true,
   needs: ['sessions'],
   settings: {
     page: { label: 'Butler', words: ['管家'] },
-    keys: ['butler', 'butlerSession', 'ownerAsleepSince']
+    keys: ['butler', 'butlerSession']
   },
   text: TEXT,
   channels: Object.values(CHANNELS),
@@ -48,7 +46,6 @@ export const plugin: PluginManifest = {
       TURN_STARTED.name,
       TURN_ENDED.name,
       SESSION_BOUND.name,
-      STATE_CHANGED.name,
       ATTENTION_CHANGED.name
     ]
   },
@@ -59,7 +56,6 @@ export const plugin: PluginManifest = {
     { place: 'below-terminal', id: BUTLER_STRIP },
     { place: 'dialog', id: BUTLER_INSTRUCTIONS },
     { place: 'dialog', id: BUTLER_FRESH },
-    { place: 'settings-page', id: BUTLER_PAGE },
-    { place: 'sidebar-foot', id: OWNER_ASLEEP_SWITCH }
+    { place: 'settings-page', id: BUTLER_PAGE }
   ]
 }

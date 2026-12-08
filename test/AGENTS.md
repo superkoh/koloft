@@ -129,8 +129,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
     Stop), `/need-approval`,
     `/scratch <name>`, `/later <line>` (takes `<line>` as typed once `<home>/go-later`
-    exists, then deletes that file — for a line the owner must not type, since a typed
-    Enter is the owner back from asleep), `/move-to-background` (a start for a session that never writes a
+    exists, then deletes that file — for a line that must run at a moment the spec
+    picks, with nothing typed then), `/move-to-background` (a start for a session that never writes a
     transcript, then `continued-in` to a new id whose Stop follows), `/open <target>`, `/open-later <target>` (fires once
     `<home>/go-open` exists), `/koloft <args>` (runs the agent command, then prints its
     output and `koloft exit=<code>`, with no hook and no transcript line), `/sh <command>`

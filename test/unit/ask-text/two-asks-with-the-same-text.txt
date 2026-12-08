@@ -1,6 +1,6 @@
 # A card of an ask that is gone, pressed while the same ask is open again: the old card must not answer the new ask
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 --- the first card's "Yes" pressed; before Koloft passed it on, the first ask answered "yes" from elsewhere (as the butler or the Inbox would), and the same ask came again ---
 Discord said: privately, after the button: This question is no longer open.
 what reached the agent: (nothing)

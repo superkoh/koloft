@@ -270,9 +270,7 @@ export function setSaveAvailable(available: boolean): void {
   if (item) item.enabled = available
 }
 
-export function setKeepAwakeChecked(on: boolean, changeable: boolean): void {
+export function setKeepAwakeChecked(on: boolean): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById('keep-awake')
-  if (!item) return
-  item.checked = on
-  item.enabled = changeable
+  if (item) item.checked = on
 }
