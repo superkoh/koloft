@@ -942,14 +942,15 @@ export const listeningPortsOf = (page: Page, tabId: string): Promise<number[] | 
 export function agentShell(
   page: Page,
   tabId: string,
-  stepTimeoutMs: number
+  stepTimeoutMs: number,
+  typed: (command: string) => string = (command) => `/sh ${command}`
 ): (command: string) => Promise<string> {
   let steps = 0
   return async (command) => {
     steps += 1
     await page.evaluate(
       ([id, line]) => window.api.terminal.write(id, line),
-      [tabId, `/sh ${command}\r`]
+      [tabId, `${typed(command)}\r`]
     )
     await expect
       .poll(async () => (await terminalText(page, tabId)).split('sh exit=').length - 1, {
