@@ -103,7 +103,7 @@ export interface AgentAccounts {
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined
-  standInForTheVeryHardModel(): ModelPick | null
+  standInForTheStrongestModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -235,8 +235,8 @@ export class AgentsMain {
     return agent ? agent.accounts.pickForThisStart(ask) : {}
   }
 
-  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
-    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
+  standInForTheStrongestModel(id: AgentId): ModelPick | null {
+    return this.built.get(id)?.accounts.standInForTheStrongestModel() ?? null
   }
 
   async probeAllAccounts(): Promise<void> {

@@ -1655,7 +1655,7 @@ const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 const sessionDeps: SessionVerbDeps = {
   projectRules: rulesOf,
   pickFacts: async (backend) => ({
-    standInForTheVeryHardModel: agentsMain.standInForTheVeryHardModel(backend),
+    standInForTheStrongestModel: agentsMain.standInForTheStrongestModel(backend),
     ...(listsModels(backend) && { listed: await listedModels(backend) })
   }),
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
