@@ -796,7 +796,7 @@ export class SessionTracker extends EventEmitter<{
   private closeTheTurnItsStopEnded(t: Tracked): void {
     const open = t.turns.open()
     if (t.endingTurn) this.finishTurn(t, t.endingTurn.turn)
-    else if (open && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
+    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {

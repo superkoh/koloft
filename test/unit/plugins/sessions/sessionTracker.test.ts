@@ -2199,6 +2199,22 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .toEqual(['Picked: Green', 'Picked: Large'])
     })
 
+    it('a /compact typed while a turn waits on its tool does not end that turn at its echo, though the turn’s Stop came before its lines', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888a')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('check the build', 30),
+        said(bash, 31),
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
+      expect(ended.map((e) => e.turn.said.map((l) => l.text))).toEqual([['check the build']])
+    })
+
     it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
       const tracker = await remoteTurnTab('12121212-1212-4121-8121-121212121212')
       await stopBeforeAnyLine(tracker)
