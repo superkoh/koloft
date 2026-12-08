@@ -606,8 +606,8 @@ export function Welcome({
               {signError && <div className="wl-sign-text bad">{signError}</div>}
               <div className="wl-sign-note">
                 {again
-                  ? `This signs “${again}” in again.`
-                  : `The account is named “${accountName}”.`}{' '}
+                  ? `This signs “${again}” in again. `
+                  : !signedIn(pick) && `The account is named “${accountName}”. `}
                 Add more in Settings ▸ Accounts: each new session then takes the one with the most
                 left.
               </div>
