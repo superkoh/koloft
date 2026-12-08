@@ -35,7 +35,6 @@ import {
   readCalls,
   resumedId,
   runIn,
-  terminalText,
   sendShortcut,
   startSessionIn,
   waitBooted,
@@ -54,7 +53,6 @@ const ANY_MARK = '.ws-tab-unread'
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
 const HOLLOW_RING = '.ws-tab-unread.just-done'
 const ESC = '\x1b'
-const THE_HELPERS_FIRST_TURN_IS_OVER = '[fake-claude] handled:'
 const A_QUESTION_FOR_THE_OWNER: Record<BackendId, string> = {
   claude: '/bash echo hi',
   codex: 'approve',
@@ -493,7 +491,7 @@ test.describe('attention markers come from real session-status transitions (shim
   })
 
   for (const parent of EVERY_TAB_KIND) {
-    test(`a ${parent.kind} turn that ends while a session it started still works leaves no mark and no notification, told by code alone`, async ({
+    test(`a ${parent.kind} turn that ends while a session it started still works leaves no mark and no notification, told by code alone; the first turn of the session it started leaves no mark either, as it is the starter’s to ask about, and a turn the owner types into that session leaves its hollow ring`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -519,8 +517,21 @@ test.describe('attention markers come from real session-status transitions (shim
         const helperTab = (await helper.getAttribute('data-tab-id'))!
 
         await expect
-          .poll(() => terminalText(page, helperTab), { timeout: 60_000 })
-          .toContain(THE_HELPERS_FIRST_TURN_IS_OVER)
+          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
+            timeout: 60_000
+          })
+          .toBe(true)
+        const theHelpersFirstTurnWasOverAt = Date.now()
+        await expect
+          .poll(() => markAt(parentTab), { timeout: 60_000 })
+          .toBeGreaterThan(theHelpersFirstTurnWasOverAt)
+        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect(await markOn(page, helperTab)).toBeUndefined()
+        await lineTo(page, helperTab, parent.remote ? '/busy' : '/answer what the owner typed here')
+        await expect
+          .poll(async () => (await markOn(page, helperTab))?.kind, { timeout: 90_000 })
+          .toBe('turn-done')
+        await expect(helper.locator(HOLLOW_RING)).toHaveCount(1)
         const starter = (await sessionAsMainSeesIt(page, parentTab))!
         const beforeTheReport = await markAt(parentTab)
         await lineTo(

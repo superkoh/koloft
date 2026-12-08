@@ -90,6 +90,17 @@ describe('attention — a finished turn or an unexpected exit is news until the 
     expect(changes[0].event).toMatchObject({ tabId: 'tab-A', kind: 'turn-done' })
   })
 
+  it('a turn that is its open starter’s to ask the owner about leaves no mark on the child’s own row and says nothing, and a question the child shows itself still waits for the owner', () => {
+    const { t, changes } = makeTracker()
+    t.turnIsItsStarters = (tabId) => tabId === 'child'
+    t.onStatusChange('child', 'working', 'waiting')
+    expect(t.list()).toEqual([])
+    expect(changes.map((c) => c.event)).toEqual([])
+    expect(t.awaitingVerdict('child')).toBe(false)
+    t.asking('child', true)
+    expect(t.waitsOnApproval('child')).toBe(true)
+  })
+
   it('a turn that ends, or a process that exits, in the tab the owner watches is seen from the start and says nothing', () => {
     const { t, changes } = makeTracker()
     t.watching = () => 'tab-A'

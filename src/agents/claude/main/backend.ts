@@ -192,6 +192,7 @@ export interface ClaudeBackendDeps {
   worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
   messaged(tabId: string, fromSessionId: string): void
+  sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
@@ -1006,7 +1007,9 @@ export class ClaudeBackend implements SessionBackend {
     if (report.event !== SENT_TO_A_SESSION_EVENT || typeof to !== 'string' || !report.sessionId)
       return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
-    if (target) this.d.messaged(target.tabId, report.sessionId)
+    if (!target) return
+    this.d.messaged(target.tabId, report.sessionId)
+    this.d.sentItself(target.tabId, report.sessionId)
   }
 
   // CC§5

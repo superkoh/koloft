@@ -22,6 +22,7 @@ export class AttentionTracker {
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
+  turnIsItsStarters: (tabId: string) => boolean = () => false
   watching: () => string | null = () => null
   turnDone: (tabId: string) => void = () => {}
   outlivesKoloft: (tabId: string) => boolean = () => false
@@ -101,7 +102,9 @@ export class AttentionTracker {
       return
     }
     if (!turnJustEnded(prev, next)) return
-    if (this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId)) return this.clear(tabId)
+    const notTheOwnersToLookAt =
+      this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
+    if (notTheOwnersToLookAt) return this.clear(tabId)
     this.raise(tabId, 'turn-done', subject)
   }
 

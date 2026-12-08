@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
   agySessionCalls,
   agyTranscriptOf,
@@ -589,7 +589,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   })
 
   // CODEX§17
-  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter', async ({
+  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn leaves no mark on its row; a turn the owner types into it leaves one', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -622,6 +622,16 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
           /"thread\/queue\/add".+\(From the session \\".+\\", id \S+:\) Codex fixture answered: /
         )
       expect(wireText()).toMatch(/"thread\/name\/set".*"name":"kid-codex"/)
+      const kidTab = (await kid.getAttribute('data-tab-id'))!
+      const kidMark = async (): Promise<string | undefined> =>
+        (await pendingAttention(page)).find((e) => e.tabId === kidTab)?.kind
+      await expect(kid).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      expect(await kidMark()).toBeUndefined()
+      await page.evaluate(
+        ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+        [kidTab, 'what the owner typed here']
+      )
+      await expect.poll(kidMark, { timeout: 60_000 }).toBe('turn-done')
     } finally {
       await quitAndClose(app)
     }
