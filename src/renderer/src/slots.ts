@@ -50,7 +50,12 @@ export interface PluginSetUp {
 
 export const PLUGIN_SET_UP = slot<PluginSetUp>('plugin-set-up')
 
-export const OWNER_REACH = slot<string>('owner-reach')
+export interface OwnerReach {
+  name: string
+  connected: (settings: Settings) => boolean
+}
+
+export const OWNER_REACH = slot<OwnerReach>('owner-reach')
 
 export type MarkOf = (
   wsPath: string,

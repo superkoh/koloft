@@ -45,7 +45,6 @@ describe('buildResetPatch (FR-12)', () => {
         'hintsOff',
         'hintsSeen',
         'keepAwake',
-        'ownerAsleepSince',
         'onboardingSeen',
         'notesFolded',
         'notesHeight',
@@ -321,6 +320,12 @@ describe('sanitizeLoadedSettings and keys Koloft no longer has', () => {
     expect(sanitizeLoadedSettings({ fontSize: 13, showUsage: true } as never)).not.toHaveProperty(
       'showUsage'
     )
+  })
+
+  it('drops the time an older build saved while its owner-asleep switch was on, so the next save clears it from disk', () => {
+    expect(
+      sanitizeLoadedSettings({ fontSize: 13, ownerAsleepSince: 1_700_000_000_000 } as never)
+    ).not.toHaveProperty('ownerAsleepSince')
   })
 })
 

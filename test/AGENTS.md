@@ -25,7 +25,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   it renders with `@testing-library/react` and calls `cleanup` in `afterEach` (vitest
   globals are off, so nothing cleans up for it) — sessionBackendIcon.test.tsx. Every
   other file runs in plain Node.
-- There is no global `$HOME` sandbox (vitest has no setupFiles). Anything a module
+- In every unit file the callback `fs.watch` is a polling stand-in
+  (`setup/pollingFsWatch.ts`, vitest's one setup file), since the real one loses events
+  while the process opens and closes other watchers (platform ledger §40), which the
+  suite does all the time. `fs.promises.watch` is not replaced. The real watcher is
+  tested in e2e only; `vi.spyOn(fs, 'watch')` still works over the stand-in.
+- There is no global `$HOME` sandbox. Anything a module
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
   set *before dynamically importing* the module under test (pattern:
@@ -99,7 +104,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     SIGHUP meanwhile leaves it unremoved), `-remove-fails` (that removal prints CC's
     failure line and leaves the worktree), `-drop-key` (a dialog drops the next key it
     gets, then deletes the file), `-open-before-ask` (holds a path: the next `/ask` runs
-    `koloft open` on it inside its turn, before the question, then deletes the file).
+    `koloft open` on it inside its turn, before the question, then deletes the file),
+    `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
+    while it exists every ordinary prompt's Stop is followed by a status line run, CC§6).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
@@ -116,12 +123,14 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
     tool use]`, no Stop, CC§2), `/plan <text>` (asks to approve `<text>` as a plan, the
-    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds), `/hold` (a turn held
+    way `/bash` asks; its dialog waits for Shift+Tab, which approves, CC§14), `/busy` (a turn held open ~30 s, or as many ms as `<home>/fake-claude-busy-ms` holds),
+    `/rate-limited` (a turn held as long as `/busy`'s, then ended by a 429 as CC's is: the
+    error line, an `isApiErrorMessage` record, StopFailure and no Stop, CC§34), `/hold` (a turn held
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
     Stop), `/need-approval`,
     `/scratch <name>`, `/later <line>` (takes `<line>` as typed once `<home>/go-later`
-    exists, then deletes that file — for a line the owner must not type, since a typed
-    Enter is the owner back from asleep), `/move-to-background` (a start for a session that never writes a
+    exists, then deletes that file — for a line that must run at a moment the spec
+    picks, with nothing typed then), `/move-to-background` (a start for a session that never writes a
     transcript, then `continued-in` to a new id whose Stop follows), `/open <target>`, `/open-later <target>` (fires once
     `<home>/go-open` exists), `/koloft <args>` (runs the agent command, then prints its
     output and `koloft exit=<code>`, with no hook and no transcript line), `/sh <command>`

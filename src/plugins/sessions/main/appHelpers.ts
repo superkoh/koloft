@@ -1,5 +1,4 @@
 export { A_HELPER_HAS_IT } from '../shared/messageOpenings'
-export { dialogView } from './dialog'
 export {
   everyWorkspaceBlock,
   ownerPartsOf,
@@ -7,7 +6,6 @@ export {
 } from './everyWorkspaceInstructions'
 export {
   forgetAssistMarkers,
-  markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,
   pruneStale,

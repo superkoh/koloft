@@ -45,7 +45,7 @@ export function quoteOf(text: string, chars: number): string {
   return line.length > chars ? `${line.slice(0, chars)}…` : line
 }
 
-export function digestLine(item: DigestItem, n: number): string {
+function digestLine(item: DigestItem, n: number): string {
   const where = [
     item.sessionId && `session ${item.sessionId}`,
     item.workspace && `workspace ${item.workspace}`
@@ -98,14 +98,6 @@ export class AwayDigest {
   marked(): void {
     if (this.timer || !this.d.away() || !this.d.reachable()) return
     this.later(this.d.gatherMs)
-  }
-
-  changedSince(since: number): DigestItem[] {
-    this.handedUpTo = Math.max(this.handedUpTo, this.d.now())
-    return this.d
-      .marks()
-      .filter((m) => m.at > since && !m.fyi && !this.d.butlerSide(m.tabId))
-      .map((m) => this.itemOf(m))
   }
 
   private itemOf(m: AttentionEvent): DigestItem {

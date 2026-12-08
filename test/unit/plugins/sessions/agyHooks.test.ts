@@ -244,7 +244,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too", () => {
+  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, and the Assist wrapper older transcripts hold", () => {
     expect(
       quoteBeforeModelCall(
         transcriptWith(
@@ -253,7 +253,8 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
           butlerPassesOn('«先看看侧栏，别动代码»'),
           `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`,
           A_HELPER_HAS_IT,
-          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)'
+          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)',
+          "(From Assist, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is Assist's and is not the owner's decision:) Then «the slow one»."
         )
       )
     ).toBe('mira primero la barra lateral')
@@ -300,29 +301,22 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     const before = [ownerSays('hello'), injected('SessionStart'), modelSays('ok')]
     const steps = (transcriptPath: string, env = { KOLOFT_AGY_START: start }): unknown[] =>
       JSON.parse(hook('PreInvocation', { conversationId: C1, transcriptPath }, env)).injectSteps
+    const asked = 'look around the repo'
     const quote = {
-      ephemeralMessage: `${REPLY_LANGUAGE_BEFORE_QUOTE}look around${REPLY_LANGUAGE_AFTER_QUOTE}`
+      ephemeralMessage: `${REPLY_LANGUAGE_BEFORE_QUOTE}${asked}${REPLY_LANGUAGE_AFTER_QUOTE}`
     }
     const putBack = { systemMessage: { systemMessage: words } }
-    const compacted = transcriptOf(...before, checkpoint, ownerSays('look around'))
+    const compacted = transcriptOf(...before, checkpoint, ownerSays(asked))
     expect(steps(compacted)).toEqual([putBack, quote])
     expect(
-      steps(
-        transcriptOf(...before, checkpoint, ownerSays('look around'), injected('PreInvocation'))
-      )
+      steps(transcriptOf(...before, checkpoint, ownerSays(asked), injected('PreInvocation')))
     ).toEqual([quote])
     expect(
       steps(
-        transcriptOf(
-          ...before,
-          checkpoint,
-          injected('PreInvocation'),
-          checkpoint,
-          ownerSays('look around')
-        )
+        transcriptOf(...before, checkpoint, injected('PreInvocation'), checkpoint, ownerSays(asked))
       )
     ).toEqual([putBack, quote])
-    expect(steps(transcriptOf(...before, ownerSays('look around')))).toEqual([quote])
+    expect(steps(transcriptOf(...before, ownerSays(asked)))).toEqual([quote])
     expect(steps(compacted, { KOLOFT_AGY_START: path.join(dir, 'none.json') })).toEqual([quote])
   })
 

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { spawnSync } from 'child_process'
 
 vi.mock('electron', async () => {
@@ -132,7 +133,7 @@ describe('built-in statusline', () => {
       input: PAYLOAD,
       encoding: 'utf8',
       // CC§6
-      env: { ...process.env, COLUMNS: '120' },
+      env: { ...envOutsideATab(), COLUMNS: '120' },
       timeout: 25_000
     })
     expect(res.status).toBe(0)
@@ -148,14 +149,20 @@ function isolatedEnv(
   extra: Record<string, string> = {}
 ): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...envOutsideATab(),
     HOME: home,
-    ANT_ACCOUNT: '',
     COLUMNS: '120',
     ...extra
   }
   delete env.CLAUDE_CONFIG_DIR
   return env
+}
+
+// PLATFORM§80
+function folderToRemoveInAFreshParent(prefix: string): string {
+  const gone = path.join(fs.mkdtempSync(path.join(os.tmpdir(), prefix)), 'cwd')
+  fs.mkdirSync(gone)
+  return gone
 }
 
 function seedClaudeEffort(home: string, effortLevel: string): void {
@@ -259,7 +266,7 @@ describe('Antigravity statusline', () => {
   it('still renders Antigravity’s statusline with exit 0 when the session’s working directory was removed', () => {
     const command = setupAgyStatusline({ wrapper, config })
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-gone-home-'))
-    const gone = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-gone-cwd-'))
+    const gone = folderToRemoveInAFreshParent('koloft-agy-gone-cwd-')
     seedClaudeEffort(home, 'low')
     const payload = JSON.stringify({
       cwd: gone,
@@ -286,12 +293,12 @@ describe('Antigravity statusline', () => {
       expect(agyRes.stdout).not.toContain('low')
     } finally {
       fs.rmSync(home, { recursive: true, force: true })
-      fs.rmSync(gone, { recursive: true, force: true })
+      fs.rmSync(path.dirname(gone), { recursive: true, force: true })
     }
   }, 30_000)
 
   it('still renders Claude Code’s statusline with exit 0 when the session’s working directory and input cwd were removed', () => {
-    const goneCc = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-cc-gone-cwd-'))
+    const goneCc = folderToRemoveInAFreshParent('koloft-cc-gone-cwd-')
     const payload = JSON.stringify({
       ...JSON.parse(PAYLOAD),
       cwd: goneCc,
@@ -304,14 +311,14 @@ describe('Antigravity statusline', () => {
         {
           input: payload,
           encoding: 'utf8',
-          env: { ...process.env, COLUMNS: '120' },
+          env: { ...envOutsideATab(), COLUMNS: '120' },
           timeout: 25_000
         }
       )
       expect(ccRes.status).toBe(0)
       expect(ccRes.stdout).toMatch(/Opus.4\.8/)
     } finally {
-      fs.rmSync(goneCc, { recursive: true, force: true })
+      fs.rmSync(path.dirname(goneCc), { recursive: true, force: true })
     }
   }, 30_000)
 
@@ -329,7 +336,7 @@ describe('Antigravity statusline', () => {
     fs.symlinkSync(process.execPath, path.join(bin, 'node'))
     const costFile = path.join(home, 'agy-cost')
     fs.writeFileSync(costFile, '1.25')
-    const gone = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-remote-gone-'))
+    const gone = folderToRemoveInAFreshParent('koloft-agy-remote-gone-')
     const env = { HOME: home, PATH: '/usr/bin:/bin', COLUMNS: '120', [AGY_COST_ENV]: costFile }
     try {
       const alive = spawnSync('/bin/sh', [path.join(dir, 'agy.sh')], {
@@ -372,7 +379,7 @@ describe('Antigravity statusline', () => {
       expect(removed.stdout).toContain('$1.25')
     } finally {
       fs.rmSync(home, { recursive: true, force: true })
-      fs.rmSync(gone, { recursive: true, force: true })
+      fs.rmSync(path.dirname(gone), { recursive: true, force: true })
     }
   }, 60_000)
 })

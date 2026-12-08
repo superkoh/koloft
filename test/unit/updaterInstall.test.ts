@@ -3,6 +3,7 @@ import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { INSTALL_SCRIPT, pickAppBundle } from '../../src/main/updaterInstall'
 
 const roots: string[] = []
@@ -30,7 +31,7 @@ function runScript(args: string[]): { status: number | null; opened: string[]; s
   fs.writeFileSync(script, INSTALL_SCRIPT, { mode: 0o755 })
   const alreadyExitedPid = spawnSync('true').pid
   const res = spawnSync('/bin/bash', [script, String(alreadyExitedPid), ...args], {
-    env: { ...process.env, PATH: `${stubbedOpenDir}:${process.env.PATH}` },
+    env: { ...envOutsideATab(), PATH: `${stubbedOpenDir}:${process.env.PATH}` },
     encoding: 'utf8',
     timeout: 20_000
   })

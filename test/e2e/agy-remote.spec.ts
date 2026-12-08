@@ -26,6 +26,7 @@ import {
   gitInit,
   gitRepoWithAnIncludedEnv,
   INCLUDED_ENV,
+  koloftSessionCommandFromAClaudeTabReadsAgysScreen,
   killSession,
   newSessionInWith,
   oneStillRunning,
@@ -57,6 +58,7 @@ import {
   REMOTE_WS_NAME,
   agyReady,
   boundRemoteSession,
+  breakConnection,
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
@@ -73,6 +75,7 @@ import {
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import {
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
+  agyStatusLineShowsTheSessionCostOnTheNextTurn,
   claudeSettingsNameAnotherEffort
 } from './helpers/statusline'
 
@@ -84,6 +87,7 @@ const BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S = 15
 const MODEL_CALL_THAT_NEVER_ANSWERS_ON_ITS_OWN_MS = '600000'
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
 
 const accountFolder = (env: E2EEnv, name = E2E_AGY_ACCOUNT): string =>
   path.join(machineHome(env), '.koloft', 'agy', name)
@@ -340,6 +344,30 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
+  // AGY§23
+  test('koloft session command from a session on this Mac hands back the card a remote agy drew for /help, read off its screen soon after the Enter, as in a local tab; a command agy does not know comes back as agy’s own refusal, never reaches the model, and leaves agy’s box empty for the next prompt', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'first turn')
+      const agy = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => machineTranscriptOf(env, agy.id), { timeout: 60_000 })
+        .toContain('Answer to: first turn')
+      await koloftSessionCommandFromAClaudeTabReadsAgysScreen(page, env, agy, () =>
+        machineTranscriptOf(env, agy.id)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('an Antigravity worktree session in a remote workspace runs agy on the machine in a worktree made there, with the ignored files .worktreeinclude lists copied in there', async ({
     env
   }) => {
@@ -470,6 +498,24 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
+  // AGY§11
+  test('a remote Antigravity session’s status line shows what its turns cost so far, as a local one does', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§5
   test('a cold Antigravity worktree row in a remote workspace agy trusts resumes in its worktree on the machine, trusted there for it even on an account that never trusted that folder, so the first line typed is a prompt agy answers, not a reply to its trust question', async ({
     env
@@ -551,6 +597,36 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       )
       await page.keyboard.press('Escape')
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§10 AGY§11
+  test('agy on the machine answering while a command it started still runs in the background, then carrying on by itself once that command ends, shows the row working again until its last answer', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const command = `sleep ${BACKGROUND_COMMAND_OUTLASTING_MIRROR_PULLS_S}`
+      await runIn(page, centerTerm(page), `/bg-carry-on ${command}`)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+        .toContain(`Carrying on after ${command}`)
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      await page.waitForTimeout(A_LATER_MIRROR_PULL_HAS_LANDED_MS)
+      expect(await row.getAttribute('class')).toMatch(/\bst-working\b/)
+      fs.writeFileSync(path.join(machineHome(env), 'fake-agy-carry-on-go'), '')
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
     } finally {
       await quitAndClose(app)
@@ -702,7 +778,57 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§9
-  test("closing the remote tab ends agy's tmux session there; its row stays, cold, and clicking it resumes the same conversation on the machine, whose resuming mask lifts once the tab binds to it", async ({
+  test("closing the remote tab ends agy's tmux session there; its row stays, cold, and clicking it resumes the same conversation on the machine, whose resuming mask lifts once the tab binds to it, with the file it wrote before listed again as the session's", async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'keep remote')
+      const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      await runIn(page, centerTerm(page), '/write remote-notes.txt')
+      await expect(row.locator('.ws-tab-act')).toHaveText('Last: Wrote remote-notes.txt', {
+        timeout: 60_000
+      })
+      const { id } = await boundRemoteSession(page, 'agy')
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).not.toContain(`k-${id}`)
+      await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => machineAgyCalls(env).length, { timeout: 90_000 }).toBe(2)
+      expect(machineAgyCalls(env)[1].argv).toContain(`--conversation=${id}`)
+      expect((await boundRemoteSession(page, 'agy')).id).toBe(id)
+      await expect(page.locator('.term-wrap:visible .empty', { hasText: 'Resuming' })).toHaveCount(
+        0
+      )
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              (conversation) =>
+                window.api.sessions.list().then(
+                  (all) =>
+                    all
+                      .find((s) => s.alive && s.nativeSessionId === conversation)
+                      ?.files?.filter((f) => f.access === 'wrote')
+                      .map((f) => f.label) ?? []
+                ),
+              id
+            ),
+          { timeout: 30_000 }
+        )
+        .toEqual(['remote-notes.txt'])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('⌘W on a remote Antigravity tab with ssh down closes the tab and says, naming the session by its title, that it is still running on the machine', async ({
     env
   }) => {
     setUp(env)
@@ -716,16 +842,18 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const { id } = await boundRemoteSession(page, 'agy')
+      const [tabId] = await termIds(page)
+      await expect(row.locator('.ws-tab-title')).toHaveText('keep remote')
+
+      breakConnection(env)
       await sendShortcut(app, 'shortcut:close-tab')
-      await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).not.toContain(`k-${id}`)
-      await expect(row).toHaveClass(/cold/, { timeout: 30_000 })
-      await row.click()
-      await expect.poll(() => machineAgyCalls(env).length, { timeout: 90_000 }).toBe(2)
-      expect(machineAgyCalls(env)[1].argv).toContain(`--conversation=${id}`)
-      expect((await boundRemoteSession(page, 'agy')).id).toBe(id)
-      await expect(page.locator('.term-wrap:visible .empty', { hasText: 'Resuming' })).toHaveCount(
-        0
+
+      await expect(page.locator('.toast .toast-msg')).toHaveText(
+        'Could not stop “keep remote” on devbox: ssh exited with 255. It is still running there.',
+        { timeout: 30_000 }
       )
+      await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+      expect(liveTmuxSessions(env)).toContain(`k-${id}`)
     } finally {
       await quitAndClose(app)
     }
@@ -1063,7 +1191,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§11
-  test('an Antigravity tab on a remote machine keeps running there while Koloft is closed, and the restarted Koloft attaches to it, reads waiting from the turn that already ended, and follows its turns', async ({
+  test('an Antigravity tab on a remote machine keeps running there while Koloft is closed, and the restarted Koloft attaches to it, reads waiting from the turn that already ended, and follows its turns, the cost on its status line included', async ({
     env
   }) => {
     setUp(env)
@@ -1097,6 +1225,8 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await runIn(page, centerTerm(page), 'after the restart')
       await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
     } finally {
       await quitAndClose(app)
     }

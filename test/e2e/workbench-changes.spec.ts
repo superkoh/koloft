@@ -145,6 +145,15 @@ async function openChangesTyping(page: Page, agent: AgentName, line: string): Pr
   }
 }
 
+async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  return page.evaluate(
+    (id) =>
+      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
+    tabId
+  )
+}
+
 async function relaunchWithGitLog(
   app: ElectronApplication,
   env: E2EEnv
@@ -898,7 +907,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     })
 
   for (const agent of ['Claude', 'Codex', 'Antigravity'] as const)
-    test(`after /clear in a ${agent} tab the Ownership filter's session choice drops the files the old session wrote, and lists only what the new session writes`, async ({
+    test(`after /clear in a ${agent} tab the Ownership filter's session choice drops the files the old session wrote and lists only what the new session writes, and a /resume back to the old session lists its files again before it writes anything`, async ({
       env
     }) => {
       const fx = setupChangeFixture(env.workspaces.a)
@@ -913,8 +922,11 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
           .poll(() => shownPaths(page), { timeout: 30_000 })
           .toEqual(['src/agent-notes.ts'])
 
-        const row = wsRows(page, 'ws-a').first()
+        const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
+        const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
         const old = await sessionInRow(page, row)
+        const oldNative = await nativeIdInRow(page, row)
+        expect(oldNative).toBeTruthy()
         await runIn(page, centerTerm(page), '/clear')
         await untilTheRowHoldsANewSession(page, row, old)
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual([])
@@ -923,6 +935,13 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
         await expect
           .poll(() => shownPaths(page), { timeout: 30_000 })
           .toEqual(['src/agent-notes-b.ts'])
+
+        const cleared = await sessionInRow(page, row)
+        await runIn(page, centerTerm(page), `/resume ${oldNative}`)
+        await untilTheRowHoldsANewSession(page, row, cleared)
+        await expect
+          .poll(() => shownPaths(page), { timeout: 30_000 })
+          .toEqual(['src/agent-notes.ts'])
       } finally {
         await quitAndClose(app)
       }

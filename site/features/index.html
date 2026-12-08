@@ -64,7 +64,7 @@
         <div class="kicker">Features</div>
         <h1>Everything Koloft does, <em>and where it works.</em></h1>
         <p>
-          34 features, grouped by what you are doing. Where it matters, a card says whether it works
+          35 features, grouped by what you are doing. Where it matters, a card says whether it works
           with Claude Code and Codex on your Mac, and in a remote folder over SSH. Koloft also runs
           Google's Antigravity CLI; the
           <a href="../sessions/">docs pages</a> say what each does for it.
@@ -270,11 +270,9 @@
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
               <li class="yes">✓ Codex</li>
-              <li class="part">◐ Remote</li>
+              <li class="yes">✓ Remote</li>
             </ul>
-            <p class="fnote">
-              The Close it for good button on a stopped session's card is only on this Mac.
-            </p>
+
             <a class="more" href="../sessions/#inbox"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
@@ -334,27 +332,6 @@
             </ul>
 
             <a class="more" href="../sessions/#keep-running"
-              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
-            ></a>
-          </article>
-          <article class="fcard">
-            <div class="ftop">
-              <svg class="icon" aria-hidden="true"><use href="../icons.svg#moon" /></svg>
-              <h3>Work goes on through the night</h3>
-            </div>
-            <p>
-              Click the moon at the bottom of the sidebar before bed. Sessions go on without you:
-              Koloft answers their questions by telling them to pick what they recommend, gives
-              their OKs, and tells them to leave for you only what cannot be undone. When you are
-              back, your butler tells you what happened, if anything did.
-            </p>
-            <ul class="kinds">
-              <li class="yes">✓ Claude Code</li>
-              <li class="yes">✓ Codex</li>
-              <li class="yes">✓ Remote</li>
-            </ul>
-
-            <a class="more" href="../sessions/#asleep"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -583,8 +560,9 @@
               <li class="part">◐ Remote</li>
             </ul>
             <p class="fnote">
-              In a remote folder, Claude Code only, with a playwright-cli Koloft fetches there with
-              npm; it can never open your Mac's files or its local web servers.
+              In a remote folder, through a playwright-cli that Koloft fetches there with npm
+              (Node's package tool); it cannot open your Mac's files or a web server at your Mac's
+              own address.
             </p>
             <a class="more" href="../agents/"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
@@ -816,12 +794,15 @@
             </div>
             <p>
               Under each Claude session: which account, how much context is used, the branch, the
-              worktree, the model, and what the session has cost. Codex sessions get a status line
-              too, made of Codex's own items: context used, the 5-hour and weekly limits left (when
-              the account has them), branch, Codex version, model and its reasoning level, pull
-              request number and folder, and for Enterprise accounts an estimated cost. Antigravity
-              sessions get Koloft's own status line. Turn off Settings ▸ Appearance ▸ Built-in
-              status line to get your own back.
+              worktree, the model, and what the session has cost. After its first reply, the line
+              also shows how many minutes its prompt cache (what Claude keeps ready from the chat so
+              far, so the next turn costs less) had left when the line was last drawn; it turns to
+              <code>cache cold</code> when the cache runs out. Codex sessions get a status line too,
+              made of Codex's own items: context used, the 5-hour and weekly limits left (when the
+              account has them), branch, Codex version, model and its reasoning level, pull request
+              number and folder, and for Enterprise accounts an estimated cost. Antigravity sessions
+              get Koloft's own status line. Turn off Settings ▸ Appearance ▸ Built-in status line to
+              get your own back.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>

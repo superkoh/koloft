@@ -25,6 +25,7 @@ import type {
   AgyMachinePlan,
   RemoteAgyConfig
 } from '../../../../src/agents/agy/main/agyTab'
+import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
@@ -35,7 +36,12 @@ import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
 import { startToolShim } from '../../../../src/main/toolShim'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
-import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
+import {
+  appendConversation,
+  ownerTyped,
+  writeSummaries,
+  type StepFixture
+} from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
@@ -128,6 +134,7 @@ let machine: {
   alive: Set<string>
   attach: boolean
   tmuxThere: string | null
+  sh: { script: string; args: string[] }[]
 }
 let mirror: string
 let mirrorLookedBefore: number
@@ -135,6 +142,8 @@ let mirrorLookedBefore: number
 let server: http.Server
 let apiAnswers: boolean
 let trajectory: unknown
+let trajectoryHeldUntil: Promise<void> | undefined
+let letTheTrajectoryGo = (): void => {}
 let backgroundTasks: unknown
 let streamHandler: ((res: http.ServerResponse) => void) | undefined
 let apiCalls: { method: string; body: unknown }[]
@@ -151,7 +160,7 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
+    req.on('end', async () => {
       if (!apiAnswers) {
         res.writeHead(503)
         return res.end('down')
@@ -160,6 +169,7 @@ beforeAll(async () => {
       if (method === 'StreamAgentStateUpdates')
         return streamHandler ? streamHandler(res) : res.end()
       apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+      if (method === 'GetCascadeTrajectory') await trajectoryHeldUntil
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -261,6 +271,7 @@ beforeEach(() => {
   skipPermissions = false
   assist = undefined
   apiAnswers = false
+  trajectoryHeldUntil = undefined
   trajectory = undefined
   backgroundTasks = {}
   streamHandler = undefined
@@ -281,7 +292,8 @@ beforeEach(() => {
     held: false,
     alive: new Set(),
     attach: false,
-    tmuxThere: null
+    tmuxThere: null,
+    sh: []
   }
   mirror = path.join(home, 'mirror-hooks')
   fs.mkdirSync(mirror)
@@ -352,6 +364,10 @@ beforeEach(() => {
           }),
           runScript: async (script: string) =>
             script === TAB_TMUX_NAME_SH ? machine.tmuxThere : null,
+          sh: async (script: string, args: string[]) => {
+            machine.sh.push({ script, args })
+            return { code: 0, stdout: Buffer.from(''), stderr: '' }
+          },
           tmux: {
             end: async (name: string) => {
               machine.ended.push(name)
@@ -377,6 +393,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  letTheTrajectoryGo()
   await sessions.stopAll()
   process.env.PATH = REAL_PATH
   await BackgroundFile.whenAllWritten()
@@ -399,6 +416,42 @@ async function boundTab(): Promise<string> {
   say(id, state('idle'))
   expect(sessions.list()[0]?.nativeSessionId).toBe(A)
   return id
+}
+
+const encoded = (args: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
+
+const MADE_AT_STEP = 2
+
+function writesBeforeTheResume(made: string, edited: string, missing: string): StepFixture[] {
+  const steps: StepFixture[] = [
+    { type: 'USER_INPUT', content: ownerTyped('make the files') },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        { name: 'write_file', args: encoded({ Path: made, Content: 'one\ntwo\n' }) },
+        { name: 'edit_file', args: encoded({ Path: missing, Target: 'x', Replacement: 'y' }) }
+      ]
+    },
+    { type: 'GENERIC', status: 'DONE', content: 'Created file.' },
+    { type: 'GENERIC', status: 'ERROR', content: `${missing} does not exist` },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'replace_file_content', args: encoded({ TargetFile: edited }) }]
+    },
+    {
+      type: 'GENERIC',
+      status: 'DONE',
+      content: `Edited file://${edited}\n[diff_block_start]\n@@ -1,2 +1,3 @@\n-x\n+y\n+z\n w\n[diff_block_end]`
+    },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'read_file', args: encoded({ Path: made }) }]
+    },
+    { type: 'GENERIC', status: 'DONE', content: 'one\ntwo\n' },
+    { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Made them.' }
+  ]
+  return steps.map((step, i) => ({ step_index: i, ...step }))
 }
 
 function storedMember(id: string, permission?: 'bypass'): void {
@@ -901,6 +954,35 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
     expect(sessions.store.getMember(agySessionKey(A))).toBeUndefined()
   })
 
+  // AGY§9
+  it('says a /clear started the tab over, so a room follows it even once its first turn is in; a conversation picked with /resume that Koloft has not listed yet is a switch that keeps the one it left', async () => {
+    const cleared = await boundTab()
+    title(cleared, { conversation_id: B })
+    say(cleared, state('idle'))
+    expect(events('bound').map((e) => e.type === 'bound' && e.startedOver)).toEqual([
+      undefined,
+      true
+    ])
+
+    const unlisted = '0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b'
+    vi.mocked(sessions['deps'].events).mockClear()
+    title(cleared, { conversation_id: '' })
+    title(cleared, { conversation_id: unlisted })
+    say(cleared, state('idle'))
+    expect(events('bound')).toEqual([{ type: 'bound', key: agySessionKey(unlisted) }])
+    expect(sessions.store.getMember(agySessionKey(B))).toBeDefined()
+
+    const afterAClosedPicker = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a'
+    vi.mocked(sessions['deps'].events).mockClear()
+    title(cleared, { conversation_id: '' })
+    title(cleared, { conversation_id: unlisted })
+    title(cleared, { conversation_id: afterAClosedPicker })
+    say(cleared, state('idle'))
+    expect(events('bound')).toEqual([
+      { type: 'bound', key: agySessionKey(afterAClosedPicker), startedOver: true }
+    ])
+  })
+
   it("skips a line that names an id agy never makes, written into the tab's log by a program that inherited the tab's env, and still takes the lines after it", async () => {
     const id = await boundTab()
     title(id, { conversation_id: 'abc-123' })
@@ -1313,6 +1395,56 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
     expect(sessions.list()[0].files![0]).toMatchObject({ src: made })
     expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
+  })
+
+  // AGY§8
+  it("a resumed conversation lists the files it wrote before, with their lines, from agy's transcript and as no live write; a write agy reports as failed and a read stay out", async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nw\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(2))
+    const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
+    expect(files[made]).toMatchObject({ access: 'wrote', added: 2 })
+    expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
+    expect(sessions.list()[0]).toMatchObject({ liveWrites: 0, lastWritten: undefined })
+  })
+
+  // AGY§8 AGY§12
+  it('a write the resumed tab makes while its transcript is read is counted once, by the step agy gives it, and adds to the lines the file had before; the last file written is the live one', async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nW\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    hook(id, 'PostToolUse', {
+      stepIdx: MADE_AT_STEP,
+      error: '',
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 12,
+      error: '',
+      toolCall: { name: 'edit_file', args: { Path: edited, Target: 'w', Replacement: 'W' } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0]).toMatchObject({ liveWrites: 2 }))
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].files?.find((f) => f.src === edited)).toMatchObject({
+        added: 3,
+        removed: 2
+      })
+    )
+    expect(sessions.list()[0].files?.find((f) => f.src === made)).toMatchObject({ added: 2 })
+    expect(sessions.list()[0].lastWritten).toBe(edited)
   })
 
   it('shows work agy keeps doing after its turn, such as a subagent, until a Stop says it is fully idle', async () => {
@@ -3230,6 +3362,12 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       ['write_to_file', { TargetFile: OUTSIDE }, 'no tool named', ESC],
       ['view_file', { AbsolutePath: OUTSIDE }, 'no tool named', ESC],
       ['run_command', { CommandLine: 'ls' }, 'no tool named', '4'],
+      [
+        'call_mcp_tool',
+        { ServerName: 'probe', ToolName: 'ping' },
+        'Approve McpTool: probe/ping',
+        '4'
+      ],
       ['call_mcp_tool', { ToolName: 'ping' }, 'no tool named', '4']
     ]
     for (const [name, args, message] of asks) {
@@ -3315,6 +3453,35 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       expect(sessions.openApproval(id)?.read).toBeUndefined()
       expect(await sessions.answer(id, 'no')).toEqual({ taken: 'watch' })
     }
+  })
+
+  // AGY§26
+  it("names the MCP server, tool and arguments in an approval for call_mcp_tool from its hook alone, as in a tab on a machine where no blocked message comes — never when agy's blocked message names another tool, and any other tool's ask keeps that message as its reason", async () => {
+    const id = await boundTab()
+    const args = { url: 'https://example.com/a?b=1', count: 3 }
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'probe', ToolName: 'ping', Arguments: args }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', ':kind=permission'))
+    expect(sessions.openApproval(id)).toMatchObject({
+      tool: { name: 'probe/ping', nameWithoutItsServer: 'ping' },
+      input: JSON.stringify(args)
+    })
+    expect(sessions.openApproval(id)?.reason).toBeUndefined()
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: rm -rf build')}`))
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
+    expect(sessions.openApproval(id)?.reason).toBe('Approve RunCommand: rm -rf build')
+    hook(id, 'PreToolUse', {
+      toolCall: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve Schedule')}`))
+    expect(sessions.openApproval(id)).toMatchObject({ reason: 'Approve Schedule' })
+    expect(sessions.openApproval(id)?.tool).toBeUndefined()
   })
 
   // AGY§26
@@ -3447,6 +3614,49 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     ])
     expect(pty.write).not.toHaveBeenCalled()
     expect(pty.type).not.toHaveBeenCalled()
+  })
+
+  it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
+    apiAnswers = true
+    trajectoryHeldUntil = new Promise((resolve) => (letTheTrajectoryGo = resolve))
+    trajectory = waitingStep({
+      askQuestion: {
+        questions: [
+          {
+            question: 'Which fruit?',
+            options: [
+              { id: 'a', text: 'Apple' },
+              { id: 'b', text: 'Banana' }
+            ]
+          }
+        ]
+      }
+    })
+    const id = await boundTab()
+    hook(id, 'PreToolUse', {
+      toolCall: {
+        name: 'ask_question',
+        args: { questions: [{ question: 'Which fruit?', options: ['Apple', 'Banana'] }] }
+      }
+    })
+    await hooksTaken(id)
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() =>
+      expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
+    )
+    const answering = sessions.answer(id, '2')
+    letTheTrajectoryGo()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sent('HandleCascadeUserInteraction')).toEqual([
+      {
+        cascadeId: A,
+        interaction: {
+          trajectoryId: 't9',
+          stepIndex: 2,
+          askQuestion: { responses: [{ question: 'Which fruit?', selectedOptionIds: ['b'] }] }
+        }
+      }
+    ])
   })
 
   it('reads a question from the tool call when the API does not answer, and leaves it open for the keys the relay presses', async () => {
@@ -3744,6 +3954,42 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
   })
 
+  // AGY§11
+  it("keeps each turn's cost in the tab's cost file there while the tab is open, writes none for a turn that ends as the tab closes, and removes the file once the tab is closed", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const costFile = `${id}.agy-cost`
+    const costCalls = (): string[] =>
+      machine.sh
+        .filter((c) => c.args[0] === costFile)
+        .map((c) =>
+          c.script === AGY_KEEP_COST_SH ? 'keep' : c.script === AGY_DROP_COST_SH ? 'drop' : '?'
+        )
+    const turn = (said: string): void => {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped(said) },
+        { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+      ])
+      mirrored(id, [
+        { conversation_id: A, agent_state: 'working', model: { id: 'gemini-3.1-pro-low' } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+    }
+    turn('first')
+    await vi.waitFor(() => expect(costCalls()).toEqual(['keep']))
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    turn('second')
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    const closed = sessions.stop(id)
+    pulled()
+    await closed
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+    expect(costCalls()).toEqual(['keep', 'drop'])
+  })
+
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [
@@ -3777,7 +4023,9 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
-      askWentUnanswered: () => false
+      askWentUnanswered: () => false,
+      watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
+      asksStill: () => false
     })
     for (const keyBeforeRead of [1500, 2500]) {
       vi.mocked(sessions['deps'].events).mockClear()
@@ -4041,6 +4289,28 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(
       vi.mocked(sessions['deps'].events).mock.calls.filter(([, e]) => e.type === 'turn-ended')
     ).toEqual([])
+  })
+
+  // AGY§8
+  it('a conversation resumed there lists the files it wrote before, under that machine, from the transcript the machine mirrors back', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    fs.writeFileSync(path.join(mirror, 'pty-old.agy.jsonl'), '')
+    appendConversation(
+      path.join(home, 'mirror-gemini'),
+      A,
+      writesBeforeTheResume('/home/me/proj/made.txt', '/home/me/proj/edited.md', '/home/me/gone')
+    )
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.files).toHaveLength(2))
+    expect(sessions.list()[0].files!.map((f) => [f.src, f.added, f.removed])).toEqual([
+      [`${REMOTE_WS}/made.txt`, 2, undefined],
+      [`${REMOTE_WS}/edited.md`, 2, 1]
+    ])
+    expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
   })
 
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {

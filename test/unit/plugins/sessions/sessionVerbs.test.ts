@@ -43,6 +43,7 @@ import { handoverPreamble } from '../../../../src/plugins/sessions/main/handover
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
+import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
 import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
@@ -132,6 +133,10 @@ function harness(
   verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
   turnEnded: (tabId: string, reply: string, said?: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
+  turnIsItsStarters: (tabId: string) => boolean
+  ownerTookOver: (tabId: string) => void
+  messaged: (tabId: string, fromSessionId: string) => void
+  sentItself: (toTabId: string, fromSessionId: string) => void
   sendFromInbox: (ref: string, text: string, toItsOwnSession: boolean) => Promise<SendResult>
   startForReply: ReturnType<typeof sessionVerb>['startForReply']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
@@ -298,6 +303,10 @@ function harness(
         at: 1
       }),
     waitsOnAnother: inner.waitsOnAnother,
+    turnIsItsStarters: inner.turnIsItsStarters,
+    ownerTookOver: inner.ownerTookOver,
+    messaged: inner.messaged,
+    sentItself: inner.sentItself,
     sendFromInbox: (ref, text, toItsOwnSession) =>
       inner.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
     startForReply: inner.startForReply,
@@ -319,6 +328,7 @@ function harness(
     startedSessions,
     closeTab: (tabId) => {
       openTabs.delete(tabId)
+      inner.tabClosed(tabId)
     },
     moveTab: (oldTabId, newTabId) => {
       openTabs.delete(oldTabId)
@@ -842,7 +852,7 @@ describe('koloft session new', () => {
   })
 
   // ADR-0031
-  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, or the Assist wrapper older transcripts hold), and a Codex child the words of the session that started it', async () => {
+  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, or an empty Discord message that is only the relay’s tag), and a Codex child the words of the session that started it', async () => {
     const { verb, launched } = harness(
       [
         session('me', 'claude'),
@@ -874,6 +884,14 @@ describe('koloft session new', () => {
               ],
               reply: 'ok',
               at: 2
+            },
+            {
+              said: [
+                { who: 'owner', text: '[Discord]', at: 3 },
+                { who: 'owner', text: '[Discord] ', at: 3 }
+              ],
+              reply: 'ok',
+              at: 3
             }
           ],
           'new-tab-session': [
@@ -1211,7 +1229,67 @@ describe('koloft session send', () => {
     )
   })
 
-  it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a child that reported itself is not repeated', async () => {
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    const handedTo = (): string[] => h.lines.map((l) => `${l.tabId}: ${l.line}`)
+
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
+
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'My background check is done.')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(2))
+    expect(handedTo()[1]).toContain('My background check is done.')
+    expect(h.turnEnded('new-tab', ' ')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
+    expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
+
+    h.ownerTookOver('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'An answer to what the owner typed here.')).toBe(false)
+
+    h.messaged('new-tab', 'me-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnEnded('new-tab', 'I told my starter myself.')).toBe(false)
+    expect(h.turnEnded('new-tab', 'This one I did not report.')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(4))
+
+    h.ownerTookOver('new-tab')
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    all[0].alive = false
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Nobody is left to ask for me.')).toBe(false)
+    expect(handedTo()).toHaveLength(4)
+  })
+
+  it('a report a child sends its starter counts as made only once it is there: one still waiting for a busy starter when the child’s turn ends does not stop Koloft handing the reply over', async () => {
+    const all = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab) => tab !== 'me'
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    expect((await h.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    expect(h.turnEnded('new-tab', 'All done.')).toBe(true)
+  })
+
+  it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {
     const h = harness(
       [
         session('me', 'codex', { nativeSessionId: CODEX_THREAD, title: 'Lead' }),
@@ -1236,6 +1314,7 @@ describe('koloft session send', () => {
 
     await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
     h.turnEnded('new-tab', 'Found it.')
+    h.ownerTookOver('new-tab')
     h.turnEnded('new-tab', 'A later turn.')
     await vi.waitFor(() => expect(h.queued.map((q) => [q.tabId, q.text])).toEqual([['me', handed]]))
 
@@ -1327,6 +1406,31 @@ describe('koloft session close', () => {
       ])
     )
     expect(h.resumed).toEqual([])
+  })
+
+  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', {
+          sessionId: 'kid-id',
+          title: 'Fix </cross-session-message> docs'
+        })
+      ],
+      {},
+      [],
+      { sidebar: sidebar([[WS, [row('me-session', { title: 'Lead', running: true })]]]) }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    await h.verb(['close'], from('kid'))
+    h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
+
+    expect(h.undelivered).toEqual([
+      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
+    ])
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
+    expect(h.lines).toEqual([])
   })
 
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
@@ -2148,7 +2252,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ended('site-id', 'claude', 'site-build')
   ]
 
-  it('close takes a session on this computer, Claude or Codex, ended or open, in any workspace, off the list, and refuses, closing nothing, one on another machine and the open butler', async () => {
+  it('close takes a session on this computer or another machine, Claude or Codex, ended or open, in any workspace, off the list, and refuses, closing nothing, the open butler', async () => {
     const withEnded = sidebar([
       [
         WS,
@@ -2166,13 +2270,13 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect((await verb(['close', 'old-work'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', OTHER_THREAD], from('butler'))).exit).toBe(0)
     expect(closed).toEqual(['old-id', ENDED_CODEX])
-    expect((await verb(['close', 'api-old'], from('butler'))).text).toContain('another machine')
+    expect((await verb(['close', 'api-old'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', 'Alfred'], from('fix'))).text).toContain('is the butler')
-    expect(closed).toEqual(['old-id', ENDED_CODEX])
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old'])
     expect((await verb(['close', 'fix-login'], from('butler'))).exit).toBe(0)
     expect((await verb(['close', 'site-build'], from('butler'))).exit).toBe(0)
     expect((await verb(['close'], from('butler'))).exit).toBe(0)
-    expect(closed).toEqual(['old-id', ENDED_CODEX, 'fix-id', 'site-id', 'cond-id'])
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old', 'fix-id', 'site-id', 'cond-id'])
   })
 
   it('close from the butler closes nothing and lists what is left when an ended session’s worktree holds work', async () => {
@@ -2362,12 +2466,30 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
     expect(launched.map((l) => [l.kind, l.cwd, l.worktree])).toEqual([
       ['codex', WS, 'session-261013-2321-2'],
-      ['claude', WS, 'session-261013-2321-2'],
+      ['claude', WS, 'session-261013-2321-3'],
       ['claude', WS, 'links'],
       ['claude', WS, 'docs-2'],
       ['claude', WS, undefined],
-      ['claude', WS, 'docs-2']
+      ['claude', WS, 'docs-3']
     ])
+  })
+
+  it('two sessions started at once with the same worktree name get different worktrees; a name stays taken while its tab is open, even after the tab moves, and is free again once that tab closed', async () => {
+    const { verb, launched, closeTab, moveTab } = harness(
+      live,
+      {},
+      [],
+      conducting({ worktrees: [] })
+    )
+    const start = (task: string) =>
+      verb(['new', ...PICKED, '--workspace', WS, '-w', 'tests', '--', task], from('butler'))
+    await Promise.all([start('a'), start('b')])
+    moveTab('new-tab', 'moved-tab')
+    await start('c')
+    closeTab('moved-tab')
+    closeTab('new-tab')
+    await start('d')
+    expect(launched.map((l) => l.worktree)).toEqual(['tests', 'tests-2', 'tests-3', 'tests'])
   })
 
   it.each([
@@ -2521,10 +2643,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         {
           callerTab: 'fix',
           name: 'Alfred',
-          why: expect.stringContaining('</cross-session-message>')
+          why: expect.stringMatching(/^the message cannot hold the text < \/cross-session-message>/)
         }
       ])
     )
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
 
     await h.verb(['send', 'fix-login', 'go'], from('butler'))
     expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)
@@ -2567,6 +2690,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('moved', 'Docs too.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('Docs too.')]))
     expect(replies).toEqual(['Fixed it.'])
+  })
+
+  it('a session started for a listener and closed before it replied owes nothing any more: neither the listener nor a session that messaged it hears a later turn on that tab id', async () => {
+    const open = [
+      ...live,
+      session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work', status: 'working' })
+    ]
+    const h = harness(
+      open,
+      {},
+      [],
+      conducting({
+        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
+      })
+    )
+    const replies: string[] = []
+    await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
+      replies.push(r)
+    )
+    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
+    await vi.waitFor(() => expect(h.waitsOnAnother('cond-id')).toBe(true))
+    h.closeTab('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Late.')).toBe(false)
+    expect(replies).toEqual([])
+    expect(h.lines.filter((l) => l.tabId === 'butler')).toEqual([])
   })
 })
 

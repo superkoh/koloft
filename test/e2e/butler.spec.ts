@@ -203,6 +203,35 @@ function peerLines(env: E2EEnv): string {
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''
 }
 
+function codexLaunchDirs(env: E2EEnv): string[] {
+  const f = path.join(env.home, 'fake-codex-calls.jsonl')
+  if (!fs.existsSync(f)) return []
+  return fs
+    .readFileSync(f, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { cwd: string }).cwd)
+}
+
+const HELPER_KINDS = [
+  {
+    named: 'a Claude Code',
+    backend: 'claude',
+    install: (): void => {},
+    launchedIn: (env: E2EEnv): string[] =>
+      readAllCalls(env)
+        .slice(1)
+        .map((c) => c.cwd)
+  },
+  { named: 'a Codex', backend: 'codex', install: installCodex, launchedIn: codexLaunchDirs },
+  {
+    named: 'an Antigravity',
+    backend: 'agy',
+    install: installAgy,
+    launchedIn: (env: E2EEnv): string[] => agySessionCalls(env).map((c) => c.cwd)
+  }
+] as const
+
 const AGY_EVERYWHERE = {
   assist: { backend: 'agy' },
   sessionMethods: {
@@ -350,27 +379,32 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('a Codex helper in the butler’s folder whose tab is closed shows as closed under the butler row, though that folder is no pinned workspace', async ({
-    env
-  }) => {
-    installCodex(env)
-    const { app, page, close } = await launched(env)
-    try {
-      await openButler(page)
-      const start = {
-        tabId: await butlerTabId(page, env),
-        line: `/koloft session new ${picksFor('codex')} --backend codex -- look into the logs\r`
+  for (const helper of HELPER_KINDS) {
+    test(`${helper.named} helper in the butler’s folder whose tab is closed shows as closed under the butler row, though that folder is no pinned workspace`, async ({
+      env
+    }) => {
+      helper.install(env)
+      const { app, page, close } = await launched(env)
+      try {
+        await openButler(page)
+        const start = {
+          tabId: await butlerTabId(page, env),
+          line: `/koloft session new ${picksFor(helper.backend)} --backend ${helper.backend} -- look into the logs\r`
+        }
+        await page.evaluate(({ tabId, line }) => window.api.terminal.write(tabId, line), start)
+        const helperRow = butlerHelperRows(page)
+        await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect(helper.launchedIn(env).map((dir) => fs.realpathSync(dir))).toEqual([
+          fs.realpathSync(butlerFolder(env))
+        ])
+        await switchToRow(page, helperRow)
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(helperRow).toHaveClass(/\bcold\b/)
+      } finally {
+        await close()
       }
-      await page.evaluate(({ tabId, line }) => window.api.terminal.write(tabId, line), start)
-      const helperRow = butlerHelperRows(page)
-      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      await switchToRow(page, helperRow)
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(helperRow).toHaveClass(/\bcold\b/)
-    } finally {
-      await close()
-    }
-  })
+    })
+  }
 
   test('a to-do helper in the butler’s folder ends the way the to-do method says: it reports to the butler, then koloft session close takes its tab and row away for good', async ({
     env
@@ -683,7 +717,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('the butler closes an ended Claude session and an ended Codex session for good, and is refused an ended session on another machine, which stays listed', async ({
+  test('the butler closes an ended Claude session, an ended Codex session and an ended session on another machine for good', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -716,9 +750,9 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await expect(wsRows(page, 'ws-b')).toHaveCount(0)
 
       expect(await koloftSays(page, "session close 'Yesterday on the build machine'")).toContain(
-        'runs on another machine'
+        'Closing "Yesterday on the build machine" now'
       )
-      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
     } finally {
       await close()
       killFakeRemote(env)

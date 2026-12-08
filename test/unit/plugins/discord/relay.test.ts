@@ -131,7 +131,6 @@ function setup(
     download: async () => Buffer.from(''),
     owner: () => OWNER,
     ownerAway: () => true,
-    ownerWrote: () => {},
     butlerName: () => 'Assist',
     destinationOf: (c) => (c === CHANNEL ? conductor : undefined),
     channels: () => [
@@ -1354,6 +1353,55 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(relay.reaches(TAB)).toBe(false)
   })
 
+  it('a Discord message that could not be delivered keeps the mark of an earlier one whose turn still runs, so that turn’s reply still answers in Discord', async () => {
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: async (_tab: string, line: string) => {
+        if (line.includes('second')) throw new Error('The socket closed.')
+      }
+    })
+    relay.onMessage(message('604', OWNER, 'first'))
+    relay.onMessage(message('605', OWNER, 'second'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('605'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Done with the first.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Done with the first.')
+  })
+
+  it('a Discord message that fails after the earlier one’s turn already ended does not bring that turn’s mark back', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: (_tab: string, line: string) =>
+        line.includes('second')
+          ? new Promise<void>((_, reject) => (fail = reject))
+          : Promise.resolve()
+    })
+    relay.onMessage(message('606', OWNER, 'first'))
+    relay.onMessage(message('607', OWNER, 'second'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.turnEnded(TAB, turn('Done with the first.', '[Discord] first'))
+    expect(relay.reaches(TAB)).toBe(false)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('607'))
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message that fails after the turn a room was opened for already ended does not bring that room’s mark back', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: () => new Promise<void>((_, reject) => (fail = reject))
+    })
+    relay.roomOpened(TAB)
+    relay.onMessage(message('608', OWNER, 'second'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('608'))
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
   it('a Claude question held at the Mac is posted from what is still open when the owner leaves', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
@@ -1417,7 +1465,7 @@ describe('DiscordRelay: Koloft telling a conductor something', () => {
 
 // AGY§8
 describe('DiscordRelay: an Antigravity butler that has no conversation yet', () => {
-  it('types an owner message as its first prompt as soon as it shows its prompt, without waiting for a bind, and types the next one only once that bound it', async () => {
+  it('types an owner message as its first prompt as soon as it shows its prompt, without waiting for a bind, and hands the next one over only once that bound it', async () => {
     let prompt = false
     let key: string | undefined
     let looked = 0

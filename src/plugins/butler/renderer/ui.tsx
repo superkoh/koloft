@@ -14,10 +14,8 @@ import {
   BUTLER_RENAME,
   BUTLER_ROW_PART,
   BUTLER_SET_UP,
-  BUTLER_STRIP,
-  OWNER_ASLEEP_SWITCH
+  BUTLER_STRIP
 } from '../plugin'
-import { OwnerAsleepSwitch } from './OwnerAsleepSwitch'
 import { ButlerRow, RenameButlerDialog } from './ButlerRow'
 import { ButlerSettings } from './ButlerSettings'
 import { ButlerSetUpDialog } from './SetUpDialog'
@@ -33,8 +31,7 @@ export const ui: PluginUi = {
     [BUTLER_STRIP]: InstructionsStrip,
     [BUTLER_INSTRUCTIONS]: InstructionsDialog,
     [BUTLER_FRESH]: FreshConversationDialog,
-    [BUTLER_PAGE]: ButlerSettings,
-    [OWNER_ASLEEP_SWITCH]: OwnerAsleepSwitch
+    [BUTLER_PAGE]: ButlerSettings
   },
   fills: [
     fill(LANDING_AFTER_CLOSE, butlerLanding),

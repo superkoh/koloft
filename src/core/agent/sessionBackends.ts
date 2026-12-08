@@ -1,4 +1,5 @@
 import type {
+  AccountMeta,
   AttentionSubject,
   BackendAvailability,
   BackendId,
@@ -93,7 +94,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
   ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
-  accountItPicked(tabId: string): string | undefined
+  accountItPicked(tabId: string): Pick<AccountMeta, 'name' | 'kind'> | undefined
   peerNames(): (key: string) => Promise<string | null>
   runningElsewhere(key: string): boolean | Promise<boolean>
   workStillRunning(tabId: string): Promise<boolean>
@@ -131,7 +132,7 @@ const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
   prompted(tabId: string): void
-  bound(tabId: string, key: string, idleCompaction: boolean): void
+  bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
   clearAttention(tabId: string): void
   open(tabId: string, target: string): void
@@ -140,6 +141,8 @@ export interface SessionLifecycle {
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
+
+const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
 
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
@@ -173,7 +176,7 @@ export class SessionBackends {
       case 'bound':
         this.cleanExitAt.delete(tabId)
         if (!event.idleCompaction) this.lifecycle.clearAttention(tabId)
-        return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction)
+        return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction, !!event.startedOver)
       case 'exited':
         return this.exited(tabId, event.clean, { title: event.title, sessionId: event.sessionId })
       case 'open':
@@ -207,13 +210,13 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(`Session backend is unavailable: ${id}`)
+    if (!backend) throw new Error(unavailable(id))
     return backend
   }
 
   private ownerOfSession(key: string): SessionBackend | undefined {
     const identity = identityOf(key)
-    return identity && this.get(identity.backendId)
+    return identity && this.adapters.get(identity.backendId)
   }
 
   aliveTabFor(key: string): string | undefined {
@@ -454,13 +457,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  private builtOwnerOf(key: string): SessionBackend | undefined {
-    const identity = identityOf(key)
-    return identity && this.adapters.get(identity.backendId)
-  }
-
   endOnTheMachine(host: string, key: string): void {
-    this.builtOwnerOf(key)?.endOnTheMachine(host, key)
+    this.ownerOfSession(key)?.endOnTheMachine(host, key)
   }
 
   async waitGoneFromTheMachine(
@@ -468,7 +466,7 @@ export class SessionBackends {
     key: string,
     machine: MachineReach
   ): Promise<LeftTheMachine> {
-    const owner = this.builtOwnerOf(key)
+    const owner = this.ownerOfSession(key)
     const gone = (): boolean =>
       machine.connected(host) && (!owner || owner.goneFromTheMachine(host, key))
     machine.poke(host)
@@ -523,6 +521,8 @@ export class SessionBackends {
 
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
-    return this.get(kind).accountUsable() ? null : this.noAccountMessage(kind)
+    const backend = this.adapters.get(kind)
+    if (!backend) return unavailable(kind)
+    return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }

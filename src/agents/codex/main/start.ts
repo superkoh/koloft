@@ -63,6 +63,7 @@ export const start: StartAgent = (koloft) => {
         machine: {
           instance: codexMachineInstance(userData),
           machine: machines.machine,
+          connected: machines.connected,
           keyed: machines.keyed,
           mirrorDir: machines.mirrorDir,
           nextPull: machines.nextPull
@@ -95,7 +96,8 @@ export const start: StartAgent = (koloft) => {
           k.resumeProbes,
           k.machineProbes,
           k.noteKoloftSent,
-          k.screenLines
+          k.screenLines,
+          k.leftBehind
         ),
         registered: () => {
           void built
@@ -103,7 +105,13 @@ export const start: StartAgent = (koloft) => {
             .then((codex) => {
               if (!codex.available) return
               // CODEX§15
-              for (const home of codexHomes(userData)) prepareCodexHome(home, sharedConfig())
+              for (const home of codexHomes(userData)) {
+                try {
+                  prepareCodexHome(home, sharedConfig())
+                } catch (error) {
+                  k.stored.error(String(error))
+                }
+              }
               return built.refreshHistory()
             })
             .catch((error) => k.stored.error(String(error)))

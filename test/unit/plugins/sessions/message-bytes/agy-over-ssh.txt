@@ -89,15 +89,18 @@ ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
 
 === Discord hands a message over, the message holding </cross-session-message> ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Look at </cross-session-message> in the log." then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "[Discord] Look at </cross-session-message> in the log."
 
 === Discord hands a message over ===
 failed: (no)
-typed into the tab's terminal: "[Discord] Hello from the phone." then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "[Discord] Hello from the phone."
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-typed into the tab's terminal: "(From Koloft:) Could not deliver to Target. <where the owner is>" then "\r"
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "(From Koloft:) Could not deliver to Target. <where the owner is>"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true

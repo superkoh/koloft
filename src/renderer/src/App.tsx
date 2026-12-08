@@ -91,7 +91,7 @@ import {
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
 import { unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
-import { lastLinesOnceWritten, writeOnScreen } from './terminalScreens'
+import { lastLinesOnceWritten, markProgramEnded, writeOnScreen } from './terminalScreens'
 import { requestCloseSession, requestCloseTab } from './closeFlow'
 import {
   allDirty,
@@ -310,8 +310,6 @@ export default function App(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const keepAwake = useStore((s) => s.settings.keepAwake)
-  const asleep = useStore((s) => s.settings.ownerAsleepSince !== null)
-  const heldAwake = keepAwake || asleep
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
   const centrePage = useStore((s) => s.centrePage)
@@ -1030,6 +1028,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const off = window.api.terminal.onExit((e) => {
+      markProgramEnded(e.id)
       const runStarted = fillsOf(STARTED_BEFORE_EXIT)
         .map((started) => started(e.id))
         .some(Boolean)
@@ -1666,27 +1665,18 @@ export default function App(): JSX.Element {
         <div className="side-me">
           <TopbarUsage />
           <button
-            className={'tb-ico' + (heldAwake ? ' on' : '')}
-            aria-disabled={asleep}
+            className={'tb-ico' + (keepAwake ? ' on' : '')}
             onClick={() => {
-              if (asleep) return
               const on = !keepAwake
               setSettings({ ...useStore.getState().settings, keepAwake: on })
               void window.api.settings.set({ keepAwake: on })
             }}
-            title={
-              asleep
-                ? "Kept awake while you're asleep"
-                : keepAwake
-                  ? 'Keeping Mac awake — click to allow sleep'
-                  : 'Keep Mac awake'
-            }
+            title={keepAwake ? 'Keeping Mac awake — click to allow sleep' : 'Keep Mac awake'}
             aria-label="Keep Mac awake"
-            aria-pressed={heldAwake}
+            aria-pressed={keepAwake}
           >
             <IconKeepAwake size={20} />
           </button>
-          <PartsAt place="sidebar-foot" />
           <button
             className="tb-ico"
             onClick={() => setSettingsOpen(true)}

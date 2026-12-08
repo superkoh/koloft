@@ -5,8 +5,9 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { spawnSync } from 'child_process'
 import {
+  bashEnvFileIn,
+  forgetAnOuterKoloftsShellFiles,
   removeOpenShim,
-  unlessInAKoloftRunsShim,
   writeOpenShim,
   type OpenShim
 } from '../../src/main/openShimScript'
@@ -186,13 +187,18 @@ describe('Codex open shim dotfile folder', () => {
         ownedByThisRun(randomUUID()),
         undefined
       )
-      const zdotdirInOuterTab = loginShell(outer.zdotDir, 'printf %s "$ZDOTDIR"').stdout
+      const innerEnv: NodeJS.ProcessEnv = {
+        ZDOTDIR: loginShell(outer.zdotDir, 'printf %s "$ZDOTDIR"').stdout,
+        BASH_ENV: bashEnvFileIn(outer.shimDir)
+      }
+      forgetAnOuterKoloftsShellFiles(innerEnv)
+      expect(innerEnv, label).toStrictEqual({})
       removeOpenShim(outer)
       fs.rmSync(ran, { force: true })
       const inner = writeOpenShim(
         path.join(base, `inner-${i}`),
         ownedByThisRun(randomUUID()),
-        unlessInAKoloftRunsShim(zdotdirInOuterTab)
+        innerEnv.ZDOTDIR
       )
       try {
         const res = loginShell(inner.zdotDir, 'command -v open')
@@ -206,6 +212,25 @@ describe('Codex open shim dotfile folder', () => {
       } finally {
         removeOpenShim(inner)
       }
+    }
+  })
+
+  it("keeps a ZDOTDIR and BASH_ENV of the owner's own at start, as only an outer Koloft tab's are dropped", () => {
+    const own = { ZDOTDIR: path.join(base, '.config/zsh'), BASH_ENV: path.join(base, '.bashrc') }
+    const env: NodeJS.ProcessEnv = { ...own }
+    forgetAnOuterKoloftsShellFiles(env)
+    expect(env).toEqual(own)
+  })
+
+  it('gives back the ZDOTDIR the outer Koloft itself was started with when its tab passes on its own folder', () => {
+    const users = path.join(base, "it's zsh")
+    const outer = writeOpenShim(path.join(base, 'outer-own'), ownedByThisRun(randomUUID()), users)
+    try {
+      const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir }
+      forgetAnOuterKoloftsShellFiles(env)
+      expect(env).toStrictEqual({ ZDOTDIR: users })
+    } finally {
+      removeOpenShim(outer)
     }
   })
 

@@ -1,6 +1,6 @@
 # Koloft plugin format
 
-Format version 2. Only plugins built into Koloft exist.
+Format version 3. Only plugins built into Koloft exist.
 
 This page says what a Koloft plugin is, what its manifest (the plain-data file that says what
 the plugin is and what it owns) contains, and how a plugin's code plugs into Koloft. It is
@@ -24,7 +24,7 @@ it is done.
   agent's own manifest (`src/agents/<id>/agent.ts`) holds that part
   ([Text blocks](#text-blocks), [Assist jobs](#assist-jobs)).
 - The shape of the manifest and of what a plugin registers through is pinned for format
-  version 2. Changing it fails Koloft's typecheck until the change is pinned or the version
+  version 3. Changing it fails Koloft's typecheck until the change is pinned or the version
   goes up ([Format version](#format-version)).
 - A change that adds a registration (a moment, a slot, a UI entry, a command, a setting) or
   changes a pinned shape updates this page, and the pin in `test/unit/pluginFormat.test.ts`,
@@ -108,7 +108,7 @@ hears are in [Moments](#moments).
 | Sessions core | `help`, `session`, `workspace`, `instructions` | yes | — | — | `title`, `handover`, `turn` |
 | Workbench | `open`, `diff`, `note` | yes | — | — | `docs` |
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
-| Butler | — | yes | `butler`, `butlerSession`, `ownerAsleepSince`, with a page | 8 | `route` |
+| Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
 | Inbox | `inbox` | yes | — | 2 | — |
 | Scheduled tasks | `cron` | yes | — | 2 | — |
 | GitHub | `gh` | yes | — | — | — |
@@ -181,7 +181,7 @@ the types a plugin registers with.
 | `src/core/switches.ts` | `pluginStates`, `pluginStateOf` and `turnedOffLine`: which plugins are on ([Switches](#switches)) |
 | `src/core/hints.ts` | `HINT_IDS`, `hintOn` and `tipNumber`: the app's tips and the plugins' ([Tips](#tips)) |
 | `src/core/assistModels.ts` | the `ModelAndEffort` type, the model every account of an agent takes (`EVERY_ACCOUNT_TAKES`, built from the agents' manifests), and the `AssistJob` and `Assist` types, so a plugin can take Assist as a function |
-| `src/core/presence.ts` | `OwnerPresence`: where the owner is. `where()` answers `at-the-mac`, `away` or `asleep`, and `listenToSleep` tells a plugin when the night starts and ends. A plugin asks it and never works this out itself |
+| `src/core/presence.ts` | `OwnerPresence`: where the owner is. `where()` answers `at-the-mac` or `away`. A plugin asks it and never works this out itself |
 | `src/core/ownerWaits.ts` | `OwnerWaits`: a plugin marks a session as waiting on the owner, and clears that mark, with no other way to reach the attention marks |
 | `src/core/ownerInstructions.ts` | the versions of the owner's Instructions, the edits an agent may propose to them, and the one way a list of versions is saved under a byte limit, by the owner or by an agent the owner agreed with |
 | `src/core/webPage.ts` | `WebPage`: one Workbench web page a plugin may run a script in |
@@ -254,7 +254,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `2` | the format version this manifest is written for |
+| `formatVersion` | the number `3` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -292,7 +292,7 @@ what reads the field today.
 | `assistJobs` | list of `{ id, name, does, kind }` | its Assist jobs ([Assist jobs](#assist-jobs)) | `ASSIST_JOBS` |
 | `skills` | list of `{ name, group }` | the whole skills the plugin owns. `name` is the skill's own name and the name of its folder. `group` is the name of the package the skill is handed to an agent in; an agent that lists skills by package shows the skill as `group:name`. Sessions core lists `koloft` in the group `koloft` (the skill that holds the `koloft` guide), Docs writing lists `koloft-docs` in the group `koloft-docs` (Koloft's skill for writing documents) | no code yet: `src/main/agentPlugin.ts` still writes both skills from names of its own, and the unit test `test/unit/agentPlugin.test.ts` holds that they are the names listed here |
 | `mcpServers` | list of `{ name, command, args }` | MCP servers the plugin adds to sessions; a place kept for later, which no step plans to fill yet | nothing; no manifest fills it |
-| `hookMomentRules` | list of rules, each `{ moment: 'message-arrives', match: { isExactly }, countsAs: 'not-the-owners-words' }`, `{ moment: 'message-arrives', match: { opensWith }, ifNotSentByKoloft, countsAs }` or `{ moment: 'turn-about-to-end', whileSwitchIsOn, say }` | what the agents' hook scripts do at two moments. When a message reaches a session: a message that is exactly some text is let through and is not the owner's words; a message that opens with some text must have been sent by Koloft (`ifNotSentByKoloft` is the sentence added when it was not), and counts as the owner's words without its opening, or not as the owner's words (`countsAs`). No opening may be the start of another one, and all plugins together have at most one turn-about-to-end rule. When a turn is about to end: while the switch file `whileSwitchIsOn` is in the hook folder and does not list the tab, `say` is handed back once so the session goes on. Each agent's hook script is built from every plugin's rules, whole-message rules first, then in list order, whether the plugin is on or off; an agent without a moment uses only the part it can (Antigravity has no "a message arrives" moment, so it checks no proof and only skips the messages that are not the owner's words) | `messageArrivesRules`, `turnAboutToEndRules`, `openingsKoloftMustHaveSent` in `src/core/hookMoments.ts` |
+| `hookMomentRules` | list of rules, each `{ moment: 'message-arrives', match: { isExactly }, countsAs: 'not-the-owners-words' }` or `{ moment: 'message-arrives', match: { opensWith }, ifNotSentByKoloft, countsAs }` | what the agents' hook scripts do when a message reaches a session: a message that is exactly some text is let through and is not the owner's words; a message that opens with some text must have been sent by Koloft (`ifNotSentByKoloft` is the sentence added when it was not), and counts as the owner's words without its opening, or not as the owner's words (`countsAs`). No opening may be the start of another one. Each agent's hook script is built from every plugin's rules, whole-message rules first, then in list order, whether the plugin is on or off; an agent without a moment uses only the part it can (Antigravity has no "a message arrives" moment, so it checks no proof and only skips the messages that are not the owner's words) | `messageArrivesRules`, `openingsKoloftMustHaveSent` in `src/core/hookMoments.ts` |
 
 ## How a plugin plugs in
 
@@ -525,7 +525,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `owners-ai-folder-koloft` | Sessions core, Scheduled tasks, GitHub, Discord, Todo; sentences in the butler's prompt that hold for every session in its folder, so its helpers get them too |
 | slot | `owners-ai-koloft` | Sessions core, GitHub, Discord, Todo; sentences in the butler's prompt about the `koloft` command |
 | slot | `owners-ai-discord-arrives-as` | Discord; half a sentence in its part of the butler's prompt, for an agent that answers yes to `passedOnMessageShowsAsFromAnotherSession` |
-| slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where the butler itself reads the reply (its own `koloft session answer`, and its report of what Koloft answered while the owner slept) |
+| slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where the butler itself reads the reply (its own `koloft session answer`) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |
 | slot | `away-digest-more` | Todo; the end of the away digest's "And N more" sentence |
@@ -730,7 +730,6 @@ These are the places an entry can have:
 |---|---|
 | `sidebar-head` | pinned above the sessions list |
 | `sidebar-row` | inside the sessions list, above the workspaces; a part there can draw a workspace's session rows the way the sidebar does |
-| `sidebar-foot` | in the sidebar's foot, between "Keep Mac awake" and Settings |
 | `centre-page` | a page over the terminal |
 | `below-terminal` | under the centre terminal, inside its frame; each part decides itself whether it shows |
 | `dialog` | a dialog |
@@ -742,7 +741,7 @@ These are the `ui` entries today:
 | Plugin | Entry ids and places |
 |---|---|
 | Browser control | `browser-control` (settings-page) |
-| Butler | `butler-row` (sidebar-row); `butler-strip` (below-terminal); `owner-asleep` (sidebar-foot); `butler-rename`, `butler-set-up`, `butler-instructions`, `butler-fresh` (dialog); `butler` (settings-page) |
+| Butler | `butler-row` (sidebar-row); `butler-strip` (below-terminal); `butler-rename`, `butler-set-up`, `butler-instructions`, `butler-fresh` (dialog); `butler` (settings-page) |
 | Inbox | `inbox-row` (sidebar-head); `inbox-page` (centre-page) |
 | Scheduled tasks | `scheduled-jobs-dialog` (dialog); `scheduled-jobs` (palette-item) |
 | Discord | `discord-bind` (dialog); `discord` (settings-page) |
@@ -764,7 +763,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `row-extras` | `{ row, useExtras }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
 | `row-set-up` | `{ row, setUp(settings) }`: whether another plugin's sidebar row counts as set up | Discord, for `butler-row` |
 | `plugin-set-up` | `{ plugin, useLabel, run }`: a "Set up" button on the plugin's own row in Settings ▸ Plugins, shown while it was never set up | Discord ("Set up with Alfred") |
-| `owner-reach` | the name of a place outside this window where the owner talks to the butler. Settings ▸ Assist, the butler's row in Settings and its rename dialog name it while its plugin is on; the Welcome page's phone invites the owner to connect it unless the owner turned its plugin off | Discord ("Discord") |
+| `owner-reach` | `{ name, connected(settings) }`: a place outside this window where the owner talks to the butler, and whether the owner has it set up. Settings ▸ Assist, the butler's row in Settings and its rename dialog name it while its plugin is on; the Welcome page's phone shows it unless the owner turned its plugin off, and invites the owner to connect it only while `connected` is false | Discord (`"Discord"`, connected while a channel is bound) |
 | `row-mark` | `{ at, useMarkOf, Mark }`: a mark at the start of a session row's title (`at: 'title'`) or second line (`at: 'sub'`) | Scheduled tasks (title), Butler (sub: "started by …") |
 | `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. `useWatch` is called once from the app; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
 | `workspace-line` | `{ useWatch, Line }`: a line under a workspace's head, above its rows | Scheduled tasks |
@@ -872,8 +871,7 @@ announces.
   order it listened. A listener that must hear after a plugin later on the list passes that
   plugin's id in `listen`'s fourth argument, `afterPlugins`; an id there that is not on the
   list throws. Discord passes `passwords` for `tab-exited`, so a tab's password cards end
-  before its Discord room closes. (The Inbox and the butler pass `sessions` for `turn-ended`;
-  as Sessions core is first on the list, that changes nothing today.)
+  before its Discord room closes.
 - **Answers.** Every listener has heard the moment by the time `announce` settles. A listener
   may hand back a sentence; `announce` resolves to every sentence, in listener order.
 - **Failures.** A listener that throws or rejects does not stop the others. Once all have
@@ -901,7 +899,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `turn-ended` | `TurnEnded` | a turn ended | Sessions core, Workbench, Butler, Inbox, Discord |
 | `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core, Inbox |
 | `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Sessions core, Butler, Inbox, Scheduled tasks, Discord |
-| `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Butler, Scheduled tasks, Discord |
+| `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
 | `attention-changed` | the attention marks | the attention marks changed | Butler, Inbox |
@@ -1026,8 +1024,7 @@ export const start: PluginStart<
   `session` deps, which its own command and turn listener use, and gives it back as
   `sessionCommand`, with `pushToSessions`, its pushes to the window. It also gives back the
   helpers the app's own code calls, listed in its `main/appHelpers.ts`: the hook scripts
-  and files (`setupHooks`, `writeTabHookSettings`, `HOOK_SCRIPT`, …), the dialog readers
-  (`dialogView`), the steps of closing a session (`closingTree`,
+  and files (`setupHooks`, …), the steps of closing a session (`closingTree`,
   `whatIsLeft`, …) and
   the rest. Workbench's gives back the web-page parts it builds (`WebPages`,
   `SitePermissions`, `PageDialogs`, `PageDownloads`, `PageRouting`, `PageTools`),
@@ -1045,9 +1042,8 @@ export const start: PluginStart<
   which builds its `CronRunner` once Electron is ready, and `stop`. Passwords and sign-in's
   gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and the
   `sudo` shim files with `writeSudoShims`, which `src/main/index.ts` writes into the shim
-  folder when a switch changes and into the machine package. The Butler's gives back the
-  `OwnerAsleep` it builds, which the app asks whether Koloft answers a tab for the owner,
-  hands each new ask a tab shows, and tells to mark the machines again, and `buildButler` and `buildDigest`, which build its
+  folder when a switch changes and into the machine package. The Butler's gives back
+  `buildButler` and `buildDigest`, which build its
   `Butler` and `AwayDigest` once Electron is ready. Discord's gives back the `channels` it
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
   which the app reads to hold a tab open, place a card and tell the attention marks a turn
@@ -1117,8 +1113,7 @@ Browser control's `CdpOps`, Sessions core's `SessionRuntime`, `SessionBackends`,
 `AttentionTracker`, `StartedSessions`,
 `NewsJudge`, `SlashCommands`, `SleepingTabs` and `SessionSync` (its `TabLifecycle` takes
 no deps), the Inbox's `Inbox` and
-`KoloftInbox`, the Butler's
-`OwnerAsleep` and Discord's tab channels and phone copier do, or through the `BuildLater`
+`KoloftInbox` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
 `InstructionAsks`, `HandOver` and `WorkspaceManager`, Passwords and sign-in's `SecretAsks`, the
 Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
@@ -1163,7 +1158,8 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `2`. Version 2 took out everything a
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `3`. Version 3 took out the `sidebar-foot`
+place of a `ui` entry and the `turn-about-to-end` kind of `hookMomentRules`. Version 2 took out everything a
 manifest wrote by an agent's name: a text block's own text for one agent or one model, and a
 job's model for each agent. It also changed what `question-asked` carries and what a
 manifest's `skills` holds. A built-in manifest writes
@@ -1237,14 +1233,13 @@ files directly. The check lists both as breaking the rule
 
 `npm run check:plugin-imports` lists each import under `src/` that breaks the rule; it does
 not read the tests. It only reports and never fails the build. On `main` at the commit this
-page was last checked against, it listed 559 imports, in five kinds:
+page was last checked against, it listed 552 imports, in four kinds:
 
 | Kind | Count | What it is |
 |---|---|---|
 | names a plugin outside the lists | 50 | app code, mostly `src/main/`, that imports a plugin's `api.ts`, `main/` or `shared/` files directly |
 | imports `src/shared/` | 294 | plugin code that imports `src/shared/`, which is not core |
 | imports app code outside `src/core` | 204 | plugin code that imports the app's own code, such as `src/main/` modules or the window's store, icons and slots |
-| imports the `api.ts` of a plugin not in its needs | 7 | Discord's code using Sessions core's `api.ts`, and Sessions core's hook scripts using Discord's and the Butler's |
 | imports a plugin past its `api.ts` and `windowApi.ts` | 4 | Discord's code that imports Sessions core's `main/` files for its question cards |
 
 ## Not built or not decided
@@ -1272,8 +1267,8 @@ These are not decided:
 - Whether a plugin may import `src/shared/` directly. `src/shared/` holds code Koloft's main
   process and window share today, and core itself imports from it.
 - What Koloft does with a manifest written for an older version after a bump, and what an
-  older Koloft does with a manifest that uses a field or value added later. At the bump to
-  version 2 every manifest was built in, so all moved at once and nothing reads a version 1
+  older Koloft does with a manifest that uses a field or value added later. At each bump so
+  far every manifest was built in, so all moved at once and nothing reads an older
   manifest.
 
 The owner decided that the format is built so that people outside the repository can write

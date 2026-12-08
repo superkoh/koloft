@@ -8,11 +8,28 @@ const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
 
 const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 
-const FAKE_CLAUDES_EFFORT = 'xhigh'
+export const FAKE_CLAUDES_EFFORT = 'xhigh'
+
+export const CACHE_SEGMENT = /\bcache\s(\d+m|cold)\b/
 
 const AGYS_OWN_EFFORT = /\blow\b/
 
 const CLAUDES_OWN_EFFORT_LEVEL = 'max'
+
+export function statusLineDrawnInto(out: string): string {
+  try {
+    return fs.readFileSync(out, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+export function promptCacheAfterAReply(home: string, expiresAt: number): void {
+  fs.writeFileSync(
+    path.join(home, 'fake-claude-prompt-cache'),
+    JSON.stringify({ warm: true, caching_observed: true, expires_at: expiresAt, miss_causes: {} })
+  )
+}
 
 export function claudeSettingsNameAnotherEffort(home: string): void {
   const file = path.join(home, '.claude', 'settings.json')
@@ -27,22 +44,45 @@ export async function claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
 ): Promise<void> {
   const drawn = (): Promise<void> =>
     expect
-      .poll(
-        () => {
-          try {
-            return fs.readFileSync(out, 'utf8')
-          } catch {
-            return ''
-          }
-        },
-        { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
-      )
+      .poll(() => statusLineDrawnInto(out), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
       .toContain(FAKE_CLAUDES_EFFORT)
   await drawn()
   fs.rmSync(out)
   fs.rmSync(folder, { recursive: true, force: true })
   await runIn(page, centerTerm(page), PROMPT_AFTER_THE_FOLDER_WENT)
   await drawn()
+}
+
+const INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS = '1000000'
+
+const A_COST_OF_A_DOLLAR_OR_MORE = /\$[1-9]\d*\.\d\d/
+
+export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
+  page: Page,
+  tabId: string,
+  agyHome: string
+): Promise<void> {
+  fs.writeFileSync(
+    path.join(agyHome, 'fake-agy-input-tokens'),
+    INPUT_TOKENS_OF_A_TURN_COSTING_DOLLARS
+  )
+  const first = 'a turn that costs something'
+  await runIn(page, centerTerm(page), first)
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
+    .toContain(`Answer to: ${first}`)
+  const next = 'the turn after it'
+  await runIn(page, centerTerm(page), next)
+  await expect
+    .poll(
+      async () => {
+        const text = await terminalText(page, tabId)
+        const at = text.lastIndexOf(next)
+        return at < 0 ? '' : text.slice(at)
+      },
+      { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
+    )
+    .toMatch(A_COST_OF_A_DOLLAR_OR_MORE)
 }
 
 export async function agyStatusLineDrawnAgainAfterItsFolderIsRemoved(

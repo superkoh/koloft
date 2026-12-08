@@ -18,8 +18,6 @@ import { PLUGINS } from '../../../src/plugins/list'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { SessionBackends, type SessionLifecycle } from '../../../src/core/agent/sessionBackends'
 import { SessionAsks } from '../../../src/plugins/sessions/main/sessionAsks'
-import { dialogView } from '../../../src/plugins/sessions/main/dialog'
-import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { SessionBackend } from '../../../src/core/agent/sessionBackends'
 import { followEachState, followEachTurn } from '../../../src/plugins/sessions/main/sessionHooks'
 import { markAnswerable } from '../../../src/agents/claude/main/claudeAsks'
@@ -35,7 +33,6 @@ import type {
 import { discordFollowsEachTurn } from '../../../src/plugins/discord/main/sessionHooks'
 import { start as startInbox } from '../../../src/plugins/inbox/main/start'
 import { CHANNELS as INBOX_CHANNELS } from '../../../src/plugins/inbox/shared/ipc'
-import { morningReport } from '../../../src/plugins/butler/main/ownerAsleep'
 import { askWiring } from '../../../src/main/askWiring'
 import type { World } from './agentTabs'
 
@@ -153,8 +150,7 @@ export class AskSurfaces {
     this.backends = new SessionBackends(lifecycle)
     this.wiring = askWiring({
       runtime: () => this.runtime,
-      agents: () => this.backends,
-      view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
+      agents: () => this.backends
     })
     this.asks = new SessionAsks({
       showsPromptBeforeBind: () => false,
@@ -237,7 +233,6 @@ export class AskSurfaces {
       },
       owner: () => OWNER,
       ownerAway: () => this.ownerAway,
-      ownerWrote: () => {},
       butlerName: () => 'Alfred',
       destinationOf: (channelId) => (channelId === CHANNEL ? destination : undefined),
       channels: () => [],
@@ -383,12 +378,6 @@ export class AskSurfaces {
     }
     this.relay.onMessage(m)
     return m
-  }
-
-  async ownerAsleepReport(tabId: string): Promise<string | undefined> {
-    const asked = await this.wiring.ownerAsleepAsked(tabId)
-    if (!asked) return undefined
-    return morningReport(60_000, [], [{ title: SESSION_TITLE, asked }])
   }
 }
 

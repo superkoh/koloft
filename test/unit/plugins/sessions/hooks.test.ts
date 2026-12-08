@@ -12,11 +12,9 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, isPackaged: false } }
 })
 
-import {
-  markOwnerAsleep,
-  opensAsOnlyKoloftSends
-} from '../../../../src/plugins/sessions/main/hooks'
+import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { quotedPrompt } from '../../../../src/main/hookFiles'
+import { sleep } from '../../../../src/core/sleep'
 import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
 import { NOT_FROM_THE_RELAY } from '../../../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../../../src/plugins/sessions/shared/hookRules'
@@ -36,8 +34,8 @@ import {
   seedOwnerWords
 } from '../../../../src/main/hookFiles'
 import { setupHookScripts } from '../../helpers/hookScripts'
+import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { ownerSays } from '../../../../src/shared/agentGuide'
-import { OWNER_ASLEEP_PUSH } from '../../../../src/plugins/butler/api'
 import {
   OWNER_WORDS_QUOTED_CHARS,
   handoverInOwnersLanguage,
@@ -80,12 +78,7 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('KOLOFT_') && !key.startsWith('TMUX') && key !== 'ANT_ACCOUNT')
-      env[key] = value
-  }
-  return { ...env, ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
 }
 
 function fire(
@@ -429,61 +422,28 @@ esac
     expect(fs.existsSync(noticeFile(regDir, 'tabStop'))).toBe(true)
   })
 
-  describe('while the owner is asleep', () => {
-    it('the hook tells the agent, word for word, to go on without the owner and leave only what cannot be undone', () => {
-      expect(OWNER_ASLEEP_PUSH).toBe(
-        '(From Koloft:) The owner is asleep: until they write to you themself, they cannot answer, approve or check anything. Do not stop to wait for them. If there is more you can do toward your task, do it now: where you would ask the owner, choose what you would recommend and note the choice in your report. Leave for the owner only what cannot be undone (merging, releasing, pushing to main, deleting on GitHub, spending money, accounts and passwords) and go on with the rest. If the task is done, or you truly cannot go on, end your turn and say plainly what is left and what the owner must do.'
-      )
-    })
-
-    const pushed = { decision: 'block', reason: `${OWNER_ASLEEP_PUSH}\n\n` }
-    const agyScript = path.join(os.tmpdir(), `koloft-agy-hook-${process.pid}.sh`)
-    beforeAll(() => fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT))
-    afterAll(() => fs.rmSync(agyScript, { force: true }))
-    const stops: Record<string, (tab: string, active: boolean) => string> = {
-      claude: (tab, active) =>
-        fire(tab, 'stop', { hook_event_name: 'Stop', stop_hook_active: active }),
-      codex: (tab, active) =>
-        spawnSync('bash', [codexReplyLanguage, 'stop'], {
-          input: JSON.stringify({ stop_hook_active: active }),
-          encoding: 'utf8',
-          env: hookEnv({
-            KOLOFT_CODEX_SAID: saidFile(regDir, tab),
-            KOLOFT_NOTICE: noticeFile(regDir, tab)
-          })
-        }).stdout,
-      agy: (tab) =>
-        spawnSync('sh', [agyScript, 'Stop'], {
-          input: JSON.stringify({ terminationReason: 'NO_TOOL_CALL', fullyIdle: true }),
-          encoding: 'utf8',
-          env: hookEnv({ KOLOFT_NOTICE: noticeFile(regDir, tab) })
-        }).stdout
-    }
-
-    // CC§21 CODEX§27 AGY§12
-    it.each(Object.keys(stops))(
-      'a %s turn about to end is pushed once to go on by itself, then ends as usual, and the next turn is pushed once again; the butler is never pushed, and once the owner is back no turn is',
-      (kind) => {
-        const stop = stops[kind]
-        markOwnerAsleep(regDir, ['butler-tab'])
-        expect(JSON.parse(stop('worker', false))).toEqual(pushed)
-        expect(stop('worker', true)).toBe('')
-        expect(JSON.parse(stop('worker', false))).toEqual(pushed)
-        expect(stop('worker', true)).toBe('')
-        expect(stop('butler-tab', false)).toBe('')
-        markOwnerAsleep(regDir, null)
-        expect(stop('worker', false)).toBe('')
-      }
+  // CC§34
+  it('a turn the model API ends with an error, which fires StopFailure and no Stop, ends the turn as a Stop would, and leaves a notice Koloft left unread for the next turn; a subagent’s StopFailure ends nothing', () => {
+    const settings = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabFail'), 'utf8')
     )
+    const event = settings.hooks.StopFailure[0].hooks[0].command.split(' ').pop()
+    const failed = {
+      hook_event_name: 'StopFailure',
+      error: 'rate_limit',
+      last_assistant_message: 'API Error: Request rejected (429)'
+    }
+    const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
+    fs.writeFileSync(noticeFile(regDir, 'tabFail'), noticeLine(moved))
 
-    it('a notice Koloft left still unread goes along with the push', () => {
-      const moved = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
-      fs.writeFileSync(noticeFile(regDir, 'tabBoth'), noticeLine(moved))
-      markOwnerAsleep(regDir, [])
-      expect(JSON.parse(stops.claude('tabBoth', false)).reason).toBe(
-        `${moved}\n\n${OWNER_ASLEEP_PUSH}\n\n`
-      )
-    })
+    expect(
+      fire('tabFail', event, { ...failed, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
+    ).toBe('')
+    expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
+
+    expect(fire('tabFail', event, failed)).toBe('')
+    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
   })
 
   // CC§5
@@ -702,6 +662,26 @@ esac
         tool_name: 'Read'
       })
     const writesIn = (lang: string): RegExp => new RegExp(`^The user writes ${lang}\\. `)
+    const agyReminderAfter = (...typed: string[]): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-said-'))
+      try {
+        const script = path.join(dir, 'hook')
+        fs.writeFileSync(script, AGY_HOOK_SCRIPT)
+        const transcript = path.join(dir, 'transcript.jsonl')
+        appendTranscript(
+          transcript,
+          typed.map((text) => ({ type: 'USER_INPUT', content: ownerTyped(text) }))
+        )
+        const out = spawnSync('sh', [script, 'PreInvocation'], {
+          input: JSON.stringify({ transcriptPath: transcript }),
+          encoding: 'utf8',
+          env: hookEnv()
+        }).stdout
+        return JSON.parse(out).injectSteps[0].ephemeralMessage
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
 
     // CC§17 CC§19
     it('quotes the latest prompt at the prompt and after every tool call; Stop and Notification print nothing', () => {
@@ -768,6 +748,21 @@ esac
         reminder(prompt('tabLangShort', '请先读 /tmp/x/remote-task.md'), 'UserPromptSubmit')
       ).toMatch(writesIn('Chinese'))
       expect(quotedPrompt(regDir, 'tabLangShort')).toBe('请先读 /tmp/x/remote-task.md')
+    })
+
+    // ADR-0031 AGY§8
+    it('in an Antigravity tab too, a newer input that shows no language — a Discord reply’s opening not counted — keeps the owner’s earlier words, a newer one that shows a language replaces them, and with none that shows one the earliest is quoted, as a Claude tab keeps its first', () => {
+      const quoteIn = (told: string): string => /«(.*)»/s.exec(told)![1]
+      expect(agyReminderAfter('先别改代码，帮我查一下', 'ok')).toMatch(writesIn('Chinese'))
+      expect(agyReminderAfter('先别改代码，帮我查一下', '[Discord] ok merge')).toMatch(
+        writesIn('Chinese')
+      )
+      for (const short of ['A', '1', 'merge', '/tmp/claude-501/x/remote-task.md', ''])
+        expect(quoteIn(agyReminderAfter('look at the failing test', short))).toBe(
+          'look at the failing test'
+        )
+      expect(quoteIn(agyReminderAfter('先别改代码', 'ok merge it'))).toBe('ok merge it')
+      expect(quoteIn(agyReminderAfter('A', 'ok'))).toBe('A')
     })
 
     // ADR-0031 CC§19 CODEX§27
@@ -855,6 +850,30 @@ esac
           )
         ).toBe('please look at the PR')
       expect(remindedQuote(tool('tabLangDc'), 'PostToolUse')).toBe('please look at the PR')
+    })
+
+    // CC§13 ADR-0031
+    it('an empty Discord message, only the relay’s mark, is no words of the owner’s: a Claude or Codex tab quotes nothing for it', () => {
+      prompt('tabDcEmpty', '[Discord]')
+      expect(fs.existsSync(path.join(regDir, 'tabDcEmpty.said'))).toBe(false)
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-empty-discord-'))
+      try {
+        const said = path.join(dir, 'codex.said')
+        const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: '[Discord]'
+          }),
+          encoding: 'utf8',
+          env: hookEnv({ KOLOFT_CODEX_SAID: said })
+        })
+        expect(res.status).toBe(0)
+        expect(fs.existsSync(said)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
     })
 
     // ADR-0028
@@ -1001,8 +1020,6 @@ esac
       const caller = { name: 'Global-conductor', id: 'abc-123', label: 'Claude' }
       const quotesAHandBack = `先跑测试，然后照这行回报：koloft session send zz ${RESULT_PLACEHOLDER}\n\nok`
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-agy-ho-'))
-      const agyScript = path.join(dir, 'hook')
-      fs.writeFileSync(agyScript, AGY_HOOK_SCRIPT)
       const codexSaid = path.join(dir, 'said')
       let fresh = 0
       const firstPrompt: Record<string, (text: string) => string> = {
@@ -1018,16 +1035,7 @@ esac
             'UserPromptSubmit'
           )
         },
-        agy: (text) => {
-          const transcript = path.join(dir, `${++fresh}.jsonl`)
-          appendTranscript(transcript, [{ type: 'USER_INPUT', content: ownerTyped(text) }])
-          const out = spawnSync('sh', [agyScript, 'PreInvocation'], {
-            input: JSON.stringify({ transcriptPath: transcript }),
-            encoding: 'utf8',
-            env: hookEnv()
-          }).stdout
-          return JSON.parse(out).injectSteps[0].ephemeralMessage
-        }
+        agy: (text) => agyReminderAfter(text)
       }
       for (const [agent, judge] of Object.entries(firstPrompt)) {
         expect(
@@ -1603,6 +1611,66 @@ esac
       fs.writeFileSync(path.join(regDir, `tabA4.${child.pid}.answer.json`), '{"late":true}')
       expect(await printed).toBe('{"late":true}')
       expect(fs.existsSync(path.join(regDir, 'tabA4.status.jsonl'))).toBe(false)
+    })
+
+    // CC§14
+    it("ended by claude's SIGTERM while it waits, it exits even under the Mac's own bash with a cleanup slow enough to outlast its one-second wait, instead of spinning a CPU core for good", async () => {
+      markAnswerable(regDir, 'tabSlowRm', true)
+      const slowRmBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-slow-rm-'))
+      const OUTLASTS_THE_ONE_SECOND_WAIT_S = 1.5
+      fs.writeFileSync(
+        path.join(slowRmBin, 'rm'),
+        `#!/bin/sh\nsleep ${OUTLASTS_THE_ONE_SECOND_WAIT_S}\nexec /bin/rm "$@"\n`,
+        { mode: 0o755 }
+      )
+      const env = hookEnv({ KOLOFT_ASK_GIVES_UP_AFTER_S: '60' })
+      const child = spawn('/bin/bash', [hookScript, regDir, 'tabSlowRm', 'ask'], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        env: { ...env, PATH: `${slowRmBin}:${env.PATH}` }
+      })
+      const closed = feed(child, ask)
+      try {
+        await vi.waitFor(() => expect(fs.existsSync(askOf(child, 'tabSlowRm'))).toBe(true))
+        child.kill('SIGTERM')
+        const ENDS_WITHIN_MS = 5000
+        const end = await Promise.race([
+          closed.then(() => 'ended'),
+          sleep(ENDS_WITHIN_MS).then(() => 'still running')
+        ])
+        expect(end).toBe('ended')
+        expect(hookFiles('tabSlowRm')).toEqual([])
+      } finally {
+        child.kill('SIGKILL')
+        fs.rmSync(slowRmBin, { recursive: true, force: true })
+      }
+    })
+
+    // CC§14
+    it('its folder removed while it waits, it stops waiting within a few seconds with no output, long before it would give up, instead of spinning a CPU core until then', async () => {
+      const ownReg = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-ask-gone-'))
+      markAnswerable(ownReg, 'tabGone', true)
+      const child = spawn(hookScript, [ownReg, 'tabGone', 'ask'], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        env: hookEnv({ KOLOFT_ASK_GIVES_UP_AFTER_S: '60' })
+      })
+      const printed = feed(child, ask)
+      const closed = new Promise<number | null>((resolve) => child.on('close', resolve))
+      try {
+        await vi.waitFor(() =>
+          expect(fs.existsSync(path.join(ownReg, `tabGone.${child.pid}.ask.json`))).toBe(true)
+        )
+        fs.rmSync(ownReg, { recursive: true, force: true })
+        const A_FEW_SECONDS_MS = 3000
+        const exit = await Promise.race([
+          closed,
+          sleep(A_FEW_SECONDS_MS).then(() => 'still waiting')
+        ])
+        expect(exit).toBe(0)
+        expect(await printed).toBe('')
+      } finally {
+        child.kill('SIGKILL')
+        fs.rmSync(ownReg, { recursive: true, force: true })
+      }
     })
 
     // CC§14

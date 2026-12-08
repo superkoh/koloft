@@ -7,6 +7,7 @@ import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './c
 import { inputEmulation } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
 import { loopbackPortOf, machinePageOf, urlOrNull } from '@shared/browserRoute'
+import { within } from '@core/within'
 import { namesThisMacsServer, reachesThisMacsServer } from '@core/thisMacsServers'
 
 export interface RelayDeps {
@@ -22,6 +23,16 @@ export interface RelayDeps {
 
 // PLATFORM§9
 const FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS = 180_000
+
+// PLATFORM§17
+const CLIENT_ACTION_TIMEOUT_MS = 5_000
+const CLIENT_WAITS_BETWEEN_TRIES_OF_ONE_ACTION_AT_MOST_MS = 500
+const QUIET_THAT_ENDS_AN_ACTION_MS = 2 * CLIENT_WAITS_BETWEEN_TRIES_OF_ONE_ACTION_AT_MOST_MS
+const AN_ACTION_STARTS_ON_THE_CLIENT_BEFORE_THE_RELAY_SEES_IT_BY_AT_MOST_MS = 500
+const INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS =
+  CLIENT_ACTION_TIMEOUT_MS - AN_ACTION_STARTS_ON_THE_CLIENT_BEFORE_THE_RELAY_SEES_IT_BY_AT_MOST_MS
+const INPUT_DROPPED_FOR_A_WORD =
+  'the person at the Mac is typing a word with an input method, so this input was dropped before your action timed out and never reached the page; try the action again'
 
 const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
 const NO_MAC_FILES_FOR_A_MACHINE =
@@ -261,6 +272,24 @@ function backendFor(client: Client): RelayBackend {
     await compositionDone()
     if (clients.get(client.tabId) !== client) throw new Error('the client disconnected')
   }
+  let commandsUnderway = 0
+  let lastCommandEndedAt = -Infinity
+  let actionStartedAt = 0
+  // PLATFORM§17
+  const commandArrives = (): void => {
+    const now = performance.now()
+    if (commandsUnderway === 0 && now - lastCommandEndedAt > QUIET_THAT_ENDS_AN_ACTION_MS)
+      actionStartedAt = now
+    commandsUnderway++
+  }
+  const commandEnds = (): void => {
+    commandsUnderway--
+    lastCommandEndedAt = performance.now()
+  }
+  const inputOnlyBeforeTheClientGivesUp = async (): Promise<void> => {
+    const left = actionStartedAt + INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS - performance.now()
+    await within(compositionDone(), Math.max(0, left), INPUT_DROPPED_FOR_A_WORD)
+  }
   return {
     targets: () =>
       client.sessionId ? visibleTo(client, snapshots.get(client.sessionId) ?? []) : [],
@@ -369,52 +398,67 @@ function backendFor(client: Client): RelayBackend {
       publishAttached(client)
     },
     forward: async (targetId, guestId, method, params, sessionId) => {
-      await fence(
-        () => reachesThisMac(method, params),
-        method === 'Page.navigate' ? NO_MAC_ADDRESS_FOR_A_MACHINE : NO_MAC_FILES_FOR_A_MACHINE
-      )
-      await afterUsersWord()
-      // PLATFORM§9
-      if (method === 'Page.captureScreenshot') {
-        await d.stage(client.sessionId, tabIdFor(targetId))
-      }
-      const wc = guestOf(guestId)
-      // PLATFORM§16
-      if (method === 'Page.reload' && !sessionId) {
-        if ((params as { ignoreCache?: boolean }).ignoreCache) {
-          wc.reloadIgnoringCache()
-        } else wc.reload()
-        return {}
-      }
-      const frameId = frameIds.get(targetId)
-      const emulated = inputEmulation(method, params)
-      const sendMethod = emulated ? 'Runtime.evaluate' : method
-      const sent = emulated
-        ? { expression: emulated, returnByValue: true }
-        : (swapIds(params, targetId, frameId) as object)
-      const call = sessionId
-        ? wc.debugger.sendCommand(sendMethod, sent, sessionId)
-        : wc.debugger.sendCommand(sendMethod, sent)
-      let timer: NodeJS.Timeout | undefined
+      commandArrives()
       try {
-        const result = await Promise.race([
-          call,
-          new Promise<never>((_ok, fail) => {
-            timer = setTimeout(
-              () =>
-                fail(
-                  new Error(
-                    `${method} did not answer within ${FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS}ms`
-                  )
-                ),
-              FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS
-            )
-          })
-        ])
-        return emulated ? {} : swapIds(result, frameId, targetId)
+        return await forwardNow(targetId, guestId, method, params, sessionId)
       } finally {
-        if (timer) clearTimeout(timer)
+        commandEnds()
       }
+    }
+  }
+  async function forwardNow(
+    targetId: string,
+    guestId: number,
+    method: string,
+    params: unknown,
+    sessionId?: string
+  ): Promise<unknown> {
+    await fence(
+      () => reachesThisMac(method, params),
+      method === 'Page.navigate' ? NO_MAC_ADDRESS_FOR_A_MACHINE : NO_MAC_FILES_FOR_A_MACHINE
+    )
+    if (method.startsWith('Input.')) await inputOnlyBeforeTheClientGivesUp()
+    await afterUsersWord()
+    // PLATFORM§9
+    if (method === 'Page.captureScreenshot') {
+      await d.stage(client.sessionId, tabIdFor(targetId))
+    }
+    const wc = guestOf(guestId)
+    // PLATFORM§16
+    if (method === 'Page.reload' && !sessionId) {
+      if ((params as { ignoreCache?: boolean }).ignoreCache) {
+        wc.reloadIgnoringCache()
+      } else wc.reload()
+      return {}
+    }
+    const frameId = frameIds.get(targetId)
+    const emulated = inputEmulation(method, params)
+    const sendMethod = emulated ? 'Runtime.evaluate' : method
+    const sent = emulated
+      ? { expression: emulated, returnByValue: true }
+      : (swapIds(params, targetId, frameId) as object)
+    const call = sessionId
+      ? wc.debugger.sendCommand(sendMethod, sent, sessionId)
+      : wc.debugger.sendCommand(sendMethod, sent)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const result = await Promise.race([
+        call,
+        new Promise<never>((_ok, fail) => {
+          timer = setTimeout(
+            () =>
+              fail(
+                new Error(
+                  `${method} did not answer within ${FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS}ms`
+                )
+              ),
+            FORWARD_TIMEOUT_OUTLASTS_CLIENT_TIMEOUTS_MS
+          )
+        })
+      ])
+      return emulated ? {} : swapIds(result, frameId, targetId)
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 }

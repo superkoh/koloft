@@ -141,20 +141,22 @@ case "$event" in
     ;;
   ask)
     # CC§14
-    ask="$reg/$tab.$$.ask.json"; answer="$reg/$tab.$$.answer.json"; tick="$reg/$tab.$$.tick"
-    trap 'rm -f "$ask" "$answer" "$tick"' EXIT
+    ask="$reg/$tab.$$.ask.json"; answer="$reg/$tab.$$.answer.json"; nap=""
+    trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; rm -f "$ask" "$answer"' EXIT
     trap 'exit 143' TERM
-    mkfifo "$tick" 2>/dev/null || exit 0
-    printf '%s' "$input" > "$ask.tmp" && mv "$ask.tmp" "$ask"
+    # PLATFORM§81
+    nap_a_second() { sleep 1 >/dev/null 2>&1 & nap=$!; wait "$nap"; }
+    { printf '%s' "$input" > "$ask.tmp" && mv "$ask.tmp" "$ask"; } 2>/dev/null || exit 0
     while [ ! -f "$answer" ]; do
+      [ -d "$reg" ] || exit 0
       if [ "$SECONDS" -ge "\${KOLOFT_ASK_GIVES_UP_AFTER_S:-${ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S}}" ]; then
         rm -f "$ask"
-        read -t 1 <> "$tick"
+        nap_a_second
         [ -f "$answer" ] && break
         log_ask
         exit 0
       fi
-      read -t 1 <> "$tick"
+      nap_a_second
     done
     cat "$answer"
     ;;
@@ -185,8 +187,13 @@ case "$event" in
     wrote="$(shell_wrote "$where" "$key")"
     [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
     ;;
-  prompt|stop|notify)
+  prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
+    # CC§34
+    if [ "$event" = "stop-failed" ]; then
+      case "$input" in *'"agent_id"'*) exit 0 ;; esac
+      event="stop"
+    fi
     msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
@@ -353,6 +360,8 @@ export function hookSettings(
       UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('prompt') }] }],
       PreCompact: [{ hooks: [{ type: 'command', command: cmd('compacting') }] }],
       Stop: [{ hooks: [{ type: 'command', command: cmd('stop') }] }],
+      // CC§34
+      StopFailure: [{ hooks: [{ type: 'command', command: cmd('stop-failed') }] }],
       Notification: [
         {
           matcher: NOTIFICATIONS_WAITING_ON_THE_PERSON,

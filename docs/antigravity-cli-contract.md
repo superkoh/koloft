@@ -540,6 +540,47 @@ only downloaded the public release.
     `transcript_full.jsonl`, the path hooks receive, they are typed
     (`"Overwrite":true`). Both are also kept in `logs/chunks/{transcript,
     transcript_full}/00000000.jsonl`.
+  - **Each file write stays in the transcript with its path and its outcome, and a
+    resume keeps every earlier line**, so the files a conversation wrote can be read
+    back when it is resumed. Measured 2026-12-07, agy 1.5.24 Linux arm64 in Docker
+    (`--network none`, plain user), `agy -p … --dangerously-skip-permissions` against a
+    fake Gemini server whose model called `write_file`, `edit_file` (once on a file
+    that is there, once on one that is not), `write_file` with a relative `Path`, and
+    one response holding two calls; then `agy -c -p` on the same conversation; one run:
+    - The `PLANNER_RESPONSE` line holds `tool_calls:[{name, args}]` with every arg value
+      JSON-encoded again: `"Path":"\"/home/u/proj/a.txt\""`,
+      `"Content":"\"one\\ntwo\\n\""`.
+    - Each call gets one `GENERIC` line right after it, in call order, also for two
+      calls in one response. A call that worked is `status: "DONE"`; one that failed is
+      `"ERROR"` with an `error` field (a missing file, a relative `Path`: "must be an
+      absolute path"), and one with bad args is `"INVALID"`. `write_file`'s result
+      reads only `Created file.`, with no path; `edit_file`'s reads `Made 1 replacement
+      in <path> starting at line 2 (+2/-1 lines).`.
+    - `-c` appended to the same `transcript.jsonl`: steps 0–11 stayed as they were, and
+      the resumed turn went on from `step_index` 12, with a `SYSTEM_MESSAGE` step ("All
+      your subagents and background tasks have been stopped due to server restart")
+      before its reply.
+    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`).
+    - The TUI writes the same lines (same day and build, the TUI in tmux 160×50 in its
+      default mode, a `PreToolUse` and `PostToolUse` hook logging every input; one
+      run): a `write_file` the owner allowed with `1` on "Allow creation of this
+      file?" has its one `GENERIC` line `DONE`, written once after the answer
+      ("Completed At" 8 s after "Created At"), never `RUNNING` first; one declined with
+      Esc is `"CANCELED"`, content "Step was canceled", with a `PreToolUse` and no
+      `PostToolUse`. After `/exit`, `agy --conversation=<id>` (the way Koloft resumes)
+      appended steps 7–11 to the same file and left steps 0–6 byte for byte.
+    - **A hook's `stepIdx` is the `step_index` of the call's `GENERIC` result line**,
+      not of its `PLANNER_RESPONSE`: the three writes above had `PreToolUse` and
+      `PostToolUse` `stepIdx` 2, 6 and 10, their results' lines 2, 6 and 10.
+    - Not probed: an in-TUI `/resume`, a call cut off by a crash, the older
+      `write_to_file` / `replace_file_content` names, macOS.
+
+    Koloft dependent: a resumed tab lists the files its conversation wrote before from
+    these lines, pairing each call with its result by position (a response with fewer
+    result lines than calls pairs none) and counting only `DONE`. A write is counted once by its result's `step_index`, whether the
+    transcript or the live `PostToolUse` hook brings it first. A file a shell command
+    wrote is known only from the hook's `wrote` field (§12), which the transcript does
+    not hold, so it is not read back.
   - `!cmd` (a shell command the user types) and slash commands other than `/compact`
     are not recorded.
   - Lines are only ever appended, each written once (2026-11-10, agy 1.5.0, 46 real
@@ -630,6 +671,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   | First key after `done` | `idle` | — |
   | Command ask | `blocked:kind=permission` | "Approve RunCommand: <cmd…>", cut near 100 characters |
   | File create / edit ask | `blocked:kind=permission` | "Approve WriteToFile: Write: <path>", "Approve ReplaceFileContent: Write: <path>" |
+  | MCP tool ask (§26) | `blocked:kind=permission` | "Approve McpTool: <server>/<tool>", no arguments |
   | Plan waiting for review (§19) | `blocked:kind=permission` | "Approve plan" |
   | Model question | `blocked:kind=question` | the question |
   | No sign-in | `blocked:kind=auth` | "Sign in required" |
@@ -641,6 +683,18 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   that turn sends no `idle`. (agy 1.5.10, Linux arm64, Docker with no network, a python
   pty answering the terminal's queries, `AGY_CLI_OSC7501=on`, fake Gemini server,
   2026-11-20, 1 run.)
+- **Two commands the model calls in one reply are asked one after the other, and with no
+  hook the second `blocked` follows the first with nothing between.** 2026-12-05, agy
+  1.5.25 (Linux arm64 from the manifest, sha512 checked), Docker `--network none`, tmux
+  160×50, a fresh `--gemini_dir` with onboarding and trust seeded, `AGY_CLI_OSC7501=on`, a
+  fake Gemini server whose first reply held two `run_command` calls (`touch a.txt`,
+  `touch b.txt`), `1` pressed on each ask, the frames read through `tmux pipe-pane`. With
+  no hooks (2 runs): `blocked` "Approve Bash: touch a.txt", then, once that was answered,
+  `blocked` "Approve Bash: touch b.txt" with no frame between, then `working`, `done`.
+  With `PreInvocation`, `PreToolUse`, `PostToolUse` and `Stop` hooks set (3 runs): agy ran
+  the two calls in turn, each with its own `PreToolUse` just before its ask and
+  `PostToolUse` after it ran, and sent `working` 19–51 ms before the second `blocked`
+  (just before the first call's `PostToolUse`). macOS: not probed.
 - **A reply given while a command still runs in the background ends no turn on 7501, and
   agy carrying on once that command ends starts none.** The model ran `sleep 8` with
   `WaitMsBeforeAsync: 500` (it went to the background), then answered with text: the
@@ -1376,6 +1430,27 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   What the box showed, not what a send carried. (agy 1.3.6, Linux arm64, Docker
   `--network none`, inside tmux 3.3a, each write sent with `tmux send-keys -H` and the
   box read with `capture-pane`, 2026-11-11; 1 run each. Not run on 1.5.3.)
+- **`@<path> ` written in one go stays plain text: agy reads it as words, not as a
+  mentioned file.** `@docs/plan.md ` in one write, then `summarize this file` and a CR,
+  each its own write: the input box showed the line with no popup, one CR sent it, and
+  the turn held `<USER_REQUEST>\n@docs/plan.md summarize this file\n</USER_REQUEST>` with
+  nothing more. The file's text was in no request (a codeword in it never reached the
+  fake server). agy has its own mention: a lone `@` opens a list ("conversation:",
+  then files and folders of the workspace, "enter Select · tab Complete"), typing
+  filters it, and a space closes it, keeping what was typed. Only a row taken with Enter
+  becomes a mention: `@docs/pl`, Enter, then the words and a CR sent `@[docs/plan.md]
+  summarize this file`, with `The user has mentioned some items in the form @[ITEM]. …
+  @[docs/plan.md] is a [File]:\n/home/u/proj/docs/plan.md` added to
+  `<ADDITIONAL_METADATA>` — the full path, still not the file's text. Typing
+  `@[docs/plan.md] ` by hand sent it as plain text with no such lines. Tab on `@docs/pl`
+  only completed the box to `@docs/plan.md`, with no space after it, and that too went
+  as plain text. `@docs/plan.md` and CR in one write sent `@docs/plan.md` alone at once,
+  as plain text, so an Enter meant to take the list's row sends the half-written
+  message when the list is not up. `@nosuch/file.md ` showed no list. 2026-12-06, agy
+  1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
+  checked), Docker `--network none`, tmux 3.3a, keys sent with `send-keys`, the API-key
+  route against a fake Gemini server logging every request body; 1 run each. macOS: not
+  probed.
 - During a turn, paste plus Enter queues it ("▸ queued msg", footer "Press up to edit
   queued messages"); it runs right after the turn (`done`, then `working`).
 - A bare line feed (`\n`, Ctrl+J) is a new line in the input box, not an Enter:
@@ -1594,6 +1669,35 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   equalled the sent text byte for byte; the second model call came after the first
   answer. Koloft dependent: the butler's owed reply from an Antigravity tab is paid only
   by a turn whose words hold the text it sent.
+- **What the owner half typed: typing a message takes it along, the API never does.**
+  agy 1.5.25 (build `1.5.25-4542227695927296`, Linux arm64 from the manifest, sha512
+  checked), Docker `--network none`, tmux 3.3a, the API-key route against a fake Gemini
+  server logging every request body, 2026-12-07; 1 run each, the API cases (idle and mid-turn)
+  run again on 1.5.10 alike. `OWNER HALF` typed into the box with no Enter, agy idle:
+  - Koloft's way of typing (a bracketed paste of `\n\n[Discord] HELLO-A`, a lone CR 300 ms
+    later) sent one prompt, `OWNER HALF\n\n[Discord] HELLO-A`, and emptied the box.
+  - `SendUserCascadeMessage` with `[Discord] HELLO-B` ran a turn on `[Discord] HELLO-B`
+    alone; `OWNER HALF` was in no request and stayed in the box, unsent. The same sent 2 s
+    into a 10 s turn, and `OWNER HALF` typed during that turn, also left it there.
+  - Two messages sent 0.5 s apart through the API while the first prompt's turn ran were
+    two `USER_INPUT` steps, answered by one model call after the first answer (contents
+    `user, model, user, user`), with one 7501 `done`. The same two typed Koloft's way 1.3 s
+    apart showed as two "▸" queued lines but went as one `USER_INPUT`, `MSG-1\nMSG-2`.
+  Koloft dependent: a message handed to an Antigravity tab (a Discord message, Koloft's
+  notice to the butler) goes through the API once the tab has a conversation, and is typed
+  only before that or when the API does not take it.
+- **After `/clear`, the old conversation still takes a send, out of sight.** Same build and
+  setup, title and status-line scripts logging their stdin, 2026-12-07, 1 run each. After
+  the first turn, `/clear` and Enter: both scripts ran at about +20 ms and +320 ms with the
+  old `conversation_id`, then at about +330 ms with the new one (never `""`); the new
+  conversation's `.db` was there at once, and `GetCascadeTrajectory` on it gave 0 steps and
+  no `userConfig`. `SendUserCascadeMessage` to the old id with its `userConfig` → `200 {}`:
+  the model got the old history plus the text, the old transcript gained the turn, and the
+  screen, 7501 and the scripts showed nothing. Sent instead to the new id (with the old
+  `userConfig`), it ran on screen as the new conversation's first turn, `working` then
+  `done`. Koloft dependent: a tab moves to the new id at the first script run that names it,
+  and until then a message Koloft sends through the API lands in the old conversation; the
+  new one has no `userConfig`, so its first message is typed.
 - **Renaming over ssh works the same way.** The same lookup, then
   `UpdateConversationAnnotations` with the title, sent from the Mac through one
   `ssh host node …` call after the first turn ended, on the agy Google's installer put on
@@ -2148,6 +2252,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | edit a file, inside or outside, "Approve EditFile: Write: <path>" ("ReplaceFileContent" on 1.4.2) | 1 Yes, accept / 2 No, reject | declines | nothing | — | nothing: "Esc disabled during file edits — press 1 to accept or 2 to reject." |
   | read a file outside it, "Approve ReadFile: Read: <path>" ("ViewFile" on 1.4.2) | 1 Yes / 2 Yes, and always allow non-workspace access / 3 No, deny access | not pressed | declines | nothing | declines |
   | run a command, "Approve RunCommand: <cmd>" | 1 Yes / 2, 3 Yes, and always allow… / 4 No, cancel | not pressed | not pressed | declines | declines |
+  | call an MCP tool, "Approve McpTool: <server>/<tool>" (1.5.24, the bullet "What an MCP tool ask shows" below) | 1 Yes / 2, 3 Yes, and always allow… / 4–6 No… | not pressed | not pressed | declines | declines |
 
   A digit's "declines" leaves the step `ERROR` and the screen "User declined the tool
   call"; Esc leaves it `CANCELED` with only "Interrupted · What should Antigravity CLI do
@@ -2192,6 +2297,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `WSL_INTEROP`) did the same: asked with no rule; with the rule, `koloft open x` and
   `koloft session send abc "hello there"` ran with no ask, while `pwd` and `koloft
   open x; touch …` asked.
+- **Saving an always-allow rule keeps the file's other keys, one agy does not know too**
+  (1.5.25, Linux arm64 as Koloft's installer fetched it, Docker, tmux, the fake Gemini
+  server's `run_command: touch plum-first`, default mode with Koloft's skip-asks setting
+  off, a remote tab whose `--gemini_dir` settings Koloft had just written with
+  `"koloftProbeUnknownKey": true` beside `permissions.allow`, 2026-12-06, one run). `3`
+  ("… (Persist to settings.json)") ran the command and appended `"command(touch)"` to
+  `permissions.allow`; the unknown key, `title`, `statusLine`, `trustedWorkspaces` and the
+  rules already there stayed, the keys no longer sorted. With the setting on (Koloft's
+  default, `--dangerously-skip-permissions`), `echo …` and `touch …` ran with no ask.
 - **MCP tool calls** (1.4.12 and 1.5.0, the manifest's Linux arm64 builds, sha512
   checked, Docker, tmux, fake Gemini server, `--gemini_dir`, 2026-11-04; two stdio MCP
   servers `playwright` and `probe` in
@@ -2215,6 +2329,32 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   did the same: with no rule `browser_navigate` asked on both of its calls in one
   conversation and `browser_snapshot` and `probe/ping` asked too; with
   `mcp(playwright/*)` only `probe/ping` asked; with the flag nothing asked.
+- **What an MCP tool ask shows, and what answers it** (1.5.24, build
+  `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker
+  `--network none`, a plain user, default mode, `--gemini_dir` with `modelProvider`,
+  `onboarding.json` and the folder trusted, one stdio MCP server `probe` with a tool `ping
+  {url, count}` and no rule, a fake Gemini server answering the prompt with `call_mcp_tool
+  {ServerName: "probe", ToolName: "ping", Arguments: {url, count}}`, PreToolUse,
+  PostToolUse and Stop hooks appending their stdin to a file, the TUI in a python3 pty
+  answering the terminal and 7501 queries, `--csrf_token`, 2026-12-04, one run per way of
+  answering). Only the PreToolUse hook carries the arguments: its `toolCall` is `{name:
+  "call_mcp_tool", args: {ServerName, ToolName, Arguments: {…}}}`. The 7501 frame is
+  `blocked:kind=permission` with msg "Approve McpTool: probe/ping"; the box reads "MCP /
+  probe/ping / Allow calling this tool? 1. Yes, allow tool call / 2. Yes, and always allow
+  tool 'probe/ping' in this conversation / 3. … (Persist to settings.json) / 4. No, deny tool
+  call / 5. No, and always deny tool 'probe/ping' in this conversation / 6. … (Persist to
+  settings.json)"; `GetCascadeTrajectory`'s waiting step has `requestedInteraction:
+  {permission: {resource: {action: "mcp", target: "probe/ping"}, triggerSource: {type:
+  "TYPE_DEFAULT_FALLBACK"}}}`, no arguments. `1`: the server got `tools/call`, the model got
+  `{output: "pong"}`, PostToolUse fired. `4`: "User declined the tool call", 7501 `idle`
+  with no `done`, no `tools/call`, no model request, no PostToolUse. Esc: "Interrupted",
+  `idle`, nothing sent. Through the Connect API, `HandleCascadeUserInteraction` with
+  `permission: {allow: true}` on that step: `200 {}`, the screen "Answered from another
+  device.", the server got `tools/call` and the turn went on to `done`; `{allow: false}`:
+  `200 {}`, no `tools/call`, and the model got "permission check failed for mcp
+  \"probe/ping\": user denied permission for mcp(probe/ping)" and replied, the turn ending
+  on `done`. `2`, `3`, `5` and `6` were not pressed; the macOS build and a tab on a machine
+  were not probed.
 - **A page snapshot outside the workspace: the read asks, a `read_file(<folder>)` rule
   stops it, and `~` and `/**` in the rule do not** (1.5.24, build
   `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked, Docker
@@ -2473,7 +2613,48 @@ fake Gemini server with MCP servers that logged their start.
 - **One project:** `<workspace>/.agents/mcp_config.json` (same shape) and
   `<workspace>/.agents/plugins/<p>/mcp_config.json` (named `<p>_<server>`) were loaded in
   folder A and not in folder B; `<A>/.gemini/mcp_config.json`, `<A>/.gemini/settings.json`
-  and `<A>/.mcp.json` were not. In `-p` this held with A out of `trustedWorkspaces`.
+  and `<A>/.mcp.json` were not. In `-p` this held with A out of `trustedWorkspaces`. On
+  1.5.25 a plugin folder needs a `plugin.json` too (next bullet).
+- **Plugins' MCP servers.** 2026-12-05, agy 1.5.25 (the manifest's `linux_arm64.json`,
+  sha512 checked), Docker `--network none`, a non-root user, `--gemini_dir=<gd>`, `agy -p
+  hi` against a stand-in Gemini server, every server a Node script that logged its start
+  and named its one tool after itself; read from the request's `<mcp_servers>` block, 8
+  runs. A plugin is a folder `<p>/` holding `plugin.json` and `mcp_config.json` (same
+  shape as above). Loaded from `<workspace>/.agents/plugins/`, `<workspace>/.agent/plugins/`,
+  `<workspace>/_agents/plugins/` and `<gd>/config/plugins/` (where `agy plugin install
+  <dir>` copies one; `agy plugin list` shows only these). Not loaded: the same folders
+  without `plugin.json` (with `plugin.json.disabled` instead, or with neither), a
+  plugin in `.agents/plugins/` of a folder above the workspace inside its repository,
+  `<gd>/antigravity-cli/plugins/`, `<gd>/plugins/`, `~/.agents/plugins/` and
+  `~/.gemini/{config,antigravity-cli}/plugins/`, `~/.gemini/plugins/` (with `--gemini_dir`
+  elsewhere). Each server is named `<p>_<server>`, `<p>` being the folder's name — not
+  `plugin.json`'s `name` — with every character other than a letter, digit, `-` or `_`
+  made `_` (`My-Plug.x` → `My-Plug_x`, `a b` → `a_b`, `x@y+z` → `x_y_z`, `émoji` →
+  `_moji`); the server's own name is kept as written. Plugins in all three workspace
+  folders and `<gd>/config/plugins/` load together. A server with `"disabled": true` in
+  a plugin file was still started, but listed with no tools, so the model has nothing of
+  it to call. `agy plugin list` names an own plugin by its folder too (folder
+  `tracker-v2`, `plugin.json` `name` `tracker`: listed as `tracker-v2`, and `agy plugin
+  disable tracker` answered `plugin "tracker" not found or invalid`). `agy plugin disable
+  <folder>` wrote `{"plugins":{"<folder>":{"enabled":false}}}` to
+  `<gd>/config/config.json` (adding `"enabled": true` for every other plugin, a built-in
+  `swarm` among them), after which `plugin list` said `"enabled": false` and its servers
+  were neither started nor listed; a workspace plugin cannot be disabled so (`plugin
+  "pws" not found or invalid`). **One plugin name loads once**, the name made from the
+  folder as above: an own plugin beat a workspace one of the same name — own `my_tasks`
+  beat workspace `my.tasks` too — and still hid it once switched off, so neither
+  started; in the workspace `.agent/plugins/` beat `.agents/plugins/` and
+  `_agents/plugins/`, and `.agents/plugins/` beat `_agents/plugins/`. An own folder
+  without `plugin.json` hid nothing. `🔧tools` became `_tools` (one `_` for the emoji).
+  A workspace plugin folder that is a link to a folder outside the workspace was not
+  loaded; one linking to a folder inside the workspace was, and so were links in
+  `<gd>/config/plugins/` to a folder outside `<gd>` and to one inside it. With
+  `--gemini_dir` an account folder whose `config/plugins` and
+  `config/config.json` link to another `<gd>`'s (as Koloft sets one up, §4), the linked
+  plugins loaded, and `agy plugin disable` replaced the `config.json` link with a plain
+  file holding the switch, leaving the linked-to file as it was. Not probed: macOS, an
+  untrusted workspace, `agy plugin install` from a marketplace (only a local folder was
+  installed).
 - **Which folders' `.agents/mcp_config.json`:** the workspace's and every folder above it
   up to the nearest one holding `.git` (a folder, or the file of a linked worktree), that
   one included; outside any repository only the workspace's own. A linked worktree did not
@@ -2503,7 +2684,8 @@ fake Gemini server with MCP servers that logged their start.
   `/new` (a new presence lock was seen after `/clear`; after `/new` only the db was
   looked at). macOS: not probed.
 
-Koloft dependents: `koloft todo`'s list of MCP servers (`src/agents/agy/main/agyCatalog.ts`); the
+Koloft dependents: `koloft todo`'s list of MCP servers, plugins' included
+(`src/agents/agy/main/agyCatalog.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
 rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag
 `aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected`, `false`

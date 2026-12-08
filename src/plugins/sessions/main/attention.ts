@@ -20,6 +20,7 @@ export class AttentionTracker {
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
+  turnIsItsStarters: (tabId: string) => boolean = () => false
   watching: () => string | null = () => null
   turnDone: (tabId: string) => void = () => {}
   outlivesKoloft: (tabId: string) => boolean = () => false
@@ -168,7 +169,8 @@ export class AttentionTracker {
     subject: AttentionSubject,
     sameAsk = false
   ): void {
-    const fyi = kind === 'turn-done' && this.waitsOnAnother(tabId)
+    const fyi =
+      kind === 'turn-done' && (this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId))
     const cur = this.pending.get(tabId)
     const sameAskAsBefore =
       kind === 'approval' && sameAsk && cur?.wasAsking && !cur.stoppedByRestart

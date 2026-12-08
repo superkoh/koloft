@@ -14,14 +14,7 @@ import {
   ON_THE_MACHINE,
   type World
 } from './agentTabs'
-import {
-  AskSurfaces,
-  CHANNEL,
-  holdAsksOf,
-  runAskHook,
-  SESSION_TITLE,
-  writeHookScript
-} from './askSurfaces'
+import { AskSurfaces, CHANNEL, holdAsksOf, runAskHook, writeHookScript } from './askSurfaces'
 import { codexBackend } from '../../../src/agents/codex/main/backend'
 import { agyBackend } from '../../../src/agents/agy/main/backend'
 import type { ResumeProbes } from '../../../src/main/resumePlan'
@@ -40,6 +33,7 @@ const A_HOOK_SEES_ITS_ANSWER_WITHIN_MS = 2500
 const A_REPLY_IS_SEEN_WITHIN_MS = 10_000
 const AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS = 10_000
 const PAST_THE_WAIT_FOR_A_TAKEN_ANSWER_MS = 1000
+const A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS = 2000
 // PLATFORM§28
 const A_FOLDER_WATCH_GOES_LIVE_WITHIN_MS = 500
 export const A_SITUATION_TAKES_UP_TO_MS = 120_000
@@ -50,8 +44,7 @@ type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
 const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api', 'agy-keys']
 
 const SECTION_TITLE: Record<Kind, string> = {
-  'claude-held':
-    'Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)',
+  'claude-held': 'Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)',
   'claude-keys':
     'Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys',
   codex:
@@ -491,8 +484,11 @@ const SITUATIONS: Situation[] = [
       }
     },
     agy: {
-      tool: { name: 'schedule', args: { DurationSeconds: 1800, Prompt: 'Look again' } },
-      status: { kind: 'permission', msg: 'Approve Schedule' }
+      tool: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'probe', ToolName: 'ping', Arguments: { host: 'example.com' } }
+      },
+      status: { kind: 'permission', msg: 'Approve McpTool: probe/ping' }
     },
     replies: ['yes', 'no', 'maybe']
   },
@@ -536,8 +532,6 @@ const SAMPLES_NOT_MEASURED: Record<string, string> = {
     '`item/commandExecution/requestApproval` with no params, the sample of codexObservation.test.ts; other `…/requestApproval` kinds are not probed yet (CODEX§3)',
   'use-another-tool-nothing-said/agy':
     'a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured',
-  'use-another-tool-named/agy':
-    'the sample of agySessions.test.ts ("Approve Schedule" after a `schedule` tool call); the msg for this tool is not in the ledger',
   'use-another-tool-named/codex':
     'the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta'
 }
@@ -637,7 +631,16 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
   const askOnce = async (): Promise<void> => {
     const before = surfaces.asks.askNow(tab)?.id
     const hook = runAskHook(script, world, tab, payload)
-    stops.push(() => hook.child.kill())
+    stops.push(async () => {
+      hook.child.kill()
+      const ended = await Promise.race([
+        hook.printed.then(() => true),
+        sleep(A_HOOK_ENDS_ON_SIGTERM_WITHIN_MS).then(() => false)
+      ])
+      if (ended) return
+      hook.child.kill('SIGKILL')
+      await hook.printed
+    })
     const n = hooks.push(hook.printed) - 1
     printed.push(undefined)
     void hook.printed.then((out) => {
@@ -696,7 +699,8 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
       NO_PROBES,
       () => NO_PROBES,
       async () => {},
-      async () => undefined
+      async () => undefined,
+      () => false
     )
   )
   const wire = codexWires.at(-1)!
@@ -807,7 +811,14 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   stops.push(() => sessions.stopAll())
   const { id: tab } = await sessions.launch({ kind: 'agy', cwd: world.repo })
   surfaces.liveTab = tab
-  surfaces.adopt(agyBackend(sessions, NO_PROBES, () => NO_PROBES))
+  surfaces.adopt(
+    agyBackend(
+      sessions,
+      NO_PROBES,
+      () => NO_PROBES,
+      () => false
+    )
+  )
   const accountHome = path.join(world.home, 'agy-homes', 'work')
   const tabEnv = (): NodeJS.ProcessEnv => {
     const c = surfaces.terminals.created.find((one) => one.id === tab)!
@@ -974,10 +985,6 @@ const field = (label: string, value: string | undefined): string => {
     : `${label}: ${text}`
 }
 
-const OWNER_ASLEEP_LINE = new RegExp(
-  `"${SESSION_TITLE}" (asked (?:the owner|to be allowed:) "[\\s\\S]*?"); Koloft`
-)
-
 async function settledDiscordCard(): Promise<void> {
   await vi.waitFor(() => expect(surfaces.cards.length).toBeGreaterThan(0), {
     timeout: A_REPLY_IS_SEEN_WITHIN_MS
@@ -1007,7 +1014,6 @@ async function surfacesOf(kind: Kind, s: Situation): Promise<string> {
       : []
   )
   const texts = inbox.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []))
-  const report = await surfaces.ownerAsleepReport(tab)
   const shown = [
     field('the raw ask', raised.raw),
     field("the session row's small line", surfaces.wiring.askingOf(tab)),
@@ -1019,10 +1025,6 @@ async function surfacesOf(kind: Kind, s: Situation): Promise<string> {
     field('Inbox card: questions', choices.join('\n')),
     field('Inbox card: text', texts.join('\n')),
     field('Inbox card: buttons', inbox.actions.map((a) => a.label).join(' | ')),
-    field(
-      "the butler's owner-asleep report, the part that says what was asked",
-      report && (OWNER_ASLEEP_LINE.exec(report)?.[1] ?? `(not in the expected shape) ${report}`)
-    ),
     field("this ask's id", raised.ids())
   ]
   if (card?.buttons?.length) shown.push(await pressFirstButton(raised, card))

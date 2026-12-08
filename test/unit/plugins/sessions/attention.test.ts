@@ -116,6 +116,17 @@ describe('attention — a turn that only reports goes once it is seen', () => {
     expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-B' })])
   })
 
+  it('a turn that is its open starter’s to ask the owner about is only news on the child’s own row, and a question the child shows itself still waits for the owner', () => {
+    const { t } = makeTracker()
+    t.turnIsItsStarters = (tabId) => tabId === 'child'
+    t.onStatusChange('child', 'working', 'waiting')
+    expect(t.list()).toEqual([expect.objectContaining({ kind: 'turn-done', fyi: true })])
+    expect(t.awaitingVerdict('child')).toBe(false)
+    t.onStatusChange('child', 'working', 'approval')
+    expect(t.list()).toEqual([expect.not.objectContaining({ fyi: true })])
+    expect(t.waitsOnApproval('child')).toBe(true)
+  })
+
   it('news for the tab being watched never shows', () => {
     const { t } = makeTracker()
     t.waitsOnAnother = () => true

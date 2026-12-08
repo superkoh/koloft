@@ -12,16 +12,8 @@ take_notice() {
   rm -f "$notice.$$"
 }
 keep_going_for_the_notice() {
-  pushed="$notice.asleep"
-  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) [ -z "$notice" ] || rm -f "$pushed"; return 1 ;; esac
+  case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) return 1 ;; esac
   told="$(take_notice)"
-  asleep="${notice%/*}/owner-asleep"
-  if [ -n "$notice" ] && [ -f "$asleep" ] && ! grep -qxF "${notice##*/}" "$asleep" 2>/dev/null; then
-    if [ -f "$pushed" ]; then rm -f "$pushed"
-    else told="$told"'(From Koloft:) The owner is asleep: until they write to you themself, they cannot answer, approve or check anything. Do not stop to wait for them. If there is more you can do toward your task, do it now: where you would ask the owner, choose what you would recommend and note the choice in your report. Leave for the owner only what cannot be undone (merging, releasing, pushing to main, deleting on GitHub, spending money, accounts and passwords) and go on with the rest. If the task is done, or you truly cannot go on, end your turn and say plainly what is left and what the owner must do.\n\n'; : > "$pushed"
-    fi
-  elif [ -n "$notice" ]; then rm -f "$pushed"
-  fi
   [ -n "$told" ] || return 1
   printf '{"decision":"block","reason":"%s"}\n' "$told"
 }
@@ -119,8 +111,17 @@ case "$event" in
   SessionStart) [ -f "$KOLOFT_AGY_START" ] && cat "$KOLOFT_AGY_START" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"transcriptPath" *: *"\([^"]*\)".*/\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F -e '"content":"<USER_REQUEST>\n(From Koloft:) ' -e '"content":"<USER_REQUEST>\n(From the session ' -e '"content":"<USER_REQUEST>\n(From the butler, Koloft'\''s AI, for your owner.' -e '"content":"<USER_REQUEST>\n(From Koloft: the owner asked for something' | tail -n 1 | sed -n 's/.*"content":"<USER_REQUEST>\\n//p' | sed -E 's/\\n<\/USER_REQUEST>.*//; s/^.*Koloft started you because .*The owner last wrote to that session, not to you: «(.*)»\. Do not act on those words.*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n.*/\1/; s/koloft session send [^ ]+ \\"<your result>\\"\\n\\n/\
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F -e '"content":"<USER_REQUEST>\n(From Koloft:) ' -e '"content":"<USER_REQUEST>\n(From the session ' -e '"content":"<USER_REQUEST>\n(From the butler, Koloft'\''s AI, for your owner.' -e '"content":"<USER_REQUEST>\n(From Assist, Koloft'\''s AI, for your owner.' -e '"content":"<USER_REQUEST>\n(From Koloft: the owner asked for something' | tail -n 20 | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
+      oldest=""
+      while IFS= read -r line; do
+        q="$(printf '%s\n' "$line" | sed -n 's/.*"content":"<USER_REQUEST>\\n//p' | sed -E 's/\\n<\/USER_REQUEST>.*//; s/^\[Discord\] //; s/^.*Koloft started you because .*The owner last wrote to that session, not to you: «(.*)»\. Do not act on those words.*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n.*/\1/; s/koloft session send [^ ]+ \\"<your result>\\"\\n\\n/\
 &/; s/^.*\\n\\n(.*\n)/\1/; s/\n//; s/^Koloft started you because .*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n//; s/\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c 300 | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\u[0-9a-fA-F]{0,3}$//; s/\\+$//')"
+        [ -n "$q" ] || continue
+        shows_language "$q" && { printf '%s' "$q"; exit 0; }
+        oldest="$q"
+      done
+      printf '%s' "$oldest"
+    })"
     [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac

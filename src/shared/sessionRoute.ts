@@ -1,9 +1,9 @@
 import { worktreeBase } from './cronNames'
 import { ROUTABLE_FEATURES } from './paletteFeatures'
 import {
-  isUsableNewWorktreeName,
   isValidWorktreeName,
-  NEW_WORKTREE_NAME_MAX_CHARS
+  NEW_WORKTREE_NAME_MAX_CHARS,
+  newWorktreeNameFrom
 } from './worktreeName'
 import { composePrompt } from '@core/prompt'
 
@@ -174,15 +174,8 @@ export function distinctName(name: string, taken: string[]): string {
   return `${name}-${n}`
 }
 
-export function freshWorktreeName(
-  worktrees: { name: string }[],
-  now: number,
-  wished?: string
-): string {
-  return distinctName(
-    wished ?? worktreeBase('session', now),
-    worktrees.map((w) => w.name)
-  )
+export function freshWorktreeName(taken: string[], now: number, wished?: string): string {
+  return distinctName(wished ?? worktreeBase('session', now), taken)
 }
 
 function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {
@@ -193,8 +186,8 @@ function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {
   if (typeof issue === 'number' && Number.isInteger(issue) && issue > 0 && issueWasOffered())
     return { kind: 'issue', number: issue }
   if (typeof o.new === 'string') {
-    const name = o.new.trim()
-    if (!isUsableNewWorktreeName(name)) return null
+    const name = newWorktreeNameFrom(o.new)
+    if (!name) return null
     return { kind: 'new', name: distinctName(name, ws.worktrees) }
   }
   return null

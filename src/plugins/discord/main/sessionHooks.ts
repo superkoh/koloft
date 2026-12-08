@@ -67,8 +67,14 @@ export function discordFollowsEachTurn<Ask>(
   moments.listen(
     plugin.id,
     SESSION_BOUND,
-    ({ tabId, key, idleCompaction }) =>
-      void d.rooms()?.bound(tabId, key, async () => !idleCompaction && (await d.noTurnsYet(key))),
+    ({ tabId, key, idleCompaction, startedOver }) =>
+      void d
+        .rooms()
+        ?.bound(
+          tabId,
+          key,
+          async () => !idleCompaction && (startedOver || (await d.noTurnsYet(key)))
+        ),
     [],
     ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF
   )
@@ -110,4 +116,4 @@ const ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF = true
 const RELAYED = `${DISCORD_PREFIX} `
 
 export const withoutTheRelayTag = (said: string): string =>
-  said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said
+  said.trim() === DISCORD_PREFIX ? '' : said.startsWith(RELAYED) ? said.slice(RELAYED.length) : said

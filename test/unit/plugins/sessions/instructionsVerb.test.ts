@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionDefaults, SessionInfo } from '../../../../src/shared/types'
-import { OWNER, type InstructionsVersion } from '../../../../src/core/ownerInstructions'
+import { OWNER, textInUse, type InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import {
   A_HELPER_ONLY_PROPOSES_FOR_THE_BUTLER,
   ONLY_ITS_OWN_WORKSPACE,
@@ -159,6 +159,14 @@ describe('koloft instructions asks the owner before anything changes', () => {
       'The rules and instructions together are 3 over the limit.'
     )
     expect(w.asked).toEqual([])
+  })
+
+  it('beside rules already over the limit, a session may still clear the instructions, but not make them longer', async () => {
+    const w = world()
+    w.defaults.set(WS_A, { ...w.defaults.get(WS_A)!, rules: 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES) })
+    await expect(w.run('tab-a', ['add', '--', 'More.'])).rejects.toThrow('over the limit')
+    expect((await w.run('tab-a', ['set', '--'])).exit).toBe(0)
+    expect(textInUse(w.defaults.get(WS_A)?.instructions)).toBe('')
   })
 
   it("a session cannot read or change another workspace's instructions", async () => {

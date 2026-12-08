@@ -32,8 +32,6 @@ Say which squares to tap.
   label: Squares to tap, in order
   exit 1: koloft: the owner did not finish in time. Look at the page to see where it stands.
 $ koloft page tap iframe -- Pass the robot check  → {"passed":true}
-  exit 1: koloft: the owner is asleep and cannot tap the page now. Skip this step, go on with the rest, and say in your report that it waits for the owner.
-$ koloft page tap iframe -- Pass the robot check  → {"passed":true}
   exit 1: koloft: no single element matches that selector in this session's Workbench pages, or it is not valid CSS. Give a selector that matches exactly one element: the smallest one that holds what the owner must tap, usually the check's <iframe>.
 $ koloft page tap iframe -- Pass the robot check  → {"passed":true}
   exit 1: koloft: no single element matches that selector in this session's Workbench pages, or it is not valid CSS. Give a selector that matches exactly one element: the smallest one that holds what the owner must tap, usually the check's <iframe>.

@@ -282,11 +282,6 @@ your Mac
           card, what it showed is never sent. Nor is what your butler shows while it answers
           Koloft's quiet message about your sessions.
         </p>
-        <p>
-          While the <a href="../sessions/#asleep">moon</a> in the sidebar is on, Discord stays quiet
-          the same way. Any message, button press, form or slash command you send in your butler's
-          channel turns the moon off.
-        </p>
 
         <h3 id="your-sessions">Your sessions</h3>
         <p>
@@ -307,9 +302,7 @@ your Mac
           channel only if you do. Its answer to that message is not posted, and the bot does not
           type. Left out: your butler's own helpers, a turn whose reply already went back to whoever
           started the session, and a turn that only reports (see
-          <a href="../sessions/#red-dots">red dots</a>). While the
-          <a href="../sessions/#asleep">moon</a> is on, no such message goes out; when you are back,
-          your butler gets one note about the night instead, if anything happened.
+          <a href="../sessions/#red-dots">red dots</a>).
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the
@@ -338,9 +331,13 @@ your Mac
             <code>Reply yes or no, or say what to do instead.</code>: while the question waits, a
             line you write that way in the room answers it. When it asks for your OK, only
             <code>yes</code>, <code>y</code>, <code>ok</code>, <code>okay</code>,
-            <code>approve</code> or <code>1</code> (big or small letters) means yes. Other words
-            that are not a plain no, like "use pnpm instead" or even "sure", are a no too: nothing
-            runs, and the session gets your words as what to do instead. A plan's card usually says
+            <code>approve</code>, <code>1</code>, <code>sure</code>, <code>yes please</code>,
+            <code>go ahead</code>, <code>好</code>, <code>好的</code>, <code>可以</code>,
+            <code>行</code> or <code>同意</code> (big or small letters, a <code>.</code>,
+            <code>!</code>, <code>。</code> or <code>！</code> after it is fine, and so is a comma
+            in <code>yes, please</code>) means yes. Other words that are not a plain no, like "use
+            pnpm instead" or even "2", are a no too: nothing runs, and the session gets your words
+            as what to do instead. A plan's card usually says
             <code>Reply yes to approve, or say what to change.</code> If Koloft could say no but not
             pass on your words, it tells you so with
             <code>Koloft said no for you, but did not send your words: …</code>. This works for
@@ -428,10 +425,6 @@ your Mac
           answer at the Mac, the card says <code>✅ Answered in Koloft.</code> and loses its button;
           if you press Cancel there, it says <code>⏹ Turned down in Koloft.</code>
         </p>
-        <p>
-          While the <a href="../sessions/#asleep">moon</a> is on, no 🔑 card is sent: Koloft turns
-          the ask down and tells the session to skip that step.
-        </p>
 
         <h3 id="page-tap">Robot checks</h3>
         <p>
@@ -458,8 +451,7 @@ your Mac
           Go as many rounds as it takes, until Koloft stops waiting (<code
             >⌛ Koloft stopped waiting.</code
           >, as on a 🔑 card). The first answer wins, on the card or in Koloft, as with a 🔑 card.
-          While the <a href="../sessions/#asleep">moon</a> is on, no 👆 card is sent. Koloft does
-          this the same way for every agent, on your Mac and in a
+          Koloft does this the same way for every agent, on your Mac and in a
           <a href="../remote/">remote folder</a>.
         </p>
 

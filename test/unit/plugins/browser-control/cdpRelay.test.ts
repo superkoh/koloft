@@ -124,7 +124,7 @@ function makeDeps(): Harness {
 type Relay = typeof import('../../../../src/plugins/browser-control/main/cdpRelay')
 
 let relay: Relay
-let composition: typeof import('../../../../src/plugins/workbench/main/hostComposition')
+let composition: typeof import('../../../../src/plugins/workbench/main/userComposition')
 let deps: Harness
 const sockets: WebSocket[] = []
 
@@ -196,7 +196,7 @@ beforeEach(async () => {
   fakeGuest(11)
   deps = makeDeps()
   relay = await import('../../../../src/plugins/browser-control/main/cdpRelay')
-  composition = await import('../../../../src/plugins/workbench/main/hostComposition')
+  composition = await import('../../../../src/plugins/workbench/main/userComposition')
   relay.startRelay(deps)
   relay.relayStripChanged(SESSION, deps.strip)
   relay.setRelayEnabled(true, [TAB])
@@ -204,7 +204,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  composition.hostComposing(false)
+  composition.userComposing(false)
   for (const ws of sockets.splice(0)) ws.close()
   relay.setRelayEnabled(false, [])
   fs.rmSync(userData, { recursive: true, force: true })
@@ -618,25 +618,25 @@ describe('a client driving a page while the user is mid-word in an input method'
 
   it('holds the command until the user finishes the word, then sends it', async () => {
     const { guest, a, sessionId } = await attachedGuest()
-    composition.hostComposing(true)
+    composition.userComposing(true)
     const reply = a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
     await new Promise((r) => setTimeout(r, 200))
     expect(evaluated(guest)).toBe(0)
 
-    composition.hostComposing(false)
+    composition.userComposing(false)
     expect(await reply).toHaveProperty('result')
     expect(evaluated(guest)).toBe(1)
   })
 
   it('drops a held command whose client went away before the word was done, so it never lands on a page a later client drives', async () => {
     const { guest, a, sessionId } = await attachedGuest()
-    composition.hostComposing(true)
+    composition.userComposing(true)
     void a.cmd('Runtime.evaluate', { expression: '1' }, sessionId).catch(() => {})
     await new Promise((r) => setTimeout(r, 100))
     a.ws.close()
     await until(() => !relay.relayAttached(TAB), 'the relay to drop the client')
 
-    composition.hostComposing(false)
+    composition.userComposing(false)
     await settle()
     expect(evaluated(guest)).toBe(0)
   })
@@ -645,11 +645,11 @@ describe('a client driving a page while the user is mid-word in an input method'
     const { guest, a, sessionId } = await attachedGuest()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      composition.hostComposing(true)
+      composition.userComposing(true)
       const reply = a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
       await settle()
       await vi.advanceTimersByTimeAsync(7_000)
-      composition.hostComposing(true)
+      composition.userComposing(true)
       await vi.advanceTimersByTimeAsync(7_000)
       await settle()
       expect(evaluated(guest)).toBe(0)
@@ -661,6 +661,105 @@ describe('a client driving a page while the user is mid-word in an input method'
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('an input to the page, which the client gives up on 5 s after its action began', () => {
+    const CLICK = { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 }
+    const clockAndTimersFaked = (): void => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    }
+    afterEach(() => vi.useRealTimers())
+    const sendLater = (a: Conn, method: string, params: unknown, sessionId: string) => {
+      const sent = { reply: undefined as Record<string, unknown> | undefined }
+      void a.cmd(method, params, sessionId).then(
+        (r) => (sent.reply = r),
+        () => {}
+      )
+      return sent
+    }
+
+    // PLATFORM§17
+    it('is answered with an error and never sent once it is held 4.5 s into its action, so it cannot land after the client gave up and retried', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      composition.userComposing(true)
+      const click = sendLater(a, 'Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(4_500)
+      await settle()
+      expect(JSON.stringify(click.reply?.error)).toContain('input method')
+
+      composition.userComposing(false)
+      await settle()
+      expect(evaluated(guest)).toBe(0)
+    })
+
+    // PLATFORM§17
+    it('counts the time its action already spent held on an earlier command, so a word opened again just before the input drops it at the action’s 4.5 s, not 4.5 s later', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      composition.userComposing(true)
+      const read = sendLater(a, 'Runtime.evaluate', { expression: '1' }, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(4_400)
+      composition.userComposing(false)
+      await settle()
+      expect(read.reply).toHaveProperty('result')
+
+      composition.userComposing(true)
+      const click = sendLater(a, 'Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+      expect(JSON.stringify(click.reply?.error)).toContain('input method')
+      expect(evaluated(guest)).toBe(1)
+    })
+
+    it('is still sent once the word is picked, when that comes within its action’s 4.5 s', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      composition.userComposing(true)
+      const click = sendLater(a, 'Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(3_500)
+      await settle()
+      expect(evaluated(guest)).toBe(0)
+
+      composition.userComposing(false)
+      await settle()
+      expect(click.reply).toHaveProperty('result')
+      expect(evaluated(guest)).toBe(1)
+    })
+
+    // PLATFORM§17
+    it('gets a fresh 4.5 s once its client was quiet for 1 s, since that quiet ends the action before it', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      await a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
+      await vi.advanceTimersByTimeAsync(4_000)
+      composition.userComposing(true)
+      const click = sendLater(a, 'Input.dispatchMouseEvent', CLICK, sessionId)
+      await settle()
+      await vi.advanceTimersByTimeAsync(3_000)
+      await settle()
+      expect(click.reply).toBeUndefined()
+
+      composition.userComposing(false)
+      await settle()
+      expect(click.reply).toHaveProperty('result')
+      expect(evaluated(guest)).toBe(2)
+    })
+
+    it('is sent at once, however long its action has run, while no word is open', async () => {
+      const { guest, a, sessionId } = await attachedGuest()
+      clockAndTimersFaked()
+      for (let i = 0; i < 7; i++) {
+        await a.cmd('Runtime.evaluate', { expression: '1' }, sessionId)
+        await vi.advanceTimersByTimeAsync(900)
+      }
+      expect(await a.cmd('Input.dispatchMouseEvent', CLICK, sessionId)).toHaveProperty('result')
+      expect(evaluated(guest)).toBe(8)
+    })
   })
 })
 

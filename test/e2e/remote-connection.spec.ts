@@ -253,6 +253,27 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
     }
   })
 
+  test('reaching a machine removes the owner-asleep switch file an older Koloft left in its hook folder, and no other file there, so a session still running there is no longer told the owner sleeps', async ({
+    env
+  }) => {
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const hooks = path.join(machineHome(env), '.koloft', 'hook-sessions')
+      const left = path.join(hooks, 'owner-asleep')
+      const anotherTabsNotice = path.join(hooks, 'pty-other-1.notice')
+      fs.mkdirSync(hooks, { recursive: true })
+      fs.writeFileSync(left, '')
+      fs.writeFileSync(anotherTabsNotice, '')
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => fs.existsSync(left), { timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS })
+        .toBe(false)
+      expect(fs.existsSync(anotherTabsNotice)).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('E-RW-08: after a Koloft restart the remote session that was open is attached again by itself — the same claude, never a second one — and its hooks still reach the attached tab', async ({
     env
   }) => {

@@ -67,7 +67,7 @@ import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import { formatRemoteKey, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { formatRemoteKey, isRemoteKey, keyedOn, parseRemoteKey } from '@shared/remoteKey'
 import {
   defaultControlDir,
   ensureControlDir,
@@ -98,6 +98,7 @@ import {
   pageForwardsFile,
   mirrorHookDir,
   remoteShellPidFile,
+  REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT,
   tabPackageDir
 } from './remote/paths'
 import { RemoteSync } from './remote/sync'
@@ -234,6 +235,7 @@ import {
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
+  endpointAccountThatSetsAModel,
   launchUsageProbe,
   noAccountMessage,
   SHIM_FOUND_NO_ACCOUNT_EXIT,
@@ -289,8 +291,7 @@ import {
   DIGEST_GATHERS_MS,
   GUIDE_MOVED_NEWS,
   helperRoleOf,
-  pluginsChangedNews,
-  THIS_MAC
+  pluginsChangedNews
 } from '@plugins/butler/api'
 import { switchesThatAct } from '@core/switches'
 import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
@@ -362,6 +363,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
+import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -440,10 +442,9 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, pendingAskOf, shownAskOf, ownerAsleepAsked } = askWiring({
+const { askingOf, pendingAskOf, shownAskOf } = askWiring({
   runtime: () => runtime,
-  agents: () => sessionBackends,
-  view: (agent, ask) => dialogView(ask, BACKEND_LABEL[agent])
+  agents: () => sessionBackends
 })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
@@ -463,11 +464,11 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     consumeOutletDedupe(tabId)
     announceNow(TURN_STARTED, tabId)
   },
-  bound: (tabId, key, idleCompaction) => {
+  bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
-    announceNow(SESSION_BOUND, { tabId, key, idleCompaction })
+    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
@@ -681,18 +682,23 @@ function openTabOf(s: SessionInfo): OpenTab {
 
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsRestored || quitCommitted) return
-  const live = all.filter((s) => s.alive && s.sessionId).map(openTabOf)
+  const live = all
+    .filter((s) => s.alive && s.sessionId)
+    .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
     if (!h.alive || !h.resumeSessionId || !kind) continue
-    live.push({
-      sessionId: h.resumeSessionId,
-      kind,
-      title: '',
-      cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
-      tabIds: tabIdsOf(h.id),
-      startedUnder: startedUnderOf(h.id)
-    })
+    live.push([
+      h.id,
+      {
+        sessionId: h.resumeSessionId,
+        kind,
+        title: '',
+        cwd: h.remoteHost ? formatRemoteKey(h.remoteHost, h.cwd) : h.cwd,
+        tabIds: tabIdsOf(h.id),
+        startedUnder: startedUnderOf(h.id)
+      }
+    ])
   }
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -700,7 +706,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, [...sleepers.values()], active))
+  openTabsFile.write(openTabsNow(live, sleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -781,8 +787,6 @@ function attentionSubjectOf(tabId: string): AttentionSubject {
 const presence = new OwnerPresence({
   now: Date.now,
   macIdleSeconds: () => powerMonitor.getSystemIdleTime(),
-  asleepSince: loadSettings().ownerAsleepSince,
-  wake: () => commitSettings({ ownerAsleepSince: null }),
   awayForTests: () => {
     const pretend = process.env.KOLOFT_TEST_PRESENCE_FILE
     if (pretend)
@@ -793,31 +797,6 @@ const presence = new OwnerPresence({
 const AWAY_CHECKED_EVERY_MS = 30_000
 function handsOnKoloft(_e: unknown, input: { type: string }): void {
   if (isHandsOn(input.type)) presence.handsOn()
-}
-const ownerAsleepDeps: PluginStartDeps['butler']['ownerAsleep'] = {
-  presence,
-  machines: () => [THIS_MAC, ...sessionBackends.machinesWithTabs()],
-  mark: async (machine, awakeTabs) => {
-    if (machine !== THIS_MAC) return hosts.machine(machine).markOwnerAsleep(awakeTabs)
-    if (hookRegDir) markOwnerAsleep(hookRegDir, awakeTabs)
-    return !!hookRegDir
-  },
-  awakeTabs: () => {
-    const tab = butler?.liveTab()
-    return tab ? [tab] : []
-  },
-  tabs: agentTabIds,
-  asked: ownerAsleepAsked,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, true, askId),
-  titleOf: (tabId) => sessionOfTab(tabId)?.title ?? 'A session',
-  changedSince: (since) => awayDigest?.changedSince(since) ?? [],
-  report: (text) => void handOver?.tell(butlerRecipient(), text),
-  now: Date.now,
-  answeredFile: path.join(app.getPath('userData'), 'owner-asleep-answers.json')
-}
-
-function ownerCameBack(): void {
-  presence.ownerWrote()
 }
 
 function ownerAway(): boolean {
@@ -1077,6 +1056,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
+forgetAnOuterKoloftsShellFiles(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
@@ -1198,8 +1178,7 @@ function syncAnswerable(): void {
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
     if (!s.alive) continue
-    const on =
-      ownerAsleep.answersFor(s.tabId) || (discordConnected() && !!binding.channelOfTab(s.tabId))
+    const on = discordConnected() && !!binding.channelOfTab(s.tabId)
     sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
@@ -1804,8 +1783,7 @@ const ownerAsks = {
   ask: (a: OwnerAsk): Promise<SecretAnswer> =>
     secretAsks
       ? secretAsks.ask(a, OWNER_TYPES_A_SECRET_WITHIN_MS)
-      : Promise.resolve({ ended: 'timeout' }),
-  ownerAsleep: (): boolean => presence.asleep()
+      : Promise.resolve({ ended: 'timeout' })
 }
 
 const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
@@ -2165,10 +2143,14 @@ const teardownKilledPtys = new Set<string>()
 
 function rendererTeardown(): void {
   rendererReady = false
+  cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
   closeAllDirWatchers()
   closeAllFileWatchers()
   remoteSync?.unwatchAll()
+  const isShown = (id: string): boolean => terminalOutput.isAttached(id)
+  for (const id of signInsWithoutATab.noteShownBeforeReloadAndListTheLeftBehind(isShown))
+    ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
@@ -2664,6 +2646,7 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
+    sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
@@ -2914,7 +2897,6 @@ app.whenReady().then(() => {
       ptyMgr.wakeReady(tabId)
       void buttons.check(tabId)
       showAskOnItsRow(tabId)
-      void ownerAsleep.asks(tabId)
     },
     answered: (tabId, reply) => buttons.answered(tabId, reply)
   })
@@ -2956,7 +2938,6 @@ app.whenReady().then(() => {
   instructionCards = instructionCardsNow
   buildInteractions({
     owner: () => bindingNow.owner(),
-    ownerWrote: ownerCameBack,
     submit: (i) => cards.submit(i),
     respond: (i, body) => link.respond(i, body)
   })
@@ -2975,7 +2956,6 @@ app.whenReady().then(() => {
     },
     owner: () => bindingNow.owner(),
     ownerAway,
-    ownerWrote: ownerCameBack,
     butlerName: butlerNameNow,
     replyChannelOf: phoneChannelOf,
     askChannelOf: askChannelOfTab,
@@ -3016,11 +2996,7 @@ app.whenReady().then(() => {
     gatherMs: cronTestMs('KOLOFT_AWAY_DIGEST_MS', DIGEST_GATHERS_MS)
   })
   const digest = awayDigest
-  setInterval(() => {
-    digest.marked()
-    void ownerAsleep.reconcile()
-  }, AWAY_CHECKED_EVERY_MS).unref()
-  void ownerAsleep.reconcile()
+  setInterval(() => digest.marked(), AWAY_CHECKED_EVERY_MS).unref()
   const pruneAttachments = (): void => pruneStale(attachmentsDir, ATTACHMENTS_KEPT_MS, true)
   pruneAttachments()
   setInterval(pruneAttachments, ATTACHMENTS_PRUNED_EVERY_MS).unref()
@@ -3074,7 +3050,10 @@ app.whenReady().then(() => {
       for (const s of shells) ptyMgr.shellOnMachineSaid(host, s.tabId, s.name, s.cwd)
     },
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
-    onConnected: (host) => void freshness?.machineUp(host),
+    onConnected: (host) => {
+      void freshness?.machineUp(host)
+      void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
+    },
     onConnectedRound: (host) => {
       void pageForwards.checkMaster(host)
       void browserTunnels.sync(
@@ -3150,16 +3129,11 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
-    endpointAccountWithModelOf: (tabId) => {
-      const agent = sessionBackends.ownerOfTab(tabId)
-      const name = agent?.accountItPicked(tabId)
-      if (!agent || !name) return undefined
-      return ACCOUNT_KINDS_OF[agent.id].some(
-        (kind) => takesAnEndpoint(kind) && findAccount(name, kind)?.model
-      )
-        ? name
-        : undefined
-    },
+    endpointAccountWithModelOf: (tabId) =>
+      endpointAccountThatSetsAModel(
+        sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
+        listAccounts()
+      ),
     bindDeadlineMs: cronBindDeadlineMs(),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,
@@ -3198,7 +3172,7 @@ app.whenReady().then(() => {
     },
     loadSettings().keepAwake
   )
-  holdMacAwake(loadSettings().keepAwake)
+  applyKeepAwake(loadSettings().keepAwake)
 
   pageTools.watchKeys()
 
@@ -3414,10 +3388,6 @@ function ptyTabIds(): string[] {
     .list()
     .filter((p) => !p.util)
     .map((p) => p.id)
-}
-
-function agentTabIds(): string[] {
-  return ptyMgr.list().flatMap((p) => (p.alive && !p.util && p.kind !== 'shell' ? [p.id] : []))
 }
 
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
@@ -3668,6 +3638,7 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
+    if (!restarting) sessionCommand.tabClosed(tabId)
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -3676,7 +3647,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
       resource ? removeUntouchedWorktree({ id: sleeper.kind }, resource) : Promise.resolve()
     ).then(() => true)
   }
-  return stopTabProcess(tabId, restarting)
+  return stopTabProcess(tabId, restarting).then((stopped) => {
+    if (stopped && !restarting) sessionCommand.tabClosed(tabId)
+    return stopped
+  })
 }
 
 function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
@@ -3713,16 +3687,17 @@ const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 function closableSessions(): ClosableSession[] {
   const live: ClosableSession[] = allSessions()
   const liveIds = new Set(live.map((s) => s.sessionId))
-  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? [])
-    .flatMap((w) => w.rows)
-    .filter((r) => !liveIds.has(r.id))
-    .map((r) => ({
-      sessionId: r.id,
-      nativeSessionId: r.nativeSessionId,
-      backendId: r.backendId,
-      title: r.title,
-      treeRoot: r.cwd
-    }))
+  const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
+    w.rows
+      .filter((r) => !liveIds.has(r.id))
+      .map((r) => ({
+        sessionId: r.id,
+        nativeSessionId: r.nativeSessionId,
+        backendId: r.backendId,
+        title: r.title,
+        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd
+      }))
+  )
   return [...live, ...cold]
 }
 
@@ -3739,7 +3714,7 @@ function leftTabOf(s: SessionInfo | undefined): LeftTab {
 
 function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] {
   return allSessions().filter(
-    (s) => s.tabId !== exceptTabId && s.alive && treeRootOf(s) === treeRoot
+    (s) => s.tabId !== exceptTabId && s.alive && projectInfoOnHost(s.treeRoot).treeRoot === treeRoot
   )
 }
 
@@ -3772,7 +3747,11 @@ async function leftOnceRemovalsEnd(
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const tree = await closingTree(hostGitOut, info ?? projectInfoFor(target.treeRoot))
+  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const machine = parseRemoteKey(where.treeRoot)?.host
+  if (machine && !machineReach.connected(machine))
+    return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
+  const tree = await closingTree(hostGitOut, where)
   if (!tree) return []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
@@ -3794,7 +3773,7 @@ async function closeSessionFully(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoFor(target.treeRoot)
+    const where = info ?? projectInfoOnHost(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -3814,21 +3793,49 @@ async function endAndRemove(
   tell: (text: string) => void
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
+  const machine = parseRemoteKey(info.treeRoot)?.host
+  const runningWithNoTabOn = tabId
+    ? undefined
+    : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
+  const koloftEndsIt = !!tabId || !!runningWithNoTabOn
   if (tabId) {
     sendToRenderer(CH.tab.killedByMain, tabId)
     await killTabPty(tabId)
+  } else if (runningWithNoTabOn) {
+    sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
     tell(`${target.title} was opened again, so Koloft did not close it.`)
     return false
   }
+  if (machine) {
+    const after = await sessionBackends.waitGoneFromTheMachine(
+      machine,
+      target.sessionId,
+      machineReach
+    )
+    if (after !== 'gone') {
+      const why =
+        after === 'alive'
+          ? `it is ${STILL_RUNNING_ON_THE_MACHINE}`
+          : `Koloft cannot reach ${machine}`
+      tell(
+        koloftEndsIt
+          ? `Koloft ended ${target.title} but did not close it: ${why}.`
+          : `Koloft did not close ${target.title}: ${why}.`
+      )
+      return false
+    }
+  }
   const tree = await closingTree(hostGitOut, info)
   const alreadyRemoved =
-    !!tree && !tree.branches.length && !(await hosts.of(info.treeRoot).dirExists(info.treeRoot))
+    !!tree &&
+    !tree.branches.length &&
+    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
   const leftSinceTheCheck =
     tree && !alreadyRemoved
       ? [
           ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(tabId ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
+          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
         ]
       : []
   if (leftSinceTheCheck.length) {
@@ -3884,8 +3891,6 @@ function cronRunTree(root: string, worktree?: string): ProjectInfo {
 
 const NO_SESSION_FOR_THE_RUN = "Koloft cannot find this run's session."
 const NO_SESSION_TO_CLOSE = 'Koloft cannot find this session in the list.'
-const ON_ANOTHER_MACHINE =
-  'It runs on another machine, where Koloft cannot check what closing it would lose.'
 const THE_OWNERS_AI = 'It is your AI helper, which Koloft keeps open.'
 
 function closableInTab(sessionId: string, tabId: string): ClosableSession | string {
@@ -3893,7 +3898,6 @@ function closableInTab(sessionId: string, tabId: string): ClosableSession | stri
   if (live?.sessionId && live.sessionId !== sessionId) return NO_SESSION_TO_CLOSE
   const found = live?.sessionId ? live : closableSessions().find((s) => s.sessionId === sessionId)
   if (!found || (found.tabId && found.tabId !== tabId)) return NO_SESSION_TO_CLOSE
-  if (hostOfTab(tabId) === 'ssh' || isRemoteKey(found.treeRoot)) return ON_ANOTHER_MACHINE
   if (isButlerNow(tabId)) return THE_OWNERS_AI
   return { ...found, sessionId, tabId }
 }
@@ -4191,7 +4195,6 @@ function ownersPermission(): 'bypass' | 'default' {
 }
 
 const OWNER_IS: Record<OwnerWhere, string> = {
-  asleep: '(Koloft: the owner is asleep right now.)',
   away: '(Koloft: the owner is away from the Mac right now.)',
   'at-the-mac': '(Koloft: the owner is at the Mac right now.)'
 }
@@ -4229,6 +4232,7 @@ function enterPressed(tabId: string, at: number): void {
   const answersAnAsk =
     status === 'approval' || runtime.awaitsInput(tabId) || !!sessionAsks?.askNow(tabId)
   if (status !== 'working' && !answersAnAsk) promptSentAt.set(tabId, at)
+  if (runtime.turnOver(tabId) && !answersAnAsk) sessionCommand.ownerTookOver(tabId)
 }
 
 function ownerTouchedSince(tabId: string, at: number): boolean {
@@ -4407,15 +4411,9 @@ function commitSettings(patch: Partial<Settings>): Settings {
   sendToRenderer(CH.settings.update, s)
   updateDockBadge(attention.list())
   setRelayEnabled(s.browserControl, ptyTabIds())
-  presence.asleepSinceIs(s.ownerAsleepSince)
-  holdMacAwake(s.keepAwake)
+  applyKeepAwake(s.keepAwake)
+  setKeepAwakeChecked(s.keepAwake)
   return s
-}
-
-function holdMacAwake(keepAwake: boolean): void {
-  const asleep = presence.asleep()
-  applyKeepAwake(keepAwake || asleep)
-  setKeepAwakeChecked(keepAwake || asleep, !asleep)
 }
 
 const BAD_GIT_STEP: { ok: false; reason: string } = { ok: false, reason: 'bad request' }
@@ -4517,10 +4515,7 @@ function registerIpc(): void {
     const live = sleepers.liveTabOf(id)
     const now = Date.now()
     if (ownerTyped(data)) void guard?.free(live)
-    if (ownerTyped(data) && data.includes('\r')) {
-      ownerCameBack()
-      enterPressed(live, now)
-    }
+    if (ownerTyped(data) && data.includes('\r')) enterPressed(live, now)
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
@@ -4536,10 +4531,7 @@ function registerIpc(): void {
     const live = sleepers.liveTabOf(id)
     const now = Date.now()
     void guard?.free(live)
-    if (typedAfter?.includes('\r')) {
-      ownerCameBack()
-      enterPressed(live, now)
-    }
+    if (typedAfter?.includes('\r')) enterPressed(live, now)
     ownerTouched(live)
     ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
@@ -4594,6 +4586,7 @@ function registerIpc(): void {
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
     rendererReady = true
+    cdpOps.windowGone()
     if (probeOnceTheRendererIsUp) {
       void LAUNCH_PROBES[probeOnceTheRendererIsUp]().catch(() => {})
       probeOnceTheRendererIsUp = null
@@ -4606,7 +4599,7 @@ function registerIpc(): void {
     // CC§7
     const ptys = ptyMgr
       .list()
-      .filter((h) => !signInsWithoutATab.isSigningIn(h.id) && !sleepers.has(h.id))
+      .filter((h) => !signInsWithoutATab.staysHiddenOnReload(h.id) && !sleepers.has(h.id))
     const tracked = allSessions()
     const cwdByTab = new Map(tracked.map((s) => [s.tabId, s.cwd]))
     const tabs = adoptableTabs(
@@ -5077,7 +5070,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           if (host) await remoteSync?.gitNow(host)
           return (await workspaceMgr?.worktrees(p)) ?? []
         },
-        dirExists: (dir) => hosts.of(dir).dirExists(dir)
+        dirExistsOrThrow: (dir) => hosts.of(dir).dirExistsOrThrow(dir)
       }
     },
     workbench: {
@@ -5134,9 +5127,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         save: (butler) => {
           commitSettings({ butler })
         }
-      },
-      ownerAsleep: ownerAsleepDeps,
-      afterSleepChanged: syncAnswerable
+      }
     },
     inbox: {
       cards: inboxCards,
@@ -5272,13 +5263,11 @@ const {
   sessionCommand,
   pushToSessions,
   A_HELPER_HAS_IT,
-  dialogView,
   everyWorkspaceBlock,
   ownerPartsOf,
   everyWorkspaceSavedByTheOwner,
   forgetAssistMarkers,
   localNotice,
-  markOwnerAsleep,
   noteSent,
   opensAsOnlyKoloftSends,
   noticeFile,
@@ -5313,7 +5302,7 @@ const {
   writeSudoShims,
   SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS
 } = startedPlugins.passwords
-const { buildButler, buildDigest, ownerAsleep } = startedPlugins.butler
+const { buildButler, buildDigest } = startedPlugins.butler
 const {
   channels: {
     roomOf: roomOfTab,

@@ -361,12 +361,15 @@ export function ownersWords(content: string): string {
 }
 
 export interface TranscriptStep {
+  index: number | undefined
   type: string
+  status: string
   content: string
   at: number
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
+  toolCalls: unknown
 }
 
 export function stepOf(line: string): TranscriptStep | undefined {
@@ -379,12 +382,15 @@ export function stepOf(line: string): TranscriptStep | undefined {
   if (typeof r.type !== 'string') return undefined
   const num = (v: unknown): number => (typeof v === 'number' ? v : 0)
   return {
+    index: typeof r.step_index === 'number' ? r.step_index : undefined,
     type: r.type,
+    status: typeof r.status === 'string' ? r.status : '',
     content: typeof r.content === 'string' ? r.content : '',
     at: (timeOf(r.created_at) ?? 0) * 1000,
     inputTokens: num(r.input_tokens),
     outputTokens: num(r.output_tokens),
-    cacheReadTokens: num(r.cache_read_tokens)
+    cacheReadTokens: num(r.cache_read_tokens),
+    toolCalls: r.tool_calls
   }
 }
 
@@ -466,6 +472,51 @@ export async function lastDiffFor(file: string, target: string): Promise<string 
       found = step.content
   })
   return found
+}
+
+export interface DoneToolCall {
+  name: string
+  args: Record<string, unknown>
+  result: string
+  at: number
+  step: number | undefined
+}
+
+// AGY§8
+export async function doneToolCalls(
+  file: string,
+  wanted: ReadonlySet<string>
+): Promise<DoneToolCall[]> {
+  const done: DoneToolCall[] = []
+  let calls: unknown[] = []
+  let results: TranscriptStep[] = []
+  const pairWhenEveryCallHasItsResult = (): void => {
+    if (results.length === calls.length)
+      calls.forEach((raw, i) => {
+        const call = record(raw)
+        const name = String(call.name ?? '')
+        const result = results[i]
+        if (result.status === 'DONE' && wanted.has(name))
+          done.push({
+            name,
+            args: record(call.args),
+            result: result.content,
+            at: result.at,
+            step: result.index
+          })
+      })
+    calls = []
+    results = []
+  }
+  await eachTranscriptStep(file, (step) => {
+    if (step.type === 'GENERIC') results.push(step)
+    else if (step.type === 'PLANNER_RESPONSE' || step.type === 'USER_INPUT') {
+      pairWhenEveryCallHasItsResult()
+      if (Array.isArray(step.toolCalls)) calls = step.toolCalls
+    }
+  })
+  pairWhenEveryCallHasItsResult()
+  return done
 }
 
 export interface TokenTotals {

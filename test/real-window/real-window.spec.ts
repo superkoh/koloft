@@ -120,6 +120,8 @@ const MACOS_ASKS_TO_ALLOW_NOTIFICATIONS = 'Notifications may include'
 const TIME_FOR_COMING_BACK_TO_CLEAR_ANYTHING_MS = 3_000
 const TIME_FOR_A_MENU_KEY_TO_LAND_MS = 1_500
 const PAST_KOLOFTS_GUARD_AGAINST_REPEATING_A_NOTICE_MS = 6_000
+const TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS = 1_000
+const WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS = 3_000
 
 async function allowNotificationsWhenMacOSAsks(shownAnyway: () => boolean): Promise<void> {
   await expect
@@ -469,7 +471,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       const before = (await terminalText(page, typing)).trimEnd()
       typeNihao()
       const clicked = driven.click('#name')
-      await page.waitForTimeout(1_000)
+      await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
       realKey(KEY_SPACE)
       await expect
         .poll(async () =>
@@ -479,6 +481,55 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await clicked
       expect(await driven.evaluate(() => document.activeElement?.id)).toBe('name')
       screenshot(testInfo.outputPath('pinyin-kept.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word half typed in a field of a Workbench page — a one-line field, a field inside another site’s frame — survives another session’s agent clicking into a field of its own page; the click lands once the word is picked', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(server.page('/form', '<body><input id="name"><input id="other"></body>'))
+      server.page('/another-sites-field', '<input>')
+      const url = server.page(
+        '/own',
+        '<body><input id="line"><br>' +
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
+      )
+      await newWebTab(page)
+      await typeInAddressBar(page, url)
+      const own = await guestByUrl(app, url)
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      for (const [field, agentsField] of [
+        [own.locator('#line'), 'name'],
+        [own.frameLocator('#framed').locator('input'), 'other']
+      ] as const) {
+        realClick(await screenPointInGuest(app, page, field))
+        await expect(field).toBeFocused()
+        typeNihao()
+        const clicked = driven.click(`#${agentsField}`)
+        await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
+        realKey(KEY_SPACE)
+        await expect.poll(() => textIn(field)).toBe('你好')
+        const picked = Date.now()
+        await clicked
+        expect(Date.now() - picked).toBeLessThan(WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS)
+        expect(await driven.evaluate(() => document.activeElement?.id)).toBe(agentsField)
+      }
+      screenshot(testInfo.outputPath('pinyin-kept-in-page.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)
       await browser.close().catch(() => {})
@@ -591,7 +642,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   })
 
   // PLATFORM§10
-  test('with macOS Pinyin, a word typed in a Workbench page — in a one-line field, a text area, an editable block, a field inside a frame — after another session’s agent moves its page’s caret out of a field to a button comes out as the picked word after the words already there, and the field keeps the caret', async ({
+  test('with macOS Pinyin, a word typed in a Workbench page — in a one-line field, a text area, an editable block, a field inside another site’s frame — after another session’s agent moves its page’s caret out of a field to a button comes out as the picked word after the words already there, and the field keeps the caret', async ({
     shown: { app, page },
     env
   }, testInfo) => {
@@ -607,11 +658,12 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
           '<body><input id="name"><button type="button" id="go">go</button></body>'
         )
       )
+      server.page('/another-sites-field', '<input>')
       const url = server.page(
         '/own',
         '<body><input id="line"><br><textarea id="lines"></textarea>' +
           '<div id="block" contenteditable style="min-height:2em;border:1px solid"></div>' +
-          '<iframe id="framed" srcdoc="&lt;input&gt;"></iframe></body>'
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
       )
       await newWebTab(page)
       await typeInAddressBar(page, url)
