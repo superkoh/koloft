@@ -72,7 +72,7 @@ async function setDefaults(page: Page, wsName: string): Promise<void> {
   const dlg = await openDefaults(page, wsName)
   await expect(dlg.getByRole('textbox', { name: 'How agents pick' })).toHaveAttribute(
     'placeholder',
-    /Claude: very simple: --model sonnet --effort low; .* very hard: --model fable --effort high/
+    /Claude: very simple: --model sonnet --effort low; .* very hard: --model opus --effort max/
   )
   for (const pick of OWN_PICKS) {
     await dlg.locator('.chip', { hasText: exact(pick.agent) }).click()
