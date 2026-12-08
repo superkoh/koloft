@@ -1243,6 +1243,12 @@ describe('koloft session send', () => {
     await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
     h.prompted('new-tab')
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    all[1].status = 'approval'
+    h.prompted('new-tab')
+    all[1].status = 'working'
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    all[1].status = 'waiting'
     expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
     expect(h.turnIsItsStarters('new-tab')).toBe(true)
     await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
@@ -1257,6 +1263,12 @@ describe('koloft session send', () => {
     expect(h.turnEnded('new-tab', 'Did the next thing.')).toBe(true)
     await vi.waitFor(() => expect(handedTo()).toHaveLength(2))
     expect(handedTo()[1]).toContain('Did the next thing.')
+
+    h.messaged('new-tab', 'me-session')
+    h.prompted('new-tab')
+    expect(h.turnEnded('new-tab', ' ')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
+    expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
 
     h.prompted('new-tab')
     all[1].status = 'working'
@@ -1273,7 +1285,31 @@ describe('koloft session send', () => {
     all[0].alive = false
     expect(h.turnIsItsStarters('new-tab')).toBe(false)
     expect(h.turnEnded('new-tab', 'Nobody is left to ask for me.')).toBe(false)
-    expect(handedTo()).toHaveLength(2)
+    expect(handedTo()).toHaveLength(3)
+  })
+
+  it('a message the starter sends while its child works on a turn of the owner’s leaves that turn the child’s own when the child’s agent keeps a message for a turn of its own, and makes the turn that takes it the starter’s', async () => {
+    const kid = session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD, title: 'Check docs' })
+    const h = harness([session('me', 'claude', { title: 'Lead' }), kid], {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.prompted('new-tab')
+    h.turnEnded('new-tab', 'Found it.')
+
+    h.prompted('new-tab')
+    kid.status = 'working'
+    expect((await h.verb(['send', OTHER_THREAD, 'also this'], from('me'))).exit).toBe(0)
+    await vi.waitFor(() =>
+      expect(h.queued.map((q) => q.text.includes('also this'))).toEqual([true])
+    )
+    kid.status = 'approval'
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+
+    kid.status = 'waiting'
+    h.prompted('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
   })
 
   it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {

@@ -1,11 +1,15 @@
 export class StarterTurns {
   private forItsStarter = new Set<string>()
   private reported = new Set<string>()
-  private starterOpensTheNextTurn = new Set<string>()
+  private starterSaysNext = new Set<string>()
 
   starterSpoke(tab: string, duringATurn: boolean): void {
-    this.forItsStarter.add(tab)
-    if (!duringATurn) this.starterOpensTheNextTurn.add(tab)
+    if (duringATurn) this.forItsStarter.add(tab)
+    else this.starterSaysNext.add(tab)
+  }
+
+  starterDidNotSpeak(tab: string): void {
+    this.starterSaysNext.delete(tab)
   }
 
   reportedToItsStarter(tab: string): void {
@@ -13,9 +17,14 @@ export class StarterTurns {
     this.reported.add(tab)
   }
 
-  prompted(tab: string): void {
+  prompted(tab: string, duringATurn: boolean, aMessageJoinsTheTurn: boolean): void {
+    if (duringATurn) {
+      if (aMessageJoinsTheTurn && this.starterSaysNext.delete(tab)) this.forItsStarter.add(tab)
+      return
+    }
     this.reported.delete(tab)
-    if (!this.starterOpensTheNextTurn.delete(tab)) this.forItsStarter.delete(tab)
+    if (this.starterSaysNext.delete(tab)) this.forItsStarter.add(tab)
+    else this.forItsStarter.delete(tab)
   }
 
   turnEnded(tab: string): { forItsStarter: boolean; reported: boolean } {
@@ -27,7 +36,7 @@ export class StarterTurns {
   }
 
   private everyNote(): Set<string>[] {
-    return [this.forItsStarter, this.reported, this.starterOpensTheNextTurn]
+    return [this.forItsStarter, this.reported, this.starterSaysNext]
   }
 
   moved(oldTab: string, newTab: string): void {

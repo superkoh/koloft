@@ -946,6 +946,7 @@ function readsItAfterTheQuestion(name: string): string {
   return `But ${name} is asking the owner a question, so it reads your message only once that is answered. See the question with koloft session screen ${arg} and pass it on to the owner.`
 }
 
+const ENDED_WITHOUT_A_REPLY = '(It ended its turn without a reply.)'
 const SESSION_SAYS_OPENING = `${FROM_A_SESSION}"`
 
 export function sessionSays(from: SessionInfo, text: string): string {
@@ -1012,11 +1013,24 @@ export function sessionVerb(d: SessionVerbDeps): {
     const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
     return open.find((s) => s.alive && starters.includes(s.sessionId))
   }
-  const messaged = (tab: string, from: string): void => {
+  const inATurn = (tab: string): boolean => {
+    const status = d.allSessions().find((s) => s.tabId === tab)?.status
+    return status === 'working' || status === 'approval'
+  }
+  const noteItWasMessaged = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
-    if (openStarterOf(tab)?.sessionId !== from) return
-    const working = d.allSessions().find((s) => s.tabId === tab)?.status === 'working'
-    starterTurns.starterSpoke(tab, working)
+  }
+  const messaged = (tab: string, from: string): void => {
+    noteItWasMessaged(tab, from)
+    if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab, inATurn(tab))
+  }
+  const prompted = (tab: string): void => {
+    const backend = d.allSessions().find((s) => s.tabId === tab)?.backendId
+    starterTurns.prompted(
+      tab,
+      inATurn(tab),
+      !!backend && !aMessageDuringATurnWaitsForItsOwnTurn(backend)
+    )
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
     const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
@@ -1075,11 +1089,18 @@ export function sessionVerb(d: SessionVerbDeps): {
           asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
         }
       : undefined
-    const sent = await repliesOwed.owing(tab, owed, () =>
-      sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
-    )
-    messaged(tab, from)
-    return sent
+    const fromItsStarter = openStarterOf(tab)?.sessionId === from
+    if (fromItsStarter) starterTurns.starterSpoke(tab, false)
+    try {
+      const sent = await repliesOwed.owing(tab, owed, () =>
+        sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
+      )
+      noteItWasMessaged(tab, from)
+      return sent
+    } catch (error) {
+      if (fromItsStarter) starterTurns.starterDidNotSpeak(tab)
+      throw error
+    }
   }
 
   const sendInto = async (
@@ -1169,17 +1190,17 @@ export function sessionVerb(d: SessionVerbDeps): {
     const starter = openStarterOf(tabId)
     if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
       repliesOwed.forgetSession(tabId)
-    const handTo = (owner: string): boolean => {
+    const handTo = (owner: string, reply = turn.reply): boolean => {
       const to = sessionTarget(d, owner)
       if (!to) return false
       const session = d.allSessions().find((s) => s.tabId === tabId)
       if (!session) return false
-      deliverOrReport({ tabId, session }, to, sessionSays(session, turn.reply))
+      deliverOrReport({ tabId, session }, to, sessionSays(session, reply))
       return true
     }
     if (repliesOwed.turnEnded(tabId, turn, handTo)) return true
-    const leftForItsStarter = !!starter && forItsStarter && !reported && !!turn.reply.trim()
-    return leftForItsStarter && handTo(starter.sessionId)
+    if (!starter || !forItsStarter || reported) return false
+    return handTo(starter.sessionId, turn.reply.trim() ? turn.reply : ENDED_WITHOUT_A_REPLY)
   }
 
   const turnIsItsStarters = (tabId: string): boolean =>
@@ -1423,8 +1444,9 @@ export function sessionVerb(d: SessionVerbDeps): {
       const to = starter(ref)
       if (to) {
         repliesOwed.forgetSession(caller.tabId)
-        if (to.tabId) sentItself(to.tabId, caller.session.sessionId)
-        return deliver('send', to, said, caller, false)
+        const reply = await deliver('send', to, said, caller, false)
+        if (reply.exit === 0 && to.tabId) sentItself(to.tabId, caller.session.sessionId)
+        return reply
       }
       if (forTheOwner || matchOpen(open, ref) === null)
         return sessionAct(sub, rest, caller, forTheOwner)
@@ -1595,7 +1617,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     turnEnded,
     waitsOnAnother,
     turnIsItsStarters,
-    prompted: (tabId) => starterTurns.prompted(tabId),
+    prompted,
     messaged,
     sentItself,
     startHelper,

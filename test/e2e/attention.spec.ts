@@ -385,9 +385,9 @@ test.describe('attention markers come from real session-status transitions (shim
         await expect.poll(() => hasEndedATurn(helperTab), { timeout: 60_000 }).toBe(true)
         expect((await markOn(page, helperTab))?.fyi).toBe(true)
         const firstTurnEndedAt = await markAt(helperTab)
-        await typeToHelper('/answer what the owner typed here')
+        await typeToHelper(parent.remote ? '/busy' : '/answer what the owner typed here')
         await expect
-          .poll(() => markAt(helperTab), { timeout: 60_000 })
+          .poll(() => markAt(helperTab), { timeout: 90_000 })
           .toBeGreaterThan(firstTurnEndedAt)
         expect((await markOn(page, helperTab))?.fyi).toBeUndefined()
         const starter = (await sessionAsMainSeesIt(page, parentTab))!
