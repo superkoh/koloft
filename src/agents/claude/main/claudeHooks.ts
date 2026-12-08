@@ -3,7 +3,7 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
-  CUT_LEADING_BLANKS,
+  CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -296,7 +296,7 @@ case "$event" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
           [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
       esac
-      case "$(prompt_body | LC_ALL=C sed -E -e 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//' -e ${CUT_LEADING_BLANKS})" in
+      case "$(prompt_body | LC_ALL=C sed -E -e 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}
         *)
           case "$input" in

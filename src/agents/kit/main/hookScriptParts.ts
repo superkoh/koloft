@@ -175,16 +175,12 @@ export function messageArms(indent: string, bodies: ArmBodies): string {
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
 
-const BLANKS_JSON_KEEPS_RAW = [0xa0, 0x200b, 0x3000, 0xfeff].map((c) => String.fromCodePoint(c))
-const BLANKS_JSON_ESCAPES =
-  '\\\\[nrtfb]|\\\\u(00[01][0-9a-fA-F]|00[aA]0|200[bB]|3000|[fF][eE][fF][fF])'
-export const CUT_LEADING_BLANKS = `'s/^([[:space:]]|${BLANKS_JSON_ESCAPES}|${BLANKS_JSON_KEEPS_RAW.join('|')})+//'`
+export const CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII = `'s/^([^!-~]|\\\\[nrtfb]|\\\\u[0-9a-fA-F]{4})+//'`
 
 // CC§19
 export const QUOTE_PROMPT_FN = `prompt_body() {
   printf '%s' "$input" |
-    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' |
-    LC_ALL=C sed -E ${CUT_LEADING_BLANKS}
+    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p'
 }
 quote_prompt() {
   prompt_body |

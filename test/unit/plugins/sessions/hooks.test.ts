@@ -895,11 +895,14 @@ esac
     // CC§13
     const viaSendMessage = (text: string): string =>
       `<cross-session-message from="uds:/tmp/cc-socks/4242.sock" from-name="send" from-mode="bypass">\n${text}\n</cross-session-message>`
-    const FULL_WIDTH_SPACE = String.fromCodePoint(0x3000)
+    const [FULL_WIDTH_SPACE, EN_SPACE, ZERO_WIDTH_NON_JOINER, BYTE_ORDER_MARK] = [
+      0x3000, 0x2002, 0x200c, 0xfeff
+    ].map((c) => String.fromCodePoint(c))
     const BLANKS_BEFORE = (text: string): string[] => [
       ` ${text}`,
       `\r\n\t${text}`,
-      `\f${FULL_WIDTH_SPACE}${text}`
+      `\f\v${FULL_WIDTH_SPACE}${text}`,
+      `${EN_SPACE}${ZERO_WIDTH_NON_JOINER}${BYTE_ORDER_MARK}${text}`
     ]
     const KOLOFT_OPENINGS = [
       `${FROM_KOLOFT}merge "a.ts" <now>`,

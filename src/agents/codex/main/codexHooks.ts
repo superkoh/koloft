@@ -3,6 +3,7 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import type { KoloftHook } from './codexLaunchConfig'
 import {
+  CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
   LANGUAGE_FNS,
   type ArmBodies,
   messageArms,
@@ -34,7 +35,7 @@ sent_by_koloft() {
   [ -f "$sent_words" ] && words_key < "$sent_words" | grep -qxF -- "$(prompt_body | words_key)"
 }
 flag=""
-case "$(prompt_body)" in
+case "$(prompt_body | LC_ALL=C sed -E ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('  ', ARMS)}
   *) ${QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS} ;;
 esac`
