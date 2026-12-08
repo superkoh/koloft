@@ -57,7 +57,6 @@ function wired(
       marked: () => {}
     }),
     tookTheTurn: turns.tookTheTurn,
-    asleep: { awakeTabsChanged: say('asleep.awakeTabsChanged'), asks: async () => {} },
     butlerTabChanged: say('answerable synced')
   })
   cardEachTurnAndQuestion(moments, {
@@ -166,7 +165,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a bind reaches slash commands, the butler, the Inbox, scheduled runs and Discord; the butler’s own tab also wakes the asleep watch and the answerable marks', async () => {
+  it('a bind reaches slash commands, the butler, the Inbox, scheduled runs and Discord; the butler’s own tab also syncs the answerable marks', async () => {
     for (const butlerTab of [false, true]) {
       const { moments, calls, settle } = wired({ butlerTab })
       void moments.announce(SESSION_BOUND, {
@@ -179,7 +178,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       expect(calls).toEqual([
         'slash.bound t1 k1',
         'butler.onBound t1 k1',
-        ...(butlerTab ? ['asleep.awakeTabsChanged', 'answerable synced'] : []),
+        ...(butlerTab ? ['answerable synced'] : []),
         'inbox.rebound t1 k1',
         'cron.onBound t1 k1',
         'typing.refresh t1',

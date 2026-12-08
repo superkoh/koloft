@@ -3,14 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import type { SentNote } from '@core/agent/sessionBackends'
 import { openingsKoloftMustHaveSent } from '@core/hookMoments'
-import { writeWholeBeforeVisible } from '../../../main/jsonDrops'
-import {
-  OWNER_ASLEEP_FILE,
-  ownerAsleepMarker,
-  sentIdsFile,
-  sentWordsFile,
-  sentWordsLine
-} from '../../../main/hookFiles'
+import { sentIdsFile, sentWordsFile, sentWordsLine } from '../../../main/hookFiles'
 
 export interface HookDirs {
   hookDir: string
@@ -76,12 +69,6 @@ export function opensAsOnlyKoloftSends(text: string): boolean {
 export function noteSent(regDir: string, tabId: string, note: SentNote): void {
   if ('id' in note) fs.appendFileSync(sentIdsFile(regDir, tabId), `${note.id}\n`)
   else fs.appendFileSync(sentWordsFile(regDir, tabId), sentWordsLine(note.words))
-}
-
-export function markOwnerAsleep(regDir: string, awakeTabs: string[] | null): void {
-  const file = path.join(regDir, OWNER_ASLEEP_FILE)
-  if (awakeTabs) writeWholeBeforeVisible(file, ownerAsleepMarker(awakeTabs))
-  else fs.rmSync(file, { force: true })
 }
 
 export function forgetAssistMarkers(regDir: string, tabId: string): void {

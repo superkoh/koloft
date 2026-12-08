@@ -1,6 +1,6 @@
 # Asks two questions at once, each taking one pick, and neither takes own words
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 never asks this: every Claude Code question has its own row for own words (its dialog draws “Type something.”, CC§14)
 
 ## Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys
@@ -27,7 +27,6 @@ Inbox card: questions:
     “Which size?”: options Small | Large; several picks: no; own-words box: no
 Inbox card: text: (nothing)
 Inbox card: buttons: Send answers
-the butler's owner-asleep report, the part that says what was asked: asked the owner "Which colour do you prefer? 1. Red — Choose red. 2. Green — Choose green. Which size? 1. Small 2. Large"
 this ask's id: the app-server's request id: 7
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅

@@ -83,7 +83,6 @@ export interface RelayDeps {
   download(url: string): Promise<Buffer>
   owner(): string | undefined
   ownerAway(): boolean
-  ownerWrote(): void
   butlerName(): string
   destinationOf(channelId: string): Destination | undefined
   channels(): CaughtUpChannel[]
@@ -238,7 +237,6 @@ export class DiscordRelay {
     if (m.authorId !== this.d.owner()) return
     const dest = this.d.destinationOf(m.channelId)
     if (!dest) return
-    this.d.ownerWrote()
     this.seenLive.add(m.id)
     this.take(dest, m)
   }

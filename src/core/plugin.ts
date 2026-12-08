@@ -2,7 +2,7 @@
 import type { AgentFlags, SmallJobKind } from './agent/manifest'
 import type { HookMomentRule } from './hookMoments'
 
-export const PLUGIN_FORMAT_VERSION = 2
+export const PLUGIN_FORMAT_VERSION = 3
 
 export interface TextBlock {
   slot: string
@@ -33,7 +33,6 @@ export interface PluginSettings {
 export type UiPlace =
   | 'sidebar-head'
   | 'sidebar-row'
-  | 'sidebar-foot'
   | 'centre-page'
   | 'below-terminal'
   | 'dialog'

@@ -1,6 +1,6 @@
 # Asks one question that takes one pick, and takes no own words
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 never asks this: every Claude Code question has its own row for own words (its dialog draws “Type something.”, CC§14), so Koloft takes own words for all of them
 
 ## Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys
@@ -20,7 +20,6 @@ Inbox card: quote: (nothing)
 Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: no
 Inbox card: text: (nothing)
 Inbox card: buttons: Answer
-the butler's owner-asleep report, the part that says what was asked: asked the owner "Which colour do you prefer? 1. Red — Choose red. 2. Green — Choose green."
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red

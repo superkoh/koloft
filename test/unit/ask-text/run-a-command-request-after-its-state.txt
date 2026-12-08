@@ -1,6 +1,6 @@
 # Wants to run a command, its request arriving after its state already says it waits
 
-## Claude Code, its ask held by its hook (a tab on this Mac that Discord or the owner-asleep butler answers)
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
 never asks this: Claude Code's ask is its hook's input itself; no state of it comes first (CC§14)
 
 ## Claude Code, its ask not held (a tab on this Mac nobody answers from elsewhere; a tab on another machine, whose hook only records, takes this path too: inferred, not checked): Koloft answers by keys
@@ -21,7 +21,6 @@ Inbox card: quote: Command: npm test
 Inbox card: questions: (nothing)
 Inbox card: text: (nothing)
 Inbox card: buttons: Allow | Deny
-the butler's owner-asleep report, the part that says what was asked: asked to be allowed: "Codex asks to run: npm test"
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

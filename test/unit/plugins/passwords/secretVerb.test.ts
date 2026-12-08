@@ -5,7 +5,6 @@ import {
   NO_SUCH_FIELD,
   NOT_IN_TIME,
   NOT_LOOPBACK,
-  OWNER_ASLEEP,
   OWNER_DECLINED,
   OWNER_FILLED,
   OWNER_FILLED_AND_EMPTIED,
@@ -58,7 +57,6 @@ function setup(over: Partial<SecretVerbDeps> = {}, answer: SecretAnswer = typed(
       return answer
     },
     sessionTab: (tabId) => tabId,
-    ownerAsleep: () => false,
     machine: () => undefined,
     pages: () => [],
     showSignIn: (_tab, url) => void shown.push(url),
@@ -94,12 +92,6 @@ describe('koloft secret sudo (what Koloft’s password helper runs)', () => {
     expect((await declined.verb(['sudo', 'Password:', 'x'], caller())).text).toBe(OWNER_DECLINED)
     const late = setup({}, { ended: 'timeout' })
     expect((await late.verb(['sudo', 'Password:', 'x'], caller())).text).toBe(NOT_IN_TIME)
-  })
-
-  it('while the owner is asleep, sudo is told so at once and nothing is asked on Discord, so the phone stays quiet', async () => {
-    const { verb, asked } = setup({ ownerAsleep: () => true })
-    expect((await verb(['sudo', 'Password:', 'x'], caller())).text).toBe(OWNER_ASLEEP)
-    expect(asked).toEqual([])
   })
 })
 

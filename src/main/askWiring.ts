@@ -1,28 +1,20 @@
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
 import type { AgentAsks, PendingAsk } from '@core/agent/ask'
-import type { BackendId } from '@shared/types'
 import { askLine } from './rowActivity'
 
-interface DialogView {
-  text: string
-}
-
-type Agent = AgentAsks & { readonly id: BackendId }
-
-export interface AskWiringDeps<View extends DialogView> {
+export interface AskWiringDeps {
   runtime(): Pick<SessionRuntime, 'statusOf' | 'awaitsInput'>
-  agents(): { ownerOfTab(tabId: string): Agent | undefined; everyAgent(): Agent[] }
-  view(agent: BackendId, ask: PendingAsk): View
+  agents(): { ownerOfTab(tabId: string): AgentAsks | undefined; everyAgent(): AgentAsks[] }
 }
 
-export function askWiring<View extends DialogView>(d: AskWiringDeps<View>) {
-  const agentOf = (tabId: string): Agent | undefined =>
+export function askWiring(d: AskWiringDeps) {
+  const agentOf = (tabId: string): AgentAsks | undefined =>
     d.agents().ownerOfTab(tabId) ??
     d
       .agents()
       .everyAgent()
       .find((a) => a.askNow(tabId) ?? a.askShown(tabId))
-  const waitedFor = async (agent: Agent, tabId: string): Promise<PendingAsk | undefined> =>
+  const waitedFor = async (agent: AgentAsks, tabId: string): Promise<PendingAsk | undefined> =>
     agent.pendingAsk(tabId, {
       status: () => d.runtime().statusOf(tabId),
       awaitsInput: () => d.runtime().awaitsInput(tabId)
@@ -41,18 +33,6 @@ export function askWiring<View extends DialogView>(d: AskWiringDeps<View>) {
     shownAskOf: async (tabId: string): Promise<PendingAsk | undefined> => {
       const agent = agentOf(tabId)
       return agent && (agent.askShown(tabId) ?? (await waitedFor(agent, tabId)))
-    },
-    ownerAsleepAsked: async (tabId: string) => {
-      const agent = agentOf(tabId)
-      const ask = agent && (await waitedFor(agent, tabId))
-      if (!agent || !ask) return undefined
-      const questions = ask.what.kind === 'questions' ? ask.what.questions.length : 0
-      return {
-        id: ask.id,
-        question: questions > 0,
-        questions,
-        text: d.view(agent.id, ask).text
-      }
     }
   }
 }
