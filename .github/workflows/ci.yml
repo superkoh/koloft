@@ -1,15 +1,20 @@
 name: CI
 
-# Push only, on every branch. Not `pull_request`: the repo takes no outside pull
-# requests, and a pull_request trigger would run a stranger's fork on this runner
-# before the closing workflow gets to it. Only people with write access can push.
+# Pushes to main only. A branch is verified on the Mac before it merges
+# (`node scripts/local-verify.mjs`, ADR-0056); this run is the check after the
+# merge, on a clean machine and the oldest Node the app supports. Not
+# `pull_request`: the repo takes no outside pull requests, and a pull_request
+# trigger would run a stranger's fork on this runner before the closing workflow
+# gets to it. Only people with write access can push.
 on:
   push:
+    branches: [main]
 
-# A newer push to the same branch supersedes the run still going.
+# The run going on main finishes; of the pushes waiting behind it, only the newest
+# runs next. Cancelled runs said nothing, so the merger and the merge hook skip them.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
