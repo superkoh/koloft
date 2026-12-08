@@ -175,10 +175,13 @@ export function messageArms(indent: string, bodies: ArmBodies): string {
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
 
+export const CUT_LEADING_BLANKS = `'s/^([[:space:]]|\\\\[nrt])+//'`
+
 // CC§19
 export const QUOTE_PROMPT_FN = `prompt_body() {
   printf '%s' "$input" |
-    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p'
+    LC_ALL=C sed -n -E 's/.*"prompt"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' |
+    LC_ALL=C sed -E ${CUT_LEADING_BLANKS}
 }
 quote_prompt() {
   prompt_body |
