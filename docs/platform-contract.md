@@ -2223,6 +2223,75 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
+  -f description=…`) is written by any login with push access and read back with its
+  context, state, description and time. A later write with the same context on the same
+  commit wins, whatever its state. A description over 140 characters is refused (300
+  was), and so is a commit GitHub does not have ("No commit found for SHA"): push first,
+  then stamp. (2026-12-07, gh 2.104.0, by hand against a throwaway branch of
+  superkoh/koloft, deleted after.)
+- **A ruleset rule "require status check `X`" with an empty bypass list stops
+  `gh pr merge --squash --admin`**, while a rule in another ruleset that admins may
+  bypass (one approval) is still skipped by `--admin`. With "require branches to be up
+  to date" also on, a merge is refused with `Required status check "X" is expected.`
+  when `X` is missing and also when it passed but the branch is behind the base (the
+  same words); `… is failing.` and `… is pending.` for those states. A status on the
+  old head does not carry to a new commit that merges the base in. The merge API
+  refuses the same way, and so does moving the base branch by API (or `git push`) to a
+  commit without the status; with `X` on the top commit it goes in, and GitHub checks
+  only that top commit. The rule names no app: a status written with `gh api` counts.
+  A merge commit whose message carries `[skip ci]` runs no CI, and a squash merge of
+  the PR keeps only the PR's title and body, not that message. Merging three such PRs
+  one after another, the third was refused once with "Base branch was modified" and
+  went in on a retry a second later. (2026-12-07, gh 2.104.0 against throwaway `verify-probe/**`
+  branches and rulesets of superkoh/koloft, all deleted after.)
+- **Right after a `git push`, `gh pr view --json headRefOid` can still name the old
+  head**: about a second after pushing 21792b1 to PR #3125 it printed the previous
+  head, and the right one when asked again. So code that just pushed trusts the sha it
+  pushed, not the PR's reported head. (2026-12-07, gh 2.104.0, by hand.)
+- **How far a PR's head is behind `main`, and its stamp, without a fetch**: `gh api
+  repos/o/r/compare/main...<sha> --jq .behind_by` prints the number of `main`'s
+  commits the head lacks (2 for #3125's head once `main` moved twice; `status` was
+  `diverged`). `gh api repos/o/r/commits/<sha>/status` gave `statuses: []` and `state: pending` on a
+  commit with none; that it lists the latest status per context there is from GitHub's
+  docs, not measured. `gh run
+  list --workflow ci.yml --branch main --json status,conclusion,url` lists newest
+  first; a run cut short by a newer push reads `completed` / `cancelled`. About 1.5 s
+  for a PR view, then the other three at once. (2026-12-07, gh 2.104.0, by hand
+  against superkoh/koloft.)
+- **A workflow's `concurrency` with `cancel-in-progress: false`** lets the run going
+  finish and keeps only the newest of the runs waiting behind it, the others ending
+  `cancelled` (GitHub's docs, 2026-12-07; not measured).
+- **`gh pr view` on a branch with no pull request** exits 1 with
+  `no pull requests found for branch "<branch>"`. **`gh api <path> --paginate --jq
+  '.[] | {…}'`** prints one compact JSON object a line across all pages; an issue
+  comment's `author_association` is `OWNER` for the repo owner. (2026-12-07, gh 2.104.0,
+  by hand against superkoh/koloft.)
+- **`gh pr list --label <l>` reads a search index that lags**: two PRs labelled one after
+  the other, the list taken a second later held only the first; and about two minutes
+  after one of them merged (and lost its branch), the list still gave it as open and
+  labelled. `gh pr view <n> --json state,labels` gave the true state at once. So a list
+  by label is only a list of PRs to look at one by one.
+- **`gh label create <name>` for a label that exists** exits 1 with `label with name
+  "<name>" already exists; use \`--force\` to update its color and description`.
+- **`repos/o/r/issues/<n>/events`** lists a `labeled` event per label added, with
+  `.label.name` and `created_at` to the second.
+- **`gh run list --branch <b> --workflow ci.yml --json status,conclusion`**: a run a
+  newer push cancelled is `status: completed` with `conclusion: cancelled` (5 of the 7
+  newest runs on `main`); a branch with no runs prints `[]`.
+- **`gh pr view <n> --json mergeCommit`** prints `{"mergeCommit":{"oid":"<sha>"}}` once
+  merged.
+- **`[skip ci]` in a PR's head commit message skips the `pull_request` workflows too**:
+  no `pr-title.yml` run came for PRs whose only commit carried it, neither on opening nor
+  when a merge-in commit that also carried it was pushed. So the title check never runs
+  on the commit a `--merge` batch pushes; a ruleset that requires it is passed only with
+  `--admin`.
+- **The repo squashes with `COMMIT_OR_PR_TITLE` / `COMMIT_MESSAGES`, and GitHub does not
+  count a merge commit**: a PR of one commit plus a pushed merge of its base squashed to
+  `<that commit's subject> (#N)`, as a one-commit PR does, and the merge commit's own
+  message (`… [skip ci]`) did not reach the squash, so `main`'s CI still runs on it.
+- The seven bullets above: 2026-12-07, gh 2.104.0, against superkoh/koloft and throwaway
+  `verify-probe/lv-*` branches and PRs #3130–#3132, closed and deleted after.
 
 ## §33 ssh
 
@@ -3292,6 +3361,16 @@ Gateway (the live connection that pushes events):
   2026-10-27 (Electron 43.8.1, node-pty 1.1.0, macOS 27.0) in the e2e app: a Workbench
   shell running `trap '' HUP; exec sleep 600` kept Koloft up past 120 s, the same shell
   without the trap quit in 88 ms.
+- **A pty program that exits while Node is shutting down can crash the app with
+  SIGABRT.** Every such crash report has the same main-thread stack: `node::FreeEnvironment`
+  → `RunCleanup` → `CleanupHandles` → `uv_run` → node-pty's
+  `Napi::ThreadSafeFunction::CallJS` → `Napi::Error::ThrowAsJavaScriptException` →
+  `__cxa_throw` → `std::terminate` → `abort`. So the exit callback node-pty queued
+  tries to call into JS after JS is gone, and the C++ exception that follows is not
+  caught. macOS then shows "… quit unexpectedly" (§52). 26 reports from e2e and dev
+  builds on one Mac between 2026-11-29 and 2026-12-06, and 3 of 6 real-window runs on
+  GitHub's runner on 2026-12-07; in 5 later runs there, where the whole suite ran in
+  2.0 min instead of 4.8, none. Electron 43.8.7, node-pty 1.1.0, macOS 26.7.2 and 27.
 
 ## §42 A Node command-line tool run on Electron's own Node
 
@@ -3670,6 +3749,16 @@ server unless a line says so.
   Writing again until the app reads the file URL back, then pressing ⌘V, pasted every
   time. Why it comes up empty was not probed. Measured 2026-11-27, GitHub's
   `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7, in `real-window.spec.ts`.
+- **An app that crashes leaves "… quit unexpectedly" on screen, drawn late, over whatever
+  is there next, until someone answers it.** On GitHub's runner the box (Reopen / Ignore /
+  Report…) sat in the middle of the 1024×768 screen, where the next cases' Koloft window
+  drew its Workbench page, and stayed through every later case; real clicks meant for the
+  page landed on it. Its crash report reached `~/Library/Logs/DiagnosticReports` about
+  40 s after the crash. `defaults write com.apple.CrashReporter DialogType none`, run
+  before the crash, kept the box off while the report was still written: an Electron app
+  with a window that called `process.abort()` showed the box 90 s later with the
+  default and nothing with `none`, and both left an `Electron-*.ips`. Measured
+  2026-12-07, GitHub's `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7.
 
 ## §53 An SSH remote sent over https, and a server that refuses https
 
@@ -4604,3 +4693,45 @@ installer in the tab's shell and needs its end mark to print however the install
 Koloft dependents: the statusline tests that start a statusline from a removed folder
 (`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
 since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.
+
+## §81 macOS bash 3.2: a TERM trap that exits during `read -t` can leave the shell spinning for good
+
+- **If a trap runs `exit` while `read -t N` waits, and the EXIT trap then takes longer than
+  what is left of N, the shell never ends: it spins one CPU core at ~98% inside
+  `_sigtramp`, and TERM no longer ends it (only SIGKILL does).** The `read`'s own timer
+  still fires after the `read` is gone. A script of
+  `trap 'sleep 2; rm -f "$t"' EXIT; trap 'exit 143' TERM; while :; do read -t 1 <> "$t"; done`
+  (with `$t` a FIFO) given SIGTERM at a random moment: 10 of 10 stuck.
+- **A TERM trap that only sets a flag does not end `read -t` early:** with
+  `trap 'ended=1' TERM` the loop saw the flag only once `read -t 1` ran out, about 0.5 s
+  after the TERM (2 runs). That never got stuck (0 of 10) but keeps the shell up to a
+  second longer.
+- **`sleep 1 & wait $!` in place of `read -t 1` has neither problem:** `wait` returns as
+  soon as the trapped TERM comes, so the trap ran about 8 ms after it, and with the 2 s
+  EXIT trap above 0 of 10 got stuck.
+- **With a fast EXIT trap the `read -t` hang is rare, not gone.** Koloft's Claude Code ask
+  hook as it was (`trap 'exit 143' TERM`, an EXIT trap of one `rm -f`, `read -t 1` on a
+  FIFO) given SIGTERM at a random moment, eight at a time next to a running e2e suite: 2 of
+  300 stuck with its folder kept, 1 of 300 with its folder removed first. `sample` of each
+  stuck one showed only `_sigtramp`/`__sigreturn`; one left behind by a unit test ran for
+  12 days. The hook waiting with `sleep 1 & wait`, under the same runs: 0 of 300 each way.
+- **When the folder a `read -t 1 <> "$fifo"` redirects from is removed, the redirection
+  fails at once,** so a loop around it no longer waits a second per turn: it spins at
+  96–100% CPU (`sample`: `open` failing in a loop) until something else ends it.
+- Measured 2026-12-07, macOS 27.2.1, `/bin/bash` 3.2.57, Node 24.22.3.
+
+Koloft dependents: the Claude Code ask hook (`src/agents/claude/main/claudeHooks.ts`)
+waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder is gone.
+
+## §82 Vitest in a checkout whose path runs through a `.git` folder
+
+- **A worktree placed under a `.git` folder fails part of the unit suite**: with the same
+  commit and the same `node_modules`, a worktree at `<clone>/.git/local-verify/batch` ran
+  439 files and failed 26 of them, each with `Cannot find module
+  '/test/unit/setup/pollingFsWatch.ts'` (the vitest setup file), while a worktree of the
+  same clone outside `.git` passed all 7,209 tests; the seven CI checks passed in both.
+  That Vite's default `server.fs.deny` list (which holds `**/.git/**`) is the cause is
+  inferred, not checked. (2026-12-07, vitest 5.1.2, vite 7.3.7, Node 24.22.3.)
+
+Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
+`<repo>/.local-verify/batch`, beside the git folder, not inside it.
