@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { BackendId, SessionStatus, BackgroundItem } from '@shared/types'
+import type { AccountKind, BackendId, SessionStatus, BackgroundItem } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
@@ -515,7 +515,7 @@ export class SessionTracker extends EventEmitter<{
   'turn-ended': [{ tabId: string; turn: TalkTurn }]
 }> {
   private tracked = new Map<string, Tracked>()
-  private pendingPicked = new Map<string, string>()
+  private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
 
@@ -576,7 +576,8 @@ export class SessionTracker extends EventEmitter<{
     if (remote) info.remote = { host: remote.host }
     const pendingPick = this.pendingPicked.get(tabId)
     if (pendingPick) {
-      info.pickedAccount = pendingPick
+      info.pickedAccount = pendingPick.account
+      info.pickedAccountKind = pendingPick.kind
       this.pendingPicked.delete(tabId)
     }
     const t: Tracked = {
@@ -1028,24 +1029,25 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  setPickedAccount(tabId: string, account: string): void {
+  setPickedAccount(tabId: string, account: string, kind: AccountKind): void {
     const t = this.tracked.get(tabId)
     if (!t) {
-      this.pendingPicked.set(tabId, account)
+      this.pendingPicked.set(tabId, { account, kind })
       return
     }
-    if (t.info.pickedAccount !== account) {
+    if (t.info.pickedAccount !== account || t.info.pickedAccountKind !== kind) {
       t.info.pickedAccount = account
+      t.info.pickedAccountKind = kind
       t.info.updatedAt = Date.now()
       this.updateSoon()
     }
   }
 
   movePick(from: string, to: string): void {
-    const account = this.pendingPicked.get(from)
-    if (!account) return
+    const pick = this.pendingPicked.get(from)
+    if (!pick) return
     this.pendingPicked.delete(from)
-    this.setPickedAccount(to, account)
+    this.setPickedAccount(to, pick.account, pick.kind)
   }
 
   launchedSessions(): LaunchedSession[] {
@@ -1056,7 +1058,7 @@ export class SessionTracker extends EventEmitter<{
         account: info.pickedAccount ?? info.account,
         status: info.status
       }))
-    const awaiting = [...this.pendingPicked].map(([tabId, account]) => ({ tabId, account }))
+    const awaiting = [...this.pendingPicked].map(([tabId, { account }]) => ({ tabId, account }))
     return [...tracked, ...awaiting]
   }
 

@@ -786,12 +786,14 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, never its child, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output, never its child, a subshell it forked, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
     const shellOut = path.join(tasks, 'bshell.output')
     const serverOut = path.join(tasks, 'bserver.output')
     const strayOut = path.join(tasks, 'bstray.output')
+    const redirectedOut = path.join(tasks, 'bloop.output')
+    const loopLog = path.join(fs.realpathSync(dir), 'loop.log')
     fs.writeFileSync(shellOut, 'twelve bytes')
     const started: number[] = []
     const holding = (file: string | null, script: string): void => {
@@ -814,14 +816,20 @@ describe('the heartbeat question', () => {
       )
       holding(strayOut, 'perl -e "sleep 60"; :')
       holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
+      holding(
+        redirectedOut,
+        `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${strayOut}' > '${loopLog}' 2>&1; :`
+      )
       await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
       await expect
         .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
         .toEqual([
+          [redirectedOut, false],
           [serverOut, true],
           [shellOut, false]
         ])
-      const shell = mine()[1]
+      expect(mine()[0].pid).toBe(started[4])
+      const shell = mine()[2]
       expect(shell.pid).toBe(started[0])
       expect(shell.outputBytes).toBe(12)
       const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
@@ -829,6 +837,11 @@ describe('the heartbeat question', () => {
         [started[0], Number(perl.stdout.trim())].sort()
       )
     } finally {
+      const childrenOf = (pid: number): string[] =>
+        spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+          .stdout.split('\n')
+          .filter(Boolean)
+      for (const pid of childrenOf(started[4])) spawnSync('pkill', ['-P', pid])
       for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
       for (const pid of started) spawnSync('kill', [String(pid)])
     }

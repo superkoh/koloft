@@ -808,6 +808,7 @@ export interface BackendSessionInfo {
   lastAction?: string
   account?: string
   pickedAccount?: string
+  pickedAccountKind?: AccountKind
   // CC§2
   scratchpadDir?: string
   alive: boolean
