@@ -27,5 +27,5 @@ const GEMINI_VARIANT = /-(?:preview|low|medium|high|xhigh|max)$/
 export function geminiPricing(model: string): ModelPricing | undefined {
   let base = model
   while (GEMINI_VARIANT.test(base)) base = base.replace(GEMINI_VARIANT, '')
-  return GEMINI_PRICING[base]
+  return Object.hasOwn(GEMINI_PRICING, base) ? GEMINI_PRICING[base] : undefined
 }
