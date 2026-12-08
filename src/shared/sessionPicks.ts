@@ -175,10 +175,11 @@ export interface OwnPickResolved {
 export const listsModels = (backend: BackendId): boolean =>
   agentManifest(backend).flags.listsTheModelsAnAccountCanRun
 
+const familyItEndsIn = (backend: BackendId, id: string): string | undefined =>
+  familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
+
 const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string | undefined =>
-  namedModel(backend, id)?.notOnEveryAccount
-    ? familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
-    : undefined
+  namedModel(backend, id)?.notOnEveryAccount ? familyItEndsIn(backend, id) : undefined
 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
@@ -232,14 +233,19 @@ export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): 
   const listed = facts.listed?.length ? facts.listed : lastKnown(backend)
   // AGY§21
   const namesItsEffort = `-${asked.effort}`
-  const wanted = asked.model.endsWith(namesItsEffort)
+  const named = asked.model.endsWith(namesItsEffort)
     ? asked.model.slice(0, -namesItsEffort.length)
     : asked.model
-  const { model, fellBack } = runsOn(backend, wanted, listed)
+  const wanted = listed.some((m) => m.id === named)
+    ? named
+    : (familyItEndsIn(backend, named) ?? named)
+  const ran = runsOn(backend, wanted, listed)
+  const model = ran.model
+  const fellBack = ran.fellBack || wanted !== named
   if (!model)
     return {
       ok: false,
-      error: `${BACKEND_LABEL[backend]} has no model "${wanted}" for this account; it has ${familiesOf(listed)}.`
+      error: `${BACKEND_LABEL[backend]} has no model "${named}" for this account; it has ${familiesOf(listed)}.`
     }
   const effort = effortOn(model, asked.effort, fellBack)
   if (!effort)
@@ -250,6 +256,6 @@ export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): 
   return {
     ok: true,
     pick: { model: model.id, effort },
-    ...(fellBack && { note: runsInstead(read, wanted, onModelAt(model.id, effort, asked.effort)) })
+    ...(fellBack && { note: runsInstead(read, named, onModelAt(model.id, effort, asked.effort)) })
   }
 }
