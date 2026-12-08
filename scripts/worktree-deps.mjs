@@ -3,18 +3,12 @@ import { spawn } from 'node:child_process'
 import {
   LOCK_HEARTBEAT_MS,
   REINSTALL,
+  SETUP_STEPS,
   depsState,
   needsInstall,
   readLock,
   worktreeOf
 } from './worktree-deps-state.mjs'
-
-const SETUP_STEPS = [
-  ['npm', ['ci']],
-  ['npm', ['run', 'rebuild']],
-  ['node', ['node_modules/electron/install.js']],
-  ['node', ['scripts/fetch-vendor.cjs']]
-]
 
 function claimInstall(w) {
   const mine = `${w.lock}.${process.pid}`
