@@ -159,6 +159,58 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([['t1', { report: 'to-its-starter', starterSessionId: 'starter-id' }]])
   })
 
+  it('a session told to report is not told a second time, even when sending the report needed an approval and a command', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    state.stopped.openStarter = 'starter-id'
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
+
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told).toHaveLength(2)
+  })
+
+  it('a nudged turn that went and worked instead of asking is a reply like any other, and is told again once it stops', () => {
+    const { told, nudge, after, stoppedQuietly } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    nudge.didSomething('t1')
+    expect(nudge.onlyAnswersANudge('t1')).toBe(false)
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    after(QUIET)
+    expect(told).toHaveLength(2)
+  })
+
+  it('a session told to report that ran a command to send it only answered the nudge', () => {
+    const { state, nudge, after, stoppedQuietly } = world()
+    state.stopped.openStarter = 'starter-id'
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    nudge.didSomething('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+  })
+
+  it('a session that rested so long that its row went idle is told like one still waiting', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    stoppedQuietly()
+    state.waitsOnAnother = true
+    after(5 * QUIET)
+    state.status.set('t1', 'idle')
+    state.waitsOnAnother = false
+    after(0)
+    after(QUIET)
+    expect(told).toHaveLength(1)
+  })
+
   it('a tab that went away while its minute ran is dropped', () => {
     const { state, told, after, stoppedQuietly } = world()
     stoppedQuietly()
@@ -246,6 +298,18 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(second.told).toHaveLength(1)
   })
 
+  it('an agent that says it started working again once its question was answered has started no new turn: the turn is still the nudge’s', () => {
+    const { state, told, nudge, after } = nudged()
+    nudge.asked('t1')
+    state.status.set('t1', 'approval')
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'waiting')
+    expect(nudge.inANudgedTurn('t1')).toBe(true)
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
+  })
+
   it('work that is only heard of after the turn ended, as from another machine, still counts when the minute is up', () => {
     const { told, nudge, after } = nudged()
     nudge.asked('t1')
@@ -325,6 +389,15 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.willNudge('t1')).toBe(true)
     nudge.turnStarted('t1')
     expect(nudge.willNudge('t1')).toBe(false)
+  })
+
+  it('a session whose minute is held back, as by words the owner left unsent in its box, is not about to be asked', () => {
+    const { state, nudge, stoppedQuietly } = world()
+    stoppedQuietly()
+    state.unsentWords = true
+    expect(nudge.willNudge('t1')).toBe(false)
+    state.unsentWords = false
+    expect(nudge.willNudge('t1')).toBe(true)
   })
 
   it('a forgotten tab is neither counted nor remembered as nudged', () => {

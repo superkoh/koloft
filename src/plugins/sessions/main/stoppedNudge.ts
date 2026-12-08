@@ -43,18 +43,25 @@ export class StoppedNudge {
   private toldAt = new Map<string, number>()
   private startedByANudge = new Set<string>()
   private askedInItsTurn = new Set<string>()
-  private workedSinceItAsked = new Set<string>()
+  private workedAfterAnyQuestion = new Set<string>()
+  private toldToReport = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
   turnStarted(tabId: string): void {
+    this.quietSince.delete(tabId)
+    if (this.wentOnAfterItsQuestion(tabId)) return
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
-    this.quietSince.delete(tabId)
     this.askedInItsTurn.delete(tabId)
-    this.workedSinceItAsked.delete(tabId)
-    if (itsNudgeStartedIt) this.startedByANudge.add(tabId)
-    else this.startedByANudge.delete(tabId)
+    this.workedAfterAnyQuestion.delete(tabId)
+    if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
+    this.startedByANudge.delete(tabId)
+    this.toldToReport.delete(tabId)
+  }
+
+  private wentOnAfterItsQuestion(tabId: string): boolean {
+    return this.d.statusOf(tabId) === 'approval'
   }
 
   private toldJustNow(tabId: string): boolean {
@@ -64,18 +71,18 @@ export class StoppedNudge {
 
   asked(tabId: string): void {
     this.askedInItsTurn.add(tabId)
-    this.workedSinceItAsked.delete(tabId)
+    this.workedAfterAnyQuestion.delete(tabId)
   }
 
   didSomething(tabId: string): void {
-    this.workedSinceItAsked.add(tabId)
+    this.workedAfterAnyQuestion.add(tabId)
   }
 
   private askedForANudgeAndThenOnlyTalked(tabId: string): boolean {
     return (
       this.startedByANudge.has(tabId) &&
       this.askedInItsTurn.has(tabId) &&
-      !this.workedSinceItAsked.has(tabId)
+      !this.workedAfterAnyQuestion.has(tabId)
     )
   }
 
@@ -84,20 +91,23 @@ export class StoppedNudge {
   }
 
   onlyAnswersANudge(tabId: string): boolean {
-    return this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
+    if (!this.startedByANudge.has(tabId) || this.askedInItsTurn.has(tabId)) return false
+    return this.toldToReport.has(tabId) || !this.workedAfterAnyQuestion.has(tabId)
   }
 
   turnEnded(tabId: string, turn: Pick<Turn, 'cutShort'>): { onlyAnsweredANudge: boolean } {
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
-    if (turn.cutShort || onlyAnsweredANudge) this.quietSince.delete(tabId)
+    const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
+    if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) this.quietSince.delete(tabId)
     else this.quietSince.set(tabId, this.d.now())
     return { onlyAnsweredANudge }
   }
 
   willNudge(tabId: string): boolean {
-    return this.toldJustNow(tabId) || (this.quietSince.has(tabId) && !!this.nudgeOf(tabId))
+    if (this.toldJustNow(tabId)) return true
+    return this.quietSince.has(tabId) && !this.held(tabId) && !!this.nudgeOf(tabId)
   }
 
   forget(tabId: string): void {
@@ -105,24 +115,28 @@ export class StoppedNudge {
     this.toldAt.delete(tabId)
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
-    this.workedSinceItAsked.delete(tabId)
+    this.workedAfterAnyQuestion.delete(tabId)
+    this.toldToReport.delete(tabId)
+  }
+
+  private held(tabId: string): boolean {
+    const status = this.d.statusOf(tabId)
+    return (
+      (status !== 'waiting' && status !== 'idle') ||
+      this.d.watching() === tabId ||
+      this.d.ownerHasUnsentWords(tabId) ||
+      this.d.waitsOnAnother(tabId)
+    )
   }
 
   check(): void {
     const now = this.d.now()
-    const watched = this.d.watching()
     for (const [tabId, since] of this.quietSince) {
-      const status = this.d.statusOf(tabId)
-      if (status === undefined) {
+      if (this.d.statusOf(tabId) === undefined) {
         this.quietSince.delete(tabId)
         continue
       }
-      const held =
-        status !== 'waiting' ||
-        watched === tabId ||
-        this.d.ownerHasUnsentWords(tabId) ||
-        this.d.waitsOnAnother(tabId)
-      if (held) {
+      if (this.held(tabId)) {
         this.quietSince.set(tabId, now)
         continue
       }
@@ -142,7 +156,9 @@ export class StoppedNudge {
     const at = this.d.now()
     this.toldAt.set(tabId, at)
     this.askedInItsTurn.delete(tabId)
-    this.workedSinceItAsked.delete(tabId)
+    this.workedAfterAnyQuestion.delete(tabId)
+    if ('report' in nudge) this.toldToReport.add(tabId)
+    else this.toldToReport.delete(tabId)
     const notTold = (): void => {
       if (this.toldAt.get(tabId) === at) this.toldAt.delete(tabId)
     }
