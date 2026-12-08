@@ -36,7 +36,12 @@ import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../../src/main/agentPlugin'
 import { startToolShim } from '../../../../src/main/toolShim'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
-import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
+import {
+  appendConversation,
+  ownerTyped,
+  writeSummaries,
+  type StepFixture
+} from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
@@ -411,6 +416,42 @@ async function boundTab(): Promise<string> {
   say(id, state('idle'))
   expect(sessions.list()[0]?.nativeSessionId).toBe(A)
   return id
+}
+
+const encoded = (args: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
+
+const MADE_AT_STEP = 2
+
+function writesBeforeTheResume(made: string, edited: string, missing: string): StepFixture[] {
+  const steps: StepFixture[] = [
+    { type: 'USER_INPUT', content: ownerTyped('make the files') },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        { name: 'write_file', args: encoded({ Path: made, Content: 'one\ntwo\n' }) },
+        { name: 'edit_file', args: encoded({ Path: missing, Target: 'x', Replacement: 'y' }) }
+      ]
+    },
+    { type: 'GENERIC', status: 'DONE', content: 'Created file.' },
+    { type: 'GENERIC', status: 'ERROR', content: `${missing} does not exist` },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'replace_file_content', args: encoded({ TargetFile: edited }) }]
+    },
+    {
+      type: 'GENERIC',
+      status: 'DONE',
+      content: `Edited file://${edited}\n[diff_block_start]\n@@ -1,2 +1,3 @@\n-x\n+y\n+z\n w\n[diff_block_end]`
+    },
+    {
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'read_file', args: encoded({ Path: made }) }]
+    },
+    { type: 'GENERIC', status: 'DONE', content: 'one\ntwo\n' },
+    { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Made them.' }
+  ]
+  return steps.map((step, i) => ({ step_index: i, ...step }))
 }
 
 function storedMember(id: string, permission?: 'bypass'): void {
@@ -1354,6 +1395,56 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
     expect(sessions.list()[0].files![0]).toMatchObject({ src: made })
     expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
+  })
+
+  // AGY§8
+  it("a resumed conversation lists the files it wrote before, with their lines, from agy's transcript and as no live write; a write agy reports as failed and a read stay out", async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nw\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(2))
+    const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
+    expect(files[made]).toMatchObject({ access: 'wrote', added: 2 })
+    expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
+    expect(sessions.list()[0]).toMatchObject({ liveWrites: 0, lastWritten: undefined })
+  })
+
+  // AGY§8 AGY§12
+  it('a write the resumed tab makes while its transcript is read is counted once, by the step agy gives it, and adds to the lines the file had before; the last file written is the live one', async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nW\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    hook(id, 'PostToolUse', {
+      stepIdx: MADE_AT_STEP,
+      error: '',
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 12,
+      error: '',
+      toolCall: { name: 'edit_file', args: { Path: edited, Target: 'w', Replacement: 'W' } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0]).toMatchObject({ liveWrites: 2 }))
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].files?.find((f) => f.src === edited)).toMatchObject({
+        added: 3,
+        removed: 2
+      })
+    )
+    expect(sessions.list()[0].files?.find((f) => f.src === made)).toMatchObject({ added: 2 })
+    expect(sessions.list()[0].lastWritten).toBe(edited)
   })
 
   it('shows work agy keeps doing after its turn, such as a subagent, until a Stop says it is fully idle', async () => {
@@ -4198,6 +4289,28 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(
       vi.mocked(sessions['deps'].events).mock.calls.filter(([, e]) => e.type === 'turn-ended')
     ).toEqual([])
+  })
+
+  // AGY§8
+  it('a conversation resumed there lists the files it wrote before, under that machine, from the transcript the machine mirrors back', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    fs.writeFileSync(path.join(mirror, 'pty-old.agy.jsonl'), '')
+    appendConversation(
+      path.join(home, 'mirror-gemini'),
+      A,
+      writesBeforeTheResume('/home/me/proj/made.txt', '/home/me/proj/edited.md', '/home/me/gone')
+    )
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.files).toHaveLength(2))
+    expect(sessions.list()[0].files!.map((f) => [f.src, f.added, f.removed])).toEqual([
+      [`${REMOTE_WS}/made.txt`, 2, undefined],
+      [`${REMOTE_WS}/edited.md`, 2, 1]
+    ])
+    expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
   })
 
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {
