@@ -789,10 +789,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    for (const typed of [wordsTypedAt, enterPressedAt]) {
-      const at = typed.get(oldId)
-      if (at !== undefined) typed.set(newId, at)
-    }
+    if (keyPressedAt.has(oldId)) attention.askedAgain(newId)
     if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
     void askAgainIfKoloftClosedItsQuestion(newId)
   }
@@ -837,9 +834,10 @@ function followItsAsk(tabId: string): void {
   )
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
+  if (runtime.statusOf(tabId) !== 'approval') return false
   const shown = shownAskKindOf(tabId)
-  if (shown && shown !== 'questions') return false
-  return nudge.asksForANudge(tabId) || undefined
+  if (!shown) return undefined
+  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
@@ -862,11 +860,13 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   try {
     if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
     const host = remoteHostOfTab(tabId)
-    if (host) await remoteSync?.nextPullDone(host)
+    const pulled = host && remoteSync?.nextPullDone(host)
+    if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
       status === 'approval' ||
+      !attention.asksAgainOnceOpened(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
     if (!notNow && (await nudge.askAgain(tabId))) attention.askedAgain(tabId)

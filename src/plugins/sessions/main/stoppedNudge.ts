@@ -51,18 +51,20 @@ export class StoppedNudge {
   private askedInItsTurn = new Set<string>()
   private workedAfterAnyQuestion = new Set<string>()
   private toldToReport = new Set<string>()
-  private asksForANudgeNow = new Set<string>()
+  private itsAskIsANudges = new Map<string, boolean>()
+  private turnSeen = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
   turnStarted(tabId: string): void {
     this.quietSince.delete(tabId)
+    this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
-    this.asksForANudgeNow.delete(tabId)
+    this.itsAskIsANudges.delete(tabId)
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
     this.startedByANudge.delete(tabId)
     this.toldToReport.delete(tabId)
@@ -80,14 +82,15 @@ export class StoppedNudge {
   asked(tabId: string): void {
     const itsFirstAskInANudgedTurn =
       this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
-    if (itsFirstAskInANudgedTurn) this.asksForANudgeNow.add(tabId)
-    else this.asksForANudgeNow.delete(tabId)
+    if (itsFirstAskInANudgedTurn) this.itsAskIsANudges.set(tabId, true)
+    else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
+    else this.itsAskIsANudges.delete(tabId)
     this.askedInItsTurn.add(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
   }
 
-  asksForANudge(tabId: string): boolean {
-    return this.asksForANudgeNow.has(tabId)
+  asksForANudge(tabId: string): boolean | undefined {
+    return this.itsAskIsANudges.get(tabId)
   }
 
   askAgain(tabId: string): Promise<boolean> {
@@ -137,7 +140,8 @@ export class StoppedNudge {
     this.askedInItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
     this.toldToReport.delete(tabId)
-    this.asksForANudgeNow.delete(tabId)
+    this.itsAskIsANudges.delete(tabId)
+    this.turnSeen.delete(tabId)
   }
 
   private held(tabId: string): boolean {

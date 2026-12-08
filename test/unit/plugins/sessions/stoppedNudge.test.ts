@@ -420,6 +420,12 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.asksForANudge('t1')).toBe(false)
   })
 
+  it('a question already showing before Koloft saw any turn of the tab is not known to be or not be the nudge’s', () => {
+    const { nudge } = world()
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBeUndefined()
+  })
+
   it('a session Koloft closed the question of is told to ask it again, and the question it then asks is again the nudge’s', () => {
     const { state, told, nudge } = world()
     nudge.askAgain('t1')
