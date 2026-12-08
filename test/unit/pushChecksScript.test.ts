@@ -6,6 +6,8 @@ import path from 'path'
 
 const script = path.resolve(__dirname, '../../scripts/push-checks.mjs')
 const depsStateScript = path.resolve(__dirname, '../../scripts/worktree-deps-state.mjs')
+const devChecksScript = path.resolve(__dirname, '../../scripts/dev-checks.mjs')
+const HOOK_SCRIPTS = ['merge-gate.mjs', 'local-verify/stamp.mjs', 'local-verify/exec.mjs']
 const GIT_ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Test',
@@ -31,6 +33,11 @@ function repo({ nodeModules = true } = {}): string {
   fs.mkdirSync(path.join(root, 'scripts'))
   fs.copyFileSync(script, path.join(root, 'scripts', 'push-checks.mjs'))
   fs.copyFileSync(depsStateScript, path.join(root, 'scripts', 'worktree-deps-state.mjs'))
+  fs.copyFileSync(devChecksScript, path.join(root, 'scripts', 'dev-checks.mjs'))
+  fs.mkdirSync(path.join(root, 'scripts', 'local-verify'))
+  for (const rel of HOOK_SCRIPTS)
+    fs.copyFileSync(path.resolve(__dirname, '../../scripts', rel), path.join(root, 'scripts', rel))
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/acme/app.git'])
   if (nodeModules) fs.mkdirSync(path.join(root, 'node_modules'))
   return root
 }
@@ -86,9 +93,55 @@ const ALL_CHECKS = [
   'npm run --silent check:agent-removal',
   'npm run --silent check:agent-words',
   'npm run --silent check:comments',
+  'npm run --silent check:plugin-imports',
   'npm run --silent format:check',
   'npm run --silent typecheck'
 ]
+
+type GitHubAnswers = {
+  pr?: { number: number; baseRefName: string; url?: string }
+  stamp?: string
+  behind?: number
+  runs?: { status: string; conclusion: string; url: string }[] | string
+  broken?: 'refuses' | 'hangs'
+}
+
+function fakeGh(bin: string, answers: GitHubAnswers = {}): string {
+  const calls = path.join(bin, 'gh-calls.txt')
+  const pr = {
+    url: `https://github.com/acme/app/pull/${answers.pr?.number ?? 12}`,
+    number: 12,
+    baseRefName: 'main',
+    headRefOid: 'abcdef0123456789',
+    ...answers.pr
+  }
+  const answer = (name: string, text: string): string => {
+    fs.writeFileSync(path.join(bin, name), text)
+    return `cat "${path.join(bin, name)}"`
+  }
+  const broken = {
+    refuses: 'echo "error connecting to api.github.com" >&2; exit 1',
+    hangs: 'exec sleep 30'
+  }
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    [
+      '#!/bin/sh',
+      `echo "gh $*" >> "${calls}"`,
+      answers.broken ? broken[answers.broken] : '',
+      'case "$*" in',
+      `  "pr view"*) ${answer('pr.json', JSON.stringify(pr))} ;;`,
+      `  "run list"*) ${answer('runs.json', typeof answers.runs === 'string' ? answers.runs : JSON.stringify(answers.runs ?? []))} ;;`,
+      `  *"/compare/main...${pr.headRefOid}"*) echo ${answers.behind ?? 0} ;;`,
+      `  *"/commits/${pr.headRefOid}/status"*) echo ${answers.stamp ?? 'null'} ;;`,
+      '  *) echo "this test never lets gh reach GitHub: $*" >&2; exit 64 ;;',
+      'esac',
+      ''
+    ].join('\n'),
+    { mode: 0o755 }
+  )
+  return calls
+}
 
 describe('push-checks PreToolUse hook', () => {
   it.each([
@@ -100,17 +153,14 @@ describe('push-checks PreToolUse hook', () => {
     'gh -R owner/repo pr create',
     'gh pr new --fill',
     'koloft gh pr create --title t'
-  ])(
-    'runs format:check, check:comments, check:agent-words, check:agent-imports, check:agent-removal and typecheck before `%s`',
-    (command) => {
-      const root = repo()
-      const { bin, calls } = fakeNpm()
-      const r = runHook(root, command, bin)
-      expect(r.status).toBe(0)
-      expect(r.stdout).toBe('')
-      expect(callsIn(calls)).toEqual(ALL_CHECKS)
-    }
-  )
+  ])('runs the seven CI checks the merge verification runs before `%s`', (command) => {
+    const root = repo()
+    const { bin, calls } = fakeNpm()
+    const r = runHook(root, command, bin)
+    expect(r.status).toBe(0)
+    expect(r.stdout).toBe('')
+    expect(callsIn(calls)).toEqual(ALL_CHECKS)
+  })
 
   it.each([
     'git status',
@@ -245,7 +295,7 @@ describe('push-checks PreToolUse hook', () => {
         const r = runHook(wt, 'git push', bin)
         expect(r.status).toBe(2)
         expect(r.stderr).toContain('node scripts/worktree-deps.mjs --here')
-        expect(r.stderr).not.toContain('CI would fail')
+        expect(r.stderr).not.toContain('these checks fail')
         expect(callsIn(calls)).toEqual([])
       }
     }
@@ -259,6 +309,125 @@ describe('push-checks PreToolUse hook', () => {
     runHook(root, 'git push', bin, { cwd: path.join(other, 'src') })
     expect(new Set(fs.readFileSync(`${calls}.cwd`, 'utf8').trim().split('\n'))).toEqual(
       new Set([other])
+    )
+  })
+
+  describe('before an agent merges a pull request itself', () => {
+    const merge = (answers: GitHubAnswers, command = 'gh pr merge 12 --squash --admin') => {
+      const root = repo()
+      const { bin, calls } = fakeNpm()
+      const ghCalls = fakeGh(bin, answers)
+      const r = runHook(root, command, bin)
+      return { r, ghCalls: callsIn(ghCalls), npmCalls: callsIn(calls) }
+    }
+    const said = (r: SpawnSyncReturns<string>): string =>
+      r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : ''
+
+    it('stops a merge whose head has no passing local-verify stamp, naming the PR, the commit and the command that hands it in', () => {
+      const { r, npmCalls } = merge({})
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('#12 cannot merge yet')
+      expect(r.stderr).toContain('abcdef0 has no passing local-verify stamp')
+      expect(r.stderr).toContain('node scripts/local-verify.mjs --merge 12')
+      expect(npmCalls).toEqual([])
+    })
+
+    it.each([
+      'gh pr merge "12" --squash',
+      "GH_REPO=acme/app gh pr merge '12'",
+      'git push && gh pr merge 12 --body "a b"',
+      '/opt/homebrew/bin/gh pr merge 12',
+      'command gh pr merge 12',
+      'gh pr merge 12 --squash 2>&1 | tail -3',
+      'gh pr merge \\\n  12 --squash > /dev/null'
+    ])('stops `%s` too', (command) => {
+      const { r } = merge({}, command)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('#12 cannot merge yet')
+    })
+
+    it('lets a merge through with a note when origin is not a github.com address', () => {
+      const root = repo()
+      execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', 'git@github-work:acme/app'])
+      const { bin } = fakeNpm()
+      fakeGh(bin, {})
+      const r = runHook(root, 'gh pr merge 12', bin)
+      expect(r.status).toBe(0)
+      expect(said(r)).toContain('is not a github.com address')
+    })
+
+    it('still stops an unstamped merge when the CI runs on main cannot be read', () => {
+      const { r } = merge({ runs: 'not json' })
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('#12 cannot merge yet')
+    })
+
+    it('stops a stamped merge whose head is behind main, since the stamp no longer counts', () => {
+      const { r } = merge({ stamp: 'success', behind: 3 })
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('3 commits behind main')
+      expect(r.stderr).not.toContain('no passing local-verify stamp')
+    })
+
+    it.each(['gh pr merge 12 --squash --admin', 'koloft gh pr merge 12 --squash', 'gh pr merge'])(
+      'lets `%s` through, saying nothing, when the head is stamped and holds the head of main',
+      (command) => {
+        const runs = [{ status: 'completed', conclusion: 'success', url: 'u' }]
+        const { r } = merge({ stamp: 'success', runs }, command)
+        expect(r.status).toBe(0)
+        expect(r.stdout).toBe('')
+      }
+    )
+
+    it('lets a verified merge through but says so when the last finished CI run on main failed, cancelled runs skipped', () => {
+      const runs = [
+        { status: 'in_progress', conclusion: '', url: 'running' },
+        { status: 'completed', conclusion: 'cancelled', url: 'cancelled' },
+        { status: 'completed', conclusion: 'failure', url: 'https://ci/run/9' }
+      ]
+      const { r } = merge({ stamp: 'success', runs })
+      expect(r.status).toBe(0)
+      expect(said(r)).toContain('did not pass (failure): https://ci/run/9')
+    })
+
+    it.each([
+      ['another base branch', { number: 12, baseRefName: 'release' }],
+      [
+        'another repository',
+        { number: 12, baseRefName: 'main', url: 'https://github.com/other/app/pull/12' }
+      ]
+    ])('lets a merge into %s through without looking for a stamp', (_, pr) => {
+      const { r, ghCalls } = merge({ pr })
+      expect(r.status).toBe(0)
+      expect(ghCalls.some((c) => c.includes('/status'))).toBe(false)
+    })
+
+    it.each([
+      'node scripts/local-verify.mjs --merge 12',
+      'node scripts/local-verify.mjs --merge 12 14 --no-e2e "docs only"',
+      'echo "gh pr merge 12"',
+      'gh pr view 12',
+      'gh pr merge --help',
+      'gh pr merge 12 --disable-auto'
+    ])(
+      'asks GitHub nothing for `%s`, so the merger script hands its PRs in unhindered',
+      (command) => {
+        const { r, ghCalls } = merge({}, command)
+        expect(r.status).toBe(0)
+        expect(ghCalls).toEqual([])
+      }
+    )
+
+    it.each(['refuses', 'hangs'] as const)(
+      'lets the merge through with a note when GitHub %s, as GitHub itself still stops an unverified one',
+      (broken) => {
+        const started = Date.now()
+        const { r } = merge({ broken })
+        expect(r.status).toBe(0)
+        expect(said(r)).toContain('Merge check skipped')
+        expect(Date.now() - started).toBeLessThan(15_000)
+      },
+      20_000
     )
   })
 

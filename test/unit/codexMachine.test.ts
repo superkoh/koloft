@@ -2,6 +2,7 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { spawn, spawnSync } from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -9,8 +10,15 @@ import {
   MachineCodexUpstream,
   codexTabScript,
   machineAppServerCmd,
-  ownerWordsLines
+  ownerWordsLines,
+  trustLines
 } from '../../src/agents/codex/main/codexMachine'
+import {
+  folderTrustLevel,
+  hookStateHeader,
+  hookTrusted,
+  projectHeader
+} from '../../src/agents/codex/main/codexConfigTables.mjs'
 import {
   CODEX_REPLY_LANGUAGE_SCRIPT,
   CODEX_SENT_WORDS_ENV
@@ -75,7 +83,7 @@ describe('a Codex session that another session starts on a machine', () => {
       spawnSync('bash', [script, event], {
         input: JSON.stringify(payload),
         encoding: 'utf8',
-        env: { ...process.env, KOLOFT_CODEX_SAID: path.join(dir, said) }
+        env: { ...envOutsideATab(), KOLOFT_CODEX_SAID: path.join(dir, said) }
       }).stdout
     const answers = (said: string): string[] => [
       hook(said, 'prompt', { prompt: 'Fix the sidebar width.' }),
@@ -161,6 +169,77 @@ describe('the tab script of a Codex session on a machine', () => {
   })
 })
 
+// CODEX§11 CODEX§27 ADR-0026
+describe('the trust a Codex tab on a machine writes into its config.toml there', () => {
+  const trustOnTheMachine = (
+    config: (folder: string) => string,
+    hook: { key: string; hash: string }
+  ): { text: string; folder: string; rewrites: number } => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-trust-'))
+    stops.push(() => fs.rmSync(home, { recursive: true, force: true }))
+    const folder = path.join(fs.realpathSync(home), 'it "quoted" \\ here')
+    fs.mkdirSync(folder)
+    const file = path.join(home, 'config.toml')
+    fs.writeFileSync(file, config(folder))
+    const script = path.join(home, 'trust.sh')
+    fs.writeFileSync(script, `H=${JSON.stringify(home)}\n${trustLines([folder], [hook])}`)
+    const inodes = new Set<number>()
+    for (let i = 0; i < 2; i++) {
+      expect(spawnSync('/bin/sh', [script], { env: { PATH: '/usr/bin:/bin' } }).status).toBe(0)
+      inodes.add(fs.statSync(file).ino)
+    }
+    expect(fs.readdirSync(home).sort()).toEqual(['config.toml', path.basename(folder), 'trust.sh'])
+    return { text: fs.readFileSync(file, 'utf8'), folder, rewrites: inodes.size }
+  }
+  const hook = { key: 'hooks.json:"stop"\\0', hash: 'sha256:new' }
+
+  it('reads as trusted to Koloft for a folder and a hook key holding " or \\, with one table each after two launches, the second leaving the file as it was', () => {
+    const { text, folder, rewrites } = trustOnTheMachine(() => 'model = "m"\n', hook)
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(text.split(projectHeader(folder))).toHaveLength(2)
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+    expect(rewrites).toBe(1)
+  })
+
+  it('leaves a folder the person already answered for alone, even when the answer was no', () => {
+    const { text, folder } = trustOnTheMachine(
+      (folder) => `${projectHeader(folder)}\ntrust_level = "untrusted"\n`,
+      hook
+    )
+    expect(folderTrustLevel(text, folder)).toBe('untrusted')
+    expect(text.split(projectHeader(folder))).toHaveLength(2)
+  })
+
+  it('drops the second copy of a table an older Koloft added, so the file has that table once', () => {
+    const table = `${hookStateHeader(hook.key)}\r\ntrusted_hash = "sha256:old"\r\n`
+    const { text } = trustOnTheMachine(
+      () => `${table}\n${hookStateHeader(hook.key)}\ntrusted_hash = "sha256:old2"\n`,
+      hook
+    )
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+    expect(text).not.toContain('sha256:old')
+  })
+
+  it('finds its tables in a file with CRLF line ends or spaces around a header, keeps their other keys and the file’s line ends', () => {
+    const before = [
+      'model = "m"',
+      `  ${hookStateHeader(hook.key)} `,
+      'trusted_hash = "sha256:old"',
+      'enabled = true',
+      ''
+    ].join('\r\n')
+    const { text, folder } = trustOnTheMachine(() => before, hook)
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+    expect(text).toContain('enabled = true\r\n')
+    expect(text).not.toContain('sha256:old')
+    expect(text.replace(/\r\n/g, '')).not.toContain('\n')
+  })
+})
+
 describe('the side app-server on a machine', () => {
   // CODEX§16
   it('ends the one a dropped ssh line left running there before it starts, so a machine keeps at most one per Koloft', async () => {
@@ -175,7 +254,7 @@ describe('the side app-server on a machine', () => {
     const pidFile = path.join(home, '.koloft', 'cx', 'inst', 'side.pid')
     const start = async (): Promise<number> => {
       const child = spawn('/bin/sh', ['-c', `exec ${machineAppServerCmd('inst')}`], {
-        env: { ...process.env, HOME: home },
+        env: { ...envOutsideATab(), HOME: home },
         stdio: 'ignore'
       })
       stops.push(() => void child.kill('SIGKILL'))
@@ -231,7 +310,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         connect: () =>
           spawn(process.execPath, [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock], {
             stdio: 'pipe',
-            env: { ...process.env, HOME: home, CODEX_HOME: home }
+            env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
           }),
         login: {
           params: async () => ({
@@ -318,7 +397,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
             [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock],
             {
               stdio: 'pipe',
-              env: { ...process.env, HOME: home, CODEX_HOME: home }
+              env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
             }
           )
         },

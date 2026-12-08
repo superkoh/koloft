@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { envOutsideATab } from './helpers/envOutsideATab'
 import { spawnSync } from 'child_process'
 
 vi.mock('electron', async () => {
@@ -132,7 +133,7 @@ describe('built-in statusline', () => {
       input: PAYLOAD,
       encoding: 'utf8',
       // CC§6
-      env: { ...process.env, COLUMNS: '120' },
+      env: { ...envOutsideATab(), COLUMNS: '120' },
       timeout: 25_000
     })
     expect(res.status).toBe(0)
@@ -148,9 +149,8 @@ function isolatedEnv(
   extra: Record<string, string> = {}
 ): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...envOutsideATab(),
     HOME: home,
-    ANT_ACCOUNT: '',
     COLUMNS: '120',
     ...extra
   }
@@ -311,7 +311,7 @@ describe('Antigravity statusline', () => {
         {
           input: payload,
           encoding: 'utf8',
-          env: { ...process.env, COLUMNS: '120' },
+          env: { ...envOutsideATab(), COLUMNS: '120' },
           timeout: 25_000
         }
       )
