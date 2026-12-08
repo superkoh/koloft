@@ -1,17 +1,24 @@
-import type { AttentionEvent, AttentionKind, AttentionSubject, SessionStatus } from '@shared/types'
+import {
+  asksTheOwner,
+  isAFinishedTurn,
+  isUnseenNews,
+  type AttentionEvent,
+  type AttentionSubject,
+  type SessionStatus
+} from '@shared/types'
 
 export type SavedMark = AttentionEvent & { sessionId: string }
 
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
+const SEEN = { seen: true } as const
 
-export function edgeAttention(
-  prev: SessionStatus | undefined,
-  next: SessionStatus
-): 'approval' | 'turn-done' | null {
-  if (next === 'approval') return 'approval'
-  if (next === 'waiting' && (prev === 'working' || prev === 'approval')) return 'turn-done'
-  return null
+function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent {
+  return !!e && asksTheOwner(e) && !e.stoppedByRestart
+}
+
+export function turnJustEnded(prev: SessionStatus | undefined, next: SessionStatus): boolean {
+  return next === 'waiting' && (prev === 'working' || prev === 'approval')
 }
 
 export class AttentionTracker {
@@ -30,16 +37,15 @@ export class AttentionTracker {
     private readonly onChange: (pending: AttentionEvent[], event: AttentionEvent | null) => void,
     lastRun: SavedMark[] = []
   ) {
-    for (const { tabId, kind, at, title, sessionId, fyi, wasAsking, stoppedByRestart } of lastRun) {
-      const deadKind = kind === 'approval' ? 'turn-done' : kind
+    for (const saved of lastRun) {
+      const { tabId, kind, at, title, sessionId, asked, seen, stoppedByRestart } = saved
       const mark: AttentionEvent = {
         tabId,
-        kind: deadKind,
+        kind: kind === 'approval' ? 'turn-done' : kind,
         at,
         title,
         sessionId,
-        fyi,
-        ...((kind === 'approval' || wasAsking) && { wasAsking: true }),
+        ...(asksTheOwner(saved) ? { wasAsking: true, ...(asked && { asked }) } : seen && { seen }),
         ...(stoppedByRestart && { stoppedByRestart })
       }
       this.pending.set(tabId, mark)
@@ -52,14 +58,13 @@ export class AttentionTracker {
     if (!carried) return
     const askingHere = this.pending.get(tabId)
     for (const e of this.list()) if (e.sessionId === sessionId) this.pending.delete(e.tabId)
-    const wasAsking = carried.kind === 'approval' || carried.wasAsking
-    const sameAsk = wasAsking && !carried.stoppedByRestart
-    this.pending.set(
-      tabId,
-      askingHere?.kind === 'approval' && askingHere !== carried
-        ? { ...askingHere, sessionId, ...(sameAsk && { at: carried.at }) }
-        : { ...carried, tabId, kind: 'turn-done', ...(wasAsking && { wasAsking: true }) }
-    )
+    const sameAsk = itsAskMayStillShow(carried)
+    if (askingHere?.kind === 'approval' && askingHere !== carried)
+      this.pending.set(tabId, { ...askingHere, sessionId, ...(sameAsk && { at: carried.at }) })
+    else if (asksTheOwner(carried))
+      this.pending.set(tabId, { ...carried, tabId, kind: 'turn-done', wasAsking: true })
+    else if (carried.kind === 'turn-done')
+      this.pending.set(tabId, { ...carried, tabId, ...(this.watching() === tabId && SEEN) })
     this.onChange(this.list(), null)
   }
 
@@ -71,34 +76,45 @@ export class AttentionTracker {
     this.onChange(this.list(), null)
   }
 
+  asking(tabId: string, asks: boolean, subject: AttentionSubject = {}): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') {
+      if (!asks) return this.drop(tabId)
+      if (!subject.asked || subject.asked === cur.asked) return
+      this.pending.set(tabId, { ...cur, asked: subject.asked })
+      return this.onChange(this.list(), null)
+    }
+    if (!asks) return
+    const sameAskAsBefore = itsAskMayStillShow(cur)
+    const at = sameAskAsBefore ? cur.at : Date.now()
+    const event: AttentionEvent = { ...subject, tabId, kind: 'approval', at }
+    this.pending.set(tabId, event)
+    this.onChange(this.list(), sameAskAsBefore ? null : event)
+  }
+
   onStatusChange(
     tabId: string,
     prev: SessionStatus | undefined,
     next: SessionStatus,
     subject: AttentionSubject = {}
   ): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') return
     if (next === 'working') {
-      const cur = this.pending.get(tabId)
-      const mayAskAgain = cur?.wasAsking && !cur.stoppedByRestart && this.outlivesKoloft(tabId)
+      const mayAskAgain = itsAskMayStillShow(cur) && this.outlivesKoloft(tabId)
       if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
       else this.askKeptThroughWorking.add(tabId)
       return
     }
-    const kind = edgeAttention(prev, next)
-    if (!kind || (kind === 'turn-done' && this.turnTakenElsewhere(tabId))) return
-    this.raise(tabId, kind, subject, true)
+    if (!turnJustEnded(prev, next)) return
+    const notTheOwnersToLookAt =
+      this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
+    if (notTheOwnersToLookAt) return this.clear(tabId)
+    this.raise(tabId, 'turn-done', subject)
   }
 
   onExited(tabId: string, subject: AttentionSubject = {}): void {
     this.raise(tabId, 'exited', subject)
-  }
-
-  waitsOnTheOwner(tabId: string, subject: AttentionSubject): void {
-    this.raise(tabId, 'approval', subject)
-  }
-
-  ownerAnswered(tabId: string): void {
-    if (this.pending.get(tabId)?.kind === 'approval') this.drop(tabId)
   }
 
   waitsOnApproval(tabId: string): boolean {
@@ -107,19 +123,20 @@ export class AttentionTracker {
 
   awaitingVerdict(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    return cur?.kind === 'turn-done' && !cur.fyi
+    return !!cur && isAFinishedTurn(cur)
   }
 
-  markFyi(tabId: string): void {
-    const cur = this.pending.get(tabId)
-    if (cur?.kind !== 'turn-done' || cur.fyi) return
-    if (this.watching() === tabId) return this.drop(tabId)
-    this.pending.set(tabId, { ...cur, fyi: true })
-    this.onChange(this.list(), null)
-  }
-
-  seen(tabId: string): void {
-    if (this.pending.get(tabId)?.fyi) this.drop(tabId)
+  seen(tabId: string, sessionId?: string): void {
+    let changed = false
+    for (const [key, e] of this.pending) {
+      if (!isUnseenNews(e) || (e.tabId !== tabId && !(sessionId && e.sessionId === sessionId)))
+        continue
+      const seen = { ...e, ...SEEN }
+      this.pending.set(key, seen)
+      if (this.marksOfLastRun.delete(e)) this.marksOfLastRun.add(seen)
+      changed = true
+    }
+    if (changed) this.onChange(this.list(), null)
   }
 
   clear(tabId: string): void {
@@ -136,10 +153,10 @@ export class AttentionTracker {
 
   tabStopping(tabId: string, restarting: boolean): void {
     const cur = this.pending.get(tabId)
-    const asking = cur?.kind === 'approval' || cur?.wasAsking
     const parked = tabId + PARKED_WHILE_ITS_TAB_RESTARTS
     if (!restarting) this.drop(parked)
-    if (!restarting || !asking || !cur.sessionId) return this.clearKeepingExit(tabId)
+    if (!restarting || !cur || !asksTheOwner(cur) || !cur.sessionId)
+      return this.clearKeepingExit(tabId)
     this.pending.delete(tabId)
     this.pending.set(parked, { ...cur, ...STOPPED_BY_A_RESTART, tabId: parked })
     this.onChange(this.list(), null)
@@ -163,24 +180,13 @@ export class AttentionTracker {
     return [...this.pending.values()]
   }
 
-  private raise(
-    tabId: string,
-    kind: AttentionKind,
-    subject: AttentionSubject,
-    sameAsk = false
-  ): void {
-    const fyi =
-      kind === 'turn-done' && (this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId))
+  private raise(tabId: string, kind: 'turn-done' | 'exited', subject: AttentionSubject): void {
     const cur = this.pending.get(tabId)
-    const sameAskAsBefore =
-      kind === 'approval' && sameAsk && cur?.wasAsking && !cur.stoppedByRestart
-    const at = sameAskAsBefore ? cur.at : Date.now()
-    const event: AttentionEvent = { ...subject, tabId, kind, at, ...(fyi && { fyi }) }
-    if (cur && cur.kind === 'approval' && kind === 'turn-done') return
-    if (fyi && this.watching() === tabId) return this.drop(tabId)
+    const watched = this.watching() === tabId
+    const event: AttentionEvent = { ...subject, tabId, kind, at: Date.now(), ...(watched && SEEN) }
     this.pending.set(tabId, event)
     const alreadySaid = cur?.kind === kind && !cur.wasAsking
-    this.onChange(this.list(), alreadySaid || sameAskAsBefore ? null : event)
-    if (kind === 'turn-done' && !fyi) this.turnDone(tabId)
+    this.onChange(this.list(), watched || alreadySaid ? null : event)
+    if (kind === 'turn-done') this.turnDone(tabId)
   }
 }

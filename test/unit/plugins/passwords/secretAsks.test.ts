@@ -58,22 +58,23 @@ describe('asking the owner for a secret in Koloft', () => {
     expect(lastShown()).toEqual([])
   })
 
-  it('an ask a listener shows elsewhere does not mark the session, can be answered there, and the listener hears how each ask ended', async () => {
-    const { asks, waits } = setup()
+  it('an ask a listener shows elsewhere too still marks the session as waiting on the owner, can be answered there, and the listener hears how each ask ended', async () => {
+    const { asks, waits, answeredTabs } = setup()
     const heard: [string, HowItEnded][] = []
-    asks.listen({ asked: () => true, ended: (id, how) => void heard.push([id, how]) })
+    asks.listen({ asked: () => undefined, ended: (id, how) => void heard.push([id, how]) })
     const fromThere = asks.ask(ask, LONG)
+    expect(waits).toEqual(['tab-1'])
     const id = asks.views()[0].id
     expect(asks.pendingAsk(id)).toBe(ask)
     asks.answerFromElsewhere(id, { typed: 'pw' })
     expect(await fromThere).toEqual({ typed: 'pw' })
+    expect(answeredTabs).toEqual(['tab-1'])
     expect(asks.pendingAsk(id)).toBeUndefined()
     void asks.ask(ask, LONG)
     asks.decline(asks.views()[0].id)
     expect(await asks.ask(ask, 5)).toEqual({ ended: 'timeout' })
     void asks.ask(ask, LONG)
     asks.forget('tab-1')
-    expect(waits).toEqual([])
     expect(heard.map(([, how]) => how)).toEqual([
       'answered-elsewhere',
       'declined-in-koloft',

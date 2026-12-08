@@ -96,7 +96,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     fresh launch outside the butler's folder, used once), `-no-status` (binds but never reports a run-state),
     `-exit` (exits with that code, no hook), `-crash-after-end` (the next exit
     fires SessionEnd as usual, then exits 1.5 s later with that code; used once), `-lazy` (no transcript until the first
-    typed line), `-hang` (never binds, and has no signal handler, so the SIGHUP that
+    typed line), `-resume-runs-no-turn` (a `--resume` launch fires only its SessionStart,
+    as the real one does, in place of the canned startup turn, CC§3), `-hang` (never binds, and has no signal handler, so the SIGHUP that
     closes its tab kills it), `-trust-question` (holds a session id: resuming that id, it
     asks CC's folder-trust question before it binds; ↓ then Enter answers yes, deletes
     the file and starts, Enter alone exits 1), `-bg-ms` (how long `/bg-reported`'s and `/bg-shell`'s background work runs,
@@ -248,14 +249,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (helpers/blackbox.ts); `clickAppMenuItem` waits for the shortcut listeners, not for
   the first rows push. Find a dialog by its visible title.
 - The test window never has OS focus. Read focus from `focusOwner` /
-  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). Every
-  finished turn leaves an attention mark, seen through `pendingAttention(page)`, and
-  only the session working again clears it — looking at the tab clears only a mark that
-  is only news (`fyi`). No OS
+  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). A test
+  run counts the owner as away, so every finished turn leaves an attention mark nobody
+  has seen — a hollow ring on its row (`.ws-tab-unread.just-done`), read through
+  `pendingAttention(page)` — and only the session working again clears it. Only a
+  session that asks the owner gets a red dot and is counted by the bell and the Dock. No OS
   notification or Dock badge is ever shown; what one would have said is recorded
-  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what a user
-  watching the tab is spared (the sound, the notification) calls
-  `pretendWindowFocused(app)`: main then reads its window as focused.
+  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what an owner
+  watching the tab sees or is spared (the ring, the sound, the notification) calls
+  `ownerWatchesTheWindow(app, env)`: main then reads its window as focused and the
+  owner as at the Mac.
 - Never reach real OS UI or the developer's own state. No native dialog: stub and count
   it (restart-session `countConfirmationsInsteadOfShowingThem`). File pickers answer
   from a queue (`answerFileDialog`; an empty queue means "cancelled"); add workspaces
@@ -346,6 +349,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   at a roomy `<home>/machine-reading.json`, so the developer Mac's own memory never reaches a
   test; a spec wanting memory at warning or critical rewrites that file (machine-room,
   memory-drops-hidden-pages). The hand-test sandbox drops it and reads the real Mac.
+  Also always on: `KOLOFT_TEST_PRESENCE_FILE`, pointing at `<home>/owner-presence`
+  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
+  while the file is not there the owner counts as away, so Discord posts and no finished
+  turn counts as seen).
 - Per spec, read once at startup, so set in `env.launchEnv` before launching by hand:
   `KOLOFT_BROWSER_TAB_CAP`, `KOLOFT_BROWSER_GUEST_LIMIT`, `KOLOFT_GITHUB_FIXTURE`,
   `KOLOFT_EXT_INSTALL_DIRS`, `KOLOFT_TEST_NO_ADOPT`, `KOLOFT_TEST_CLAUDE_PROBE`,
@@ -355,9 +362,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   `KOLOFT_CRON_BIND_DEADLINE_MS`, `KOLOFT_LOGIN_TIMEOUT_MS` (how long a Claude guided
   sign-in waits for its token), `KOLOFT_INSTRUCTIONS_ASK_MS` (how long an agent's
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
-  (real-window layer), `KOLOFT_TEST_PRESENCE_FILE`
-  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
-  without it a test run counts the owner as away, so Discord posts as before),
+  (real-window layer, which also writes `active` to the presence file, so the real
+  window's focus alone says what the owner sees),
   `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
   butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs

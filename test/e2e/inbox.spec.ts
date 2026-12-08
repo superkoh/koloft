@@ -6,7 +6,7 @@ import {
   expect,
   launchApp,
   osOutlets,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
   quitAndClose,
   triggerRestart
 } from './helpers/app'
@@ -546,13 +546,14 @@ test('a plan an Antigravity session waits on is a card quoting the whole plan; A
 
 test('the sidebar Inbox edge stays still while nothing new arrives, turns once when a card comes in, then rests again — and a reload with that card still waiting does not turn it', async ({
   app,
-  page
+  page,
+  env
 }) => {
   const entry = page.locator('.ibx-entry')
   const turning = (): Promise<number> =>
     entry.evaluate((el) => el.getAnimations().filter((a) => !(a instanceof CSSTransition)).length)
   await waitBooted(page)
-  await pretendWindowFocused(app)
+  await ownerWatchesTheWindow(app, env)
   await startSessionIn(page, 'ws-a')
   const row = wsRows(page, 'ws-a').first()
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })

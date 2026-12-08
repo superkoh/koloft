@@ -181,7 +181,7 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     ['/bg-monitor', 'a shell, as up to 2.1.328'],
     ['/bg-monitor 2.1.329', 'a monitor, as since 2.1.329']
   ]) {
-    test(`a Monitor left running, reported as ${reportedAs}, is parked: the dot rests, and the row shows a ⏸ badge whose click opens its card, not the row menu`, async ({
+    test(`a Monitor left running, reported as ${reportedAs}, is parked: the dot rests, the row shows a ⏸ badge whose click opens its card, not the row menu, and the turn that left it leaves no mark`, async ({
       page
     }) => {
       test.setTimeout(120_000)
@@ -201,14 +201,12 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await page.keyboard.press('Escape')
       await expect(card).toHaveCount(0)
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
-      await expect
-        .poll(() => pendingAttention(page), { timeout: 10_000 })
-        .toMatchObject([{ kind: 'turn-done' }])
+      expect(await pendingAttention(page)).toEqual([])
     })
   }
 
   // CC§8
-  test('a wakeup Claude scheduled for itself (a /loop) is parked as its schedule and prompt, and the badge goes once a turn-end lists none', async ({
+  test('a wakeup Claude scheduled for itself (a /loop) is parked as its schedule and prompt, the turn that left it leaves no mark, and the badge goes once a turn-end lists none', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -225,16 +223,14 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
-    await expect
-      .poll(() => pendingAttention(page), { timeout: 10_000 })
-      .toMatchObject([{ kind: 'turn-done', fyi: true }])
+    expect(await pendingAttention(page)).toEqual([])
 
     await runIn(page, centerTerm(page), '/loop-stop')
     await expect(badge).toHaveCount(0, { timeout: 15_000 })
   })
 
   // CC§8
-  test('a Monitor a plugin started, known only by its event notices, is parked too, so the turn it wakes ends as only news with no Assist asked', async ({
+  test('a Monitor a plugin started, known only by its event notices, is parked too, so the turn that left it ends with no mark and no Assist asked', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -245,8 +241,7 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
 
     await runIn(page, centerTerm(page), '/bg-plugin-monitor')
     await expect(page.locator('.ws .ws-tab .ws-tab-parked')).toHaveText('⏸ 1', { timeout: 15_000 })
-    await expect
-      .poll(() => pendingAttention(page), { timeout: 10_000 })
-      .toMatchObject([{ kind: 'turn-done', fyi: true }])
+    await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
+    expect(await pendingAttention(page)).toEqual([])
   })
 })

@@ -24,6 +24,7 @@ function fixture() {
   })
   runtime.on('status', (edge: StatusEdge) => {
     edges.push(edge)
+    attention.asking(edge.tabId, edge.next === 'approval')
     attention.onStatusChange(edge.tabId, edge.prev, edge.next)
   })
   const observer = new CodexObservation((event) => {

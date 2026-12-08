@@ -514,6 +514,11 @@ function lazyTranscript() {
   return !resumeId && fs.existsSync(path.join(home, 'fake-claude-lazy'))
 }
 
+// CC§3
+function resumesWithNoTurnAsTheRealOneDoes() {
+  return !!resumeId && fs.existsSync(path.join(home, 'fake-claude-resume-runs-no-turn'))
+}
+
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
@@ -540,6 +545,18 @@ function startupTurn() {
       source: 'startup'
     })
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} bound, no transcript yet\r\n> `)
+    return
+  }
+
+  if (resumesWithNoTurnAsTheRealOneDoes()) {
+    fireHook('start', {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd: startCwd,
+      hook_event_name: 'SessionStart',
+      source: 'resume'
+    })
+    process.stdout.write(`\r\n[fake-claude] session ${sessionId} resumed in ${cwd}\r\n> `)
     return
   }
 

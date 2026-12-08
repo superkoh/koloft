@@ -1,4 +1,4 @@
-import type { AttentionEvent, AttentionKind } from '@shared/types'
+import { isAFinishedTurn, type AttentionEvent, type AttentionKind } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { FROM_KOLOFT } from '@plugins/sessions/api'
 
@@ -24,9 +24,10 @@ export interface AwayDigestDeps {
   marks(): AttentionEvent[]
   butlerSide(tabId: string): boolean
   inRoom(tabId: string): boolean
-  instructionsCard(tabId: string): 'posted' | 'posting' | undefined
+  askCardOnDiscord(tabId: string): 'posted' | 'posting' | undefined
   touchedBeforeLeaving(): string[]
   judging(tabId: string): boolean
+  onlyReports(tabId: string): boolean
   sessionOf(mark: AttentionEvent): Omit<DigestItem, 'kind' | 'reply'>
   butlerBusy(): boolean
   tell(text: string): Promise<boolean>
@@ -104,6 +105,10 @@ export class AwayDigest {
     return { ...this.d.sessionOf(m), kind: m.kind, reply: this.lastReply.get(m.tabId) }
   }
 
+  private onlyNewsOrHandedOff(m: AttentionEvent): boolean {
+    return isAFinishedTurn(m) && (this.handedOff.has(m.tabId) || this.d.onlyReports(m.tabId))
+  }
+
   private later(ms: number): void {
     this.timer = setTimeout(() => this.hand(), ms)
   }
@@ -116,11 +121,10 @@ export class AwayDigest {
       .filter(
         (m) =>
           m.at > since &&
-          !m.fyi &&
           !this.d.butlerSide(m.tabId) &&
-          !(m.kind === 'turn-done' && this.handedOff.has(m.tabId)) &&
+          !this.onlyNewsOrHandedOff(m) &&
           !(m.kind !== 'exited' && this.d.inRoom(m.tabId)) &&
-          !(m.kind === 'approval' && this.d.instructionsCard(m.tabId) === 'posted')
+          !(m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posted')
       )
     if (!fresh.length || !this.d.away() || !this.d.reachable()) {
       this.waitingSince = undefined
@@ -131,7 +135,7 @@ export class AwayDigest {
     const notSettled = fresh.some(
       (m) =>
         (m.kind === 'turn-done' && this.d.judging(m.tabId)) ||
-        (m.kind === 'approval' && this.d.instructionsCard(m.tabId) === 'posting')
+        (m.kind === 'approval' && this.d.askCardOnDiscord(m.tabId) === 'posting')
     )
     if (
       (notSettled && now - this.waitingSince < VERDICT_WAITED_AT_MOST_MS) ||

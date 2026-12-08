@@ -983,6 +983,7 @@ function isMe(
 export function sessionVerb(d: SessionVerbDeps): {
   verb: AgentVerb
   turnEnded(tabId: string, turn: Turn): boolean
+  owesItsReply(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   ownerTookOver(tabId: string): void
@@ -1599,6 +1600,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   return {
     verb,
     turnEnded,
+    owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     waitsOnAnother,
     turnIsItsStarters,
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),

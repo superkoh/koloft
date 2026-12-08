@@ -1,6 +1,6 @@
 # Koloft plugin format
 
-Format version 3. Only plugins built into Koloft exist.
+Format version 4. Only plugins built into Koloft exist.
 
 This page says what a Koloft plugin is, what its manifest (the plain-data file that says what
 the plugin is and what it owns) contains, and how a plugin's code plugs into Koloft. It is
@@ -24,7 +24,7 @@ it is done.
   agent's own manifest (`src/agents/<id>/agent.ts`) holds that part
   ([Text blocks](#text-blocks), [Assist jobs](#assist-jobs)).
 - The shape of the manifest and of what a plugin registers through is pinned for format
-  version 3. Changing it fails Koloft's typecheck until the change is pinned or the version
+  version 4. Changing it fails Koloft's typecheck until the change is pinned or the version
   goes up ([Format version](#format-version)).
 - A change that adds a registration (a moment, a slot, a UI entry, a command, a setting) or
   changes a pinned shape updates this page, and the pin in `test/unit/pluginFormat.test.ts`,
@@ -254,7 +254,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `3` | the format version this manifest is written for |
+| `formatVersion` | the number `4` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -902,7 +902,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
-| `attention-changed` | the attention marks | the attention marks changed | Butler, Inbox |
+| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Butler, Inbox |
 | `tab-stopping` | `TabStopping` | a tab's process is being stopped, to close, restart or sleep | Browser control |
 | `dialog-closed` | a tab id | a Claude Code dialog closed on screen | Sessions core, Discord |
 
@@ -1158,7 +1158,10 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `3`. Version 3 took out the `sidebar-foot`
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `4`. Version 4 changed what a mark that
+`attention-changed` carries means: a mark asks the owner only when its kind is `approval` or it
+has `wasAsking`; any other mark is news, and `seen` says the owner has looked at it. The `fyi`
+field is gone. Version 3 took out the `sidebar-foot`
 place of a `ui` entry and the `turn-about-to-end` kind of `hookMomentRules`. Version 2 took out everything a
 manifest wrote by an agent's name: a text block's own text for one agent or one model, and a
 job's model for each agent. It also changed what `question-asked` carries and what a

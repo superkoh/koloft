@@ -365,7 +365,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
-  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen', async ({
+  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen; folded, the caller’s row counts the sibling once it asks the owner', async ({
     page,
     env
   }) => {
@@ -403,7 +403,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       callerTabId!
     )
 
-    await expect(nested.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 30_000 })
+    const nestedTabId = (await nested.getAttribute('data-tab-id'))!
+    await page.evaluate((id) => window.api.terminal.write(id, '/need-approval\r'), nestedTabId)
+    await expect(nested.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1, {
+      timeout: 30_000
+    })
     await caller.locator('.ws-tab-fold').click()
     await expect(nested).toHaveCount(0)
     await expect(caller.locator('.ws-unread-count')).toHaveText('1')
@@ -585,7 +589,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   })
 
   // CODEX§17
-  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn is only news on its row; a turn the owner types into it is not', async ({
+  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn leaves no mark on its row; a turn the owner types into it leaves one', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -619,18 +623,15 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         )
       expect(wireText()).toMatch(/"thread\/name\/set".*"name":"kid-codex"/)
       const kidTab = (await kid.getAttribute('data-tab-id'))!
-      const kidMark = async (): Promise<{ at: number; fyi?: boolean } | undefined> =>
-        (await pendingAttention(page)).find((e) => e.tabId === kidTab)
-      await expect.poll(async () => (await kidMark())?.fyi, { timeout: 30_000 }).toBe(true)
-      const firstTurnEndedAt = (await kidMark())!.at
+      const kidMark = async (): Promise<string | undefined> =>
+        (await pendingAttention(page)).find((e) => e.tabId === kidTab)?.kind
+      await expect(kid).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      expect(await kidMark()).toBeUndefined()
       await page.evaluate(
         ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
         [kidTab, 'what the owner typed here']
       )
-      await expect
-        .poll(async () => (await kidMark())?.at ?? 0, { timeout: 60_000 })
-        .toBeGreaterThan(firstTurnEndedAt)
-      expect((await kidMark())?.fyi).toBeUndefined()
+      await expect.poll(kidMark, { timeout: 60_000 }).toBe('turn-done')
     } finally {
       await quitAndClose(app)
     }

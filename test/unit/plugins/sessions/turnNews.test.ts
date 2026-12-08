@@ -44,11 +44,9 @@ describe('NewsJudge — each finished turn is judged once, and only its own mark
   function judge() {
     const verdicts: ((v: Verdict) => void)[] = []
     const marked = new Set<string>()
-    const fyi: string[] = []
     const j = new NewsJudge({
       judge: () => new Promise((resolve) => verdicts.push(resolve)),
-      awaitingVerdict: (tabId) => marked.has(tabId),
-      markFyi: (tabId) => fyi.push(tabId)
+      awaitingVerdict: (tabId) => marked.has(tabId)
     })
     const heard: string[] = []
     j.onVerdict((tabId, v) => heard.push(`first ${tabId} ${v.news}`))
@@ -57,11 +55,11 @@ describe('NewsJudge — each finished turn is judged once, and only its own mark
       verdicts.shift()?.({ news })
       await Promise.resolve()
     }
-    return { j, marked, fyi, heard, verdicts, settle }
+    return { j, marked, heard, verdicts, settle }
   }
 
   it('asks once the turn and its mark are both in, in either order, a flapping mark keeps the verdict, and every subscriber hears each verdict', async () => {
-    const { j, marked, fyi, heard, verdicts, settle } = judge()
+    const { j, marked, heard, verdicts, settle } = judge()
     j.turnEnded('tab-A', turn('Done.'))
     expect(verdicts).toHaveLength(0)
     marked.add('tab-A')
@@ -69,13 +67,11 @@ describe('NewsJudge — each finished turn is judged once, and only its own mark
     j.marked('tab-A')
     expect(verdicts).toHaveLength(1)
     await settle(true)
-    expect(fyi).toEqual(['tab-A'])
 
     marked.add('tab-B')
     j.marked('tab-B')
     j.turnEnded('tab-B', turn('Merge it?'))
     await settle(false)
-    expect(fyi).toEqual(['tab-A'])
     expect(heard).toEqual([
       'first tab-A true',
       'second tab-A true',
@@ -99,13 +95,25 @@ describe('NewsJudge — each finished turn is judged once, and only its own mark
   })
 
   it('a verdict that comes back after the owner wrote again is dropped', async () => {
-    const { j, marked, fyi, heard, settle } = judge()
+    const { j, marked, heard, settle } = judge()
     marked.add('tab-A')
     j.turnEnded('tab-A', turn('Done.'))
     j.prompted('tab-A')
     await settle(true)
-    expect(fyi).toEqual([])
     expect(heard).toEqual([])
+    expect(j.onlyReports('tab-A')).toBe(false)
+  })
+
+  it('remembers that a tab’s last turn only reported, until its next turn ends or it is written to', async () => {
+    const { j, marked, settle } = judge()
+    marked.add('tab-A')
+    j.turnEnded('tab-A', turn('Done.'))
+    await settle(true)
+    expect(j.onlyReports('tab-A')).toBe(true)
+    j.turnEnded('tab-A', turn('Merge it?'))
+    expect(j.onlyReports('tab-A')).toBe(false)
+    await settle(false)
+    expect(j.onlyReports('tab-A')).toBe(false)
   })
 })
 

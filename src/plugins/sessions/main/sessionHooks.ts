@@ -45,6 +45,7 @@ export function followEachTurn(
 ): { tookTheTurn(tabId: string): boolean } {
   const taken = new Set<string>()
   moments.listen(plugin.id, TURN_STARTED, (tabId) => d.judge.prompted(tabId))
+  moments.listen(plugin.id, TURN_STARTED, (tabId) => taken.delete(tabId))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.judge.turnEnded(tabId, turn))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.slash.turnEnded(tabId, turn))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => {

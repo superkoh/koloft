@@ -467,7 +467,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('when origin/main moves, a Claude session and a Codex session open on a feature branch of that repository are each told which commits came in, with their next prompt; their red dots stay as they were and no turn starts for it', async ({
+  test('when origin/main moves, a Claude session and a Codex session open on a feature branch of that repository are each told which commits came in, with their next prompt; their marks stay as they were and no turn starts for it', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -501,7 +501,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('when a Codex session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its red dot as it was', async ({
+  test('when a Codex session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its mark as it was', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -535,7 +535,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('when origin/main moves, an Antigravity session open on a feature branch of that repository is told which commits came in, with its next prompt; its red dot stays as it was and no turn starts for it', async ({
+  test('when origin/main moves, an Antigravity session open on a feature branch of that repository is told which commits came in, with its next prompt; its mark stays as it was and no turn starts for it', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -568,7 +568,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('when an Antigravity session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its red dot as it was', async ({
+  test('when an Antigravity session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its mark as it was', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -605,7 +605,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('on another machine over ssh, a Claude session and a Codex session on a feature branch are told with their next prompt there, when origin/main moves on that machine; their red dots stay as they were', async ({
+  test('on another machine over ssh, a Claude session and a Codex session on a feature branch are told with their next prompt there, when origin/main moves on that machine; their marks stay as they were', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -648,7 +648,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('on another machine over ssh, an Antigravity session on a feature branch is told with its next prompt there, when origin/main moves on that machine; its red dot stays as it was', async ({
+  test('on another machine over ssh, an Antigravity session on a feature branch is told with its next prompt there, when origin/main moves on that machine; its mark stays as it was', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -819,7 +819,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     })
   }
 
-  test('on another machine over ssh, when a Codex session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its red dot as it was', async ({
+  test('on another machine over ssh, when a Codex session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its mark as it was', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -862,7 +862,7 @@ test.describe('open sessions hear what changed around them, from Koloft, at thei
     }
   })
 
-  test('on another machine over ssh, when an Antigravity session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its red dot as it was', async ({
+  test('on another machine over ssh, when an Antigravity session writes a file a Claude session in the same folder wrote, each is told the other changed it and to read it again: the waiting Claude session with its next prompt, its mark as it was', async ({
     env
   }) => {
     test.setTimeout(300_000)

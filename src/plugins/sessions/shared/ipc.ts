@@ -22,6 +22,7 @@ export const CHANNELS = {
   relocated: 'session:relocated',
   attentionList: 'attention:list',
   activeTab: 'attention:active-tab',
+  pagesWaiting: 'attention:pages-waiting',
   activateTab: 'attention:activate-tab',
   attentionChanged: 'attention:changed',
   defaultsRead: 'sessionDefaults:read',
