@@ -1,5 +1,6 @@
 import path from 'path'
 import type {
+  AccountMeta,
   BackendAvailability,
   BackendId,
   BackendSessionInfo,
@@ -271,7 +272,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return true
   }
 
-  protected runDetails(_run: R): Pick<BackendSessionInfo, 'details' | 'pickedAccount'> {
+  protected runDetails(
+    _run: R
+  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
     return {}
   }
 
@@ -414,9 +417,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   hasTab(tabId: string): boolean {
     return this.runs.has(tabId)
   }
-  accountPickedFor(tabId: string): string | undefined {
+  accountPickedFor(tabId: string): Pick<AccountMeta, 'name' | 'kind'> | undefined {
     const run = this.runs.get(tabId)
-    return run && this.runDetails(run).pickedAccount
+    const { pickedAccount, pickedAccountKind } = run ? this.runDetails(run) : {}
+    return pickedAccount && pickedAccountKind
+      ? { name: pickedAccount, kind: pickedAccountKind }
+      : undefined
   }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId

@@ -113,6 +113,7 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 }
 
 const SSH_LINK_BROKE_EXIT = 255
+const COMMAND_NOT_FOUND_EXIT = 127
 
 const callsReach = (r: Remote, n: number): Promise<void> =>
   vi.waitFor(() => expect(r.calls()).toBe(n))
@@ -570,7 +571,7 @@ describe('the Workbench shell of a remote session', () => {
       leave(hooks, `${tab(8)}.status.jsonl`, aDayAgo)
     ]
     const sweptByAnOlderKoloftButInABackgroundSession = hookFilesOnlyOf(tab(10))
-    const notNamedByATab = [leave(hooks, 'req-1234.json'), leave(hooks, 'k-abc123.agy-log')]
+    const notNamedByATab = [leave(hooks, 'req-1234.json')]
 
     const started = path.join(r.dir, 'running-started')
     const stillRunning = spawn(
@@ -616,6 +617,68 @@ describe('the Workbench shell of a remote session', () => {
       ...inABackgroundSession
     ]
     expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
+  })
+
+  // PLATFORM§35
+  it('sending a tab removes a hook-folder file named for a tmux session that no longer runs once it is a week old, and keeps one whose session still runs, one less than a week old, and every one while tmux cannot be found, cannot say which sessions run, or says no server runs while a Koloft tmux server is running', async () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const leave = (name: string, when = aWeekAndADayAgo): string => {
+      const file = path.join(hooks, name)
+      fs.writeFileSync(file, 'x')
+      fs.utimesSync(file, when, when)
+      return file
+    }
+    const gone = leave('k-gone.agy-log')
+    const live = leave('k-live.agy-log')
+    const fresh = leave('k-fresh.agy-log', new Date(Date.now() - 24 * 60 * 60_000))
+    const left = (): string[] =>
+      [gone, live, fresh].filter((f) => fs.existsSync(f)).map((f) => path.basename(f))
+    const machineBin = path.join(r.machineHome, '.local', 'bin')
+    fs.mkdirSync(machineBin, { recursive: true })
+    fs.writeFileSync(path.join(machineBin, 'timeout'), '#!/bin/sh\nshift\nexec "$@"\n', {
+      mode: 0o755
+    })
+    const sendWhileMachineTmux = (says: string, exit = 1): void => {
+      fs.writeFileSync(
+        path.join(machineBin, 'tmux'),
+        `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(says)} >&2\nexit ${exit}\n`,
+        { mode: 0o755 }
+      )
+      typeLine(r, shellLine(r))
+    }
+    const all = ['k-gone.agy-log', 'k-live.agy-log', 'k-fresh.agy-log']
+
+    sendWhileMachineTmux('sh: tmux: not found', COMMAND_NOT_FOUND_EXIT)
+    expect(left()).toEqual(all)
+    sendWhileMachineTmux('protocol version mismatch (client 8, server 7)')
+    expect(left()).toEqual(all)
+
+    fs.writeFileSync(path.join(machineBin, 'tmux'), `#!/bin/sh\nprintf 'k-other\\nk-live\\n'\n`, {
+      mode: 0o755
+    })
+    typeLine(r, shellLine(r))
+    expect(left()).toEqual(['k-live.agy-log', 'k-fresh.agy-log'])
+
+    const serverUp = path.join(r.dir, 'koloft-tmux-up')
+    const koloftTmuxServer = spawn('/bin/sh', ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30`], {
+      argv0: 'tmux -L koloft new-session',
+      detached: true,
+      stdio: 'ignore'
+    })
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(serverUp)).toBe(true))
+      sendWhileMachineTmux('no server running on /tmp/tmux-1000/koloft')
+    } finally {
+      process.kill(-koloftTmuxServer.pid!)
+    }
+    expect(left()).toEqual(['k-live.agy-log', 'k-fresh.agy-log'])
+
+    sendWhileMachineTmux('error connecting to /tmp/tmux-1000/koloft (No such file or directory)')
+    expect(left()).toEqual(['k-fresh.agy-log'])
   })
 
   it("hands the machine the session tab's id this Mac gave the shell, so a server started there still counts as the session's after a Koloft restart", () => {

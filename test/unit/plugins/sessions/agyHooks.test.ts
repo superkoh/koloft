@@ -244,7 +244,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too", () => {
+  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, and the Assist wrapper older transcripts hold", () => {
     expect(
       quoteBeforeModelCall(
         transcriptWith(
@@ -253,7 +253,8 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
           butlerPassesOn('«先看看侧栏，别动代码»'),
           `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`,
           A_HELPER_HAS_IT,
-          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)'
+          '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)',
+          "(From Assist, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is Assist's and is not the owner's decision:) Then «the slow one»."
         )
       )
     ).toBe('mira primero la barra lateral')

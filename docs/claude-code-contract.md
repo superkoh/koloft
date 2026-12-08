@@ -1574,6 +1574,22 @@ the removal if Koloft quits first.
   - The tab's hooks got a SessionStart `source=startup` carrying a third
     `session_id`, which never wrote a transcript, at the same second. Every later
     Stop / UserPromptSubmit carried the new id.
+- **← on an empty prompt moves the conversation into the background service while the
+  window's claude stays up as the agents view, and the conversation's tool shells are
+  children of the service's process, not of the window's claude.** 2026-12-07, CC
+  2.1.339 darwin-arm64, a Koloft tab on the dev Mac, 1 run: one finished turn, then a
+  single Left key. The screen became the agents view ("Your session moved to the
+  background · enter to open"); the tab's own claude kept running. The tab's hooks got a
+  SessionStart `source=startup` with an id that wrote no transcript, and nothing for
+  the moved conversation until its next prompt. The conversation ran as `…/versions/2.1.339
+  --session-id <new> --fork-session --resume <old transcript> --settings <the tab's
+  file>` under a `claude --bg-pty-host …` whose parent is not the tab, listed by
+  `claude agents --json` as `kind: "background"`. A prompt sent to it (SendMessage) came
+  to the tab's hooks under `<new>`; it started `perl -e 'sleep 900'` with
+  `run_in_background`, whose `zsh -c … eval` shell was a direct child of that process
+  with fd 1 on `<scratch>/<new>/tasks/<id>.output`, and the Stop listed it
+  (`bgl` `<id>:shell`). Enter in the agents view (bringing it back) was not driven, so
+  where its shells sit after that is inferred, not checked.
 - **After `/background` the background process reads the `--settings` file by its path
   once the window's claude has already exited; with the file gone it never starts.**
   2026-11-25, CC 2.1.332 linux-arm64 in the e2e SSH lab image (Docker, `--network none`,
@@ -2310,6 +2326,26 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   whole machine heartbeat took 39–62 ms with that scan against 21–26 ms without it, with
   about 490–540 processes in the VM; on the dev Mac (about 750 processes) 55–63 ms
   against 23–31 ms: `ps -axww` about 25 ms, `lsof` on one pid about 15 ms.
+- **A command that sends its own output to a file moves the tool shell's fd 1 off
+  `tasks/<id>.output`; the shell keeps the output file only on a saved descriptor of 10 or
+  more.** Measured 2026-12-07 on CC 2.1.339, macOS 27.2, in a Koloft tab: a background Bash
+  `for i in 1 2; do sleep 120; done > <scratch>/loop.log 2>&1` ran as the usual
+  `/bin/zsh -c source …/shell-snapshots/… && … eval '…'` child of claude, with no subshell in
+  between; `lsof -a -p <shell> -Ffn` put fds 1 and 2 on `loop.log` and fds 12 and 14 on
+  `<scratch>/<session id>/tasks/<id>.output`. A loop, a `{ …; }` group or any other compound
+  command redirected as a whole is run by the shell itself, which redirects its own fds
+  for the time it runs. Bare shells, not run by CC, with fd 1 on a `tasks/*.output`: zsh 5.9
+  `{ sleep 20; } > log 2>&1` kept it on fds 11 and 13, macOS `/bin/bash` 3.2 a redirected
+  `for` loop on fds 10 and 11, and Debian bookworm's bash 5.2 (the lab image's shell, in
+  Docker) on fds 10 and 11, seen in `/proc/<pid>/fd`. A subshell such a loop forks keeps
+  the same command line and the saved fds; a file the loop reads from (`done < f`) sits on
+  fd 0; a shell that already holds fds 10–29 saves on 30 and 31. In that container with
+  about 1050 processes (50 of them holding 200 fds each), `find /proc/[0-9]*/fd
+  -maxdepth 1` keeping fd 1 and fds of 10 or more by name took 20–38 ms (three runs),
+  against 15–16 ms for fd 1 and fds 10–19 named one by one (a glob ten times as long, that
+  a host with thousands of processes can push past the argument limit), 4–5 ms for fd 1
+  alone, and 6–7 ms for `grep -ls` over every `/proc/*/cmdline` first and then only those
+  shells' fds (not kept: one process stuck in the kernel can hold a `cmdline` read).
 - **Age does not tell a server from long work.** Census 2026-09-23 over every
   transcript on the dev Mac: of 2244 background shells with a start and an end, 88 ran
   ≥30 min. About 28 were servers (`npm run dev`, `next start`, `port-forward`); at
@@ -5426,6 +5462,12 @@ ADR-0031, each up to 70 tool calls, with the same entry.
   `posttool` in `src/plugins/sessions/main/hooks.ts`) writes a running or done state, so a late one
   cannot mark a tab running or done; a late `shell-after` still appends a `shell-wrote`
   record, which reaches the changed-files list only through `ownsHookReport`.
+- **A `PreToolUse` hook that lets the call through reaches the model the same way**:
+  printing `{"systemMessage":"<text>","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<text>"}}`
+  with exit 0 before a Bash `echo hi`, the model asked for "the code word any hook
+  gave you" said the made-up word back (2026-12-07, CC 2.1.339, `claude -p --model
+  haiku --allowedTools Bash` in a scratch folder whose `.claude/settings.json` held the
+  hook; once).
 
 ## §20 `/code-review <level>` run under `claude -p`
 

@@ -592,10 +592,9 @@ function loadConversation(id) {
   })
 }
 
+// AGY§8
 const stringArgs = (args) =>
-  Object.fromEntries(
-    Object.entries(args).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
-  )
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
 function writeStep(c, record) {
   const index = c.nextStep++
   const full = {
