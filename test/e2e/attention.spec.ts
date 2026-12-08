@@ -365,6 +365,7 @@ test.describe('attention markers come from real session-status transitions (shim
         const parentTab = await parent.start(page, env)
         const parentAt = page.locator(`.ws .ws-tab[data-tab-id="${parentTab}"]`)
         const markAt = async (tab: string): Promise<number> => (await markOn(page, tab))?.at ?? 0
+        const beforeTheHelper = await markAt(parentTab)
 
         expect(
           await koloftInSession(
@@ -383,6 +384,10 @@ test.describe('attention markers come from real session-status transitions (shim
 
         const hasEndedATurn = async (tab: string): Promise<boolean> => (await markAt(tab)) > 0
         await expect.poll(() => hasEndedATurn(helperTab), { timeout: 60_000 }).toBe(true)
+        await expect
+          .poll(() => markAt(parentTab), { timeout: 60_000 })
+          .toBeGreaterThan(beforeTheHelper)
+        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         expect((await markOn(page, helperTab))?.fyi).toBe(true)
         const firstTurnEndedAt = await markAt(helperTab)
         await typeToHelper(parent.remote ? '/busy' : '/answer what the owner typed here')
