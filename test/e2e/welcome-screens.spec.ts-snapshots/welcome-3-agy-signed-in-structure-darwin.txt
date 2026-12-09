@@ -39,6 +39,9 @@ div.wl [data-step="3" role="dialog" aria-label="Welcome to Koloft"]
       span.wl-script
         {display: inline; color: rgba(0, 0, 0, 0); background-image: linear-gradient(95deg, rgb(184, 162, 255) 0%, rgb(143, 208, 238) 38%, rgb(242, 185, 152) 70%, rgb(255, 156, 118) 100%); font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-style: italic; letter-spacing: -0.64px; padding: 0px 5.12px 0px 0px}
         "Koloft does the rest."
+    p.wl-sub
+      {display: block; color: rgb(167, 162, 155); max-width: 640px; font-size: 17px; line-height: 1.5; text-align: center; transform: translate(0px, 0px); filter: blur(0px)}
+      "Your Mac’s logins stay untouched."
     div.wl-seg [role="tablist"]
       {display: flex; background-color: rgba(255, 255, 255, 0.03); transform: translate(0px, 0px); filter: blur(0px); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 4px; margin: 16px 0px 0px 0px; gap: 4px}
       button [role="tab" aria-selected="false"]

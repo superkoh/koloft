@@ -4,6 +4,7 @@
   - main:
     - text: Signed in · Claude
     - heading "One sign-in. Koloft does the rest." [level=1]
+    - paragraph: Your Mac’s logins stay untouched.
     - tablist:
       - tab "Claude Code last used" [selected]:
         - text: Claude Code
