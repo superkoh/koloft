@@ -550,13 +550,7 @@ export function Welcome({
             </Chip>
             <Title plain="One sign-in." script="Koloft does the rest." />
             <p className="wl-sub">
-              {`${
-                signedIn(pick)
-                  ? ''
-                  : again
-                    ? 'Koloft signs its own account in again. '
-                    : 'Koloft adds its own account and names it. '
-              }Your Mac’s logins stay untouched.`}
+              {`${accounts && !signedIn(pick) && !again ? 'Koloft adds its own account and names it. ' : ''}Your Mac’s logins stay untouched.`}
             </p>
             <div className="wl-seg" role="tablist">
               {SESSION_BACKENDS.filter((b) => methods.enabled[b]).map((b) => (

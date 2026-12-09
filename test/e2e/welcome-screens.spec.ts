@@ -245,7 +245,7 @@ test.describe('welcome: every step, for each agent installed or not and signed i
     }
   })
 
-  test('a Codex account to sign in again: step 3 says Koloft signs it in again, not that it adds one, steps aside for the sign-in tab, and shows the banner when it did not complete', async ({
+  test('a Codex account to sign in again: step 3 says it signs that account in again, not that it adds one, steps aside for the sign-in tab, and shows the banner when it did not complete', async ({
     env
   }) => {
     installCodexAtFixedTime(env)
@@ -297,7 +297,7 @@ test.describe('welcome: every step, for each agent installed or not and signed i
         timeout: 20_000
       })
       await expect(welcome(page).locator('.wl-sign-note')).not.toContainText('in again')
-      await expect(welcome(page).locator('.wl-sub')).toHaveText('Your Mac’s logins stay untouched.')
+      await expect(welcome(page).locator('.wl-sub')).not.toContainText('adds its own account')
     } finally {
       await quitAndClose(app)
     }

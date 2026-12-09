@@ -41,7 +41,7 @@ div.wl [data-step="3" role="dialog" aria-label="Welcome to Koloft"]
         "Koloft does the rest."
     p.wl-sub
       {display: block; color: rgb(167, 162, 155); max-width: 640px; font-size: 17px; line-height: 1.5; text-align: center; transform: translate(0px, 0px); filter: blur(0px)}
-      "Koloft signs its own account in again. Your Mac’s logins stay untouched."
+      "Your Mac’s logins stay untouched."
     div.wl-seg [role="tablist"]
       {display: flex; background-color: rgba(255, 255, 255, 0.03); transform: translate(0px, 0px); filter: blur(0px); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 4px; margin: 16px 0px 0px 0px; gap: 4px}
       button [role="tab" aria-selected="false"]
