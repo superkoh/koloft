@@ -896,7 +896,9 @@ Unless a bullet below says more, it is inferred, not checked.
   on, §21), and none before the 18 compactions that came right after a tool call or its
   result, mid-turn. 2 task notifications
   of 1365 (2.1.304, 2.1.322) followed a turn with no `turn_duration` before them; §34:
-  2.1.337 writes none after an API error.
+  2.1.337 writes none after an API error. An `isApiErrorMessage` record is no turn's end
+  either: `API Error: Connection lost mid-response.` is one, and on this Mac the same
+  turn went on after it with a `tool_result` and more calls.
 
 Evidence: full census of 535 on-disk transcripts, 2026-08-10 (CC 2.1.220–227), plus
 controlled experiment E2; lazy write verified live 2026-08-24. The five mid-conversation
@@ -905,8 +907,8 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
 `sessions:transcriptExists` probe (the ⇧⌘R transcript gate,
 `restart-transcript-gate.spec.ts`); `sessionTracker.followRelocation` and the
 `session-follows-worktree.spec.ts` flow; `lastTurnsOfLines` (the turns read back from a
-session that is not running) and the tracker's catch-up at bind end a turn at its
-`turn_duration` (or its API error record, §34), and `claudeTurnPieces` drops the
+session that is not running) and the tracker's catch-up at bind end a turn from before
+the bind at its `turn_duration`, and `claudeTurnPieces` drops the
 synthetic `"No response requested."` reply of a resume.
 
 ## §3 Native resume behavior

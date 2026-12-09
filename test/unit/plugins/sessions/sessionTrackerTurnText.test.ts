@@ -172,9 +172,13 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     records: unknown[]
   ): Promise<{ readBack: unknown; caughtUp: unknown }> => {
     const cwd = makeWorkspace({})
-    const file = writeJsonl(cwd, sid, records)
-    const shape = (turns: { said: { text: string }[]; reply: string; cutShort?: string }[]) =>
-      turns.map(({ said, reply, cutShort }) => [said.map((l) => l.text), reply, cutShort])
+    const file = writeJsonl(
+      cwd,
+      sid,
+      records.map((r, i) => ({ timestamp: at(i + 1), ...(r as object) }))
+    )
+    const shape = (turns: { said: { text: string }[]; reply: string }[]) =>
+      turns.map(({ said, reply }) => [said.map((l) => l.text), reply])
     const readBack = shape(await transcriptTurns(file, 20))
     const tracker = newTracker()
     tracker.track(`tab-${sid}`, cwd)
@@ -237,23 +241,22 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ]
     )
     const turns = [
-      [['start the job'], 'Creating NOTES.md.', undefined],
-      [[], 'Picked: Large', undefined],
-      [['check the build'], 'All done.', undefined],
-      [['go on'], '', undefined]
+      [['start the job'], 'Creating NOTES.md.'],
+      [[], 'Picked: Large'],
+      [['check the build'], 'All done.'],
+      [['go on'], '']
     ]
     expect(readBack).toEqual(turns)
     expect(caughtUp).toEqual(turns)
   })
 
   // CC§2 CC§34
-  it('a turn the model API ended with an error ends there and says it failed, so a task notice’s reply after it is a turn of its own, and a resume’s synthetic "No response requested." is nobody’s reply, read back or caught up', async () => {
+  it('an API error a turn goes on after does not end it, and a resume’s synthetic "No response requested." is nobody’s reply, read back or caught up', async () => {
     const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
       '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a',
       [
         user('start the job', { origin: { kind: 'human' } }),
-        reply(text('API Error: Request rejected (429)'), { isApiErrorMessage: true }),
-        taskNotice,
+        reply(text('API Error: Connection lost mid-response.'), { isApiErrorMessage: true }),
         reply(text('Picked: Large')),
         turnEnd(8),
         {
@@ -269,9 +272,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ]
     )
     const turns = [
-      [['start the job'], 'API Error: Request rejected (429)', 'failed'],
-      [[], 'Picked: Large', undefined],
-      [['go on'], '', undefined]
+      [['start the job'], 'API Error: Connection lost mid-response.\n\nPicked: Large'],
+      [['go on'], '']
     ]
     expect(readBack).toEqual(turns)
     expect(caughtUp).toEqual(turns)
