@@ -133,6 +133,9 @@ function make(): Butler {
   return butler
 }
 
+const discordLines = (): string[] =>
+  butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+
 async function opened(c: Butler): Promise<string> {
   const before = started.length
   const opening = c.open()
@@ -591,16 +594,12 @@ describe('the butler', () => {
     await expect(
       pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
-    await expect(
-      linesCameNews(
-        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
-      )
-    ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
-    await expect(
-      linesGoneNews(
-        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
-      )
-    ).toMatchFileSnapshot('../../prompt-text/butler/lines-gone.txt')
+    await expect(linesCameNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-came.txt'
+    )
+    await expect(linesGoneNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-gone.txt'
+    )
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
@@ -675,12 +674,6 @@ describe('the butler', () => {
 
   it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; one that missed them hears them at its next resume; unbound, it is told once they no longer hold, and bound again, told them again', async () => {
     const relay = "The owner's Discord messages reach you"
-    const discordLines = butlerLinesGained(
-      name,
-      'claude',
-      { on: {}, facts: [] },
-      { on: {}, facts: [DISCORD_BOUND] }
-    )
     const c = make()
     const tab = await opened(c)
     c.onBound(tab, CLAUDE_KEY)
@@ -701,18 +694,18 @@ describe('the butler', () => {
     const back = await c.open()
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines)}`)
+    expect(notices[1]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
 
     c.onBound(back.tabId, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(3))
-    expect(notices[2]).toBe(`${FROM_KOLOFT}${linesGoneNews(discordLines)}`)
+    expect(notices[2]).toBe(`${FROM_KOLOFT}${linesGoneNews(discordLines())}`)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(4))
-    expect(notices[3]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines)}`)
+    expect(notices[3]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
   })
 
   it('when Discord is switched off, which also unbinds it for the butler, a running conversation is told only that Discord is off', async () => {
