@@ -83,13 +83,19 @@ export const InlineDiff = memo(function InlineDiff({
   )
 
   const rowKeys = useMemo(() => {
-    const seen = new Map<string, number>()
-    return shown.map((r) => {
-      const key = r.kind + '|' + r.text
-      const n = seen.get(key) ?? 0
-      seen.set(key, n + 1)
-      return key + '|' + n
+    let oldAbove = 0
+    const keys = shown.map((r) => {
+      if (r.kind !== 'add') oldAbove = r.oldNo ?? oldAbove
+      return r.kind === 'add' ? `add|${oldAbove}|${r.text}` : `${r.kind}|${r.oldNo}`
     })
+    const copiesBelow = new Map<string, number>()
+    for (let i = keys.length - 1; i >= 0; i--) {
+      if (shown[i].kind !== 'add') continue
+      const n = copiesBelow.get(keys[i]) ?? 0
+      copiesBelow.set(keys[i], n + 1)
+      keys[i] += '|' + n
+    }
+    return keys
   }, [shown])
 
   const jumpedLine = useRef<number | null>(null)
