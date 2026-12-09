@@ -44,6 +44,7 @@ import {
   type AgentName
 } from './helpers/p1'
 import { untilTheActiveTabsTranscriptIsWritten } from './helpers/restartNoAccount'
+import { TITLE_SYSTEM } from '../../src/plugins/sessions/main/sessionTitle'
 
 test.setTimeout(240_000)
 
@@ -165,12 +166,15 @@ const claudeCalls = (env: E2EEnv): ClaudeCall[] =>
     (c) => path.basename(path.dirname(c.cwd)) !== 'conductors'
   )
 
-const THE_TITLE_ONE_SHOTS_SYSTEM_PROMPT = 'You write short titles.'
+interface PrintCall {
+  argv: string[]
+  account: Record<string, string>
+}
 
-const titleCalls = (env: E2EEnv): { argv: string[]; account: Record<string, string> }[] =>
-  jsonl<{ argv: string[]; account: Record<string, string> }>(
-    path.join(env.home, 'fake-claude-print-calls.jsonl')
-  ).filter((c) => c.argv.includes(THE_TITLE_ONE_SHOTS_SYSTEM_PROMPT))
+const titleCalls = (env: E2EEnv): PrintCall[] =>
+  jsonl<PrintCall>(path.join(env.home, 'fake-claude-print-calls.jsonl')).filter((c) =>
+    c.argv.includes(TITLE_SYSTEM)
+  )
 
 interface CodexServer {
   argv: string[]
@@ -360,17 +364,19 @@ test.describe('which account each kind of tab starts on, with which environment 
         page,
         wsRows(page, HERE).filter({ hasText: /^Fake session: project notes/ })
       )
-      await runIn(
+      const title = await afterOneMore(
         page,
-        centerTerm(page),
-        `/koloft session new ${picksFor('claude')} -- Tidy up the notes`
+        () => titleCalls(env),
+        () =>
+          runIn(
+            page,
+            centerTerm(page),
+            `/koloft session new ${picksFor('claude')} --backend claude -- Tidy up the notes`
+          )
       )
-      await expect
-        .poll(() => titleCalls(env).length, { timeout: A_LAUNCH_IS_LOGGED_WITHIN_MS })
-        .toBeGreaterThan(0)
       t.cell('Assist’s one-shot claude -p (the title of a new session)', [
         '  its account environment:',
-        ...sorted(titleCalls(env)[0].account).map((l) => `  ${l}`)
+        ...sorted(title.account).map((l) => `  ${l}`)
       ])
     } finally {
       await quitAndClose(app)
