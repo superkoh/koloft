@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -25,6 +25,7 @@ import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHo
 import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent/sessionBackends'
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
+import { markAttached } from '../../../../src/main/tabIds'
 function fakeTracker(): ClaudeBackendDeps['tracker'] {
   const tracked = new Map<string, { sessionId: string }>()
   return {
@@ -107,7 +108,7 @@ const MACHINE_TABS = {
   'pty-c': { host: 'otherbox', tmuxName: 'k-sc' }
 } as Record<string, { host: string; tmuxName: string }>
 
-function machineBackend(attachedToAgentStartedUnder: Record<string, string> = {}): {
+function machineBackend(attachedToARunningClaude: string[] = []): {
   boundTo: Map<string, string>
   binds: [string, string][]
   events: unknown[]
@@ -117,6 +118,7 @@ function machineBackend(attachedToAgentStartedUnder: Record<string, string> = {}
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
   const events: unknown[] = []
+  for (const id of attachedToARunningClaude) markAttached(id, true)
   const backend = new ClaudeBackend({
     pty: {
       get: (id: string) => (MACHINE_TABS[id] ? { alive: true } : undefined),
@@ -134,7 +136,6 @@ function machineBackend(attachedToAgentStartedUnder: Record<string, string> = {}
     },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
     sessionRebound: () => {},
-    tabTheRunningAgentStartedUnder: (id: string) => attachedToAgentStartedUnder[id],
     store: () => ({
       onSessionStart: () => {},
       onSessionBound: () => {},
@@ -158,9 +159,13 @@ function machineBackend(attachedToAgentStartedUnder: Record<string, string> = {}
 }
 
 describe('ClaudeBackend: the hook mirror of a session on a remote machine', () => {
+  afterEach(() => {
+    for (const id of Object.keys(MACHINE_TABS)) markAttached(id, false)
+  })
+
   // CC§1
   it("does not bind a tab again to the session it already runs when a mirrored status log is read from its start again, as after a restart, yet still follows that session's /clear", async () => {
-    const m = machineBackend({ 'pty-a': 'pty-gone' })
+    const m = machineBackend(['pty-a'])
     m.appendLog('pty-gone.status.jsonl', [
       {
         tabId: 'pty-gone',
@@ -175,20 +180,16 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(m.binds).toEqual([['pty-a', 'sid-new']])
   })
 
-  it('takes what another tab id reported under its tmux name only from the tab the claude it attached to was started under; a dead claude of an earlier run under that name is left alone, whether the tab attached or started claude afresh', async () => {
-    const m = machineBackend({ 'pty-a': 'pty-started' })
-    const deadClaudeAskedThenCleared = (tmux: string): unknown[] => [
-      { tabId: 'pty-dead', event: 'ask', sessionId: `sid-of-pty-${tmux.slice(-1)}`, tmux },
-      { tabId: 'pty-dead', event: 'start', source: 'clear', sessionId: 'sid-dead', tmux }
+  it('takes what another tab id reported under its tmux name only when it attached to the claude still running there; a tab that started claude afresh under that name leaves the dead claude’s question and /clear alone', async () => {
+    const m = machineBackend(['pty-a'])
+    const askedThenCleared = (tmux: string): unknown[] => [
+      { tabId: 'pty-gone', event: 'ask', sessionId: `sid-of-pty-${tmux.slice(-1)}`, tmux },
+      { tabId: 'pty-gone', event: 'start', source: 'clear', sessionId: `${tmux}-new`, tmux }
     ]
-    m.appendLog('pty-mixed.status.jsonl', [
-      ...deadClaudeAskedThenCleared('k-sb'),
-      ...deadClaudeAskedThenCleared('k-sa'),
-      { tabId: 'pty-started', event: 'start', source: 'clear', sessionId: 'sid-new', tmux: 'k-sa' }
-    ])
-    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
-    expect(m.binds).toEqual([['pty-a', 'sid-new']])
-    expect(m.events).toEqual([['pty-a', { type: 'bound', key: 'sid-new', startedOver: true }]])
+    m.appendLog('pty-gone.status.jsonl', [...askedThenCleared('k-sb'), ...askedThenCleared('k-sa')])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('k-sa-new'), { timeout: 5000 })
+    expect(m.boundTo.get('pty-b')).toBe('sid-of-pty-b')
+    expect((m.events as [string, unknown][]).filter(([id]) => id === 'pty-b')).toEqual([])
   })
 
   it('says a /clear started the tab over, so a room follows it even when its first turn came in the same pull; a resume does not', async () => {

@@ -203,7 +203,6 @@ export interface KoloftSessions {
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
-  tabTheRunningAgentStartedUnder(tabId: string): string | undefined
   ptysChanged(): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void

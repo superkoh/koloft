@@ -641,7 +641,7 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   lastRun: loadLastRunAttention(),
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
-  // ADR-0039 PLATFORM§35
+  // PLATFORM§35
   outlivesKoloft: attachedToAnAgentThatKeptRunning,
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
@@ -2760,8 +2760,6 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
-    tabTheRunningAgentStartedUnder: (tabId) =>
-      attachedToAnAgentThatKeptRunning(tabId) ? startedUnderOf(tabId) : undefined,
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
