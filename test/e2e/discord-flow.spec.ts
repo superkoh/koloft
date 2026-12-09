@@ -146,6 +146,31 @@ async function connectedButler(
   return opened
 }
 
+function questionCards(fake: FakeDiscord, words: string): FakePost[] {
+  return fake.posted.filter(
+    (p) => p.channelId === CHANNEL && p.content.startsWith('❓') && p.content.includes(words)
+  )
+}
+
+function hookQuestionFiles(env: E2EEnv, tabId: string): string[] {
+  return fs
+    .readdirSync(path.join(env.userData, 'hook-sessions'))
+    .filter((f) => f.startsWith(`${tabId}.`) && /\.(ask|answer)\.json$/.test(f))
+}
+
+async function askWhenTheOwnerWrites(
+  env: E2EEnv,
+  fake: FakeDiscord,
+  line: string,
+  asked: () => boolean
+): Promise<void> {
+  const sentinel = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
+  fs.writeFileSync(sentinel, line)
+  fake.say(OWNER, 'over to you')
+  await expect.poll(asked, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe(true)
+  fs.rmSync(sentinel)
+}
+
 function said(fake: FakeDiscord): string[] {
   return fake.posted.filter((p) => p.channelId === CHANNEL).map((p) => p.content)
 }
@@ -736,6 +761,35 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
             .map((e) => ({ answered: e.content.endsWith('-# ✅ Answered: 2'), buttons: e.buttons }))
         )
         .toEqual([{ answered: true, buttons: [] }])
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
+  test('the butler’s question its waiting hook holds, answered yes at the Mac, is no longer open while the command runs: the hook is let go, so it never gives up and posts the question again, and the owner’s next message from the channel reaches the butler instead of being taken as an answer', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
+      const cards = (): FakePost[] => questionCards(fake, 'slow make test')
+      await askWhenTheOwnerWrites(env, fake, '/bash slow make test', () => cards().length > 0)
+      expect(hookQuestionFiles(env, butlerTab)).toHaveLength(1)
+      await page.evaluate((id) => window.api.terminal.write(id, '1'), butlerTab)
+      await expect.poll(() => hookQuestionFiles(env, butlerTab)).toEqual([])
+      fake.say(OWNER, 'hello while it runs')
+      await expect
+        .poll(() =>
+          said(fake).some((p) => p.startsWith('Peer said:') && p.includes('hello while it runs'))
+        )
+        .toBe(true)
+      fs.writeFileSync(path.join(env.home, 'go-run'), '')
+      await expect.poll(() => said(fake)).toContain('Ran: slow make test')
+      expect(cards()).toHaveLength(1)
     } finally {
       await quitAndClose(app)
       await fake.close()

@@ -484,6 +484,11 @@ export class ClaudeAsks implements AgentAsks {
       : takenAfterTheNoKey(reply)
   }
 
+  // CC§12 CC§14
+  answeredOnScreen(tab: string): void {
+    if (this.asks.get(tab)?.hook) this.answerHook(tab, {})
+  }
+
   askGone(tab: string, closed: boolean): void {
     this.given.delete(tab)
     const ask = this.asks.get(tab)
