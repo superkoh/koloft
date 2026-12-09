@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askLine } from '../../src/main/rowActivity'
+import { askLine, questionInFull } from '../../src/main/rowActivity'
 import { whatOf } from '../../src/agents/claude/main/claudeAsks'
 import { pendingAskOf, type StoredAsk } from '../../src/agents/kit/main/keyAnswers'
 import type { AskPayload } from '../../src/shared/sessionEvent'
@@ -360,5 +360,26 @@ describe('what a row says while the session waits on you', () => {
     expect(storedAskLine({ id: 5, reason: 'Write outside the folder' })).toBe(
       'Asks: Write outside the folder'
     )
+  })
+
+  it('the question kept to hand back holds every question with its options, what each means and whether several may be picked, and nothing is kept for a plan or an approval', () => {
+    const inFull = (p: AskPayload): string | undefined =>
+      questionInFull({ id: '1', what: whatOf(p) })
+    expect(
+      inFull({
+        tool_name: 'AskUserQuestion',
+        tool_input: {
+          questions: [
+            {
+              question: 'Ship it?',
+              options: [{ label: 'Yes', description: 'merge now' }, { label: 'No' }]
+            },
+            { question: 'Second?', options: ['a'], multiSelect: true }
+          ]
+        }
+      })
+    ).toBe('Ship it?\n1. Yes — merge now\n2. No\n\nSecond?\n1. a\n(the owner may pick several)')
+    expect(inFull({ tool_name: 'ExitPlanMode', tool_input: { plan: '1. a' } })).toBeUndefined()
+    expect(inFull({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
   })
 })

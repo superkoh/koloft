@@ -259,6 +259,7 @@ interface PinnedFormats {
         title?: string
         sessionId?: string
         asked?: string
+        questionInFull?: string
         tabId: string
         kind: 'turn-done' | 'approval' | 'exited'
         at: number

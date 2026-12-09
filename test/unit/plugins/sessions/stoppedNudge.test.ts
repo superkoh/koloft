@@ -437,6 +437,19 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudgeWords({ ask: 'again' }, 'its_question_tool')).toContain('its_question_tool')
   })
 
+  it('a session told to ask again a question of its own is handed the question Koloft kept, as its own record may not hold it, and the question it then asks is not the nudge’s', () => {
+    const { state, told, nudge } = world()
+    nudge.askAgain('t1', { question: 'Ship it?\n- Yes\n- No', itsOwn: true })
+    expect(told).toEqual([['t1', { ask: 'again', question: 'Ship it?\n- Yes\n- No' }]])
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'approval')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(false)
+    const words = nudgeWords({ ask: 'again', question: 'Ship it?\n- Yes\n- No' }, 'its_tool')
+    expect(words).toContain(nudgeWords({ ask: 'again' }, 'its_tool'))
+    expect(words).toContain('Ship it?\n- Yes\n- No')
+  })
+
   it('a forgotten tab is neither counted nor remembered as nudged', () => {
     const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()

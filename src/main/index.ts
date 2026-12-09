@@ -443,7 +443,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -829,7 +829,11 @@ function followItsAsk(tabId: string): void {
   attention.asking(
     tabId,
     true,
-    { ...attentionSubjectOf(tabId), asked: askingOf(tabId) },
+    {
+      ...attentionSubjectOf(tabId),
+      asked: askingOf(tabId),
+      questionInFull: questionInFullOf(tabId)
+    },
     whetherItAsksTheQuestionOfANudge(tabId)
   )
 }
@@ -869,7 +873,9 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !attention.asksAgainOnceOpened(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
-    if (!notNow && (await nudge.askAgain(tabId))) attention.askedAgain(tabId)
+    if (notNow) return
+    if (await nudge.askAgain(tabId, attention.questionToAskAgain(tabId)))
+      attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
   }

@@ -1,8 +1,9 @@
 export const askTheOwnerWhatIsNext = (questionTool: string): string =>
   `Your turn ended and nobody has spoken to you for a while. Ask the owner what comes next with ${questionTool}, in the owner's language. If work toward your task is left, offer the next steps you would take, your pick first. If the task is done, ask whether to close this session (koloft session close), and offer first the concrete things still worth doing, never a bare "keep this session". Never put closing or deleting as the first option. Do nothing else in this turn.`
 
-export const askYourQuestionAgain = (questionTool: string): string =>
-  `Koloft closed your open question to free memory; the owner did not dismiss it. Ask it again with ${questionTool}.`
+export const askYourQuestionAgain = (questionTool: string, question?: string): string =>
+  `Koloft closed your open question; the owner did not dismiss it. Ask it again with ${questionTool}.` +
+  (question ? ` Your record of this conversation may not hold it. It was:\n${question}` : '')
 
 export const reportToYourStarter = (starterSessionId: string): string =>
   `You stopped, and the session that started you has not heard how it went. Send it your result, or what you are stuck on: koloft session send ${starterSessionId} "<your result>".`

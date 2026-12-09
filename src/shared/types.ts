@@ -692,6 +692,7 @@ export interface AttentionSubject {
   title?: string
   sessionId?: string
   asked?: string
+  questionInFull?: string
 }
 
 export type SecretAskShape =
