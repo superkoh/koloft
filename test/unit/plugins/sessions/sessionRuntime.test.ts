@@ -33,6 +33,16 @@ describe('a session has finished all its work only once its turn ended and nothi
     runtime.setWakeupPending(TAB, true)
     expect(await runtime.stillWorking(TAB)).toBe(true)
   })
+
+  it('a finished turn whose check for running work fails counts as not finished, so a scheduled run asks again later instead of getting an error', async () => {
+    const checked = new SessionRuntime()
+    checked.workStillRunning = async () => {
+      throw new Error('ps failed')
+    }
+    checked.recordTurn(TAB, 'ended')
+    expect(await checked.stillWorking(TAB)).toBe(true)
+    checked.forget(TAB)
+  })
 })
 
 describe('a session takes typing once its turn is over, whatever background work it left running', () => {
