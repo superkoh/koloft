@@ -6,6 +6,8 @@ import { depsState, failureNote, worktreeOf } from '../worktree-deps-state.mjs'
 import { exec, git, isClean } from './exec.mjs'
 
 export const UNIT_SCRIPT = 'test:unit'
+export const UNIT_RAN_IN_FULL = 'all'
+const NPM_HIDDEN_LOCKFILE = path.join('node_modules', '.package-lock.json')
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
@@ -54,6 +56,23 @@ export async function whyNotReady(dir, { run = exec } = {}) {
   if (deps === 'failed') return failureNote(worktree)
   if (!fs.existsSync(path.join(dir, 'node_modules'))) return `${dir} has no node_modules`
   return null
+}
+
+export function nodeModulesMatchLock(dir) {
+  let wanted
+  let installed
+  try {
+    wanted = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages
+    installed = JSON.parse(fs.readFileSync(path.join(dir, NPM_HIDDEN_LOCKFILE), 'utf8')).packages
+  } catch {
+    return false
+  }
+  const versionOf = (packages, key) => packages[key]?.version
+  return (
+    Object.entries(wanted).every(
+      ([key, p]) => key === '' || p.optional || versionOf(installed, key) === p.version
+    ) && Object.keys(installed).every((key) => versionOf(installed, key) === versionOf(wanted, key))
+  )
 }
 
 function notReady(head, failure) {

@@ -53,7 +53,7 @@ const lv = untyped as {
   latestE2eRecord: (
     c: { body: string; author_association: string; created_at: string }[]
   ) => object | null
-  verifiedRecordOf: (result: { ok: boolean }) => object | null
+  verifiedRecordOf: (result: { ok: boolean; head: string }, head: string) => object | null
   readLedger: (o: { cwd: string }) => Promise<LedgerEntry[]>
   appendLedger: (e: object, o: { cwd: string }) => Promise<void>
   tryLock: (file: string, o: { pid?: number; kind: string; until?: string | null }) => boolean
@@ -551,12 +551,12 @@ describe('a lone PR whose record already holds the verification', () => {
       }
     ])!
   }
-  const passed = (): object | null => lv.verifiedRecordOf({ ok: true })
+  const passed = (head: string): object | null => lv.verifiedRecordOf({ ok: true, head }, head)
 
   it('merges it without verifying again while its head holds the base tip and the files the record verified, and marks it so in the ledger', async () => {
     const r = rig()
     const head = r.openPr(1, { 'a.txt': 'a\n' })
-    r.records.set(1, recordWithVerify(head, passed()))
+    r.records.set(1, recordWithVerify(head, passed(head)))
     const result = await r.runBatch()
     expect(result).toMatchObject({ ok: true, merged: [1] })
     expect(r.verifies).toEqual([])
@@ -592,7 +592,13 @@ describe('a lone PR whose record already holds the verification', () => {
     [
       'the record says nothing of the checks and unit tests',
       (r: ReturnType<typeof rig>) => {
-        r.records.set(1, recordWithVerify(r.branchHead(1), lv.verifiedRecordOf({ ok: false })))
+        r.records.set(
+          1,
+          recordWithVerify(
+            r.branchHead(1),
+            lv.verifiedRecordOf({ ok: false, head: r.branchHead(1) }, r.branchHead(1))
+          )
+        )
       }
     ],
     [
@@ -604,7 +610,7 @@ describe('a lone PR whose record already holds the verification', () => {
   ])('verifies it as before when %s', async (_, change) => {
     const r = rig()
     const head = r.openPr(1, { 'a.txt': 'a\n' })
-    r.records.set(1, recordWithVerify(head, passed()))
+    r.records.set(1, recordWithVerify(head, passed(head)))
     change(r)
     const result = await r.runBatch()
     expect(result.merged).toContain(1)

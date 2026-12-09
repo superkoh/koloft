@@ -1,6 +1,6 @@
 import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git } from './exec.mjs'
-import { verify, formatVerify } from './verify.mjs'
+import { verify, formatVerify, UNIT_RAN_IN_FULL } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, LEDGER_KIND } from './ledger.mjs'
 import { LOCK_KIND, lockHolder } from './lock.mjs'
@@ -81,7 +81,7 @@ export async function stampRelease({
       base: tip,
       verified: full,
       checks: CI_CHECKS.map((c) => c.script),
-      unit: 'all',
+      unit: UNIT_RAN_IN_FULL,
       e2e: { reason: 'release commit' }
     },
     { cwd: dir, run, now }

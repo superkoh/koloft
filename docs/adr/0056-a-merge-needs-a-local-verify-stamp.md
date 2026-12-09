@@ -62,10 +62,14 @@ supports; the run going is never cancelled, and the merger and the hook report a
   reason was given for code that has since changed.
 - A batch of one PR is not verified again when its e2e record also says the CI checks
   and every unit test passed on its head, and that head holds the very files of `main`
-  with the PR merged in: the batch would run the same checks on the same files. The
-  stamp's ledger entry names the record, and the nightly audit lists each such merge,
-  as a record is a comment anyone signed in as the owner can write. `--e2e` runs the
-  checks and unit tests beside its specs, so the record adds no wait; `--no-e2e` does
+  with the PR merged in: the batch would run the same checks on the same files. Files
+  alone do not settle it, as the checks ran on the session's node_modules, so `--e2e`
+  claims them only when node_modules matches the checkout's package-lock.json, as the
+  merger's own install would. The stamp says it went by the PR record, its ledger entry
+  names the record, and the nightly audit lists each such merge, as a record is a
+  comment anyone signed in as the owner can write. `--e2e` runs the
+  checks and unit tests beside its specs, so the record adds no wait (an e2e run of
+  seven minutes took 1–2% longer beside them, and passed); `--no-e2e` does
   not run them, as there it would only move the wait from the hand-in to the record,
   and double it whenever `main` moved meanwhile (most hand-ins: 32 of 45 merges on the
   first day of the ledger).

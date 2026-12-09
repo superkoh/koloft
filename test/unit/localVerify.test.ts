@@ -25,6 +25,7 @@ const lv = untyped as {
     o: { runScript: (s: string, d: string, t: number, a?: string[]) => Promise<RunResult> }
   ) => Promise<Verified>
   CI_CHECKS: { script: string }[]
+  nodeModulesMatchLock: (dir: string) => boolean
   stamp: (o: {
     sha: string
     verified: Verified
@@ -198,6 +199,42 @@ describe('verify', () => {
       }
     })
     expect(result.ok).toBe(false)
+  })
+})
+
+describe('whether node_modules was installed from the package-lock.json on disk', () => {
+  const locked = {
+    '': { name: 'koloft' },
+    'node_modules/a': { version: '1.0.0' },
+    'node_modules/@esbuild/linux-x64': { version: '0.1.0', optional: true }
+  }
+  function withInstalled(installed: object | null): string {
+    const { dir } = checkout()
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ packages: locked }))
+    if (installed)
+      fs.writeFileSync(
+        path.join(dir, 'node_modules', '.package-lock.json'),
+        JSON.stringify({ packages: installed })
+      )
+    return dir
+  }
+
+  it('says yes when every package the lock needs is installed at its version, an optional one of another platform left out', () => {
+    expect(lv.nodeModulesMatchLock(withInstalled({ 'node_modules/a': { version: '1.0.0' } }))).toBe(
+      true
+    )
+  })
+
+  it.each([
+    ['a package sits at another version', { 'node_modules/a': { version: '0.9.0' } }],
+    ['a needed package is missing', {}],
+    [
+      'a package the lock no longer has is installed',
+      { 'node_modules/a': { version: '1.0.0' }, 'node_modules/gone': { version: '2.0.0' } }
+    ],
+    ['npm wrote no record of the install', null]
+  ])('says no when %s', (_, installed) => {
+    expect(lv.nodeModulesMatchLock(withInstalled(installed))).toBe(false)
   })
 })
 

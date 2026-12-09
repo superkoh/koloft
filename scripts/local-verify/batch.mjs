@@ -1,6 +1,6 @@
 import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git } from './exec.mjs'
-import { verify, formatVerify } from './verify.mjs'
+import { verify, formatVerify, UNIT_RAN_IN_FULL } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
 import { e2eRecordHolds, recordCoversVerify, runE2eSpecs } from './e2e.mjs'
@@ -301,7 +301,8 @@ export function makeBatch({
             batches: steps.length,
             base: baseHead,
             checks: CI_CHECKS.length,
-            e2e: specs.length > 0 ? `${specs.length} specs` : 'none'
+            e2e: specs.length > 0 ? `${specs.length} specs` : 'none',
+            fromPrRecord: Boolean(verified.byRecord)
           }),
           cwd: dir,
           run
@@ -315,7 +316,7 @@ export function makeBatch({
           verified: verified.head,
           ...(verified.byRecord && { verifiedByPrRecord: verified.byRecord }),
           checks: CI_CHECKS.map((c) => c.script),
-          unit: 'all',
+          unit: UNIT_RAN_IN_FULL,
           e2e:
             s.e2e.reason !== undefined
               ? { reason: s.e2e.reason }

@@ -3,9 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git, isAncestor } from './exec.mjs'
+import { UNIT_RAN_IN_FULL } from './verify.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
-const UNIT_RAN_IN_FULL = 'all'
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
 const MERGE_TREE_FOUND_CONFLICTS = 1
@@ -36,8 +36,10 @@ export function e2eCommentBody({ head, specs, skipped = [], reason, verified = n
   return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
 }
 
-export function verifiedRecordOf(result) {
-  return result.ok ? { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL } : null
+export function verifiedRecordOf(result, head) {
+  return result.ok && result.head === head
+    ? { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL }
+    : null
 }
 
 export function recordCoversVerify(record) {
@@ -173,7 +175,11 @@ export async function postE2eRecord({
   if (r.status !== 0) throw new Error(`could not comment on #${pr}: ${r.stderr.trim()}`)
   const url = r.stdout.trim()
   const counted = await readE2eRecord({ pr, cwd, run })
-  if (counted?.head !== head || JSON.stringify(counted.specs) !== JSON.stringify(specs))
+  if (
+    counted?.head !== head ||
+    JSON.stringify(counted.specs) !== JSON.stringify(specs) ||
+    JSON.stringify(counted.verified ?? null) !== JSON.stringify(verified ?? null)
+  )
     throw new Error(
       `posted ${url}, but it is not the record that counts: only comments by the repo's ${TRUSTED_COMMENT_AUTHOR} count, so post it signed in to gh as the owner`
     )
