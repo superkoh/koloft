@@ -12,7 +12,11 @@ import {
   GUIDE_MOVED_NEWS,
   pluginsChangedNews
 } from '../../../../src/plugins/butler/api'
-import { butlerLinesGained, linesCameNews } from '../../../../src/plugins/butler/prompts/role'
+import {
+  butlerLinesGained,
+  linesCameNews,
+  linesGoneNews
+} from '../../../../src/plugins/butler/prompts/role'
 import type { BackendId, ButlerSession } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
@@ -581,7 +585,7 @@ describe('the butler', () => {
     expect(notices[0]).toContain(': Passwords and sign-in is now on. ')
   })
 
-  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came with no switch turned, pinned', async () => {
+  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came or went with no switch turned, pinned', async () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
@@ -592,6 +596,11 @@ describe('the butler', () => {
         butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
       )
     ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
+    await expect(
+      linesGoneNews(
+        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+      )
+    ).toMatchFileSnapshot('../../prompt-text/butler/lines-gone.txt')
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
@@ -642,7 +651,7 @@ describe('the butler', () => {
     ['codex', CODEX_KEY, false],
     ['agy', 'agy:local:t3', false]
   ] as const)(
-    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs',
+    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs, and is told they no longer hold once it is unbound',
     async (backend, key, asAnotherSession) => {
       const fromAnotherSession = 'reach you as a message from another session'
       choice = { backend }
@@ -656,11 +665,22 @@ describe('the butler', () => {
       const role = c.identityOfLaunch(conductorFolder(userData), key)?.role ?? ''
       expect(role).toContain('start with [Discord]')
       expect(role.includes(fromAnotherSession)).toBe(asAnotherSession)
+      facts = []
+      c.whatItKnowsMayHaveChanged()
+      await vi.waitFor(() => expect(notices).toHaveLength(2))
+      expect(notices[1]).toContain('took out of your instructions')
+      expect(notices[1]).toContain('start with [Discord]')
     }
   )
 
-  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; unbound and bound again it is told nothing; one that missed them hears them at its next resume', async () => {
+  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; one that missed them hears them at its next resume; unbound, it is told once they no longer hold, and bound again, told them again', async () => {
     const relay = "The owner's Discord messages reach you"
+    const discordLines = butlerLinesGained(
+      name,
+      'claude',
+      { on: {}, facts: [] },
+      { on: {}, facts: [DISCORD_BOUND] }
+    )
     const c = make()
     const tab = await opened(c)
     c.onBound(tab, CLAUDE_KEY)
@@ -681,19 +701,34 @@ describe('the butler', () => {
     const back = await c.open()
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toBe(
-      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
-    )
+    expect(notices[1]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines)}`)
 
     c.onBound(back.tabId, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices[2]).toBe(`${FROM_KOLOFT}${linesGoneNews(discordLines)}`)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines)}`)
   })
 
-  it('told that Discord is off, a conversation whose channel was unbound before no longer counts as having Discord’s sentences, so it is told them when Discord is on and bound again', async () => {
+  it('when Discord is switched off, which also unbinds it for the butler, a running conversation is told only that Discord is off', async () => {
+    discordOn = true
+    facts = [DISCORD_BOUND]
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    discordOn = false
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toBe(`${FROM_KOLOFT}${pluginsChangedNews([{ name: 'Discord', on: false }])}`)
+  })
+
+  it('a conversation whose channel was unbound is not told Discord’s sentences when Discord is switched off and on again, only once a channel is bound again', async () => {
     const relay = "The owner's Discord messages reach you"
     discordOn = true
     facts = [DISCORD_BOUND]
@@ -706,12 +741,12 @@ describe('the butler', () => {
     c.whatItKnowsMayHaveChanged()
     discordOn = true
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.join('')).not.toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices.slice(1).join('')).not.toContain(relay)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(3))
-    expect(notices[2]).toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toContain(relay)
   })
 
   it('a conversation whose record is from before Koloft kept what it knows of Discord is told Discord’s sentences once a channel is bound', async () => {
