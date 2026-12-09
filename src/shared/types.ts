@@ -708,6 +708,7 @@ export interface AttentionEvent extends AttentionSubject {
   seen?: boolean
   wasAsking?: boolean
   stoppedByRestart?: boolean
+  questionOfANudge?: boolean
 }
 
 export function asksTheOwner(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): boolean {

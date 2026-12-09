@@ -400,6 +400,43 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.willNudge('t1')).toBe(true)
   })
 
+  it("only the first question of a turn the nudge started is the nudge's question: one asked in the owner's own turn, or after the owner answered it, is not", () => {
+    const { state, nudge, after, stoppedQuietly } = world()
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(false)
+
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'approval')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(true)
+
+    nudge.turnStarted('t1')
+    expect(nudge.asksForANudge('t1')).toBe(true)
+    state.status.set('t1', 'working')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(false)
+  })
+
+  it('a question already showing before Koloft saw any turn of the tab is not known to be or not be the nudge’s', () => {
+    const { nudge } = world()
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBeUndefined()
+  })
+
+  it('a session Koloft closed the question of is told to ask it again, and the question it then asks is again the nudge’s', () => {
+    const { state, told, nudge } = world()
+    nudge.askAgain('t1')
+    expect(told).toEqual([['t1', { ask: 'again' }]])
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'approval')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(nudgeWords({ ask: 'again' }, 'its_question_tool')).toContain('its_question_tool')
+  })
+
   it('a forgotten tab is neither counted nor remembered as nudged', () => {
     const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()

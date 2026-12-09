@@ -228,6 +228,7 @@ const csrfToken =
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
+const SAID_BY_KOLOFT = '(From Koloft:) '
 const VERSION = fs.existsSync(sentinel('fake-agy-version'))
   ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
   : '1.4.0'
@@ -1807,7 +1808,12 @@ const SCENARIOS = {
   '/compact': compactScenario
 }
 
-async function runTurn(text, origin = {}) {
+async function runTurn(said, origin = {}) {
+  const asksWhenKoloftSpeaks = sentinel('fake-agy-asks-when-koloft-speaks')
+  const text =
+    said.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks)
+      ? fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim()
+      : said
   turnRunning = true
   turnCancelled = false
   // AGY§10
