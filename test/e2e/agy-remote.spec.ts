@@ -185,9 +185,10 @@ async function remoteAgyTabClearedThenPrompted(
     .toContain('Answer to: before clear')
   await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([`k-${before.id}`])
 
-  const sessionBeforeClear = await sessionInRow(page, rows)
+  const openTab = page.locator(`.ws-tab[data-tab-id="${before.tabId}"]`)
+  const sessionBeforeClear = await sessionInRow(page, openTab)
   await runIn(page, centerTerm(page), '/clear')
-  await untilTheRowHoldsANewSession(page, rows, sessionBeforeClear, 60_000)
+  await untilTheRowHoldsANewSession(page, openTab, sessionBeforeClear, 60_000)
   await runIn(page, centerTerm(page), 'after clear')
   const row = rows.filter({ hasText: 'after clear' })
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
