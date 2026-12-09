@@ -2,13 +2,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exec, git, isClean, stopExecChildren } from './local-verify/exec.mjs'
-import { verify, formatVerify, whyNotReady } from './local-verify/verify.mjs'
+import { verify, formatVerify, whyNotReady, notReady } from './local-verify/verify.mjs'
+import { nodeModulesMatchLock } from './worktree-deps-state.mjs'
 import {
   currentPr,
   postE2eRecord,
   readE2eRecord,
   e2eRecordHolds,
-  runE2eSpecs
+  runE2eSpecs,
+  recordCoversVerify,
+  verifiedRecordOf
 } from './local-verify/e2e.mjs'
 import { stopRunningScripts } from './dev-checks.mjs'
 import {
@@ -32,7 +35,8 @@ import {
 
 const USAGE = `Usage:
   node scripts/local-verify.mjs                     verify this checkout: the CI checks, then every unit test
-  node scripts/local-verify.mjs --e2e <spec>...     build, run these e2e specs, and record them on this branch's PR
+  node scripts/local-verify.mjs --e2e <spec>...     build, run these e2e specs, with the CI checks and every unit test
+                                                    beside them, and record them on this branch's PR
   node scripts/local-verify.mjs --no-e2e "<why>"    record on this branch's PR why no e2e spec needs to run
   node scripts/local-verify.mjs --e2e-status [--base <branch>]
                                                     say whether this branch's PR still has an e2e record that counts,
@@ -159,24 +163,49 @@ async function recordE2e(root, given) {
   const specs = given.map((s) => path.relative(root, path.resolve(s)))
   const missing = specs.filter((s) => !fs.existsSync(path.join(root, s)))
   if (missing.length > 0) stop(`No such spec file: ${missing.join(', ')}`)
-  const notReady = await whyNotReady(root)
-  if (notReady) stop(`Cannot run e2e: ${notReady}.`)
+  const cannot = await whyNotReady(root)
+  if (cannot) stop(`Cannot run e2e: ${cannot}.`)
   const { pr, head } = await prAtHead(root)
+  const depsMatch = nodeModulesMatchLock(root)
+  console.log(
+    depsMatch
+      ? 'Running the e2e specs, with the CI checks and every unit test beside them …'
+      : 'node_modules does not match package-lock.json, so only the e2e specs run, and the merger verifies the rest (`npm ci`, then `npm run rebuild`, reinstalls it).'
+  )
+  const verifying = depsMatch
+    ? verify(root).catch((error) => notReady(head, `could not run: ${error.message}`))
+    : null
   const outcome = await runE2eSpecs(root, specs)
   if (outcome.why) stop(`The e2e run does not count: ${outcome.why}. Nothing recorded.`)
+  const verified = await verifying
   const after = await git(exec, root, ['rev-parse', 'HEAD'])
   if (after !== head || !(await isClean(exec, root)))
     stop('The checkout changed while the specs ran; nothing recorded. Run them again.')
+  const depsChanged = verified && !nodeModulesMatchLock(root)
   const url = await postE2eRecord({
     pr: pr.number,
     head,
     specs,
     skipped: outcome.skipped,
+    verified: verified && !depsChanged ? verifiedRecordOf(verified, head) : null,
     cwd: root
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
   console.log(`Recorded ${specs.length} e2e spec(s) passing on ${head}${skippedNote}: ${url}`)
+  if (!verified) return
+  if (depsChanged)
+    console.log(
+      'node_modules changed while the CI checks and unit tests ran, so the record leaves them out and the merger verifies them.'
+    )
+  else if (!verified.ok)
+    console.log(
+      `${formatVerify(verified)}\nThe CI checks or unit tests failed on it, so the merger will verify it again and send it back unless that is fixed.`
+    )
+  else
+    console.log(
+      `The CI checks and every unit test passed on it too: handed in alone while it holds ${pr.baseRefName}'s tip, it merges without verifying again.`
+    )
 }
 
 async function recordNoE2e(root, reason) {
@@ -200,7 +229,10 @@ async function e2eStatus(root, givenBase) {
   })
   if (!verdict.holds) stop(`PR #${pr.number}: no e2e record counts: ${verdict.why}.`)
   const what = record.specs ? `specs ${record.specs.join(', ')}` : `no e2e: ${record.reason}`
-  console.log(`PR #${pr.number}: the e2e record on ${record.head} counts (${what}).`)
+  const checks = recordCoversVerify(record)
+    ? ' It holds the CI checks and every unit test passing on that commit too.'
+    : ''
+  console.log(`PR #${pr.number}: the e2e record on ${record.head} counts (${what}).${checks}`)
 }
 
 async function main(argv) {
