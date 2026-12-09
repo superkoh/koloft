@@ -31,7 +31,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
-    nudge: { dialogOpened: say('nudge.dialogOpened'), dialogClosed: () => {} },
+    nudge: { dialogOpened: say('nudge.dialogOpened'), dialogClosed: say('nudge.dialogClosed') },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
         say('attention.stateChanged')(tabId, prev, next)
@@ -77,6 +77,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     const { moments, calls } = wired()
     void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'approval', next: 'waiting' })
     expect(calls).toEqual([
+      'nudge.dialogClosed t1',
       'asks.dialogGone t1 false',
       'attention.stateChanged t1 approval waiting',
       'cron.onStatus t1 approval waiting',

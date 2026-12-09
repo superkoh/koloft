@@ -8,6 +8,7 @@ import {
   type StoppedSession
 } from '../../../../src/plugins/sessions/main/stoppedNudge'
 import type { SessionStatus } from '../../../../src/shared/types'
+import type { PendingAsk } from '../../../../src/core/agent/ask'
 
 const QUIET = NUDGED_AFTER_QUIET_MS
 const ASK_THE_OWNER: Nudge = { ask: 'the-owner' }
@@ -50,12 +51,16 @@ function world() {
     nudge.turnStarted(tabId)
     nudge.turnEnded(tabId, A_NORMAL_TURN)
   }
-  const askedAQuestion = (tabId = 't1'): boolean | undefined => {
-    nudge.dialogOpened(tabId)
-    return nudge.askShown(tabId, 'questions')
+  let questionsAsked = 0
+  const askedAQuestion = (id = `q${++questionsAsked}`): boolean | undefined => {
+    nudge.dialogOpened('t1')
+    return nudge.dialogShows('t1', question(id))
   }
   return { state, told, nudge, after, stoppedQuietly, askedAQuestion }
 }
+
+const question = (id: string): PendingAsk => ({ id, what: { kind: 'questions', questions: [] } })
+const PERMISSION_BOX: PendingAsk = { id: 'p', what: { kind: 'approval', command: 'rm -rf build' } }
 
 describe('StoppedNudge — a session that stopped and is left alone is told to ask', () => {
   it('a session that finished a turn and is left alone for a minute is told to ask the owner, once, and not a moment sooner', () => {
@@ -263,9 +268,9 @@ describe('StoppedNudge — the turn a nudge starts', () => {
 
   it('a nudged turn in which the session asked and then did something is a turn like any other: its reply counts, and left alone again it is told again', () => {
     const { told, nudge, after, askedAQuestion } = nudged()
-    askedAQuestion()
+    askedAQuestion('the question')
     nudge.didSomething('t1')
-    nudge.askShown('t1', 'questions')
+    nudge.dialogShows('t1', question('the question'))
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     expect(nudge.willNudge('t1')).toBe(true)
     after(QUIET)
@@ -414,42 +419,52 @@ describe('StoppedNudge — who else may hold back for it', () => {
     after(QUIET)
     nudge.turnStarted('t1')
     state.status.set('t1', 'approval')
-    expect(askedAQuestion()).toBe(true)
+    expect(askedAQuestion('the nudge’s')).toBe(true)
 
     nudge.turnStarted('t1')
-    expect(nudge.askShown('t1', 'questions')).toBe(true)
+    expect(nudge.dialogShows('t1', question('the nudge’s'))).toBe(true)
     state.status.set('t1', 'working')
     expect(askedAQuestion()).toBe(false)
   })
 
-  it("a permission box the nudged turn shows before its question does not use up the nudge's question, whether it closes first or turns into the question, and the question stays the nudge's however often it is looked at", () => {
+  it("a permission box the nudged turn shows before its question does not use up the nudge's question, whether it closes first or is replaced by the question, and the question stays the nudge's however often it is looked at", () => {
     for (const closesFirst of [true, false]) {
       const { nudge, after, stoppedQuietly } = world()
       stoppedQuietly()
       after(QUIET)
       nudge.turnStarted('t1')
       nudge.dialogOpened('t1')
-      expect(nudge.askShown('t1', 'approval')).toBe(false)
+      expect(nudge.dialogShows('t1', PERMISSION_BOX)).toBe(false)
       if (closesFirst) {
         nudge.dialogClosed('t1')
         nudge.dialogOpened('t1')
       }
-      expect(nudge.askShown('t1', 'questions')).toBe(true)
-      expect(nudge.askShown('t1', 'questions')).toBe(true)
+      expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
+      expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
     }
   })
 
-  it('a question read before Koloft hears its dialog open, after a permission box closed, is counted once, when its dialog opens', () => {
-    const { nudge, after, stoppedQuietly } = world()
+  it("a permission box shown over the nudge's open question does not make that question count again, while a new question in the same dialog does, and is not the nudge's", () => {
+    const { nudge, after, stoppedQuietly, askedAQuestion } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    expect(askedAQuestion('Q')).toBe(true)
+    expect(nudge.dialogShows('t1', PERMISSION_BOX)).toBe(false)
+    expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
+    expect(nudge.dialogShows('t1', question('Q2'))).toBe(false)
+  })
+
+  it('a question read while Koloft knows of no open dialog is not known to be or not be the nudge’s yet, and is counted once its dialog opens', () => {
+    const { nudge, after, stoppedQuietly, askedAQuestion } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     nudge.dialogOpened('t1')
-    nudge.askShown('t1', 'approval')
+    nudge.dialogShows('t1', PERMISSION_BOX)
     nudge.dialogClosed('t1')
-    nudge.askShown('t1', 'questions')
-    nudge.dialogOpened('t1')
-    expect(nudge.askShown('t1', 'questions')).toBe(true)
+    expect(nudge.dialogShows('t1', question('Q'))).toBeUndefined()
+    expect(askedAQuestion('Q')).toBe(true)
   })
 
   it("a dialog that closed before Koloft could read what it asked may have been a question, so the next question of that nudged turn is not taken for the nudge's", () => {
