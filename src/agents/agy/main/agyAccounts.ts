@@ -193,8 +193,10 @@ export interface OwnersSkills {
 }
 
 // AGY§26 AGY§31
-export function ownersSkillsFrom(folder: string, realFoldersOfItsSkills: string[]): OwnersSkills {
-  const elsewhere = realFoldersOfItsSkills.filter((real) => !real.startsWith(`${folder}/`))
+export function ownersSkillsFrom(folder: string, realSkillFiles: string[]): OwnersSkills {
+  const elsewhere = realSkillFiles
+    .map((file) => path.posix.dirname(file))
+    .filter((real) => !real.startsWith(`${folder}/`))
   return { folder, skillsElsewhere: [...new Set(elsewhere)] }
 }
 
@@ -202,15 +204,17 @@ export function ownersSkillsFrom(folder: string, realFoldersOfItsSkills: string[
 export function ownersSkillsHere(ownersGemini: string): OwnersSkills | undefined {
   try {
     const folder = fs.realpathSync(path.join(ownersGemini, OWNERS_SKILLS))
-    const skills = fs.readdirSync(folder).flatMap((name) => {
-      try {
-        const real = fs.realpathSync(path.join(folder, name))
-        return fs.existsSync(path.join(real, SKILL_FILE)) ? [real] : []
-      } catch {
-        return []
-      }
-    })
-    return ownersSkillsFrom(folder, skills)
+    const skillFiles = fs
+      .readdirSync(folder)
+      .filter((name) => !name.startsWith('.'))
+      .flatMap((name) => {
+        try {
+          return [fs.realpathSync(path.join(folder, name, SKILL_FILE))]
+        } catch {
+          return []
+        }
+      })
+    return ownersSkillsFrom(folder, skillFiles)
   } catch {
     return undefined
   }
@@ -227,7 +231,9 @@ export const skillsListNaming = (folder: string): Record<string, unknown> => ({
 
 // AGY§31
 export function writeSkillsList(home: string, owners: OwnersSkills | undefined): void {
-  if (owners) writeAgyJson(path.join(home, SKILLS_LIST), skillsListNaming(owners.folder))
+  const file = path.join(home, SKILLS_LIST)
+  if (owners) writeAgyJson(file, skillsListNaming(owners.folder))
+  else fs.rmSync(file, { force: true })
 }
 
 // AGY§27

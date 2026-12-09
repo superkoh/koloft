@@ -157,7 +157,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
     // AGY§31
-    ...(s.skillsList ? [`mv -f "$T.skills.json" "$A/${SKILLS_LIST}"`] : []),
+    s.skillsList ? `mv -f "$T.skills.json" "$A/${SKILLS_LIST}"` : `rm -f "$A/${SKILLS_LIST}"`,
     seed('onboarding.json', `${own}/cache/onboarding.json`),
     // PLATFORM§75
     `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
@@ -204,7 +204,6 @@ const ACCOUNT_SPLIT = '\u0002'
 // AGY§4 AGY§5 AGY§31
 export function readAgyConfigCmd(account: string): string {
   const f = (p: string): string => `cat "${p}" 2>/dev/null; printf '${CONFIG_SPLIT}'`
-  const realFolder = (p: string): string => `(cd "${p}" && pwd -P)`
   return remoteAnswerCommand(
     [
       `A=${remoteAgyHome(account)}`,
@@ -214,7 +213,7 @@ export function readAgyConfigCmd(account: string): string {
       `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
       `printf '${CONFIG_SPLIT}%s${CONFIG_SPLIT}' "$HOME"`,
       `d="${REMOTE_GEMINI}/${OWNERS_SKILLS}"`,
-      `if [ -d "$d" ]; then ${realFolder('$d')}; for c in "$d"/*; do if [ -f "$c/${SKILL_FILE}" ]; then ${realFolder('$c')}; fi; done; fi`
+      `if [ -d "$d" ]; then readlink -f "$d"; printf '${CONFIG_SPLIT}'; for f in "$d"/*/${SKILL_FILE}; do if [ -f "$f" ]; then readlink -f "$f"; fi; done; fi`
     ].join('\n')
   )
 }
@@ -236,16 +235,24 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = '', skills = ''] =
-    stdout.split(CONFIG_SPLIT)
-  const [skillsFolder, ...itsSkills] = skills.split('\n').filter(Boolean)
+  const [
+    ownersSettings,
+    ownersHooks,
+    ownSettings,
+    accounts = '',
+    home = '',
+    skillsFolder = '',
+    skillFiles = ''
+  ] = stdout.split(CONFIG_SPLIT)
+  const lines = (text: string): string[] => text.split('\n').filter(Boolean)
+  const [folder] = lines(skillsFolder)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
     accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
     home,
-    ownersSkills: skillsFolder ? ownersSkillsFrom(skillsFolder, itsSkills) : undefined
+    ownersSkills: folder ? ownersSkillsFrom(folder, lines(skillFiles)) : undefined
   }
 }
 

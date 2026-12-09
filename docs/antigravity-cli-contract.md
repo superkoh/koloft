@@ -2833,6 +2833,9 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   it with no ask, the model getting the file's lines. With the skill's folder a link to
   `~/.agents/skills/zebra-skill`, the TUI asked again, naming the link's target, and
   `-p` denied, until `read_file(/home/u/.agents/skills/zebra-skill)` was added too. A
+  real skill folder whose `SKILL.md` alone is a link to `~/.agents/stow/zebra-skill/SKILL.md`
+  asked in the TUI the same way, naming the target, and read with no ask once
+  `read_file(/home/u/.agents/stow/zebra-skill)` was added. A
   `skills.json` entry for a folder that is not there listed no skill and showed no error.
   A link `<gd>/config/skills` → `~/.gemini/config/skills` in place of `skills.json`
   behaved the same in `-p` (listed under the link's path; read with the same rule); the
