@@ -531,6 +531,61 @@ test.describe(() => {
       }
     })
 
+  for (const backend of SESSION_BACKENDS) {
+    const keepsRunningThere = backend !== 'codex'
+    test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
+      env
+    }) => {
+      installOnTheMachine(env, backend)
+      const told = (): number => timesToldToAskAgain(backend, machineHome(env))
+      let sessionId = ''
+      const first = await launchWithRemote(env)
+      try {
+        const tabId = await startRemoteTab(first.page, env, backend)
+        await typeInto(first.page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
+        const mark = async () => (await pendingAttention(first.page)).find((e) => e.tabId === tabId)
+        await expect
+          .poll(async () => (await mark())?.questionInFull, { timeout: 90_000 })
+          .toBeTruthy()
+        sessionId = (await mark())!.sessionId!
+        await startSessionIn(first.page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      if (keepsRunningThere) {
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const row = wsRows(page, REMOTE_WS_NAME).first()
+          await expect(row).toHaveClass(/\basked\b/, { timeout: 90_000 })
+          await row.click()
+          await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+          expect(told()).toBe(0)
+          await wsRows(page, 'ws-a').first().click()
+        } finally {
+          await quitAndClose(app)
+        }
+        killFakeRemote(env)
+      }
+      asksWhenKoloftSpeaks(machineHome(env), backend)
+      fs.writeFileSync(path.join(machineHome(env), 'fake-claude-resume-runs-no-turn'), '')
+
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await expect
+          .poll(async () => (await markOfSession(page, sessionId))?.wasAsking, { timeout: 60_000 })
+          .toBe(true)
+        await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: 90_000
+        })
+        await page.waitForTimeout(LEFT_ALONE_FOR_MS)
+        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, told)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
   test('a session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it', async ({
     env
   }) => {

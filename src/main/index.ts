@@ -80,7 +80,13 @@ import {
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
-import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
+import {
+  agentStartedUnder,
+  attachedToAnAgentThatKeptRunning,
+  carriedTabIds,
+  markAttached,
+  tabIdList
+} from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
@@ -635,8 +641,8 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   lastRun: loadLastRunAttention(),
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
-  // ADR-0039
-  outlivesKoloft: (tabId) => !!remoteHostOfTab(tabId),
+  // PLATFORM§35
+  outlivesKoloft: attachedToAnAgentThatKeptRunning,
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
     return (
@@ -3230,8 +3236,8 @@ app.whenReady().then(() => {
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
-      if (attention.outlivesKoloft(tabId)) return 'outlived'
       await tabReady(tabId, RESUMED_TAB_READY_MS, false)
+      if (attention.outlivesKoloft(tabId)) return 'outlived'
       return (await sessionCommand.tellFromKoloft(tabId, A_RESTART_CUT_THE_RUN_OFF))
         ? 'told'
         : 'undelivered'
