@@ -4640,7 +4640,10 @@ deletes such files left over an hour ago whose tab has no script running.
 Koloft dependents: the sweep run when a tab is sent (`SWEEP_FILES_NO_RUNNING_TAB_READS`,
 `src/main/remote/launch.ts`) drops every `tmux` line from the process list before asking
 whether a running process names a tab, so the tab that started the server is not kept
-for good.
+for good. The tab script, starting an agent afresh under a tmux name
+(`removeReportsOfDeadAgentsUnder`, same file), drops them the same way before it asks
+whether an earlier tab's agent still runs, so a dead agent's reports under that name are
+removed even when its tab started the server.
 
 ## §77 An interactive zsh refuses `exit` while a job it started still runs
 
