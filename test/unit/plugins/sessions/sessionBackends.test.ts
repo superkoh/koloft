@@ -309,6 +309,15 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     expect(new Set(ids).size).toBe(4)
     expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true)
   })
+
+  it('a thing an agent says its session did is passed on as work it did; the line it takes back, with nothing done, is not', () => {
+    const sink = lifecycle()
+    const registry = new SessionBackends(sink)
+    registry.observe('tab', { type: 'did', what: undefined })
+    expect(sink.didSomething).not.toHaveBeenCalled()
+    registry.observe('tab', { type: 'did', what: 'Ran npm test' })
+    expect(sink.didSomething.mock.calls).toEqual([['tab']])
+  })
 })
 
 describe('coversTerminalWhileResuming (which resuming tabs get the "Resuming" cover over their terminal)', () => {

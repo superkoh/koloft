@@ -25,6 +25,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
   const moments = new Moments(PLUGINS)
   forgetAsksOfEndedTabs(moments, {
     slash: { closed: say('slash.closed') },
+    nudge: { forget: say('nudge.forget') },
     asks: () => ({ forget: say('asks.forget') }),
     instructionAsks: () => ({ forget: say('instructionAsks.forget') })
   })
@@ -67,11 +68,12 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
 })
 
 describe('what each plugin lets go of when a tab ends', () => {
-  it('an exit makes what the session was asking, its ask to change the instructions, the butler digest, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
+  it('an exit makes the nudger, what the session was asking, its ask to change the instructions, the butler digest, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
     const { moments, calls } = wired()
     void moments.announce(TAB_EXITED, exitOf())
     expect(calls).toEqual([
       'slash.closed t1',
+      'nudge.forget t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
       'digest.forget t1',

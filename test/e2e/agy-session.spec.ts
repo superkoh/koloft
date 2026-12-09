@@ -8,7 +8,7 @@ import {
   expect,
   launchApp,
   pendingAttention,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
 import {
@@ -83,7 +83,7 @@ const CONDUCTOR_STARTS_AND_ANSWERS_MS = 60_000
 const AGY_SETUP_SCREEN = { timeout: 20_000 }
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
-const A_TURN_LONG_ENOUGH_TO_SEE_THE_DOT_GO_MS = '10000'
+const A_TURN_LONG_ENOUGH_TO_SEE_THE_MARK_GO_MS = '10000'
 const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
@@ -224,7 +224,7 @@ async function onlyThisSessionsFiles(page: Page): Promise<void> {
 
 test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501 status, title script, hooks and local API, with only the CLI faked', () => {
   // AGY§1 AGY§7
-  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token in its environment (an agy new enough to take it there), no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving a red dot and the bell's count though its tab is on screen", async ({
+  test("an Antigravity session picked from the split button's agent list runs agy on the account's own folder with Koloft's API token in its environment (an agy new enough to take it there), no permission asks (Skip permission prompts is on by default), the first prompt as -i, the per-folder sign-in switch, the Gemini key, the Workbench browser's address and the account's name for the status line, no Apple_Terminal name (so agy frames its redraws and sends links), the account named above agy's screen; the tab binds to agy's conversation, its row takes the title Assist made, and its light goes working then done, leaving the hollow ring of a finished turn nobody saw, which the bell does not count", async ({
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
@@ -269,8 +269,8 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(row).toHaveClass(/st-working/, { timeout: 30_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
       await expect(row).toContainText('Agy readme', { timeout: 30_000 })
-      await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
-      await expect(page.locator('.aux-ico.waiting-bell .ws-unread-count')).toHaveText('1')
+      await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
+      await expect(page.locator('.aux-ico.waiting-bell')).toHaveCount(0)
       const { id } = await boundAgy(page)
       expect(transcriptOf(env, id)).toContain(`Answer to: ${PROMPT}`)
     } finally {
@@ -820,7 +820,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('an Antigravity tab still open when Koloft quits comes back running the same conversation after a restart, its unread red dot still on its row; clicking the row in a focused window keeps the dot, and agy working again clears it', async ({
+  test('an Antigravity tab still open when Koloft quits comes back running the same conversation after a restart, the hollow ring of its unseen finished turn still on its row; clicking the row in a focused window with the owner at the Mac puts the ring out and keeps the mark, and agy working again clears the mark', async ({
     env
   }) => {
     installAgy(env)
@@ -833,7 +833,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const first = await startAgy(page, env)
       await runIn(page, centerTerm(page), 'survive a restart')
       const { id } = await agyConversationOnceFirstTurnEnded(page)
-      await expect(agyRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(agyRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await startSessionIn(page, 'ws-b', { method: 'Claude' })
       await quitAndClose(app)
       await expect.poll(() => processAlive(first.pid)).toBe(false)
@@ -849,26 +849,29 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(agyRows(page)).toHaveCount(1)
       await expect(agyRows(page)).toContainText('survive a restart')
       await expect(agyRows(page)).toHaveClass(/st-(waiting|idle)/, { timeout: 30_000 })
-      await expect(agyRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(agyRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await expect(agyRows(page)).not.toHaveClass(/\bactive\b/)
+      const agyTab = await agyRows(page).getAttribute('data-tab-id')
+      const itsMark = async () => (await pendingAttention(page)).find((m) => m.tabId === agyTab)
 
-      await pretendWindowFocused(app)
+      await ownerWatchesTheWindow(app, env)
       await switchToRow(page, agyRows(page))
-      await expect(agyRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(agyRows(page).locator('.ws-tab-unread')).toHaveCount(0)
+      expect(await itsMark()).toMatchObject({ kind: 'turn-done', seen: true })
       fs.writeFileSync(
         path.join(env.home, 'fake-agy-delay'),
-        A_TURN_LONG_ENOUGH_TO_SEE_THE_DOT_GO_MS
+        A_TURN_LONG_ENOUGH_TO_SEE_THE_MARK_GO_MS
       )
       await runIn(page, centerTerm(page), 'work again')
       await expect(agyRows(page)).toHaveClass(/st-working/)
-      await expect(agyRows(page).locator('.ws-tab-unread')).toHaveCount(0)
+      await expect.poll(itsMark).toBeUndefined()
       expect(sessionCalls(env)).toHaveLength(2)
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('an Antigravity session marked Keep running never goes to sleep for being idle, while an ordinary one beside it does, red dot and all, and a click wakes that same conversation', async ({
+  test('an Antigravity session marked Keep running never goes to sleep for being idle, while an ordinary one beside it does, hollow ring and all, and a click wakes that same conversation', async ({
     env
   }) => {
     installAgy(env)

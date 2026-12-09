@@ -349,7 +349,7 @@ export class DiscordRelay {
     return `(attached file: ${JSON.stringify(file)})`
   }
 
-  turnEnded(tabId: string, turn: Turn): void {
+  turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge = false): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
     this.quietTurns.delete(tabId)
     this.shownNotSent.delete(tabId)
@@ -364,7 +364,7 @@ export class DiscordRelay {
       else left.splice(i, 1)
     }
     this.quietTexts.set(tabId, left)
-    if (quiet) return
+    if (quiet || onlyAnsweredANudge) return
     const channelId = this.d.replyChannelOf(tabId)
     if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
   }

@@ -25,6 +25,13 @@ export type AskWhat =
       reason?: string
     }
 
+export function questionText(q: Question): string {
+  const options = q.options.map(
+    (o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`
+  )
+  return [q.question, ...options].join('\n')
+}
+
 export interface PendingAsk {
   id: string
   what: AskWhat

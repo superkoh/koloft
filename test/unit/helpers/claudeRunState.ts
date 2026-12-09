@@ -8,6 +8,7 @@ const runtimes = new WeakMap<SessionTracker, SessionRuntime>()
 
 const NOTHING_FOLLOWS_A_SESSION = {
   prompted: () => {},
+  didSomething: () => {},
   bound: () => {},
   exited: () => {},
   clearAttention: () => {},

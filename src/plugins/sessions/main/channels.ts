@@ -49,6 +49,7 @@ export interface ChannelDeps {
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
   lookedAt(tabId: string | null): void
+  pagesWaiting(tabIds: string[]): void
   readDefaults(
     workspacePath: string
   ): Promise<Omit<Extract<SessionDefaultsRead, { ok: true }>, 'ok'>>
@@ -134,6 +135,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
     deps.lookedAt(typeof id === 'string' && id ? id : null)
+  })
+  ipc.on(CHANNELS.pagesWaiting, (tabIds: unknown) => {
+    if (Array.isArray(tabIds)) deps.pagesWaiting(tabIds.filter((id) => typeof id === 'string'))
   })
   ipc.handle(CHANNELS.defaultsRead, async (workspacePath: string): Promise<SessionDefaultsRead> => {
     try {
