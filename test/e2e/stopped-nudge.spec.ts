@@ -371,6 +371,9 @@ test.describe(() => {
     })
 })
 
+const stillRunsThereAfterKoloftQuits = (backend: BackendId): boolean =>
+  !agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+
 const EVERY_TAB_KIND: TabKind[] = [
   { backend: 'claude', remote: false, install: () => {} },
   ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE
@@ -379,10 +382,14 @@ const EVERY_TAB_KIND: TabKind[] = [
 const sessionAsMainSeesIt = async (page: Page, tabId: string) =>
   (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
 
-async function helperStartedBy(page: Page, starterTab: string): Promise<string> {
+async function helperStartedBy(
+  page: Page,
+  starterTab: string,
+  backend: BackendId
+): Promise<string> {
   const helper = async () =>
     (await page.evaluate(() => window.api.sessions.list())).find(
-      (s) => s.alive && s.tabId !== starterTab
+      (s) => s.alive && s.tabId !== starterTab && s.backendId === backend
     )
   await expect
     .poll(() => terminalText(page, starterTab), { timeout: 90_000 })
@@ -391,9 +398,11 @@ async function helperStartedBy(page: Page, starterTab: string): Promise<string> 
   return (await helper())!.tabId
 }
 
+const A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS = 360_000
+
 test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
-  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.setTimeout(A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS)
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of EVERY_TAB_KIND)
@@ -403,17 +412,16 @@ test.describe(() => {
       nudgesAfter(env)
       kind.install(env)
       seedSettings(env, { hintsOff: true })
-      const { app, page } = kind.remote
-        ? await launchWithRemote(env)
-        : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
       try {
+        const page = await app.firstWindow()
         await waitBooted(page)
         await ownerWatchesTheWindow(app, env)
-        await startSessionIn(page, 'ws-a')
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
         const starterRow = wsRows(page, 'ws-a').first()
         await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         const starterTab = (await starterRow.getAttribute('data-tab-id'))!
-        if (kind.remote) await addRemoteWorkspace(page, env)
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
         const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
         expect(
           await koloftInSession(
@@ -422,7 +430,7 @@ test.describe(() => {
             `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
-        const helperTab = await helperStartedBy(page, starterTab)
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
         const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
         const home = kind.remote ? machineHome(env) : env.home
 
@@ -430,9 +438,12 @@ test.describe(() => {
         await toldOnceAndNotAgain(() =>
           timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
         )
+        await expect(starterRow).toHaveClass(/\bactive\b/)
         expect(timesToldToAsk(kind.backend, home)).toBe(0)
-        expect((await markOfTab(page, helperTab))?.kind).not.toBe('approval')
-        await expect(page.locator(RED_DOT)).toHaveCount(0)
+        expect(await markOfTab(page, helperTab)).toMatchObject({ kind: 'turn-done' })
+        await expect(
+          page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
+        ).toHaveCount(0)
       } finally {
         await quitAndClose(app)
       }
@@ -614,7 +625,7 @@ test.describe(() => {
     })
 
   for (const backend of SESSION_BACKENDS) {
-    const keepsRunningThere = backend !== 'codex'
+    const keepsRunningThere = stillRunsThereAfterKoloftQuits(backend)
     test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
       env
     }) => {
@@ -668,8 +679,7 @@ test.describe(() => {
     })
   }
 
-  const STILL_RUNNING_THERE_AFTER_KOLOFT_QUITS = SESSION_BACKENDS.filter((b) => b !== 'codex')
-  for (const backend of STILL_RUNNING_THERE_AFTER_KOLOFT_QUITS)
+  for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
     test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
       env
     }) => {
