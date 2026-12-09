@@ -182,7 +182,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§12 CC§14
-  it('a dialog answered yes at the Mac lets its hook go, so its question is no longer open; a question whose hook came while an earlier dialog was up is kept until its own dialog is answered', async () => {
+  it('a dialog answered yes at the Mac lets go of no question whose hook came while that dialog was up', async () => {
     const { asks, asksChanged } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)
     const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
@@ -194,10 +194,33 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     claude.answeredOnScreen(MANAGED)
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    watcher()
+  })
+
+  // CC§12 CC§14
+  it('the hook a yes at the Mac lets go is the first one to come after its dialog drew: not one left from an earlier dialog, and one that comes only after the yes is let go as it comes, never asked', async () => {
+    const { asks, asksChanged } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
     claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '1'), BASH)
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
+    claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
     claude.answeredOnScreen(MANAGED)
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
     expect(dialogOf(asks, MANAGED)).toBeUndefined()
+
+    claude.dialogDrawn(MANAGED)
+    claude.answeredOnScreen(MANAGED)
+    asksChanged.length = 0
+    drop(hookFile(MANAGED, 'ask', '3'), { tool_name: 'Bash', tool_input: { command: 'ls' } })
+    await vi.waitFor(() =>
+      expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '3'), 'utf8'))).toEqual({})
+    )
+    expect(dialogOf(asks, MANAGED)).toBeUndefined()
+    expect(asksChanged).toEqual([])
     watcher()
   })
 

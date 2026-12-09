@@ -47,7 +47,7 @@ export class ClaudeDialogWatch {
         next !== w.blocked &&
         (next !== undefined || STATES_AFTER_A_DIALOG.has(state))
       const dialog = next !== undefined && DIALOG_KINDS.has(kind ?? '')
-      const drawn = next !== undefined && next !== w.blocked
+      const drawn = dialog && next !== w.blocked
       w.blocked = next
       if (dialog !== w.dialog) {
         if (!dialog) w.dialogLeftAt = Date.now()
