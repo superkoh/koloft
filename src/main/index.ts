@@ -641,7 +641,7 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   lastRun: loadLastRunAttention(),
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
-  // ADR-0039
+  // ADR-0039 PLATFORM§35
   outlivesKoloft: attachedToAnAgentThatKeptRunning,
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
@@ -2760,6 +2760,8 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
+    tabTheRunningAgentStartedUnder: (tabId) =>
+      attachedToAnAgentThatKeptRunning(tabId) ? startedUnderOf(tabId) : undefined,
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
@@ -3236,8 +3238,8 @@ app.whenReady().then(() => {
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
-      if (attention.outlivesKoloft(tabId)) return 'outlived'
       await tabReady(tabId, RESUMED_TAB_READY_MS, false)
+      if (attention.outlivesKoloft(tabId)) return 'outlived'
       return (await sessionCommand.tellFromKoloft(tabId, A_RESTART_CUT_THE_RUN_OFF))
         ? 'told'
         : 'undelivered'

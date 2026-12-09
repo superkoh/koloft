@@ -211,6 +211,7 @@ export const start: StartAgent = (koloft) => {
         events: k.stored.events,
         messaged: k.messaged,
         sentItself: k.sentItself,
+        tabTheRunningAgentStartedUnder: k.tabTheRunningAgentStartedUnder,
         error: k.stored.error,
         messages: {
           writeLineInTurn,
