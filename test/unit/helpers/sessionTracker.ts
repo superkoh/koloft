@@ -113,8 +113,10 @@ export function useSessionTrackers(): void {
     } = await import('../../../src/agents/claude/main/sessionTracker'))
     ;({ trackerWiredAsTheAppWiresIt, runtimeOf } = await import('./claudeRunState'))
   })
-  afterAll(() => {
+  afterAll(async () => {
     fs.rmSync(home, { recursive: true, force: true })
+    const { app } = await import('electron')
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
   })
   afterEach(() => {
     for (const t of trackers) for (const s of t.list()) t.untrack(s.tabId)

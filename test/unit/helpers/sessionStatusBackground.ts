@@ -469,7 +469,9 @@ export function useRunStateTrackers(): void {
     ;({ sessionEventFromHook } = await import('../../../src/agents/claude/main/sessionTracker'))
     ;({ trackerWiredAsTheAppWiresIt, runtimeOf } = await import('./claudeRunState'))
   })
-  afterAll(() => {
+  afterAll(async () => {
+    const { app } = await import('electron')
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
     delete process.env.KOLOFT_STOP_HOLD_MS
     delete process.env.KOLOFT_BG_SILENCE_MS
     delete process.env.KOLOFT_SUBAGENT_SCAN_MS

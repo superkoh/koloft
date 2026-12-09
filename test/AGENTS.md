@@ -34,7 +34,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
   set *before dynamically importing* the module under test (pattern:
-  sessionTracker.test.ts; schedule.test.ts simply sets `TZ` on its first line).
+  `useSessionTrackers` in helpers/sessionTracker.ts; schedule.test.ts simply sets `TZ` on
+  its first line).
 - Module-level state survives a store reset. The renderer store and editRegistry keep
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`

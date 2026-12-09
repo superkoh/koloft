@@ -84,9 +84,16 @@ export const REFUSALS_NO_SITUATION_SHOWS =
 export const EVERY_OTHER_REFUSAL =
   'an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
 
-export type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
+type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
 
 const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api', 'agy-keys']
+
+const AGENTS_OF_THE_REFUSAL_FILES = ['claude', 'codex', 'agy']
+
+export const kindsOf = (agent: string): Kind[] => KINDS.filter((k) => k.split('-')[0] === agent)
+
+export const kindsOfNoRefusalFile = (): Kind[] =>
+  KINDS.filter((k) => !AGENTS_OF_THE_REFUSAL_FILES.includes(k.split('-')[0]))
 
 const SECTION_TITLE: Record<Kind, string> = {
   'claude-held': 'Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)',

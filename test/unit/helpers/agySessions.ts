@@ -290,6 +290,7 @@ export function useAgySessions(): void {
     })
     created = []
     fake.agentTools = false
+    fake.projectRules = undefined
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
