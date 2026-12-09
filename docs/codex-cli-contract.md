@@ -4082,27 +4082,34 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   - Three repositories: two untracked files (one in a subfolder) and nothing else
     changed; a clean tree; and a mixed one with one staged file, one unstaged file whose
     diff runs 185 lines, and one untracked file.
-  - Typed as Koloft does, then Esc, `q`, Ctrl-E Ctrl-U. One run per build and repository.
+  - Keys, 0.3 s apart: Ctrl-E Ctrl-U, `/diff`, Esc, Enter; 3 s later, 0.4 s apart: Esc,
+    `q`, Ctrl-E Ctrl-U. One run per build and repository, each started at the
+    repository's root.
 
   Results:
-  - Every request is a `command/exec` from the TUI whose `id` starts `workspace-command-`,
-    each with its own `cwd`; each reply is `{exitCode, stdout, stderr}`. No notification
-    carries any of it. Each git call starts `-c safe.bareRepository=explicit -c
-    core.fsmonitor=false -c core.hooksPath=/dev/null`. In order:
-    1. `git rev-parse --is-inside-work-tree` (0.175.0 adds `--show-cdup
-       --absolute-git-dir`);
-    2. `git config --null --get core.fsmonitor`, then `git config … --get-regexp
+  - Every request is a `command/exec` from the TUI whose `id` starts `workspace-command-`
+    and whose `cwd` was the `-C` folder in every run; each reply is `{exitCode, stdout,
+    stderr}`. No notification carries any of it. In order, the same on both builds but
+    where named:
+    1. `git -c safe.bareRepository=explicit -c core.fsmonitor=false -c
+       core.hooksPath=/dev/null rev-parse --is-inside-work-tree` (0.175.0 adds
+       `--show-cdup --absolute-git-dir`);
+    2. `git -c safe.bareRepository=explicit config --null --get core.fsmonitor`, then the
+       three `-c` of step 1 and `config --null --name-only --get-regexp
        '^filter\..*\.(clean|process)$'`;
-    3. sent together: `git … diff --no-textconv --no-ext-diff --submodule=short
-       --ignore-submodules=dirty --color`, on 0.175.0 the same with `--cached`, and `git
-       ls-files --others --exclude-standard` (0.175.0 adds `-c core.quotePath=true`);
-    4. one after another, one `git … diff … --color --no-index -- /dev/null <path>` per
-       untracked file, which exits 1 with that file's `new file` diff in `stdout`.
-  - **Untracked files alone:** both diffs came back empty, `ls-files` listed `new1.txt`
-    and `sub/new2.txt`, and the pager showed the two `--no-index` stdouts one after the
-    other, with no heading.
-  - **A clean tree:** every diff and `ls-files` came back empty and no `--no-index` was
-    sent, but the pager still opened, showing only `No changes detected.` over ` q close`.
+    3. sent together, each with step 1's three `-c`: `diff --no-textconv --no-ext-diff
+       --submodule=short --ignore-submodules=dirty --color`; on 0.175.0 only, the same
+       with `--cached`; and `ls-files --others --exclude-standard` (0.175.0 adds a fourth
+       `-c core.quotePath=true`);
+    4. one after another, one `diff … --color --no-index -- /dev/null <path>` per
+       untracked file, with step 1's three `-c`, which exits 1 with that file's `new
+       file` diff in `stdout`.
+  - **Untracked files alone** (both builds): the diff, and on 0.175.0 the `--cached` diff,
+    came back empty, `ls-files` listed `new1.txt` and `sub/new2.txt`, and the pager
+    showed the two `--no-index` stdouts one after the other, with no heading.
+  - **A clean tree** (both builds): every diff and `ls-files` came back empty and no
+    `--no-index` was sent, but the pager still opened, showing only `No changes
+    detected.` over ` q close`.
   - **Mixed:** 0.175.0's pager drew `Staged` over the `--cached` stdout, then `Unstaged and
     untracked` over the plain diff and the `--no-index` stdout. 0.169.0 sent no
     `--cached` and drew no heading, so its pager left the staged file out. Neither heading
@@ -4112,9 +4119,9 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
     the pager drew for that part. Each `stderr` held only a macOS `xcrun` cache warning in
     this setup.
   - In every case the closing keys left an empty composer.
-  - Not run on a remote machine. Read from the code: a remote tab's requests pass Koloft's
-    relay on the Mac too, with only their `cwd` rewritten (`withMachineCwd` in
-    `codexMachine.ts`).
+  - Not run: a remote machine, and a TUI started in a subfolder of the repository (the
+    one such run opened the agent command center instead of a composer and sent no
+    `command/exec`, so it showed nothing about `/diff`).
 - **0.174.0 ranks the popup by recent use** (openai/codex#65034; same setup). After
   `/status` had run, `/s` and CR with no Esc ran `/status` on 0.174.0 and opened
   `/skills` on 0.173.0. With Koloft's Esc before CR both builds ran exactly the typed
