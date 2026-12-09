@@ -275,4 +275,31 @@ test.describe('welcome: every step, for each agent installed or not and signed i
       await quitAndClose(app)
     }
   })
+
+  test('one Codex account expired and another one usable: step 3 says Codex is signed in, and neither asks to sign the expired one in again nor says Koloft adds an account', async ({
+    env
+  }) => {
+    installCodexAtFixedTime(env)
+    firstRun(env, [
+      { name: 'old', kind: 'codex-home', status: 'expired' },
+      { name: 'work', kind: 'codex-home' }
+    ])
+    codexSignIn(env, 'old', null)
+    codexSignIn(env, 'work', codexChatGpt([{ mins: 10080, usedPercent: 20, resetsInMins: 1440 }]))
+    codexHistory(env, env.workspaces.b, 'Port the parser', 600)
+    const { app, page } = await launchAtFixedTime(env)
+    try {
+      await expectStep(page, 1)
+      await nextStep(page, 2)
+      await nextStep(page, 3)
+      await expect(welcome(page).locator('.wl-seg button.on')).toContainText('Codex')
+      await expect(welcome(page).locator('.wl-sign-done')).toHaveText('Signed in to Codex', {
+        timeout: 20_000
+      })
+      await expect(welcome(page).locator('.wl-sign-note')).not.toContainText('in again')
+      await expect(welcome(page).locator('.wl-sub')).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 })

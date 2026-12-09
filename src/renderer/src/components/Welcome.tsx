@@ -549,9 +549,11 @@ export function Welcome({
               {signedIn(pick) ? `Signed in · ${BACKEND_LABEL[pick]}` : 'One step needs you'}
             </Chip>
             <Title plain="One sign-in." script="Koloft does the rest." />
-            <p className="wl-sub">
-              Koloft adds its own account and names it. Your Mac’s logins stay untouched.
-            </p>
+            {!signedIn(pick) && (
+              <p className="wl-sub">
+                Koloft adds its own account and names it. Your Mac’s logins stay untouched.
+              </p>
+            )}
             <div className="wl-seg" role="tablist">
               {SESSION_BACKENDS.filter((b) => methods.enabled[b]).map((b) => (
                 <button
