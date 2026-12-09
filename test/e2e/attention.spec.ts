@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { agentManifest } from '../../src/core/agent/registry'
+import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { ATTENTION_REASON, type BackendId } from '../../src/shared/types'
 import {
@@ -739,13 +741,28 @@ test.describe('attention markers come from real session-status transitions (shim
     }
   }
 
-  test('a local session that was asking when Koloft quit comes back running with its red dot and, as its line, the question it asked, counted by the Dock and the bell; asleep after sitting idle it keeps all of that, and the bell walks to it and wakes it', async ({
+  test('a local session that was asking a question when Koloft quit comes back running with its red dot and, as its line, the question it asked, counted by the Dock and the bell; asleep after sitting idle it keeps all of that; the bell walks to it and wakes it, and only then is it handed its question with the options and asks it again', async ({
     env
   }) => {
     test.setTimeout(240_000)
     seedSettings(env, { hintsOff: true })
     const asked = await askThenQuit(env, { thenStartAnotherIn: 'ws-b' })
     fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-asks-when-koloft-speaks'),
+      '/ask Ship it?|Yes|No'
+    )
+    const handedItsQuestion = JSON.stringify(
+      nudgeWords(
+        { ask: 'again', question: 'Ship it?\n- Yes\n- No' },
+        agentManifest('claude').questionToolName
+      )
+    ).slice(1, -1)
+    const timesHandedItsQuestion = (): number => {
+      const told = path.join(env.home, 'fake-claude-peer.jsonl')
+      const text = fs.existsSync(told) ? fs.readFileSync(told, 'utf8') : ''
+      return text.split(handedItsQuestion).length - 1
+    }
     env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
     env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
     const itsResumes = () => readCalls(env).filter((call) => resumedId(call) === asked)
@@ -770,12 +787,21 @@ test.describe('attention markers come from real session-status transitions (shim
       await expect.poll(() => processAlive(itsResumes()[0].pid), { timeout: 60_000 }).toBe(false)
       await expect(row).toHaveClass(/\bst-idle\b/)
       await stillSaysItAsked()
+      expect(timesHandedItsQuestion()).toBe(0)
 
       await bellOf(page).click()
       await expect(row).toHaveClass(/\bactive\b/)
       await expect.poll(() => itsResumes().length, { timeout: 60_000 }).toBe(2)
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      await stillSaysItAsked()
+      await expect.poll(timesHandedItsQuestion, { timeout: 60_000 }).toBe(1)
+      await expect
+        .poll(async () => (await pendingAttention(page)).find((e) => e.sessionId === asked)?.kind, {
+          timeout: 60_000
+        })
+        .toBe('approval')
+      await expect(row.locator(RED_DOT)).toHaveCount(1)
+      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Ship it?')
+      await expect.poll(() => dockBadge(app)).toBe('1')
+      await expect(bellOf(page).locator('.ws-unread-count')).toHaveText('1')
     } finally {
       await quitAndClose(app)
     }

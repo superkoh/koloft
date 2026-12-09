@@ -37,8 +37,8 @@ export class AttentionTracker {
     lastRun: SavedMark[] = []
   ) {
     for (const saved of lastRun) {
-      const { tabId, kind, at, title, sessionId, asked, seen, stoppedByRestart, questionOfANudge } =
-        saved
+      const { tabId, kind, at, title, sessionId, asked, seen, stoppedByRestart } = saved
+      const { questionOfANudge, questionInFull } = saved
       const mark: AttentionEvent = {
         tabId,
         kind: kind === 'approval' ? 'turn-done' : kind,
@@ -49,6 +49,7 @@ export class AttentionTracker {
           ? {
               wasAsking: true,
               ...(asked && { asked }),
+              ...(questionInFull && { questionInFull }),
               ...(questionOfANudge && { questionOfANudge })
             }
           : seen && { seen }),
@@ -97,10 +98,20 @@ export class AttentionTracker {
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
       const asked = subject.asked || cur.asked
+      const questionInFull = subject.asked ? subject.questionInFull : cur.questionInFull
       const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
-      if (asked === cur.asked && ofANudge === !!cur.questionOfANudge) return
-      const { questionOfANudge: _, ...rest } = cur
-      this.pending.set(tabId, { ...rest, asked, ...(ofANudge && { questionOfANudge: true }) })
+      const sameAsShown =
+        asked === cur.asked &&
+        questionInFull === cur.questionInFull &&
+        ofANudge === !!cur.questionOfANudge
+      if (sameAsShown) return
+      const { questionOfANudge: _, questionInFull: __, ...rest } = cur
+      this.pending.set(tabId, {
+        ...rest,
+        asked,
+        ...(questionInFull && { questionInFull }),
+        ...(ofANudge && { questionOfANudge: true })
+      })
       return this.onChange(this.list(), null)
     }
     if (!asks) return
@@ -161,13 +172,18 @@ export class AttentionTracker {
 
   asksAgainOnceOpened(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    return !!cur && cur.kind !== 'approval' && !!cur.questionOfANudge
+    if (!cur || cur.kind === 'approval') return false
+    return !!cur.questionOfANudge || (!!cur.questionInFull && !cur.stoppedByRestart)
+  }
+
+  questionToAskAgain(tabId: string): string | undefined {
+    return this.asksAgainOnceOpened(tabId) ? this.pending.get(tabId)?.questionInFull : undefined
   }
 
   askedAgain(tabId: string): boolean {
     const cur = this.pending.get(tabId)
     if (!cur || !this.asksAgainOnceOpened(tabId)) return false
-    const { questionOfANudge: _, ...rest } = cur
+    const { questionOfANudge: _, questionInFull: __, ...rest } = cur
     this.pending.set(tabId, rest)
     this.onChange(this.list(), null)
     return true

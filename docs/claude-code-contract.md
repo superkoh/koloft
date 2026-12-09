@@ -1122,6 +1122,17 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   to `bypassPermissions`, and asked to show the plan again claude called `ExitPlanMode`
   twice, each refused "You are not in plan mode. To enter plan mode, call the
   EnterPlanMode tool first…", then asked for approval with an `AskUserQuestion`. 1 run.
+- **A question open when claude is killed may not be in the transcript at all.** Seen
+  2026-12-08, CC 2.1.339, one real local session in an installed Koloft (not a controlled
+  probe): a turn started by a background task's `<task-notification>` showed an
+  `AskUserQuestion`, and Koloft quit six minutes later. The transcript holds no assistant
+  record of that turn; after the turn's `api-request` come only a `data-flow-records`
+  record with `{"tool_name": "AskUserQuestion", "tool_use_id": …, "no_message": true}`
+  and bookkeeping records. On `--resume` CC wrote the synthetic `"No response
+  requested."`, and asked what it had asked, claude answered that it had asked nothing.
+  Whether every question of 2.1.339 is lost this way, or only one in a turn a
+  notification started, is not probed. So Koloft keeps the question itself and hands it
+  back when it has the session ask again.
 
 Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claude
 2.1.227 binary. Koloft dependents: the resume decision tree in `src/main/resumePlan.ts`

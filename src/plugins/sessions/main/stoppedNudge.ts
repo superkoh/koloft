@@ -10,7 +10,9 @@ export const NUDGED_AFTER_QUIET_MS = 60_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 
 export type Nudge =
-  { ask: 'the-owner' } | { ask: 'again' } | { report: 'to-its-starter'; starterSessionId: string }
+  | { ask: 'the-owner' }
+  | { ask: 'again'; question?: string }
+  | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
   koloftsOwn: boolean
@@ -29,7 +31,7 @@ export function nudgeFor(s: StoppedSession): Nudge | null {
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
   return nudge.ask === 'again'
-    ? askYourQuestionAgain(questionTool)
+    ? askYourQuestionAgain(questionTool, nudge.question)
     : askTheOwnerWhatIsNext(questionTool)
 }
 
@@ -93,8 +95,8 @@ export class StoppedNudge {
     return this.itsAskIsANudges.get(tabId)
   }
 
-  askAgain(tabId: string): Promise<boolean> {
-    return this.tell(tabId, { ask: 'again' })
+  askAgain(tabId: string, question?: string): Promise<boolean> {
+    return this.tell(tabId, { ask: 'again', ...(question && { question }) })
   }
 
   didSomething(tabId: string): void {

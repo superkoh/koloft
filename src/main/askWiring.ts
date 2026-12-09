@@ -1,6 +1,6 @@
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
 import type { AgentAsks, AskWhat, PendingAsk } from '@core/agent/ask'
-import { askLine } from './rowActivity'
+import { askLine, questionInFull } from './rowActivity'
 
 export interface AskWiringDeps {
   runtime(): Pick<SessionRuntime, 'statusOf' | 'awaitsInput'>
@@ -28,6 +28,11 @@ export function askWiring(d: AskWiringDeps) {
       if (d.runtime().statusOf(tabId) !== 'approval') return undefined
       const ask = agentOf(tabId)?.askShown(tabId)
       return ask && askLine(ask)
+    },
+    questionInFullOf: (tabId: string): string | undefined => {
+      if (d.runtime().statusOf(tabId) !== 'approval') return undefined
+      const ask = agentOf(tabId)?.askShown(tabId)
+      return ask && questionInFull(ask)
     },
     pendingAskOf,
     shownAskKindOf: (tabId: string): AskWhat['kind'] | undefined =>

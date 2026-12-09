@@ -313,6 +313,58 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list().filter((e) => e.sessionId === 'sid-2')).toEqual([])
   })
 
+  it('a question a session was asking when Koloft quit is to be asked again once its tab is back, with every question it held, through its own session binding again, and only once; an approval it waited on is not', () => {
+    const question = 'Which fix?\n- The small one\n- The big one'
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
+    t.bound('tab-new', 'sid-2')
+    t.clear('tab-new', 'sid-2')
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+    expect(t.questionToAskAgain('tab-new')).toBe(question)
+    expect(t.askedAgain('tab-new')).toBe(true)
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+    expect(t.list()[0]).toMatchObject({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
+
+    const { t: approval } = makeTracker([lastRun[1]])
+    approval.bound('tab-new', 'sid-2')
+    expect(approval.asksAgainOnceOpened('tab-new')).toBe(false)
+  })
+
+  it('a question still to be asked again when Koloft quits once more is still to be asked again, and the owner typing in its session first drops it', () => {
+    const question = 'Which fix?\n- The small one'
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
+    const { t: next } = makeTracker(t.list() as SavedMark[])
+    next.bound('tab-new', 'sid-2')
+    expect(next.questionToAskAgain('tab-new')).toBe(question)
+    next.onStatusChange('tab-new', 'waiting', 'working')
+    expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
+  })
+
+  it('a question whose session still shows it after the restart is not to be asked again, and one asked afresh replaces the question kept', () => {
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
+    t.bound('tab-new', 'sid-2')
+    t.asking('tab-new', true, {
+      sessionId: 'sid-2',
+      asked: 'Which fix?',
+      questionInFull: 'Which fix?\n- A'
+    })
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+    t.asking('tab-new', true, { asked: 'Wants to run: ls' })
+    expect(t.list()[0]).not.toHaveProperty('questionInFull')
+  })
+
+  it('a question stopped by its own tab restarting is not asked again', () => {
+    const { t } = makeTracker()
+    t.asking('tab-A', true, {
+      sessionId: 'sid-A',
+      asked: 'Which fix?',
+      questionInFull: 'Which fix?'
+    })
+    t.tabStopping('tab-A', true)
+    t.bound('tab-A', 'sid-A')
+    expect(t.list()[0]).toMatchObject({ tabId: 'tab-A', stoppedByRestart: true })
+    expect(t.asksAgainOnceOpened('tab-A')).toBe(false)
+  })
+
   it('a turn a resumed session finishes after an ask it was asking is new, and notified', () => {
     const { t, changes } = makeTracker(lastRun)
     t.outlivesKoloft = () => true

@@ -13,3 +13,15 @@ export function askLine({ what }: PendingAsk): string {
   if (what.tool) return `Wants to use: ${oneLine(what.tool.nameWithoutItsServer || 'a tool')}`
   return what.reason ? `Asks: ${oneLine(what.reason)}` : 'Asks for your approval'
 }
+
+export function questionInFull({ what }: PendingAsk): string | undefined {
+  if (what.kind !== 'questions' || !what.questions.length) return undefined
+  return what.questions
+    .map((q) =>
+      [
+        q.question,
+        ...q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ''}`)
+      ].join('\n')
+    )
+    .join('\n\n')
+}
