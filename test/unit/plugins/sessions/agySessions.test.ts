@@ -118,13 +118,22 @@ let created: {
   env: NodeJS.ProcessEnv
   setForTab: Record<string, string>
 }[]
-let agentTools: boolean
-let projectRules: string | undefined
-let browserEndpoint: string
-let picked: AgyHomePick | undefined
-let apiKey: string | undefined
-let skipPermissions: boolean
-let assist: { role: string } | undefined
+const fake = { letTheTrajectoryGo: (): void => {} } as {
+  agentTools: boolean
+  projectRules: string | undefined
+  browserEndpoint: string
+  picked: AgyHomePick | undefined
+  apiKey: string | undefined
+  skipPermissions: boolean
+  assist: { role: string } | undefined
+  mirrorLookedBefore: number
+  apiAnswers: boolean
+  trajectory: unknown
+  trajectoryHeldUntil: Promise<void> | undefined
+  letTheTrajectoryGo: () => void
+  backgroundTasks: unknown
+  streamHandler: ((res: http.ServerResponse) => void) | undefined
+}
 let machine: {
   launches: AgyMachineLaunch[]
   ended: string[]
@@ -139,15 +148,8 @@ let machine: {
   sh: { script: string; args: string[] }[]
 }
 let mirror: string
-let mirrorLookedBefore: number
 
 let server: http.Server
-let apiAnswers: boolean
-let trajectory: unknown
-let trajectoryHeldUntil: Promise<void> | undefined
-let letTheTrajectoryGo = (): void => {}
-let backgroundTasks: unknown
-let streamHandler: ((res: http.ServerResponse) => void) | undefined
 let apiCalls: { method: string; body: unknown }[]
 
 const streamFrame = (value: unknown): Buffer => {
@@ -163,21 +165,21 @@ beforeAll(async () => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', async () => {
-      if (!apiAnswers) {
+      if (!fake.apiAnswers) {
         res.writeHead(503)
         return res.end('down')
       }
       const method = req.url!.slice(SERVICE.length)
       if (method === 'StreamAgentStateUpdates')
-        return streamHandler ? streamHandler(res) : res.end()
+        return fake.streamHandler ? fake.streamHandler(res) : res.end()
       apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
-      if (method === 'GetCascadeTrajectory') await trajectoryHeldUntil
+      if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
-          ? JSON.stringify({ trajectory })
+          ? JSON.stringify({ trajectory: fake.trajectory })
           : method === 'ListBackgroundTasks'
-            ? JSON.stringify(backgroundTasks)
+            ? JSON.stringify(fake.backgroundTasks)
             : '{}'
       )
     })
@@ -207,7 +209,7 @@ const sent = (method: string): unknown[] =>
 
 function hook(tabId: string, event: string, input: Record<string, unknown> = {}): string {
   const hooks = JSON.parse(
-    fs.readFileSync(path.join(picked!.home, 'config', 'hooks.json'), 'utf8')
+    fs.readFileSync(path.join(fake.picked!.home, 'config', 'hooks.json'), 'utf8')
   ).koloft
   const [first] = hooks[event]
   const command: string = (first.hooks ?? [first])[0].command
@@ -223,7 +225,7 @@ const snapshotsHere = (): string =>
 
 function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
-    fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+    fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
   )
   execFileSync('/bin/sh', ['-c', settings.title.command], {
     input: JSON.stringify({ agent_state: 'idle', ...input }),
@@ -265,18 +267,18 @@ beforeEach(() => {
     verified: true
   })
   created = []
-  agentTools = false
-  browserEndpoint = ''
-  picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
-  apiKey = undefined
-  mirrorLookedBefore = 0
-  skipPermissions = false
-  assist = undefined
-  apiAnswers = false
-  trajectoryHeldUntil = undefined
-  trajectory = undefined
-  backgroundTasks = {}
-  streamHandler = undefined
+  fake.agentTools = false
+  fake.browserEndpoint = ''
+  fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
+  fake.apiKey = undefined
+  fake.mirrorLookedBefore = 0
+  fake.skipPermissions = false
+  fake.assist = undefined
+  fake.apiAnswers = false
+  fake.trajectoryHeldUntil = undefined
+  fake.trajectory = undefined
+  fake.backgroundTasks = {}
+  fake.streamHandler = undefined
   apiCalls = []
   machine = {
     launches: [],
@@ -345,16 +347,16 @@ beforeEach(() => {
     ownersGemini: () => gemini,
     keepSkillsIn,
     docsWritingOn,
-    pickHome: () => picked,
-    apiKeyOf: async () => apiKey,
+    pickHome: () => fake.picked,
+    apiKeyOf: async () => fake.apiKey,
     playwrightBin: tools,
     startToolShim,
-    browserEndpoint: () => browserEndpoint,
+    browserEndpoint: () => fake.browserEndpoint,
     builtInStatusLine: () => undefined,
-    skipPermissions: () => skipPermissions,
-    assistOf: () => assist,
-    agent: { enabled: () => agentTools, answer: vi.fn() },
-    projectRules: async () => projectRules,
+    skipPermissions: () => fake.skipPermissions,
+    assistOf: () => fake.assist,
+    agent: { enabled: () => fake.agentTools, answer: vi.fn() },
+    projectRules: async () => fake.projectRules,
     gitAccounts: { configEnv: (env) => env, ghWrapper: path.join(tools, 'gh') },
     remote: {
       machine: () =>
@@ -386,7 +388,7 @@ beforeEach(() => {
       alive: () => machine.alive,
       connected: () => true,
       nextPull: async () => undefined,
-      newInTheMirrorSince: () => mirrorLookedBefore,
+      newInTheMirrorSince: () => fake.mirrorLookedBefore,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
@@ -395,7 +397,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  letTheTrajectoryGo()
+  fake.letTheTrajectoryGo()
   await sessions.stopAll()
   process.env.PATH = REAL_PATH
   await BackgroundFile.whenAllWritten()
@@ -473,7 +475,7 @@ describe('AgySessions launch', () => {
   it("starts agy on the account's own folder with a token for its API, the model and effort it was given, and the first prompt typed in", async () => {
     await launch({ model: 'gemini-3.1-pro-high', effort: 'high', firstPrompt: 'hello' })
     expect(created[0].argv).toEqual([
-      `--gemini_dir=${picked!.home}`,
+      `--gemini_dir=${fake.picked!.home}`,
       expect.stringMatching(/^--csrf_token=[0-9a-f]{48}$/),
       '--model',
       'gemini-3.1-pro-high',
@@ -532,8 +534,8 @@ describe('AgySessions launch', () => {
     ])
   })
 
-  it('skips every ask when "Skip permission prompts" is on in Accounts, here and on a remote machine, but never over a permission picked for this launch, and a session started that way asks again on resume once the setting is off', async () => {
-    skipPermissions = true
+  it('skips every ask when "Skip permission prompts" is on in Accounts, here and on a remote machine, but never over a permission fake.picked for this launch, and a session started that way asks again on resume once the setting is off', async () => {
+    fake.skipPermissions = true
     const id = await boundTab()
     await launch({ permission: 'acceptEdits' })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
@@ -542,7 +544,7 @@ describe('AgySessions launch', () => {
     expect(machine.launches[0].program.run).toContain("'--dangerously-skip-permissions'")
     expect(sessions.launchedBypassingChecks(id)).toBe(true)
     await sessions.stop(id)
-    skipPermissions = false
+    fake.skipPermissions = false
     await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
     expect(created[3].argv.slice(2)).toEqual([`--conversation=${A}`])
   })
@@ -565,10 +567,10 @@ describe('AgySessions launch', () => {
     await launch()
     expect(created[0].env.WSL_INTEROP).toBe('koloft')
     expect(created[0].env.GEMINI_API_KEY).toBeUndefined()
-    apiKey = 'key-1'
+    fake.apiKey = 'key-1'
     await launch()
     expect(created[1].env.GEMINI_API_KEY).toBe('key-1')
-    const settings = path.join(picked!.home, 'antigravity-cli', 'settings.json')
+    const settings = path.join(fake.picked!.home, 'antigravity-cli', 'settings.json')
     expect(JSON.parse(fs.readFileSync(settings, 'utf8')).modelProvider).toBe('gemini')
   })
 
@@ -607,7 +609,7 @@ describe('AgySessions launch', () => {
   })
 
   it('does not start without a usable account', async () => {
-    picked = undefined
+    fake.picked = undefined
     await expect(launch()).rejects.toThrow(/No Antigravity account/)
     expect(created).toEqual([])
   })
@@ -616,7 +618,7 @@ describe('AgySessions launch', () => {
     const seen: (string | undefined)[][] = []
     sessions['deps'].pickHome = () => {
       seen.push(sessions.launchedSessions().map((s) => s.account))
-      return { ...picked!, notice: 'Every Antigravity account is at its limit' }
+      return { ...fake.picked!, notice: 'Every Antigravity account is at its limit' }
     }
     await Promise.all([launch(), launch()])
     expect(seen).toEqual([[], ['work']])
@@ -734,11 +736,11 @@ describe('AgySessions launch', () => {
   })
 
   it("hands agy Koloft's instructions, with its workspace's own rules for picking a model, when a conversation starts only when agent tools are on", async () => {
-    agentTools = true
-    projectRules = 'Code: high.'
+    fake.agentTools = true
+    fake.projectRules = 'Code: high.'
     const on = await launch()
-    projectRules = undefined
-    agentTools = false
+    fake.projectRules = undefined
+    fake.agentTools = false
     const off = await launch()
     const told = JSON.parse(hook(on.id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toContain('koloft help')
@@ -750,15 +752,15 @@ describe('AgySessions launch', () => {
   it('lets agy run koloft commands without an ask only when agent tools are on, here and on a remote machine', async () => {
     const allowHere = (): unknown =>
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
-    agentTools = true
+    fake.agentTools = true
     await launch()
     expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
-    agentTools = false
+    fake.agentTools = false
     await launch()
     expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
     machine.config = { ...machine.config, ownSettings: there }
@@ -769,7 +771,7 @@ describe('AgySessions launch', () => {
 
   // AGY§26
   it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
-    agentTools = false
+    fake.agentTools = false
     const realTemp = path.join(home, 'real-temp')
     const linkedTemp = path.join(home, 'linked-temp')
     fs.mkdirSync(realTemp)
@@ -784,7 +786,7 @@ describe('AgySessions launch', () => {
     }
     expect(
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
     ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
     machine.config = { ...machine.config, home: '/home/someone' }
@@ -799,36 +801,36 @@ describe('AgySessions launch', () => {
   it("lets the owner's Playwright MCP run every tool without an ask only in a tab that has the Workbench browser", async () => {
     const allowHere = (): unknown =>
       JSON.parse(
-        fs.readFileSync(path.join(picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
     fs.mkdirSync(path.join(gemini, 'config'), { recursive: true })
     fs.writeFileSync(
       path.join(gemini, 'config', 'mcp_config.json'),
       JSON.stringify({ mcpServers: { pw: { command: 'npx', args: ['@playwright/mcp'] } } })
     )
-    browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
+    fake.browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
     expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
-    expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(browserEndpoint)
-    browserEndpoint = ''
+    expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(fake.browserEndpoint)
+    fake.browserEndpoint = ''
     await launch()
     expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
   })
 
   // AGY§31
   it("puts the koloft skill as real files in the account's own agy folder, here and from the machine package on a remote machine, only when agent tools are on, and the koloft-docs skill always", async () => {
-    const skillsHere = (): string => path.join(picked!.home, 'antigravity-cli', 'skills')
+    const skillsHere = (): string => path.join(fake.picked!.home, 'antigravity-cli', 'skills')
     const skillHere = (): string => path.join(skillsHere(), 'koloft', 'SKILL.md')
     const docsHere = (): string => path.join(skillsHere(), 'koloft-docs', 'references', 'core.md')
     const fromPackage = '"$M/agent-plugin/skills/koloft"'
     const docsFromPackage = '"$M/docs-plugin/skills/koloft-docs"'
-    agentTools = true
+    fake.agentTools = true
     await launch()
     expect(fs.lstatSync(skillHere()).isFile()).toBe(true)
     expect(fs.readFileSync(skillHere(), 'utf8')).toMatch(/^---\nname: koloft\n/)
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     expect(machine.launches[0].program.run).toContain(fromPackage)
-    agentTools = false
+    fake.agentTools = false
     await launch()
     expect(fs.existsSync(skillHere())).toBe(false)
     expect(fs.lstatSync(docsHere()).isFile()).toBe(true)
@@ -858,14 +860,14 @@ describe('AgySessions launch', () => {
 describe('The butler on Antigravity', () => {
   // ADR-0029
   it('asks as the owner’s permission setting says, like any tab, trusts its folder, and is told its role instead of the session guide', async () => {
-    agentTools = true
-    assist = { role: 'You are the butler.' }
+    fake.agentTools = true
+    fake.assist = { role: 'You are the butler.' }
     const { id } = await launch()
     expect(created[0].argv).not.toContain('--dangerously-skip-permissions')
     expect(sessions.trustsFolder(repo)).toBe(true)
     const told = JSON.parse(hook(id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toBe('You are the butler.')
-    skipPermissions = true
+    fake.skipPermissions = true
     await launch()
     expect(created[1].argv).toContain('--dangerously-skip-permissions')
   })
@@ -873,7 +875,7 @@ describe('The butler on Antigravity', () => {
   // ADR-0029
   it('no session runs a tool gate, the butler included', async () => {
     const plain = await launch()
-    assist = { role: 'r' }
+    fake.assist = { role: 'r' }
     const butler = await launch()
     for (const { id } of [plain, butler])
       expect(hook(id, 'PreToolUse', { toolCall: { name: 'invoke_subagent', args: {} } })).toBe('')
@@ -957,7 +959,7 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
   })
 
   // AGY§9
-  it('says a /clear started the tab over, so a room follows it even once its first turn is in; a conversation picked with /resume that Koloft has not listed yet is a switch that keeps the one it left', async () => {
+  it('says a /clear started the tab over, so a room follows it even once its first turn is in; a conversation fake.picked with /resume that Koloft has not listed yet is a switch that keeps the one it left', async () => {
     const cleared = await boundTab()
     title(cleared, { conversation_id: B })
     say(cleared, state('idle'))
@@ -998,14 +1000,14 @@ describe('AgySessions binding (AGY§9 AGY§10 AGY§11)', () => {
   // AGY§8 AGY§19
   it("the tab's Scratchpad is agy's own folder for the conversation it holds, under the account folder agy runs with, so it is the very path agy writes its plans to, and follows the tab to the next conversation after /clear", async () => {
     const id = await boundTab()
-    const brain = path.join(picked!.home, 'antigravity-cli', 'brain')
+    const brain = path.join(fake.picked!.home, 'antigravity-cli', 'brain')
     expect(sessions.list()[0].scratchpadDir).toBe(path.join(brain, A))
     title(id, { conversation_id: B })
     say(id, state('idle'))
     expect(sessions.list()[0].scratchpadDir).toBe(path.join(brain, B))
   })
 
-  it('moves the tab to a stored conversation picked with /resume inside agy, and keeps the one it left', async () => {
+  it('moves the tab to a stored conversation fake.picked with /resume inside agy, and keeps the one it left', async () => {
     writeSummaries(gemini, [
       {
         conversation_id: B,
@@ -1200,7 +1202,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
 
   // AGY§16
   it('a launch given a name keeps it over the title agy makes up, and renames the conversation in agy to it once agy has listed its own', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })
     title(id, { conversation_id: A })
     say(id, state('idle'))
@@ -1234,7 +1236,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it("the owner's own /rename in agy before Koloft has renamed the conversation wins over the name given at launch", async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })
     title(id, { conversation_id: A })
     say(id, state('idle'))
@@ -1256,7 +1258,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('a name given at launch is dropped once /clear moves the tab to a new conversation, which takes the title agy makes up', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })
     title(id, { conversation_id: A })
     say(id, state('idle'))
@@ -1459,7 +1461,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it("names each command agy left running in the background after its turn, in place of the plain Background work, until it ends; one that finished inside the turn or was declined, so agy's own task list lacks it, never shows, and one the list has stays through the next turn even if no model call followed it", async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const id = await boundTab()
     hook(id, 'PreToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2 })
     hook(id, 'PreInvocation', { invocationNum: 1 })
@@ -1469,7 +1471,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
     hook(id, 'PreInvocation', { invocationNum: 0 })
     hook(id, 'PreToolUse', { toolCall: command('rm -rf build'), stepIdx: 6 })
-    backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-2` } }] }
+    fake.backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-2` } }] }
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
@@ -1479,7 +1481,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
     await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
     hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 10 })
-    backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-10` } }] }
+    fake.backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-10` } }] }
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toMatchObject([{ label: 'npm test' }])
@@ -1490,10 +1492,10 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it("shows a command agy runs as a daemon as a parked server once the turn is over and agy's own task list has it, through /clear, until it exits, agy kills it or the list loses it, as after a kill from /tasks, which no hook reports; a command still asking, which agy's list lacks, is not one", async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const id = await boundTab()
     const listed = (...steps: number[]): void => {
-      backgroundTasks = {
+      fake.backgroundTasks = {
         tasks: steps.map((n) => ({ conversationId: A, task: { taskId: `${A}/task-${n}` } }))
       }
     }
@@ -1744,9 +1746,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('reconstructs rich TaskSnapshot items from ListBackgroundTasks and handles StreamAgentStateUpdates compaction, tasks, and Esc fullyIdle recovery', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -1839,9 +1841,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('clears working teamwork children on Stop(fullyIdle: true) and StreamAgentStateUpdates(CASCADE_RUN_STATUS_IDLE) while keeping parked teammates, and exits working without 7501 idle', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -1916,9 +1918,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('a turn that ended reaching the stream only after the terminal has started the next one leaves that next turn working until the stream shows it running and then idle', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -1971,9 +1973,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('a turn whose reply came while a command still ran in the background, which agy then carries on by itself once that command ends with no status frame of its own, shows working again until its done', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -2047,9 +2049,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('a next turn the stream shows running before the terminal has even ended the last one is still ended by its own stream IDLE', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -2239,11 +2241,11 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('upgrades existing PreToolUse commands and schedules with isDaemon, kind, state, and description in applyApiTasks', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const id = await boundTab()
     hook(id, 'PreToolUse', { toolCall: command('npm run dev'), stepIdx: 2 })
     hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
-    backgroundTasks = {
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -2332,9 +2334,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   it('cancels pending compacting timer across bindTo (/clear) so compacting does not leak to the new conversation', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
-      apiAnswers = true
+      fake.apiAnswers = true
       let pushStream!: (msg: unknown) => void
-      streamHandler = (res) => {
+      fake.streamHandler = (res) => {
         res.writeHead(200, { 'content-type': 'application/connect+json' })
         pushStream = (msg) => res.write(streamFrame(msg))
       }
@@ -2508,9 +2510,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('exits blocked approval and clears child working commands on StreamAgentStateUpdates CASCADE_RUN_STATUS_IDLE with fullyIdle true', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -2558,9 +2560,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes unconfirmed declined daemon schedules and commands on StreamAgentStateUpdates CASCADE_RUN_STATUS_IDLE with fullyIdle true even when backgroundTasksTotal is omitted', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -2717,8 +2719,8 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes unconfirmed declined commands and schedules in askCommands catch fallback when ListBackgroundTasks returns 503', async () => {
-    apiAnswers = true
-    backgroundTasks = {
+    fake.apiAnswers = true
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -2741,7 +2743,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       ])
     )
 
-    apiAnswers = false
+    fake.apiAnswers = false
     say(id, state('working'))
     hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
     hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
@@ -2764,13 +2766,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes declined commands, schedules, and invoke_subagent pendingSpawns on StreamAgentStateUpdates fullyIdle false during approval', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
-    backgroundTasks = {
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -2936,13 +2938,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes declined STANDING_CRON and daemon commands when PTY state idle arrives before StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
-    backgroundTasks = {
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -3002,8 +3004,8 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes declined STANDING_CRON and daemon commands when PTY state idle arrives before title idle with ListBackgroundTasks 503', async () => {
-    apiAnswers = true
-    backgroundTasks = {
+    fake.apiAnswers = true
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -3026,7 +3028,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       ])
     )
 
-    apiAnswers = false
+    fake.apiAnswers = false
     say(id, state('working'))
     hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
     hook(id, 'PreToolUse', { toolCall: daemon('npm run bad'), stepIdx: 3 })
@@ -3055,13 +3057,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('prunes declined invoke_subagent pendingSpawns when PTY state idle arrives before StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
-    backgroundTasks = {
+    fake.backgroundTasks = {
       tasks: [
         {
           conversationId: A,
@@ -3128,9 +3130,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('scopes unconfirmed pruning to the main conversation id in emitState and StreamAgentStateUpdates fullyIdle false', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -3203,9 +3205,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   it('tracks flat agy 1.5.11 invoke_subagent, grandchild SessionStart without parentConversationId, woken PreInvocation, reviewing title settles, and omitted protojson fullyIdle', async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     let pushStream!: (msg: unknown) => void
-    streamHandler = (res) => {
+    fake.streamHandler = (res) => {
       res.writeHead(200, { 'content-type': 'application/connect+json' })
       pushStream = (msg) => res.write(streamFrame(msg))
     }
@@ -3339,7 +3341,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   // AGY§14 AGY§26
-  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook on that same file stands behind, 4 on a command or a tool it does not know", async () => {
+  it("declines by the key that says no on the box of the tool agy's blocked message names — or, when that names none, as in a tab on a machine, or names 1.5.24's “Edit” shared by a file to create and to edit, of the tool its hook named — fake.picked when the ask is read, never 2 on a box whose 2 is “always allow”: 2 on an edit, Esc on a file to create or read and on an “Edit” no edit tool's hook on that same file stands behind, 4 on a command or a tool it does not know", async () => {
     const id = await boundTab()
     const OUTSIDE = '/elsewhere/outside.txt'
     const asks: [tool: string, args: Record<string, unknown>, message: string, noKey: string][] = [
@@ -3502,9 +3504,9 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§26
   it("keeps a read ask a read when agy's API names it, and declines it through the API with no key pressed", async () => {
-    apiAnswers = true
+    fake.apiAnswers = true
     const file = '/elsewhere/outside.txt'
-    trajectory = waitingStep({ permission: { resource: { action: 'read_file', target: file } } })
+    fake.trajectory = waitingStep({ permission: { resource: { action: 'read_file', target: file } } })
     const id = await boundTab()
     say(id, state('blocked', `:kind=permission:msg=${b64(`Approve ReadFile: Read: ${file}`)}`))
     await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
@@ -3522,8 +3524,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it("answers an approval through agy's API when it answers, and presses no key", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       permission: { resource: { action: 'command', target: 'npm test' } }
     })
     const id = await boundTab()
@@ -3542,8 +3544,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§14
   it("other words to an approval go through agy's API as a no that carries them, taken at once with no key pressed and nothing left to say after", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       permission: { resource: { action: 'command', target: 'npm i' } }
     })
     const id = await boundTab()
@@ -3563,9 +3565,9 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.write).not.toHaveBeenCalled()
   })
 
-  it("answers each question of an ask through the API, a picked option by its id and the owner's own words as a write-in", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({
+  it("answers each question of an ask through the API, a fake.picked option by its id and the owner's own words as a write-in", async () => {
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       askQuestion: {
         questions: [
           {
@@ -3619,9 +3621,9 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
-    apiAnswers = true
-    trajectoryHeldUntil = new Promise((resolve) => (letTheTrajectoryGo = resolve))
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))
+    fake.trajectory = waitingStep({
       askQuestion: {
         questions: [
           {
@@ -3647,7 +3649,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
       expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true)
     )
     const answering = sessions.answer(id, '2')
-    letTheTrajectoryGo()
+    fake.letTheTrajectoryGo()
     expect(await answering).toEqual({ taken: 'now' })
     expect(sent('HandleCascadeUserInteraction')).toEqual([
       {
@@ -3690,7 +3692,7 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   // AGY§14
-  it('holds a question that takes several picks open as one, from the tool call or the API; through the API its picks go as the ids of every option picked', async () => {
+  it('holds a question that takes several picks open as one, from the tool call or the API; through the API its picks go as the ids of every option fake.picked', async () => {
     const id = await boundTab()
     hook(id, 'PreToolUse', {
       toolCall: {
@@ -3714,8 +3716,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.answer(id, '1, 2')).toBe(false)
 
     say(id, state('working'))
-    apiAnswers = true
-    trajectory = waitingStep({
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
       askQuestion: {
         questions: [
           {
@@ -3747,8 +3749,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it('a plan waiting for review carries its own text, and approving it sends agy "[Approved] <plan>" through its API, with the conversation\'s own settings', async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
     fs.mkdirSync(brain, { recursive: true })
     fs.writeFileSync(path.join(brain, 'implementation_plan.md'), '# Plan\n\n1. Do the thing.\n')
@@ -3800,8 +3802,8 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
 
   // AGY§14
   it('other words to a plan reject it in one message, "[Rejected] <plan>" with the words on the next line, and leave nothing to say after', async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const brain = path.join(gemini, 'antigravity-cli', 'brain', A)
     fs.mkdirSync(brain, { recursive: true })
     fs.writeFileSync(
@@ -3818,12 +3820,12 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
   })
 
   it("delivers a message Koloft sends to the tab through agy's API, and says so when it could not", async () => {
-    apiAnswers = true
-    trajectory = waitingStep({})
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
     const id = await boundTab()
     expect(await sessions.deliver(id, 'hi')).toBe(true)
     expect(sent('SendUserCascadeMessage')).toMatchObject([{ items: [{ text: 'hi' }] }])
-    apiAnswers = false
+    fake.apiAnswers = false
     expect(await sessions.deliver(id, 'again')).toBe(false)
   })
 })
@@ -3904,7 +3906,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
-    apiKey = 'key-1'
+    fake.apiKey = 'key-1'
     machine.config = {
       ...machine.config,
       ownersSettings: { theme: 'dark', trustedWorkspaces: ['/elsewhere'] },
@@ -4033,7 +4035,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       vi.mocked(sessions['deps'].events).mockClear()
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
       const readAt = Date.now()
-      mirrorLookedBefore = readAt - 2000
+      fake.mirrorLookedBefore = readAt - 2000
       mirrored(id, [
         { event: 'SessionStart', input: { conversationId: A } },
         { event: 'PreInvocation', input: { conversationId: A } },
