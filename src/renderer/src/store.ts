@@ -878,7 +878,9 @@ export const useStore = create<AppState>((set, get) => ({
           ? { ...tab, alive: false, resuming: undefined, sessionId, ended: { note, ...at } }
           : t
       ),
-      ...(openFile && !s.openFiles[id] ? { openFiles: { ...s.openFiles, [id]: openFile } } : {})
+      ...(openFile && s.openFiles[id] === undefined
+        ? { openFiles: { ...s.openFiles, [id]: openFile } }
+        : {})
     })
     return true
   },
