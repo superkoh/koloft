@@ -146,6 +146,9 @@ async function connectedButler(
   return opened
 }
 
+const ASK_HOOK_GIVES_UP_AFTER_S = 4
+const ASK_HOOK_GIVE_UP_IS_LOGGED_BY_MS = (ASK_HOOK_GIVES_UP_AFTER_S + 2) * 1000
+
 function questionCards(fake: FakeDiscord, words: string): FakePost[] {
   return fake.posted.filter(
     (p) => p.channelId === CHANNEL && p.content.startsWith('❓') && p.content.includes(words)
@@ -771,6 +774,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     env
   }) => {
     env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    env.launchEnv.KOLOFT_ASK_GIVES_UP_AFTER_S = String(ASK_HOOK_GIVES_UP_AFTER_S)
     seedConductor(env, 'claude')
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)
@@ -778,6 +782,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
       const cards = (): FakePost[] => questionCards(fake, 'slow make test')
       await askWhenTheOwnerWrites(env, fake, '/bash slow make test', () => cards().length > 0)
+      const hookStarted = Date.now()
       expect(hookQuestionFiles(env, butlerTab)).toHaveLength(1)
       await page.evaluate((id) => window.api.terminal.write(id, '1'), butlerTab)
       await expect.poll(() => hookQuestionFiles(env, butlerTab)).toEqual([])
@@ -787,6 +792,9 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           said(fake).some((p) => p.startsWith('Peer said:') && p.includes('hello while it runs'))
         )
         .toBe(true)
+      await page.waitForTimeout(
+        Math.max(0, hookStarted + ASK_HOOK_GIVE_UP_IS_LOGGED_BY_MS - Date.now())
+      )
       fs.writeFileSync(path.join(env.home, 'go-run'), '')
       await expect.poll(() => said(fake)).toContain('Ran: slow make test')
       expect(cards()).toHaveLength(1)
