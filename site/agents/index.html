@@ -164,12 +164,12 @@
           While the box or bar waits, the session's row is amber, as when it needs your OK. While
           you are away from the Mac, or talking to that session from Discord, a card comes to
           Discord too (see <a href="../discord/#secrets">passwords and codes on Discord</a>), and
-          the first answer wins. The other one closes. With no Discord set up, Discord turned off,
-          or when Discord does not take the card within a minute, the box and the bar still work.
-          The session then waits for you at the Mac the way it does when you are there: a
-          <a href="../sessions/#red-dots">red dot</a> on its row and a card in the
-          <a href="../sessions/#inbox">Inbox</a>. Koloft does this the same way for every agent, on
-          this Mac and in a <a href="../remote/">remote folder</a>.
+          the first answer wins. The other one closes. Either way, as soon as it asks, the session's
+          row gets a <a href="../sessions/#red-dots">red dot</a> and the
+          <a href="../sessions/#inbox">Inbox</a> a card, as for any question. With no Discord set
+          up, Discord turned off, or when the card does not reach Discord, the box and the bar still
+          work. Koloft does this the same way for every agent, on this Mac and in a
+          <a href="../remote/">remote folder</a>.
         </p>
 
         <h3>Scheduled jobs</h3>
@@ -203,12 +203,15 @@
             <code class="nowrap">--model</code> and <code class="nowrap">--effort</code> (by the
             rules you wrote in the folder's
             <a href="../sessions/#session-defaults">Session defaults…</a>, or else by Koloft's own
-            pick for a very simple, normal or very hard task); in its own git worktree with
-            <code class="nowrap">-w</code>; a worktree name already in use gets
-            <code class="nowrap">-2</code> after it. When your butler (see below) starts one in a
-            folder git tracks and leaves out <code class="nowrap">-w</code>, Koloft still makes a
-            worktree (see <a href="../sessions/#worktrees">worktree sessions</a> for how it is
-            named). The new session's row hangs under the session that started it (see
+            pick for a very simple, normal or very hard task; a task the agent is unsure about
+            counts as normal, and Koloft's own pick never names the agent's strongest model, such as
+            Claude's <code>fable</code>; the agent is told to pick it only when you or the project's
+            instructions name it); in its own git worktree with <code class="nowrap">-w</code>; a
+            worktree name already in use gets <code class="nowrap">-2</code> after it. When your
+            butler (see below) starts one in a folder git tracks and leaves out
+            <code class="nowrap">-w</code>, Koloft still makes a worktree (see
+            <a href="../sessions/#worktrees">worktree sessions</a> for how it is named). The new
+            session's row hangs under the session that started it (see
             <a href="../sessions/#session-tree">sessions an agent starts</a>). A session it starts
             gets a short title that <a href="../accounts/#assist">Assist</a> makes from its task
             (when Assist gives no answer, the first line of the task), or the name the agent gave it
@@ -231,11 +234,11 @@
             too, as long as the starter is still running. If its own
             <code class="nowrap">session send</code> report has already reached a running starter by
             then, Koloft does not hand that turn's reply over as well. While the starter is running,
-            such a turn is the starter's to ask you about, so the started session's row gets only a
-            <a href="../sessions/#red-dots">"just letting you know" dot</a>. Once you type a message
-            of your own into its tab after a turn has ended, its turns are its own again, until its
-            starter writes to it or it reports to its starter. Answering a question it asks does not
-            count.
+            such a turn is the starter's to ask you about, so the started session's row gets no
+            mark. Once you type a message of your own into its tab after a turn has ended, its turns
+            are its own again, and a finished one leaves its
+            <a href="../sessions/#red-dots">ring</a>, until its starter writes to it or it reports
+            to its starter. Answering a question it asks does not count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
