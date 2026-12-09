@@ -1,0 +1,11 @@
+# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys
+
+## Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)
+a second "yes" while the first goes in: Koloft sent it an answer a moment ago and is waiting to see the session take it. Try again in a few seconds.
+the first, once the agent never took it: Koloft sent your answer, but the session still waits for it.
+its card’s button, pressed by someone else: privately, under the button: Only the owner Koloft is paired with can answer here.
+answered "yes" elsewhere: (taken)
+then its card’s button pressed: privately, under the button: This question is no longer open.
+then answered "yes" again: Koloft sees no question or approval in it right now.
+its state back to waiting on the owner, with nothing Koloft can read, then "yes": Koloft sees no question or approval in it right now.
+"1" to asks one question that takes one pick, and takes own words, after the owner pressed keys in its terminal: You already started on this question in the terminal, so Koloft leaves it to you there.
