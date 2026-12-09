@@ -173,9 +173,13 @@ export class AttentionTracker {
 
   asksAgainOnceOpened(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    if (!cur || cur.kind === 'approval') return false
+    if (!cur || cur.kind === 'approval' || this.itsAgentStillShowsIt(tabId)) return false
     if (cur.questionOfANudge) return true
-    return !!cur.questionInFull && !cur.stoppedByRestart && !this.outlivesKoloft(tabId)
+    return !!cur.questionInFull && !cur.stoppedByRestart
+  }
+
+  private itsAgentStillShowsIt(tabId: string): boolean {
+    return this.outlivesKoloft(tabId) && !this.asleep(tabId)
   }
 
   questionToAskAgain(tabId: string): { question?: string; itsOwn: boolean } {

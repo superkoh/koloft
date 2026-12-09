@@ -242,6 +242,10 @@ describe('attention — marks outlive a Koloft restart', () => {
     { tabId: 'old-2', kind: 'approval', at: 2, sessionId: 'sid-2', asked: 'Which fix?' },
     { tabId: 'old-3', kind: 'exited', at: 3, sessionId: 'sid-3', seen: true }
   ]
+  const QUESTIONS_KOLOFT_CLOSED: [string, Partial<SavedMark>][] = [
+    ['a question of its own', { questionInFull: 'Which fix?\n- A' }],
+    ['the question a nudge had it ask', { questionOfANudge: true }]
+  ]
 
   it('loads the last run’s marks silently — no notification or sound on launch', () => {
     const { t, changes } = makeTracker(lastRun)
@@ -354,21 +358,25 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list()[0]).not.toHaveProperty('questionInFull')
   })
 
-  it('a question of a session that outlives Koloft is not asked again, as Koloft did not close it', () => {
-    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
-    t.outlivesKoloft = () => true
-    t.bound('tab-new', 'sid-2')
-    expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
-  })
+  for (const [whose, mark] of QUESTIONS_KOLOFT_CLOSED) {
+    it(`${whose} of a session that outlives Koloft is not asked again, as Koloft did not close it`, () => {
+      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+      t.outlivesKoloft = () => true
+      t.bound('tab-new', 'sid-2')
+      expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+    })
 
-  it('a tab asleep with a question still to be asked again keeps it through every edge its ending process sends', () => {
-    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
-    t.bound('tab-new', 'sid-2')
-    t.asleep = () => true
-    t.onStatusChange('tab-new', 'working', 'waiting')
-    t.onExited('tab-new')
-    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
-  })
+    for (const outlives of [false, true])
+      it(`a tab asleep with ${whose} still to be asked again keeps it through every edge its ending process sends${outlives ? ', though it had attached to a session that outlived Koloft' : ''}`, () => {
+        const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+        t.outlivesKoloft = () => outlives
+        t.bound('tab-new', 'sid-2')
+        t.asleep = () => true
+        t.onStatusChange('tab-new', 'working', 'waiting')
+        t.onExited('tab-new')
+        expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+      })
+  }
 
   it('a question stopped by its own tab restarting is not asked again', () => {
     const { t } = makeTracker()
