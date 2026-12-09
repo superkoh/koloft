@@ -295,8 +295,9 @@
                 <td>amber</td>
                 <td>
                   it asks you something: a question, your OK, a password, a code or a sign-in (see
-                  <a href="../agents/#secrets">passwords and codes</a>), a change to its
-                  Instructions, or a permission a web page in its Workbench wants
+                  <a href="../agents/#secrets">passwords and codes</a>), a
+                  <a href="#instructions-ask">change to its Instructions</a>, or a permission a web
+                  page in its Workbench wants
                 </td>
               </tr>
               <tr>
@@ -345,8 +346,10 @@
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
-            when Koloft quit, or its tab restarted, while it asked: what it asked, in amber, until
-            it works again
+            when Koloft quit, or its tab restarted, while it was asking, or when it went to
+            <a href="#sleep">sleep</a> on the question Koloft's
+            <a href="#what-next">one-minute note</a> had it ask: what it asked, in amber, until it
+            works again
           </li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
         </ul>
@@ -392,8 +395,8 @@
           </li>
           <li>
             Only red dots are counted: by the number on the Dock icon, by a folded folder, and by a
-            folded row with sessions under it. A ring is never counted. Turn off Dock badge in
-            Settings ▸ Notifications and the number goes, but the dots stay.
+            folded row with sessions under it. Turn off Dock badge in Settings ▸ Notifications and
+            the number goes, but the dots stay.
           </li>
           <li>
             While any session is asking you, a <mark class="hl">bell</mark> with the count sits next
@@ -402,7 +405,10 @@
             folder; the sidebar opens its folder and scrolls to its row. Click again for the next
             one; after the last it starts over. It wakes a sleeping session the way a click does.
           </li>
-          <li>Every agent does this the same way, on your Mac and on a remote folder.</li>
+          <li>
+            Claude, Codex and Antigravity all do this the same way, on your Mac and on a
+            <a href="../remote/">remote folder</a>, apart from the Mac-only line above.
+          </li>
         </ul>
 
         <h2 id="what-next">When a session stops and nobody answers</h2>
@@ -420,18 +426,18 @@
             question card in the <a href="#inbox">Inbox</a>.
           </li>
           <li>
-            A model may answer the note with words only. Then nothing rings, and it is not told
-            again until you write to it or it starts a turn by itself.
+            A model may answer the note with words only. Then no notification comes, its row keeps
+            its ring, and it is not told again until you write to it or it starts a turn by itself.
           </li>
           <li>
             Answer its question and it goes on. If it then does some work and stops again, it is
             told again after another quiet minute.
           </li>
           <li>
-            The minute starts over while you look at its tab, while you have typed words in its box
-            and not sent them, or while it waits on other work Koloft can see, such as a session it
-            started that still works. Write to it, or let it start working by itself, and nothing is
-            sent until its next turn ends.
+            The minute keeps starting over while you look at its tab, while you have typed words in
+            its box and not sent them, or while it waits on other work Koloft can see, such as a
+            session it started that is still busy. Write to it, or let it start working by itself,
+            and nothing is sent until its next turn ends.
           </li>
           <li>
             Never told: a turn that ended with a model error, or that you stopped with
@@ -443,12 +449,12 @@
           <li>
             A session another session started is not told while its turns go back to its starter.
             Once you have typed into it yourself, and while its starter is still open, it is told to
-            send its result to that session (with <code>koloft session send</code>) instead of
-            asking you.
+            send its result to its starter (with <code>koloft session send</code>) instead of asking
+            you.
           </li>
           <li>
-            The note starts a short turn, paid by the session's own account like any turn. A session
-            whose only open box is the question this note had it ask may still go to
+            The note starts a short turn, paid by the session's own account like any turn. While it
+            waits on the question the note had it ask, it may still go to
             <a href="#sleep">sleep</a>.
           </li>
         </ul>
@@ -551,8 +557,8 @@
             >
             Answer there, and Koloft sends your answer, waking the session first if it
             <a href="#sleep">sleeps</a>. Or open the session: after a quit or a sleep, Koloft hands
-            it a question it was asking, and it asks again in its tab. After <kbd>⇧⌘R</kbd> a
-            question of its own is not asked again.
+            it the question it was asking, and it asks again in its tab. After <kbd>⇧⌘R</kbd>, a
+            question the session asked on its own is not asked again.
           </li>
           <li>
             A plan left waiting like that gets a card that says
@@ -570,7 +576,7 @@
             answers it there as before, and nothing is asked again. If the agent there died while
             Koloft was closed, Koloft starts it again, and once you open the session it is handed
             its question and asks again. A remote Codex session stops with Koloft: once its tab is
-            back, its card answers it with a message, as on your Mac, and opening it has it ask
+            back, its card answers it with a message, as on your Mac, and once you open it, it asks
             again.
           </li>
           <li>

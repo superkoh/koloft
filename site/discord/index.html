@@ -301,10 +301,12 @@ your Mac
           Your butler decides whether you need to know, and writes to you in the channel only if you
           do. Its answer to that message is not posted, and the bot does not type. A session that
           finished its turn and is about to be told to
-          <a href="../sessions/#what-next">ask you what comes next</a> is left out until it asks.
-          Also left out: your butler's own helpers, a question whose card is already on Discord, and
-          a turn that leaves no mark on its row (see <a href="../sessions/#red-dots">red dots</a>),
-          such as one whose reply went back to whoever started the session.
+          <a href="../sessions/#what-next">ask you what comes next</a> is left out until it asks, or
+          until it answers that note without asking. Also left out: your butler's own helpers, a
+          session with its own <a href="#rooms">room</a> (unless it stops by surprise), a password,
+          code, sign-in or Instructions question whose card is already on Discord, and a turn that
+          leaves no mark on its row (see <a href="../sessions/#red-dots">red dots</a>), such as one
+          whose reply went back to whoever started the session.
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the
