@@ -2105,13 +2105,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     Claude id put first each came out first); `agy models` lists in the same order. A
     `model` key in `settings.json` showed in `-p /config` but did not change `-p
     /model`. On the real account (§21) every `agy models` list began with a Gemini id.
-  - So Koloft takes a model whose id does not start with `gemini` (family names such
-    as `neon` aside) to draw on the buckets whose id starts `3p-` ("Claude and GPT
-    models" on the real account), every other model and a tab with no model named on
-    those starting `gemini-`, and a bucket with any other id on every model. That the
-    real server charges `claude-*` and `gpt-*` ids to the `3p-` buckets is inferred
-    from those names and the group's, not checked: it needs a real account with one
-    group used up.
+  - Not checked: that the real server charges `claude-*` and `gpt-*` ids to the
+    buckets whose id starts `3p-` ("Claude and GPT models" on the real account) and
+    Gemini models to those starting `gemini-`. It is inferred from those names and the
+    group's; checking it needs a real account with one group used up.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
