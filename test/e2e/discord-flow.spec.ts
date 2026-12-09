@@ -751,6 +751,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)
     try {
+      fs.writeFileSync(path.join(env.home, 'fake-claude-open-before-ask'), shot)
+      fs.writeFileSync(
+        path.join(env.home, 'fake-claude-task-line'),
+        '/ask Merge #41?|Merge|Leave it'
+      )
       fake.say(
         OWNER,
         `/koloft session new ${picksFor('claude')} --name Tidy -- Sort out the to-dos.`
@@ -761,20 +766,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       }
       await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
       const { tabId: tab, sessionId: helperId } = (await helper())!
-      await page.evaluate(([id, file]) => window.api.terminal.write(id, `/koloft open ${file}\r`), [
-        tab,
-        shot
-      ] as const)
       await expect
-        .poll(() => terminalText(page, tab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain('koloft exit=0')
-      expect(uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)])).toEqual([
-        [CHANNEL, ['a screenshot']]
-      ])
-      await page.evaluate(
-        (id) => window.api.terminal.write(id, '/ask Merge #41?|Merge|Leave it\r'),
-        tab
-      )
+        .poll(() => uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)]), {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toEqual([[CHANNEL, ['a screenshot']]])
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nMerge #41?\n1. Merge"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
