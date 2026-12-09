@@ -142,11 +142,11 @@ export async function foldersUpToRepoTop(
 export const agyCatalog = (
   ownersGemini: () => string,
   holdsGit: (folder: string) => Promise<boolean>,
-  oneShotTarget: () => Promise<OneShotTarget | null>
+  oneShotTarget: (model: string | undefined) => Promise<OneShotTarget | null>
 ): AgentCatalog => ({
   // AGY§21
   listedModels: async (): Promise<ListedModel[] | undefined> => {
-    const target = await oneShotTarget()
+    const target = await oneShotTarget(undefined)
     if (!target) return undefined
     return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done())
   },

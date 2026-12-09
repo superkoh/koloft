@@ -206,7 +206,7 @@ describe('picking a Codex account', () => {
     const full = account('full', { limits: used(1) })
     const picked = new HomeAccountPicker('codex-home').pick([key, full])
     expect(allLimitedNotice(picked!, 'codex', [key, full])).toMatch(
-      /Every Codex subscription account is at its limit.*key \(API key, metered\)/
+      /No Codex subscription account has room left.*key \(API key, metered\)/
     )
     expect(allLimitedNotice(key, 'codex', [key])).toBeUndefined()
     expect(
@@ -215,7 +215,7 @@ describe('picking a Codex account', () => {
     const gemini = account('gemini', { kind: 'agy-home', apiKey: true })
     const google = account('google', { kind: 'agy-home', quota: [{ label: '5h', used: 1 }] })
     expect(allLimitedNotice(gemini, 'agy', [gemini, google])).toMatch(
-      /Every Antigravity subscription account.*gemini \(API key, metered\)/
+      /No Antigravity subscription account has room left.*gemini \(API key, metered\)/
     )
   })
 

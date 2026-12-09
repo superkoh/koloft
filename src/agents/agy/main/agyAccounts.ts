@@ -376,7 +376,7 @@ const GEMINI_BUCKET_IDS_START = 'gemini-'
 const OTHER_MAKERS_BUCKET_IDS_START = '3p-'
 
 // AGY§21 AGY§23
-export function drawsOnOtherMakersQuota(model: string | undefined): boolean {
+function drawsOnOtherMakersQuota(model: string | undefined): boolean {
   return !!model && model.includes('-') && !model.toLowerCase().startsWith('gemini')
 }
 

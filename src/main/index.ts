@@ -1509,7 +1509,7 @@ const agentsMain = new AgentsMain()
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  target: (backend) => agentsMain.oneShotTarget(backend),
+  target: (backend, model) => agentsMain.oneShotTarget(backend, model),
   oneShot: (backend) => agentsMain.oneShot(backend),
   onThisAccount: assistJobPick
 })

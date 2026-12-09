@@ -28,7 +28,7 @@ export function allLimitedNotice(
   const agent = BACKEND_LABEL[backend]
   if (a.apiKey)
     return usableAccounts(accounts, [a.kind]).some((s) => !s.apiKey)
-      ? `Every ${agent} subscription account is at its limit, so ${agent} runs on ${meteredTag(a.name)}.`
+      ? `No ${agent} subscription account has room left for this run, so ${agent} runs on ${meteredTag(a.name)}.`
       : undefined
   const room = homeRoom(a, Math.floor(Date.now() / 1000))
   if (!room?.walled) return undefined

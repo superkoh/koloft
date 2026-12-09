@@ -33,12 +33,12 @@ export const start: StartAgent = (koloft) => {
   const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
 
   // AGY§6 AGY§20
-  async function oneShotTarget(): Promise<OneShotTarget | null> {
+  async function oneShotTarget(model: string | undefined): Promise<OneShotTarget | null> {
     const picked = agyPicker.pick(
       koloft.homeAccounts.accountViews(),
       undefined,
       [],
-      quotaAModelDrawsOn(undefined)
+      quotaAModelDrawsOn(model)
     )
     const binary = await agyBinary()
     if (!picked || !binary) return null
