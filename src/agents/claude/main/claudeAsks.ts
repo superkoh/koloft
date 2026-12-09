@@ -235,6 +235,8 @@ export function markAnswerable(regDir: string, tabId: string, on: boolean): void
   else fs.rmSync(file, { force: true })
 }
 
+// CC§14
+export const A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS = 2_000
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
 
@@ -274,7 +276,7 @@ export class ClaudeAsks implements AgentAsks {
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
   private askFilesRaised = new Map<string, string>()
-  private drawnDialog = new Map<string, { hook?: string; answered: boolean }>()
+  private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -380,7 +382,10 @@ export class ClaudeAsks implements AgentAsks {
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
     const drawn = this.drawnDialog.get(tab)
     if (hook && drawn && drawn.hook === undefined) drawn.hook = hook
-    if (hook && drawn?.hook === hook && drawn.answered) return this.release(tab, hook)
+    const answeredBeforeItsHook =
+      drawn?.answeredAt !== undefined &&
+      Date.now() - drawn.answeredAt < A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
+    if (hook && drawn?.hook === hook && answeredBeforeItsHook) return this.release(tab, hook)
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
@@ -490,14 +495,14 @@ export class ClaudeAsks implements AgentAsks {
 
   // CC§12 CC§14
   dialogDrawn(tab: string): void {
-    this.drawnDialog.set(tab, { answered: false })
+    this.drawnDialog.set(tab, {})
   }
 
   // CC§12 CC§14
   answeredOnScreen(tab: string): void {
     const drawn = this.drawnDialog.get(tab)
     if (!drawn) return
-    drawn.answered = true
+    drawn.answeredAt = Date.now()
     if (drawn.hook && this.asks.get(tab)?.hook === drawn.hook) this.answerHook(tab, {})
   }
 
