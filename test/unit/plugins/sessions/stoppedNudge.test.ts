@@ -59,7 +59,13 @@ function world() {
   return { state, told, nudge, after, stoppedQuietly, askedAQuestion }
 }
 
-const question = (id: string): PendingAsk => ({ id, what: { kind: 'questions', questions: [] } })
+const question = (text: string, id = text): PendingAsk => ({
+  id,
+  what: {
+    kind: 'questions',
+    questions: [{ question: text, options: [], takesOwnWords: true, picksSeveral: false }]
+  }
+})
 const PERMISSION_BOX: PendingAsk = { id: 'p', what: { kind: 'approval', command: 'rm -rf build' } }
 
 describe('StoppedNudge — a session that stopped and is left alone is told to ask', () => {
@@ -444,12 +450,13 @@ describe('StoppedNudge — who else may hold back for it', () => {
     }
   })
 
-  it("a permission box shown over the nudge's open question does not make that question count again, while a new question in the same dialog does, and is not the nudge's", () => {
+  it("the nudge's open question does not count again when it comes back under another id, as Claude's does once its hook holds it, or after a permission box shown over it, while a new question in the same dialog does, and is not the nudge's", () => {
     const { nudge, after, stoppedQuietly, askedAQuestion } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     expect(askedAQuestion('Q')).toBe(true)
+    expect(nudge.dialogShows('t1', question('Q', 'its id once a hook holds it'))).toBe(true)
     expect(nudge.dialogShows('t1', PERMISSION_BOX)).toBe(false)
     expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
     expect(nudge.dialogShows('t1', question('Q2'))).toBe(false)

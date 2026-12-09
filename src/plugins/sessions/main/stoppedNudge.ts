@@ -87,14 +87,14 @@ export class StoppedNudge {
     return at !== undefined && this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS
   }
 
-  private askedAQuestion(tabId: string, askId: string): void {
+  private askedAQuestion(tabId: string, asked: string): void {
     const itsFirstAskInANudgedTurn =
       this.startedByANudge.has(tabId) && !this.questionOfItsTurn.has(tabId)
     if (itsFirstAskInANudgedTurn)
       this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
-    this.questionOfItsTurn.set(tabId, askId)
+    this.questionOfItsTurn.set(tabId, asked)
   }
 
   dialogOpened(tabId: string): void {
@@ -108,7 +108,8 @@ export class StoppedNudge {
     if (!this.openDialogReadYet.has(tabId)) return aQuestion ? undefined : false
     this.openDialogReadYet.set(tabId, true)
     if (!aQuestion) return false
-    if (this.questionOfItsTurn.get(tabId) !== ask.id) this.askedAQuestion(tabId, ask.id)
+    const asked = JSON.stringify(ask.what)
+    if (this.questionOfItsTurn.get(tabId) !== asked) this.askedAQuestion(tabId, asked)
     return this.itsAskIsANudges.get(tabId)
   }
 
