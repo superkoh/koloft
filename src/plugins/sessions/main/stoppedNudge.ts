@@ -9,6 +9,7 @@ import {
 
 export const NUDGED_AFTER_QUIET_MS = 60_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
+const A_DIALOG_NEVER_READ = ''
 
 export type Nudge =
   | { ask: 'the-owner' }
@@ -57,9 +58,8 @@ export class StoppedNudge {
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
-  private questionInItsTurn = new Set<string>()
   private openDialogReadYet = new Map<string, boolean>()
-  private questionCounted = new Map<string, string>()
+  private questionOfItsTurn = new Map<string, string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -70,8 +70,7 @@ export class StoppedNudge {
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
     this.askedInItsTurn.delete(tabId)
-    this.questionInItsTurn.delete(tabId)
-    this.questionCounted.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
@@ -88,6 +87,16 @@ export class StoppedNudge {
     return at !== undefined && this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS
   }
 
+  private askedAQuestion(tabId: string, askId: string): void {
+    const itsFirstAskInANudgedTurn =
+      this.startedByANudge.has(tabId) && !this.questionOfItsTurn.has(tabId)
+    if (itsFirstAskInANudgedTurn)
+      this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
+    else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
+    else this.itsAskIsANudges.delete(tabId)
+    this.questionOfItsTurn.set(tabId, askId)
+  }
+
   dialogOpened(tabId: string): void {
     this.openDialogReadYet.set(tabId, false)
     this.askedInItsTurn.add(tabId)
@@ -99,26 +108,14 @@ export class StoppedNudge {
     if (!this.openDialogReadYet.has(tabId)) return aQuestion ? undefined : false
     this.openDialogReadYet.set(tabId, true)
     if (!aQuestion) return false
-    if (this.questionCounted.get(tabId) !== ask.id) {
-      this.questionCounted.set(tabId, ask.id)
-      this.askedAQuestion(tabId)
-    }
+    if (this.questionOfItsTurn.get(tabId) !== ask.id) this.askedAQuestion(tabId, ask.id)
     return this.itsAskIsANudges.get(tabId)
   }
 
   dialogClosed(tabId: string): void {
-    if (this.openDialogReadYet.get(tabId) === false) this.questionInItsTurn.add(tabId)
+    if (this.openDialogReadYet.get(tabId) === false)
+      this.questionOfItsTurn.set(tabId, A_DIALOG_NEVER_READ)
     this.openDialogReadYet.delete(tabId)
-  }
-
-  private askedAQuestion(tabId: string): void {
-    const itsFirstQuestionInANudgedTurn =
-      this.startedByANudge.has(tabId) && !this.questionInItsTurn.has(tabId)
-    if (itsFirstQuestionInANudgedTurn)
-      this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
-    else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
-    else this.itsAskIsANudges.delete(tabId)
-    this.questionInItsTurn.add(tabId)
   }
 
   askAgain(
@@ -176,8 +173,7 @@ export class StoppedNudge {
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
-    this.questionInItsTurn.delete(tabId)
-    this.questionCounted.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.openDialogReadYet.delete(tabId)
   }
 
@@ -219,7 +215,7 @@ export class StoppedNudge {
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldAt.set(tabId, at)
     this.askedInItsTurn.delete(tabId)
-    this.questionInItsTurn.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
