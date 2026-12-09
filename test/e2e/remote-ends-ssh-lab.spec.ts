@@ -460,6 +460,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
       page = await openKoloftAgain()
       await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
+      expect(Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim())).toBe(0)
       await wsRows(page, 'kt-key').click()
       await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
       await expect
