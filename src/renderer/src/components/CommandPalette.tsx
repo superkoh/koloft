@@ -380,7 +380,7 @@ export function CommandPalette({
           <>
             {showBackend && <SessionBackendIcon backend={item.row.backendId} />}
             <span className="wsp-name">{item.title}</span>
-            {item.calling && <span className="ws-tab-unread" />}
+            {item.callingClass && <span className={item.callingClass} />}
             <span className="note">{item.note}</span>
           </>
         )}

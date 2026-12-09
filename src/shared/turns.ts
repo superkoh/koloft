@@ -6,10 +6,13 @@ export interface SaidLine {
   at: number
 }
 
+export type TurnCutShort = 'failed' | 'interrupted'
+
 export interface Turn {
   said: SaidLine[]
   reply: string
   at: number
+  cutShort?: TurnCutShort
 }
 
 export const MAX_READ_TURNS = 20

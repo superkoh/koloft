@@ -160,6 +160,11 @@ export interface WorkbenchPaneProps {
   onCdpCreate: (sessionId: string, url: string) => Promise<string | null>
 }
 
+function pagesWaitIn(tabIds: string[]): void {
+  useStore.getState().setPageAsks(tabIds.map((tabId) => ({ tabId })))
+  window.api.attention.pagesWaiting(tabIds)
+}
+
 export const WorkbenchPane = memo(function WorkbenchPane({
   tabId: ownerTab,
   states,
@@ -763,11 +768,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     ownerOfGuest(ask.guestId) ?? ownerTab
   const pagePerms = routePageAsks(perms.asks, pageAskOwner, ownerTab, visible)
   const { waitingIn } = pagePerms
-  useEffect(() => {
-    const { setPageAsks } = useStore.getState()
-    setPageAsks(waitingIn.map((tabId) => ({ tabId })))
-    return () => setPageAsks([])
-  }, [waitingIn.join('\n')])
+  useEffect(() => pagesWaitIn(waitingIn), [waitingIn.join('\n')])
+  useEffect(() => () => pagesWaitIn([]), [])
   const permissionAskWaitsHere = !!pagePerms.shown
   useEffect(() => {
     if (!permissionAskWaitsHere || !ownerTab) return

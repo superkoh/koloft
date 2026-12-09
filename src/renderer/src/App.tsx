@@ -47,7 +47,7 @@ import type {
   SessionSearchHit,
   WorkspaceRows
 } from '@shared/types'
-import { SIDEBAR_MIN, endedRowNote } from '@shared/types'
+import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
 import {
   useStore,
   openInterceptedFile,
@@ -85,7 +85,6 @@ import {
   rowLookups,
   selectionRoot,
   sessionsNeedYou,
-  waitingTabs,
   welcomeQuietLine,
   welcomeTarget
 } from './sessionRows'
@@ -114,7 +113,7 @@ import {
   RESTORE_FAILED_NOTICE,
   wakeTab
 } from './resumeFlow'
-import { openSessionRow, visitAndReveal, visitNextWaiting, visitTab } from './sessionClick'
+import { openSessionRow, visitAndReveal, visitNextAsking, visitTab } from './sessionClick'
 import { adoptionIsSettled, adoptionSettled, markAdoptionSettled, preAdoptExits } from './adoption'
 import { CloseSessionDialog, FullCloseDialog } from './components/CloseSessionDialog'
 import { useOverTerminal, useWatchOwnerAsks } from './ownerAsks'
@@ -322,7 +321,7 @@ export default function App(): JSX.Element {
   const setNotesHeight = useStore((s) => s.setNotesHeight)
   const notesFolded = useStore((s) => s.settings.notesFolded)
   const sidebarHidden = useStore((s) => s.settings.sidebarHidden)
-  const waitingCount = useStore((s) => waitingTabs(s.attention, s.tabs).length)
+  const waitingCount = useStore((s) => sessionsAskingTheOwner(s.attention).length)
   const selectedWs = useStore((s) => s.selectedWs)
   const [notesFocus, setNotesFocus] = useState(0)
   const [nbDragging, setNbDragging] = useState(false)
@@ -707,7 +706,7 @@ export default function App(): JSX.Element {
   }, [returnFocus, setNotesFolded, setSidebarHidden])
 
   useEffect(() => {
-    return window.api.shortcuts.onNextWaitingSession(visitNextWaiting)
+    return window.api.shortcuts.onNextWaitingSession(visitNextAsking)
   }, [])
 
   useEffect(() => {
@@ -1972,7 +1971,7 @@ export default function App(): JSX.Element {
       {waitingCount > 0 && (
         <button
           className="aux-ico waiting-bell"
-          onClick={visitNextWaiting}
+          onClick={visitNextAsking}
           title={`${sessionsNeedYou(waitingCount)} — click for the next one (⌘J)`}
           aria-label="Next waiting session"
         >

@@ -155,7 +155,7 @@ const REFUSALS: Record<AgentId, { row: AssistRowId; refusal: Refusal }> = {
     }
   },
   codex: {
-    row: 'turn',
+    row: 'route',
     refusal: {
       whenArgvHas: 'gpt-6.1-sol',
       says: "ERROR: The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account."

@@ -14,10 +14,13 @@ export const pickFlags = (pick: Pick): string => `--model ${pick.model} --effort
 
 export const familyNamesOf = (backend: BackendId): string[] => [
   ...new Set(
-    TASK_TIERS.flatMap((tier) => [
-      TIER_PICKS[backend][tier].model,
-      tier === 'normal' ? agentManifest(backend).normalTaskFamilyEveryAccountHas : undefined
-    ]).filter((family): family is string => !!family)
+    [
+      ...TASK_TIERS.flatMap((tier) => [
+        TIER_PICKS[backend][tier].model,
+        tier === 'normal' ? agentManifest(backend).normalTaskFamilyEveryAccountHas : undefined
+      ]),
+      agentManifest(backend).strongestModelFamily
+    ].filter((family): family is string => !!family)
   )
 ]
 
@@ -36,7 +39,7 @@ export interface ListedModel {
 }
 
 export interface PickFacts {
-  standInForTheVeryHardModel: Pick | null
+  standInForTheStrongestModel: Pick | null
   listed?: ListedModel[]
 }
 
@@ -78,9 +81,8 @@ function runsOn(
   const found = listed.find((m) => m.id === wanted) ?? newestOf(wanted, listed)
   if (found) return { model: found, fellBack: false }
   const stand = TIER_PICKS[backend].normal.model
-  const hard = TIER_PICKS[backend]['very hard'].model
   const instead =
-    wanted === hard
+    wanted === agentManifest(backend).strongestModelFamily
       ? stand
       : wanted === stand || onceOnEveryAccount(backend, wanted)
         ? agentManifest(backend).normalTaskFamilyEveryAccountHas
@@ -229,13 +231,13 @@ const familiesOf = (listed: ListedModel[]): string =>
   listed.map((m) => `${m.id} (${m.efforts.join('|')})`).join(', ')
 
 export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): ResolvedPick {
-  const hard = TIER_PICKS[backend]['very hard']
-  const standIn = facts.standInForTheVeryHardModel
-  if (standIn && asked.model === hard.model)
+  const strongest = agentManifest(backend).strongestModelFamily
+  const standIn = facts.standInForTheStrongestModel
+  if (standIn && asked.model === strongest)
     return {
       ok: true,
       pick: standIn,
-      note: `No ${BACKEND_LABEL[backend]} account has ${hard.model} allowance left, so it runs on ${pickFlags(standIn)}.`
+      note: `No ${BACKEND_LABEL[backend]} account has ${strongest} allowance left, so it runs on ${pickFlags(standIn)}.`
     }
   if (!listsModels(backend)) return { ok: true, pick: asked }
   const read = !!facts.listed?.length

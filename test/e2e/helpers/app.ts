@@ -113,9 +113,12 @@ export async function triggerRestart(app: ElectronApplication, times = 1): Promi
   }, times)
 }
 
-export async function pretendWindowFocused(app: ElectronApplication): Promise<void> {
+export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEnv): Promise<void> {
+  fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'active')
   await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0].isFocused = () => true
+    const win = BrowserWindow.getAllWindows()[0]
+    win.isFocused = () => true
+    win.emit('focus')
   })
 }
 

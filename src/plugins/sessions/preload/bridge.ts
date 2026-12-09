@@ -47,6 +47,7 @@ export interface SessionsBridge {
   attention: {
     list(): Promise<AttentionEvent[]>
     activeTab(id: string | null): void
+    pagesWaiting(tabIds: readonly string[]): void
     onActivateTab(cb: (tabId: string) => void): () => void
     onChanged(cb: (pending: AttentionEvent[]) => void): () => void
   }
@@ -94,6 +95,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
   attention: {
     list: () => ipc.invoke(CHANNELS.attentionList),
     activeTab: (id) => ipc.send(CHANNELS.activeTab, id),
+    pagesWaiting: (tabIds) => ipc.send(CHANNELS.pagesWaiting, tabIds),
     onActivateTab: (cb) => ipc.listen(CHANNELS.activateTab, (p: { tabId: string }) => cb(p.tabId)),
     onChanged: (cb) => ipc.listen(CHANNELS.attentionChanged, cb)
   },

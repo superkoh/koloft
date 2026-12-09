@@ -1,210 +1,210 @@
 --model luna --effort low · allowance left · unread → --model gpt-6-luna --effort low
 --model luna --effort low · allowance left · lists every named model → --model gpt-6-luna --effort low
---model luna --effort low · allowance left · lacks the very hard model → --model gpt-6-luna --effort low
+--model luna --effort low · allowance left · lacks the strongest model → --model gpt-6-luna --effort low
 --model luna --effort low · no allowance left · unread → --model gpt-6-luna --effort low
 --model luna --effort low · no allowance left · lists every named model → --model gpt-6-luna --effort low
---model luna --effort low · no allowance left · lacks the very hard model → --model gpt-6-luna --effort low
+--model luna --effort low · no allowance left · lacks the strongest model → --model gpt-6-luna --effort low
 --model luna --effort medium · allowance left · unread → --model gpt-6-luna --effort medium
 --model luna --effort medium · allowance left · lists every named model → --model gpt-6-luna --effort medium
---model luna --effort medium · allowance left · lacks the very hard model → --model gpt-6-luna --effort medium
+--model luna --effort medium · allowance left · lacks the strongest model → --model gpt-6-luna --effort medium
 --model luna --effort medium · no allowance left · unread → --model gpt-6-luna --effort medium
 --model luna --effort medium · no allowance left · lists every named model → --model gpt-6-luna --effort medium
---model luna --effort medium · no allowance left · lacks the very hard model → --model gpt-6-luna --effort medium
+--model luna --effort medium · no allowance left · lacks the strongest model → --model gpt-6-luna --effort medium
 --model luna --effort high · allowance left · unread → --model gpt-6-luna --effort high
 --model luna --effort high · allowance left · lists every named model → --model gpt-6-luna --effort high
---model luna --effort high · allowance left · lacks the very hard model → --model gpt-6-luna --effort high
+--model luna --effort high · allowance left · lacks the strongest model → --model gpt-6-luna --effort high
 --model luna --effort high · no allowance left · unread → --model gpt-6-luna --effort high
 --model luna --effort high · no allowance left · lists every named model → --model gpt-6-luna --effort high
---model luna --effort high · no allowance left · lacks the very hard model → --model gpt-6-luna --effort high
+--model luna --effort high · no allowance left · lacks the strongest model → --model gpt-6-luna --effort high
 --model luna --effort xhigh · allowance left · unread → --model gpt-6-luna --effort xhigh
 --model luna --effort xhigh · allowance left · lists every named model → --model gpt-6-luna --effort xhigh
---model luna --effort xhigh · allowance left · lacks the very hard model → --model gpt-6-luna --effort xhigh
+--model luna --effort xhigh · allowance left · lacks the strongest model → --model gpt-6-luna --effort xhigh
 --model luna --effort xhigh · no allowance left · unread → --model gpt-6-luna --effort xhigh
 --model luna --effort xhigh · no allowance left · lists every named model → --model gpt-6-luna --effort xhigh
---model luna --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6-luna --effort xhigh
+--model luna --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6-luna --effort xhigh
 --model luna --effort max · allowance left · unread → --model gpt-6-luna --effort max
 --model luna --effort max · allowance left · lists every named model → --model gpt-6-luna --effort max
---model luna --effort max · allowance left · lacks the very hard model → --model gpt-6-luna --effort max
+--model luna --effort max · allowance left · lacks the strongest model → --model gpt-6-luna --effort max
 --model luna --effort max · no allowance left · unread → --model gpt-6-luna --effort max
 --model luna --effort max · no allowance left · lists every named model → --model gpt-6-luna --effort max
---model luna --effort max · no allowance left · lacks the very hard model → --model gpt-6-luna --effort max
+--model luna --effort max · no allowance left · lacks the strongest model → --model gpt-6-luna --effort max
 --model sol --effort low · allowance left · unread → --model gpt-6.1-sol --effort low
 --model sol --effort low · allowance left · lists every named model → --model gpt-6.1-sol --effort low
---model sol --effort low · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low
+--model sol --effort low · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low
 --model sol --effort low · no allowance left · unread → --model gpt-6.1-sol --effort low
 --model sol --effort low · no allowance left · lists every named model → --model gpt-6.1-sol --effort low
---model sol --effort low · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low
+--model sol --effort low · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low
 --model sol --effort medium · allowance left · unread → --model gpt-6.1-sol --effort medium
 --model sol --effort medium · allowance left · lists every named model → --model gpt-6.1-sol --effort medium
---model sol --effort medium · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium
+--model sol --effort medium · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium
 --model sol --effort medium · no allowance left · unread → --model gpt-6.1-sol --effort medium
 --model sol --effort medium · no allowance left · lists every named model → --model gpt-6.1-sol --effort medium
---model sol --effort medium · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium
+--model sol --effort medium · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium
 --model sol --effort high · allowance left · unread → --model gpt-6.1-sol --effort high
 --model sol --effort high · allowance left · lists every named model → --model gpt-6.1-sol --effort high
---model sol --effort high · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high
+--model sol --effort high · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high
 --model sol --effort high · no allowance left · unread → --model gpt-6.1-sol --effort high
 --model sol --effort high · no allowance left · lists every named model → --model gpt-6.1-sol --effort high
---model sol --effort high · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high
+--model sol --effort high · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high
 --model sol --effort xhigh · allowance left · unread → --model gpt-6.1-sol --effort xhigh
 --model sol --effort xhigh · allowance left · lists every named model → --model gpt-6.1-sol --effort xhigh
---model sol --effort xhigh · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh
+--model sol --effort xhigh · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh
 --model sol --effort xhigh · no allowance left · unread → --model gpt-6.1-sol --effort xhigh
 --model sol --effort xhigh · no allowance left · lists every named model → --model gpt-6.1-sol --effort xhigh
---model sol --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh
+--model sol --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh
 --model sol --effort max · allowance left · unread → --model gpt-6.1-sol --effort max
 --model sol --effort max · allowance left · lists every named model → --model gpt-6.1-sol --effort max
---model sol --effort max · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max
+--model sol --effort max · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max
 --model sol --effort max · no allowance left · unread → --model gpt-6.1-sol --effort max
 --model sol --effort max · no allowance left · lists every named model → --model gpt-6.1-sol --effort max
---model sol --effort max · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max
+--model sol --effort max · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max
 --model astra --effort low · allowance left · unread → --model gpt-6-astra --effort low
 --model astra --effort low · allowance left · lists every named model → --model gpt-6-astra --effort low
---model astra --effort low · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort low · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort low · no allowance left · unread → --model gpt-6-astra --effort low
 --model astra --effort low · no allowance left · lists every named model → --model gpt-6-astra --effort low
---model astra --effort low · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort low · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort medium · allowance left · unread → --model gpt-6-astra --effort medium
 --model astra --effort medium · allowance left · lists every named model → --model gpt-6-astra --effort medium
---model astra --effort medium · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort medium · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort medium · no allowance left · unread → --model gpt-6-astra --effort medium
 --model astra --effort medium · no allowance left · lists every named model → --model gpt-6-astra --effort medium
---model astra --effort medium · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort medium · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort high · allowance left · unread → --model gpt-6-astra --effort high
 --model astra --effort high · allowance left · lists every named model → --model gpt-6-astra --effort high
---model astra --effort high · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort high · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort high · no allowance left · unread → --model gpt-6-astra --effort high
 --model astra --effort high · no allowance left · lists every named model → --model gpt-6-astra --effort high
---model astra --effort high · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort high · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort xhigh · allowance left · unread → --model gpt-6-astra --effort xhigh
 --model astra --effort xhigh · allowance left · lists every named model → --model gpt-6-astra --effort xhigh
---model astra --effort xhigh · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort xhigh · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort xhigh · no allowance left · unread → --model gpt-6-astra --effort xhigh
 --model astra --effort xhigh · no allowance left · lists every named model → --model gpt-6-astra --effort xhigh
---model astra --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort max · allowance left · unread → --model gpt-6-astra --effort max
 --model astra --effort max · allowance left · lists every named model → --model gpt-6-astra --effort max
---model astra --effort max · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort max · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model astra --effort max · no allowance left · unread → --model gpt-6-astra --effort max
 --model astra --effort max · no allowance left · lists every named model → --model gpt-6-astra --effort max
---model astra --effort max · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max · says: This account has no astra model, so it runs on gpt-6.1-sol.
+--model astra --effort max · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max · says: This account has no astra model, so it runs on gpt-6.1-sol.
 --model gpt-6.1-sol --effort low · allowance left · unread → --model gpt-6.1-sol --effort low
 --model gpt-6.1-sol --effort low · allowance left · lists every named model → --model gpt-6.1-sol --effort low
---model gpt-6.1-sol --effort low · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low
+--model gpt-6.1-sol --effort low · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low
 --model gpt-6.1-sol --effort low · no allowance left · unread → --model gpt-6.1-sol --effort low
 --model gpt-6.1-sol --effort low · no allowance left · lists every named model → --model gpt-6.1-sol --effort low
---model gpt-6.1-sol --effort low · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low
+--model gpt-6.1-sol --effort low · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low
 --model gpt-6.1-sol --effort medium · allowance left · unread → --model gpt-6.1-sol --effort medium
 --model gpt-6.1-sol --effort medium · allowance left · lists every named model → --model gpt-6.1-sol --effort medium
---model gpt-6.1-sol --effort medium · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium
+--model gpt-6.1-sol --effort medium · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium
 --model gpt-6.1-sol --effort medium · no allowance left · unread → --model gpt-6.1-sol --effort medium
 --model gpt-6.1-sol --effort medium · no allowance left · lists every named model → --model gpt-6.1-sol --effort medium
---model gpt-6.1-sol --effort medium · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium
+--model gpt-6.1-sol --effort medium · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium
 --model gpt-6.1-sol --effort high · allowance left · unread → --model gpt-6.1-sol --effort high
 --model gpt-6.1-sol --effort high · allowance left · lists every named model → --model gpt-6.1-sol --effort high
---model gpt-6.1-sol --effort high · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high
+--model gpt-6.1-sol --effort high · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high
 --model gpt-6.1-sol --effort high · no allowance left · unread → --model gpt-6.1-sol --effort high
 --model gpt-6.1-sol --effort high · no allowance left · lists every named model → --model gpt-6.1-sol --effort high
---model gpt-6.1-sol --effort high · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high
+--model gpt-6.1-sol --effort high · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high
 --model gpt-6.1-sol --effort xhigh · allowance left · unread → --model gpt-6.1-sol --effort xhigh
 --model gpt-6.1-sol --effort xhigh · allowance left · lists every named model → --model gpt-6.1-sol --effort xhigh
---model gpt-6.1-sol --effort xhigh · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh
+--model gpt-6.1-sol --effort xhigh · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh
 --model gpt-6.1-sol --effort xhigh · no allowance left · unread → --model gpt-6.1-sol --effort xhigh
 --model gpt-6.1-sol --effort xhigh · no allowance left · lists every named model → --model gpt-6.1-sol --effort xhigh
---model gpt-6.1-sol --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh
+--model gpt-6.1-sol --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh
 --model gpt-6.1-sol --effort max · allowance left · unread → --model gpt-6.1-sol --effort max
 --model gpt-6.1-sol --effort max · allowance left · lists every named model → --model gpt-6.1-sol --effort max
---model gpt-6.1-sol --effort max · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max
+--model gpt-6.1-sol --effort max · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max
 --model gpt-6.1-sol --effort max · no allowance left · unread → --model gpt-6.1-sol --effort max
 --model gpt-6.1-sol --effort max · no allowance left · lists every named model → --model gpt-6.1-sol --effort max
---model gpt-6.1-sol --effort max · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max
+--model gpt-6.1-sol --effort max · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max
 --model gpt-6-astra --effort low · allowance left · unread → --model gpt-6-astra --effort low
 --model gpt-6-astra --effort low · allowance left · lists every named model → --model gpt-6-astra --effort low
---model gpt-6-astra --effort low · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort low · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort low · no allowance left · unread → --model gpt-6-astra --effort low
 --model gpt-6-astra --effort low · no allowance left · lists every named model → --model gpt-6-astra --effort low
---model gpt-6-astra --effort low · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort low · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort low · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort low · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort medium · allowance left · unread → --model gpt-6-astra --effort medium
 --model gpt-6-astra --effort medium · allowance left · lists every named model → --model gpt-6-astra --effort medium
---model gpt-6-astra --effort medium · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort medium · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort medium · no allowance left · unread → --model gpt-6-astra --effort medium
 --model gpt-6-astra --effort medium · no allowance left · lists every named model → --model gpt-6-astra --effort medium
---model gpt-6-astra --effort medium · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort medium · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort medium · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort medium · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort high · allowance left · unread → --model gpt-6-astra --effort high
 --model gpt-6-astra --effort high · allowance left · lists every named model → --model gpt-6-astra --effort high
---model gpt-6-astra --effort high · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort high · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort high · no allowance left · unread → --model gpt-6-astra --effort high
 --model gpt-6-astra --effort high · no allowance left · lists every named model → --model gpt-6-astra --effort high
---model gpt-6-astra --effort high · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort high · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort high · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort high · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort xhigh · allowance left · unread → --model gpt-6-astra --effort xhigh
 --model gpt-6-astra --effort xhigh · allowance left · lists every named model → --model gpt-6-astra --effort xhigh
---model gpt-6-astra --effort xhigh · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort xhigh · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort xhigh · no allowance left · unread → --model gpt-6-astra --effort xhigh
 --model gpt-6-astra --effort xhigh · no allowance left · lists every named model → --model gpt-6-astra --effort xhigh
---model gpt-6-astra --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort xhigh · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort xhigh · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort max · allowance left · unread → --model gpt-6-astra --effort max
 --model gpt-6-astra --effort max · allowance left · lists every named model → --model gpt-6-astra --effort max
---model gpt-6-astra --effort max · allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort max · allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-astra --effort max · no allowance left · unread → --model gpt-6-astra --effort max
 --model gpt-6-astra --effort max · no allowance left · lists every named model → --model gpt-6-astra --effort max
---model gpt-6-astra --effort max · no allowance left · lacks the very hard model → --model gpt-6.1-sol --effort max · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
+--model gpt-6-astra --effort max · no allowance left · lacks the strongest model → --model gpt-6.1-sol --effort max · says: This account has no gpt-6-astra model, so it runs on gpt-6.1-sol.
 --model gpt-6-luna --effort low · allowance left · unread → --model gpt-6-luna --effort low
 --model gpt-6-luna --effort low · allowance left · lists every named model → --model gpt-6-luna --effort low
---model gpt-6-luna --effort low · allowance left · lacks the very hard model → --model gpt-6-luna --effort low
+--model gpt-6-luna --effort low · allowance left · lacks the strongest model → --model gpt-6-luna --effort low
 --model gpt-6-luna --effort low · no allowance left · unread → --model gpt-6-luna --effort low
 --model gpt-6-luna --effort low · no allowance left · lists every named model → --model gpt-6-luna --effort low
---model gpt-6-luna --effort low · no allowance left · lacks the very hard model → --model gpt-6-luna --effort low
+--model gpt-6-luna --effort low · no allowance left · lacks the strongest model → --model gpt-6-luna --effort low
 --model gpt-6-luna --effort medium · allowance left · unread → --model gpt-6-luna --effort medium
 --model gpt-6-luna --effort medium · allowance left · lists every named model → --model gpt-6-luna --effort medium
---model gpt-6-luna --effort medium · allowance left · lacks the very hard model → --model gpt-6-luna --effort medium
+--model gpt-6-luna --effort medium · allowance left · lacks the strongest model → --model gpt-6-luna --effort medium
 --model gpt-6-luna --effort medium · no allowance left · unread → --model gpt-6-luna --effort medium
 --model gpt-6-luna --effort medium · no allowance left · lists every named model → --model gpt-6-luna --effort medium
---model gpt-6-luna --effort medium · no allowance left · lacks the very hard model → --model gpt-6-luna --effort medium
+--model gpt-6-luna --effort medium · no allowance left · lacks the strongest model → --model gpt-6-luna --effort medium
 --model gpt-6-luna --effort high · allowance left · unread → --model gpt-6-luna --effort high
 --model gpt-6-luna --effort high · allowance left · lists every named model → --model gpt-6-luna --effort high
---model gpt-6-luna --effort high · allowance left · lacks the very hard model → --model gpt-6-luna --effort high
+--model gpt-6-luna --effort high · allowance left · lacks the strongest model → --model gpt-6-luna --effort high
 --model gpt-6-luna --effort high · no allowance left · unread → --model gpt-6-luna --effort high
 --model gpt-6-luna --effort high · no allowance left · lists every named model → --model gpt-6-luna --effort high
---model gpt-6-luna --effort high · no allowance left · lacks the very hard model → --model gpt-6-luna --effort high
+--model gpt-6-luna --effort high · no allowance left · lacks the strongest model → --model gpt-6-luna --effort high
 --model gpt-6-luna --effort xhigh · allowance left · unread → --model gpt-6-luna --effort xhigh
 --model gpt-6-luna --effort xhigh · allowance left · lists every named model → --model gpt-6-luna --effort xhigh
---model gpt-6-luna --effort xhigh · allowance left · lacks the very hard model → --model gpt-6-luna --effort xhigh
+--model gpt-6-luna --effort xhigh · allowance left · lacks the strongest model → --model gpt-6-luna --effort xhigh
 --model gpt-6-luna --effort xhigh · no allowance left · unread → --model gpt-6-luna --effort xhigh
 --model gpt-6-luna --effort xhigh · no allowance left · lists every named model → --model gpt-6-luna --effort xhigh
---model gpt-6-luna --effort xhigh · no allowance left · lacks the very hard model → --model gpt-6-luna --effort xhigh
+--model gpt-6-luna --effort xhigh · no allowance left · lacks the strongest model → --model gpt-6-luna --effort xhigh
 --model gpt-6-luna --effort max · allowance left · unread → --model gpt-6-luna --effort max
 --model gpt-6-luna --effort max · allowance left · lists every named model → --model gpt-6-luna --effort max
---model gpt-6-luna --effort max · allowance left · lacks the very hard model → --model gpt-6-luna --effort max
+--model gpt-6-luna --effort max · allowance left · lacks the strongest model → --model gpt-6-luna --effort max
 --model gpt-6-luna --effort max · no allowance left · unread → --model gpt-6-luna --effort max
 --model gpt-6-luna --effort max · no allowance left · lists every named model → --model gpt-6-luna --effort max
---model gpt-6-luna --effort max · no allowance left · lacks the very hard model → --model gpt-6-luna --effort max
+--model gpt-6-luna --effort max · no allowance left · lacks the strongest model → --model gpt-6-luna --effort max
 --model gpt-5-luna --effort low · allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort low · allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort low · allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort low · allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort low · no allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort low · no allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort low · no allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort low · no allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort medium · allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort medium · allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort medium · allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort medium · allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort medium · no allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort medium · no allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort medium · no allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort medium · no allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort high · allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort high · allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort high · allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort high · allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort high · no allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort high · no allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort high · no allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort high · no allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort xhigh · allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort xhigh · allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort xhigh · allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort xhigh · allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort xhigh · no allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort xhigh · no allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort xhigh · no allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort xhigh · no allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort max · allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort max · allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort max · allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort max · allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort max · no allowance left · unread → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
 --model gpt-5-luna --effort max · no allowance left · lists every named model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-astra (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
---model gpt-5-luna --effort max · no allowance left · lacks the very hard model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).
+--model gpt-5-luna --effort max · no allowance left · lacks the strongest model → refused: Codex has no model "gpt-5-luna" for this account; it has gpt-6.1-sol (low|medium|high|xhigh|max), gpt-6-luna (low|medium|high|xhigh|max).

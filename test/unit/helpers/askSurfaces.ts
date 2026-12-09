@@ -137,6 +137,7 @@ export class AskSurfaces {
     this.terminals = new FakeTerminals('pty')
     const lifecycle: SessionLifecycle = {
       prompted: () => {},
+      didSomething: () => {},
       bound: () => {},
       exited: () => {},
       clearAttention: () => {},
@@ -168,7 +169,6 @@ export class AskSurfaces {
       void this.moments.announce(STATE_CHANGED, t)
     })
     followEachTurn(this.moments, {
-      judge: { prompted: () => {}, turnEnded: () => {} },
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
       asks: () => this.asks,
@@ -177,6 +177,7 @@ export class AskSurfaces {
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
+      nudge: { asked: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
@@ -295,11 +296,8 @@ export class AskSurfaces {
               : undefined
           },
           pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
-          butlerSide: () => false,
-          watching: () => null
+          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId })
         },
-        tookTheTurn: () => false,
         toast: () => {}
       }
     )

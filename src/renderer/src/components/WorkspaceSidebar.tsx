@@ -31,10 +31,12 @@ import {
 } from '../icons'
 import type { BackendId, HostId, MachineState, SessionRow } from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
-import { attentionReason } from '@shared/types'
+import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
+  askedBeforeItStopped,
+  unreadMarkClass,
   endedTabOf,
   everyWorkspaceRows,
   isOrphanRow,
@@ -251,6 +253,7 @@ const SessionRowView = memo(function SessionRowView({
   marks,
   resident,
   title,
+  callingClass,
   callingReason,
   badgeText,
   badgeLines,
@@ -274,6 +277,7 @@ const SessionRowView = memo(function SessionRowView({
   marks: string
   resident: boolean
   title: string
+  callingClass: string | undefined
   callingReason: string | undefined
   badgeText: string | undefined
   badgeLines: string | undefined
@@ -321,7 +325,7 @@ const SessionRowView = memo(function SessionRowView({
           <i ref={mq.text}>{title}</i>
         </span>
         {tabId && <UnseenFileMark tabId={tabId} />}
-        {callingReason !== undefined && <span className="ws-tab-unread" title={callingReason} />}
+        {callingClass !== undefined && <span className={callingClass} title={callingReason} />}
         {slowed && (
           <button className="ws-tab-parked" title={SLOWED_TITLE}>
             slowed
@@ -1090,7 +1094,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const now = new Date()
   const look = rowLookups(sessions, storeTabs, attention)
   const callingAmong = (list: SessionRow[]): number =>
-    list.filter((r) => look.attentionOn(r.id, look.tabOf(r))).length
+    list.filter((r) => {
+      const mark = look.attentionOn(r.id, look.tabOf(r))
+      return !!mark && asksTheOwner(mark)
+    }).length
   const live = useRef({ onNewSession, onNewWorktreeSession })
   live.current = { onNewSession, onNewWorktreeSession }
 
@@ -1254,13 +1261,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       const resumingNow =
         !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
+      const asked = askedBeforeItStopped(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
         <Fragment key={row.id}>
           <SessionRowView
             id={row.id}
-            className={'ws-tab ' + shownCls + (active ? ' active' : '')}
+            className={'ws-tab ' + shownCls + (asked ? ' asked' : '') + (active ? ' active' : '')}
             tabId={tabId}
             tooltip={
               ended
@@ -1275,6 +1283,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             marks={markOfs.map((markOf) => markOf(wsPath, row, tabId) ?? '').join(MARK_GAP)}
             resident={!!row.resident}
             title={shownTitle(row.title, sess?.title)}
+            callingClass={unreadMarkClass(calling)}
             callingReason={calling && attentionReason(calling)}
             badgeText={badge?.text}
             badgeLines={badge?.lines.join('\n')}
@@ -1288,7 +1297,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={rowActivityLine(shownCls, sess)}
+            activity={asked ?? rowActivityLine(shownCls, sess)}
             actions={actions}
           />
           {node.children.length > 0 && !folded && (

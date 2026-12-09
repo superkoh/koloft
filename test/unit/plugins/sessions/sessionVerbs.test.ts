@@ -197,7 +197,7 @@ function harness(
     projectRules: async (workspace) => conducting.rules?.[workspace],
     pickFacts: async () =>
       conducting.pickFacts ?? {
-        standInForTheVeryHardModel: null,
+        standInForTheStrongestModel: null,
         listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
       },
     launch: async (spec) => {
@@ -536,11 +536,11 @@ describe('koloft session new: the starter picks the model and effort', () => {
       const reply = await verb(args, from('me'))
       expect(reply.exit).toBe(EXIT_USAGE)
       expect(reply.text).toContain(
-        'Claude: very simple: --model sonnet --effort low; normal: --model opus --effort medium; very hard: --model fable --effort high'
+        'Claude: very simple: --model sonnet --effort low; normal: --model opus --effort high; very hard: --model opus --effort max'
       )
     }
     const codex = await verb(['new', '--backend', 'codex', '--', 'go'], from('me'))
-    expect(codex.text).toContain('very hard: --model astra --effort high')
+    expect(codex.text).toContain('very hard: --model sol --effort max')
     expect(launched).toEqual([])
   })
 
@@ -573,14 +573,14 @@ describe('koloft session new: the starter picks the model and effort', () => {
     expect(launched[0]).toMatchObject({ kind: 'claude', model: 'opus', effort: 'xhigh' })
   })
 
-  it('starts a very hard Claude task on fable while an account has fable allowance left, and on opus at xhigh, saying so, once none has', async () => {
+  it('starts a Claude task that names fable on fable while an account has fable allowance left, and on opus at xhigh, saying so, once none has', async () => {
     const hard = ['new', '--model', 'fable', '--effort', 'high', '--', 'go']
     const withFable = harness([session('me', 'claude')])
     const kept = await withFable.verb(hard, from('me'))
     expect(withFable.launched[0]).toMatchObject({ model: 'fable', effort: 'high' })
     expect(kept.text).not.toContain('opus')
     const without = harness([session('me', 'claude')], {}, [], {
-      pickFacts: { standInForTheVeryHardModel: { model: 'opus', effort: 'xhigh' } }
+      pickFacts: { standInForTheStrongestModel: { model: 'opus', effort: 'xhigh' } }
     })
     const swapped = await without.verb(hard, from('me'))
     expect(swapped.exit).toBe(0)
@@ -593,7 +593,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
   it('starts a Codex model named by its family on the newest version the account lists', async () => {
     const { verb, launched } = harness([session('me', 'codex')], {}, [], {
       pickFacts: {
-        standInForTheVeryHardModel: null,
+        standInForTheStrongestModel: null,
         listed: [
           { id: 'gpt-6-sol', efforts: ['low', 'medium', 'high'] },
           { id: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high'] },
@@ -628,13 +628,13 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
   })
 
-  it('starts a very hard Antigravity task on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
+  it('starts an Antigravity task that names carbon on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
     const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
     const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
     const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
     const has = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
-        standInForTheVeryHardModel: null,
+        standInForTheStrongestModel: null,
         listed: [
           { ...hydrogen, efforts: [...hydrogen.efforts] },
           { ...carbon, efforts: [...carbon.efforts] }
@@ -645,7 +645,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
     expect(has.launched[0]).toMatchObject({ model: 'gemini-4-carbon', effort: 'high' })
     const lacks = harness([session('me', 'agy')], {}, [], {
       pickFacts: {
-        standInForTheVeryHardModel: null,
+        standInForTheStrongestModel: null,
         listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }]
       }
     })
@@ -667,7 +667,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
 
   it('falls back to the models Koloft last knew when the account’s list cannot be read', async () => {
     const { verb, launched } = harness([session('me', 'codex')], {}, [], {
-      pickFacts: { standInForTheVeryHardModel: null }
+      pickFacts: { standInForTheStrongestModel: null }
     })
     expect(
       (await verb(['new', '--model', 'luna', '--effort', 'low', '--', 'go'], from('me'))).exit
@@ -678,7 +678,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
   it('takes an Antigravity id that names its own effort, and says the list could not be read, not that the account lacks the model, when it could not', async () => {
     const listed = [{ id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as CronEffort[] }]
     const has = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { standInForTheVeryHardModel: null, listed }
+      pickFacts: { standInForTheStrongestModel: null, listed }
     })
     await has.verb(
       ['new', '--model', 'gemini-4-argon-high', '--effort', 'high', '--', 'go'],
@@ -686,7 +686,7 @@ describe('koloft session new: the starter picks the model and effort', () => {
     )
     expect(has.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
     const unread = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { standInForTheVeryHardModel: null }
+      pickFacts: { standInForTheStrongestModel: null }
     })
     const reply = await unread.verb(
       ['new', '--model', 'carbon', '--effort', 'high', '--', 'go'],

@@ -558,7 +558,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-19: a remote Codex whose screen on this Mac is killed after its session started keeps its tab saying so, turns its row cold reading “killed (signal 9)”, ends its app-server on the machine and raises the “exited” mark — a red dot on its row and an OS notification — as a local Codex does; ⇧⌘R resumes the same thread on a new server there', async ({
+  test('E-RC-19: a remote Codex whose screen on this Mac is killed after its session started keeps its tab saying so, turns its row cold reading “killed (signal 9)”, ends its app-server on the machine and raises the “exited” mark — a hollow ring on its row and an OS notification — as a local Codex does; ⇧⌘R resumes the same thread on a new server there', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -584,7 +584,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect
         .poll(async () => (await pendingAttention(page)).map((a) => a.kind), { timeout: 30_000 })
         .toEqual(['exited'])
-      await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       const [exited] = await pendingAttention(page)
       expect((await osOutlets(app)).notifications).toContainEqual({
         title: exited.title,
@@ -1024,7 +1024,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, red dot and tab stay — and clicking it wakes the same thread on a new server there', async ({
+  test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -1044,10 +1044,10 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const asleepTab = await remoteRow.getAttribute('data-tab-id')
       expect(asleepTab).toBe(first.tabId)
 
-      await expect(remoteRow.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await expect.poll(() => serverAlive(env, first.tabId!), { timeout: 60_000 }).toBe(false)
       await expect(remoteRow).toHaveClass(/\bst-idle\b/)
-      await expect(remoteRow.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       expect(await termIds(page)).toContain(asleepTab)
       expect(tuiCalls(env)).toHaveLength(1)
 

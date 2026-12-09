@@ -91,6 +91,7 @@ export function stubBackend(
 
 export const lifecycle = () => ({
   prompted: vi.fn(),
+  didSomething: vi.fn(),
   bound: vi.fn(),
   exited: vi.fn(),
   clearAttention: vi.fn(),

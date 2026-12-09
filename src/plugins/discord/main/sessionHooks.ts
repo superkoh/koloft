@@ -47,7 +47,7 @@ export function discordFollowsEachTurn<Ask>(
   moments: Moments,
   d: {
     relay: MadeLater<{
-      turnEnded(tabId: string, turn: Turn): void
+      turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge: boolean): void
       stoppedAsking(tabId: string): void
       askedAtItsState(tabId: string, ask: Ask): void
     }>
@@ -62,7 +62,9 @@ export function discordFollowsEachTurn<Ask>(
     askUnreadablySoon(tabId: string): void
   }
 ): void {
-  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.relay()?.turnEnded(tabId, turn))
+  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn, onlyAnsweredANudge }) =>
+    d.relay()?.turnEnded(tabId, turn, onlyAnsweredANudge)
+  )
   moments.listen(plugin.id, SESSION_BOUND, ({ tabId }) => d.typing()?.refresh(tabId))
   moments.listen(
     plugin.id,
