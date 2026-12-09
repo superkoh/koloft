@@ -2062,6 +2062,37 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **Which group a model draws on, and which model a tab with no `--model` runs.** agy
+  1.5.27 (the manifest's Linux arm64 build, sha512 checked), Docker `--network none`,
+  tmux, the Google route against a stand-in Google server (a made-up CA in
+  `SSL_CERT_FILE`, the hosts pointed at it, a token file, `WSL_INTEROP` set),
+  2026-12-09, one run each:
+  - The binary's own messages: a quota summary group has only a display name and its
+    buckets; a bucket has `bucketId`, `displayName`, `window`, `remainingFraction`,
+    `remainingAmount`, `disabled`, `resetTime`; the summary also has
+    `modelAvailabilities` (model → `state` OPERATIONAL / HIGH_TRAFFIC / CONGESTED and
+    `explanation`) and `bankedResets`. `fetchAvailableModels` gives each model its own
+    `quotaInfo{remainingFraction, resetTime}` and
+    `beyondModelInfo{modelId, quotaBucketTeam, quotaBucketName}`.
+  - What agy prints of them: `-p /usage --output-format json` gives each bucket's `id`
+    (the server's `bucketId`) beside the group `name`; `modelAvailabilities` is not
+    printed. `agy models` prints only `id\tlabel`, with no model's `quotaInfo`. The
+    status line and title scripts' input (§11) gains `email` and `quota`, every bucket
+    keyed by its id (`{remaining_fraction, reset_time, reset_in_seconds}`), the same
+    under a Gemini and a Claude `--model`. So no output of agy ties a model to a
+    bucket: which bucket a model draws on is the server's, per model.
+  - With no `--model`, `-p /model` and the status line name the first id of the
+    server's `agentModelSorts`, whatever `defaultAgentModelId` says (a Gemini or a
+    Claude id put first each came out first); `agy models` lists in the same order. A
+    `model` key in `settings.json` showed in `-p /config` but did not change `-p
+    /model`. On the real account (§21) every `agy models` list began with a Gemini id.
+  - So Koloft takes a model whose id does not start with `gemini` (family names such
+    as `neon` aside) to draw on the buckets whose id starts `3p-` ("Claude and GPT
+    models" on the real account), every other model and a tab with no model named on
+    those starting `gemini-`, and a bucket with any other id on every model. That the
+    real server charges `claude-*` and `gpt-*` ids to the `3p-` buckets is inferred
+    from those names and the group's, not checked: it needs a real account with one
+    group used up.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and

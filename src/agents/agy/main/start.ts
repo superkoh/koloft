@@ -2,7 +2,13 @@ import path from 'path'
 import type { OneShotTarget } from '@core/agent/agentsMain'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
-import { agyAccountEnv, agyHomeAccounts, endAgyOneShots, oneShotAgyHome } from './agyAccounts'
+import {
+  agyAccountEnv,
+  agyHomeAccounts,
+  endAgyOneShots,
+  oneShotAgyHome,
+  quotaAModelDrawsOn
+} from './agyAccounts'
 import { ownersGeminiDir } from './agyStore'
 import { mirrorAgyGemini } from './agyMirror'
 import { agyCatalog } from './agyCatalog'
@@ -28,7 +34,12 @@ export const start: StartAgent = (koloft) => {
 
   // AGY§6 AGY§20
   async function oneShotTarget(): Promise<OneShotTarget | null> {
-    const picked = agyPicker.pick(koloft.homeAccounts.accountViews())
+    const picked = agyPicker.pick(
+      koloft.homeAccounts.accountViews(),
+      undefined,
+      [],
+      quotaAModelDrawsOn(undefined)
+    )
     const binary = await agyBinary()
     if (!picked || !binary) return null
     const apiKey = await agyApiKeyOf(picked.name)

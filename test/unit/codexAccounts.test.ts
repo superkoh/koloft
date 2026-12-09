@@ -130,8 +130,11 @@ describe('picking a Codex account', () => {
     const soon = account('soon', { limits: walledUntil(1_900_000_000) })
     const picked = picker.pick([late, soon])
     expect(picked?.name).toBe('soon')
-    expect(allLimitedNotice(picked!, 'codex')).toMatch(/Every Codex account.*soon.*\d\d:\d\d/)
-    expect(allLimitedNotice(account('light', { limits: used(0.25) }), 'codex')).toBeUndefined()
+    expect(allLimitedNotice(picked!, 'codex', [late, soon])).toMatch(
+      /Every Codex account.*soon.*\d\d:\d\d/
+    )
+    const light = account('light', { limits: used(0.25) })
+    expect(allLimitedNotice(light, 'codex', [light])).toBeUndefined()
   })
 
   it('steers clear of an account a live session already runs on, the way Claude Code accounts are picked', () => {
@@ -167,7 +170,7 @@ describe('picking a Codex account', () => {
       limits: { windows: [{ minutes: 300, used: 1, resetsAt: 1_000 }], at: 1 }
     })
     expect(picker.pick([pastReset, account('unmeasured')])?.name).toBe('past')
-    expect(allLimitedNotice(pastReset, 'codex')).toBeUndefined()
+    expect(allLimitedNotice(pastReset, 'codex', [pastReset])).toBeUndefined()
   })
 
   it('an API-key account is used only when there is no usable subscription account or every subscription account is measured and full, as Claude Code keeps its API key', () => {
@@ -196,6 +199,24 @@ describe('picking a Codex account', () => {
     expect(
       agyPicker.pick([gemini, agy('google', { quota: [{ label: '5h', used: 1 }] })])?.name
     ).toBe('gemini')
+  })
+
+  it('says so when every subscription account is full and the tab moves to an API-key account, and says nothing when an API key is all there is', () => {
+    const key = account('key', { apiKey: true })
+    const full = account('full', { limits: used(1) })
+    const picked = new HomeAccountPicker('codex-home').pick([key, full])
+    expect(allLimitedNotice(picked!, 'codex', [key, full])).toMatch(
+      /Every Codex subscription account is at its limit.*key \(API key, metered\)/
+    )
+    expect(allLimitedNotice(key, 'codex', [key])).toBeUndefined()
+    expect(
+      allLimitedNotice(key, 'codex', [key, account('out', { status: 'expired' })])
+    ).toBeUndefined()
+    const gemini = account('gemini', { kind: 'agy-home', apiKey: true })
+    const google = account('google', { kind: 'agy-home', quota: [{ label: '5h', used: 1 }] })
+    expect(allLimitedNotice(gemini, 'agy', [gemini, google])).toMatch(
+      /Every Antigravity subscription account.*gemini \(API key, metered\)/
+    )
   })
 
   describe('by weekly use, as Claude Code accounts are picked: the 5-hour window only stops an account at 90%', () => {
@@ -235,7 +256,7 @@ describe('picking a Codex account', () => {
       const weekWalled = account('week-walled', { limits: windows(0, 1) })
       const stopped = account('stopped', { limits: windows(0.95, 0.1) })
       expect(picker.pick([weekWalled, stopped])?.name).toBe('stopped')
-      expect(allLimitedNotice(stopped, 'codex')).toBeUndefined()
+      expect(allLimitedNotice(stopped, 'codex', [stopped])).toBeUndefined()
       expect(picker.pick([weekWalled, stopped, account('unmeasured')])?.name).toBe('unmeasured')
     })
 
@@ -338,7 +359,7 @@ describe('picking an Antigravity account by the quota /usage reports', () => {
     ]
     const picked = picker.pick(pool)
     expect(picked?.name).toBe('soon')
-    expect(allLimitedNotice(picked!, 'agy')).toMatch(/Every Antigravity account.*soon/)
+    expect(allLimitedNotice(picked!, 'agy', pool)).toMatch(/Every Antigravity account.*soon/)
   })
 
   it('a resumed session keeps the account it ran on until a window that has not reset yet is past 95% used, as Claude Code accounts are kept, and is never stuck on one that cannot run', () => {
