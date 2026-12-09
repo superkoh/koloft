@@ -181,6 +181,26 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     watcher()
   })
 
+  // CC§12 CC§14
+  it('a dialog answered yes at the Mac lets its hook go, so its question is no longer open; a question whose hook came while an earlier dialog was up is kept until its own dialog is answered', async () => {
+    const { asks, asksChanged } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
+    claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '1'), BASH)
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
+    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    claude.answeredOnScreen(MANAGED)
+    expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    claude.dialogDrawn(MANAGED)
+    claude.answeredOnScreen(MANAGED)
+    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
+    expect(dialogOf(asks, MANAGED)).toBeUndefined()
+    watcher()
+  })
+
   // CC§14
   it('a Claude session on another machine is answered by keys as soon as its mirrored question arrives, and not once its turn is over; the same question asked again takes an answer', async () => {
     let status: SessionStatus = 'working'

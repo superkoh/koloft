@@ -110,10 +110,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
     `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
-    Koloft's own opening, or the owner's `[Discord]` words, runs that line in its place, its
-    UserPromptSubmit hook given that message, so a conductor's hook waits on the question
-    it asks then; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file the same way, from the home they run in).
+    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
+    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
+    waits on the question it asks then; fake-codex and fake-agy read their own
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the

@@ -345,6 +345,10 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.askGone(tabId, closed)
   }
 
+  dialogDrawn(tabId: string): void {
+    this.asks.dialogDrawn(tabId)
+  }
+
   dialogAnsweredOnScreen(tabId: string): void {
     this.asks.answeredOnScreen(tabId)
   }

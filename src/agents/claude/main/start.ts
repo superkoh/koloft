@@ -32,7 +32,6 @@ import { SessionTracker } from './sessionTracker'
 import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 
 const leavesNothingToCleanUp = (): void => {}
-const ANOTHER_DIALOG_DREW = 'blocked'
 
 export const start: StartAgent = (koloft) => {
   const { userData, pty } = koloft
@@ -62,10 +61,11 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
     closed: (tabId, stateAfter) => {
-      if (stateAfter !== ANOTHER_DIALOG_DREW) backend?.dialogAnsweredOnScreen(tabId)
+      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
-    }
+    },
+    drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)

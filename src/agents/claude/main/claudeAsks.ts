@@ -274,6 +274,7 @@ export class ClaudeAsks implements AgentAsks {
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
   private askFilesRaised = new Map<string, string>()
+  private hookOfDrawnDialog = new Map<string, string | null>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -377,6 +378,7 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
+    if (hook && this.hookOfDrawnDialog.get(tab) === null) this.hookOfDrawnDialog.set(tab, hook)
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
@@ -485,8 +487,14 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   // CC§12 CC§14
+  dialogDrawn(tab: string): void {
+    this.hookOfDrawnDialog.set(tab, this.asks.get(tab)?.hook ?? null)
+  }
+
+  // CC§12 CC§14
   answeredOnScreen(tab: string): void {
-    if (this.asks.get(tab)?.hook) this.answerHook(tab, {})
+    const hook = this.asks.get(tab)?.hook
+    if (hook && hook === this.hookOfDrawnDialog.get(tab)) this.answerHook(tab, {})
   }
 
   askGone(tab: string, closed: boolean): void {
@@ -499,6 +507,7 @@ export class ClaudeAsks implements AgentAsks {
     this.given.delete(tab)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
+    this.hookOfDrawnDialog.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 

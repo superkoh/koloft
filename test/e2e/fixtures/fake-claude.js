@@ -690,7 +690,7 @@ function fireWaitingHook(event, payload) {
     child.stdout.on('data', (c) => (out += c))
     child.on('error', () => resolve(''))
     child.on('close', () => {
-      waitingHook = null
+      if (waitingHook === child) waitingHook = null
       resolve(out)
     })
     child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
