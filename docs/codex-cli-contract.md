@@ -4073,10 +4073,10 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
 - **What `/diff` sends for untracked files and for a clean tree, and where its pager text
   comes from.** Measured 2026-12-09 with Codex CLI 0.175.0 (npm, macOS arm64) and 0.169.0
   (Homebrew):
-  - A `codex --remote ws://…` TUI in Koloft's launch shape (`-C <repo>`, Koloft's `-c`
-    settings, `features.tui_workspace=false`) in a python pty at 120×40, read through
-    `pyte`, on a Node relay in front of `codex app-server --stdio` that logged every line
-    both ways.
+  - A TUI with Koloft's arguments (`-C <repo>`, Koloft's `-c` settings,
+    `features.tui_workspace=false`) in a python pty at 120×40, read through `pyte`, but
+    on `--remote ws://…` (Koloft gives a `unix://` socket) to a Node relay in front of
+    `codex app-server --stdio` that logged every line both ways.
   - A throwaway `HOME` and `CODEX_HOME` whose provider was a made-up key on a closed
     localhost port; no login, no model turn.
   - Three repositories: two untracked files (one in a subfolder) and nothing else
@@ -4102,8 +4102,8 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
        with `--cached`; and `ls-files --others --exclude-standard` (0.175.0 adds a fourth
        `-c core.quotePath=true`);
     4. one after another, one `diff … --color --no-index -- /dev/null <path>` per
-       untracked file, with step 1's three `-c`, which exits 1 with that file's `new
-       file` diff in `stdout`.
+       untracked file, with step 1's three `-c` on both builds, which exits 1 with that
+       file's `new file` diff in `stdout`.
   - **Untracked files alone** (both builds): the diff, and on 0.175.0 the `--cached` diff,
     came back empty, `ls-files` listed `new1.txt` and `sub/new2.txt`, and the pager
     showed the two `--no-index` stdouts one after the other, with no heading.
@@ -4113,15 +4113,17 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   - **Mixed:** 0.175.0's pager drew `Staged` over the `--cached` stdout, then `Unstaged and
     untracked` over the plain diff and the `--no-index` stdout. 0.169.0 sent no
     `--cached` and drew no heading, so its pager left the staged file out. Neither heading
-    is in any reply. The replies together held 209 lines of diff; the screen 1.2 s after
-    the Enter showed 32 of them on 0.175.0 (the pager at `0%`).
+    is in any reply. The replies together held 209 lines of diff on 0.175.0 (196 on
+    0.169.0, with no staged part); the screen 1.2 s after the Enter showed 32 of the 209
+    (the pager at `0%`).
   - The stdouts hold git's colour codes (`--color`); with those removed each is the text
     the pager drew for that part. Each `stderr` held only a macOS `xcrun` cache warning in
     this setup.
   - In every case the closing keys left an empty composer.
-  - Not run: a remote machine, and a TUI started in a subfolder of the repository (the
-    one such run opened the agent command center instead of a composer and sent no
-    `command/exec`, so it showed nothing about `/diff`).
+  - Started once per build from a subfolder (`-C <repo>/sub`) in this setup, the TUI
+    showed the agent command center instead of a composer and sent no `command/exec`, so
+    that run says nothing about `/diff`; why it differs from the subfolder run in the
+    bullet above was not looked into. Not run on a remote machine.
 - **0.174.0 ranks the popup by recent use** (openai/codex#65034; same setup). After
   `/status` had run, `/s` and CR with no Esc ran `/status` on 0.174.0 and opened
   `/skills` on 0.173.0. With Koloft's Esc before CR both builds ran exactly the typed

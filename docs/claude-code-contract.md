@@ -3772,16 +3772,18 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   typed Enter picks Yes). One Esc closes each, except `/config`, which takes two (the
   first leaves its search box). A closed picker writes `Kept model as …` / `Resume
   cancelled`.
-- **`/diff` shows file names, never the diff text, in a dialog or a side panel.**
-  Measured 2026-12-09 on CC 2.1.340: a python pty at 120×40 read through `pyte`, a
-  throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an `apiKeyHelper` made-up key and
-  `ANTHROPIC_BASE_URL` on a closed localhost port, no model turn; keys 0.3 s apart:
-  Ctrl-E Ctrl-U, `/diff`, Esc, Enter, then two Esc; one run in each of three
-  repositories.
+- **`/diff` opens on a list of file names, in a dialog or a side panel, with no diff text
+  on its first screen.** Measured 2026-12-09 on CC 2.1.340: a bare `claude` (no Koloft
+  settings or flags, the default `tui`, `--strict-mcp-config` with no servers) in a python
+  pty at 120×40 read through `pyte`, a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an
+  `apiKeyHelper` made-up key and `ANTHROPIC_BASE_URL` on a closed localhost port, no
+  model turn; keys 0.3 s apart: Ctrl-E Ctrl-U, `/diff`, Esc, Enter, then two Esc 0.4 s
+  apart; one run in each of three repositories.
   - With one untracked file, or a clean tree, it opened a dialog titled `Uncommitted
     changes (git diff HEAD)` listing each file and its state (`new1.txt  untracked`, or
-    `No changes yet`), ending `↑/↓ to select · Enter to view · Esc to close`. One Esc
-    closed it, and the session wrote no jsonl at all.
+    `No changes yet`), ending `↑/↓ to select · Enter to view · Esc to close`. The first
+    Esc closed it, the screen after the second showed only the empty box, and the
+    session wrote no jsonl at all.
   - In the third repository (one staged, one unstaged and one untracked file) it opened
     a panel on the right instead (`/diff to close`, `No changes this session`, `+3 files
     edited before this session (show)`) and wrote one `local_command` record,
