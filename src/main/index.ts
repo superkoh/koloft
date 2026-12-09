@@ -80,7 +80,13 @@ import {
   sshOptions
 } from './remote/ssh'
 import { sessionMessaging } from './sessionMessaging'
-import { agentStartedUnder, carriedTabIds, markAttached, tabIdList } from './tabIds'
+import {
+  agentStartedUnder,
+  attachedToAnAgentThatKeptRunning,
+  carriedTabIds,
+  markAttached,
+  tabIdList
+} from './tabIds'
 import { BrowserTunnels } from './remote/browserTunnel'
 import { anyFreeMacPort, macPortFree, PageForwards } from './remote/portForward'
 import { remoteAnswerCommand, remoteShCommand } from './remote/install'
@@ -636,7 +642,7 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
   // ADR-0039
-  outlivesKoloft: (tabId) => !!remoteHostOfTab(tabId),
+  outlivesKoloft: attachedToAnAgentThatKeptRunning,
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
     return (

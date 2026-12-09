@@ -1,11 +1,14 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { agentManifest } from '../../src/core/agent/registry'
+import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
 import {
   test,
   expect,
   expectNoToastAtAnyMomentOfAWindow,
   launchApp,
+  pendingAttention,
   quitAndClose
 } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
@@ -251,6 +254,22 @@ async function koloftHelpAnswersInCodexTab(page: Page, tabId: string): Promise<v
     .toBe('0')
 }
 
+const A_QUESTION_OF_ITS_OWN = '/ask Ship it?|Yes|No'
+const AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS = 15_000
+
+const ASK_AGAIN_WORDS = JSON.stringify(
+  nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
+).slice(1, -1)
+
+const timesHandedItsQuestion = (lab: SshLab): number =>
+  runOnTarget(lab, 'kuser', 'cat fake-claude-peer.jsonl 2>/dev/null || true').split(ASK_AGAIN_WORDS)
+    .length - 1
+
+const claudesResumingOn = (lab: SshLab, sessionId: string): number =>
+  lines(runOnTarget(lab, 'kuser', 'ps -eo args= || true')).filter(
+    (args) => args.includes('/usr/local/bin/claude') && args.includes(`--resume ${sessionId}`)
+  ).length
+
 const tabFolderOnThisMac = (env: E2EEnv, tabId: string): string =>
   path.join(env.userData, 'remote', 'tabs', tabId)
 
@@ -328,6 +347,58 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
       expect(textFilesOfTabOn(lab, 'kuser', firstTab)).toEqual(WHILE_CLAUDE_RUNS(firstTab))
       expect(textFilesOfTabOn(lab, 'kuser', reopened.tabId)).toEqual([])
+    })
+  })
+
+  test('E-SSH-E12: a Claude Code tab on the machine asking a question when Koloft quits is attached to again, still asking, and is not handed its question; once tmux there dies while Koloft is closed, the reopened Koloft starts claude again in a new tmux session and, the tab open, hands it that question, which it asks again', async ({
+    env
+  }) => {
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
+      await runIn(firstWindow, centerTerm(firstWindow), A_QUESTION_OF_ITS_OWN)
+      await expect
+        .poll(
+          async () =>
+            (await pendingAttention(firstWindow)).find((e) => e.tabId === tabId)?.questionInFull,
+          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+        )
+        .toBeTruthy()
+      runOnTarget(
+        lab,
+        'kuser',
+        `touch fake-claude-resume-runs-no-turn && printf %s '${A_QUESTION_OF_ITS_OWN}' > fake-claude-asks-when-koloft-speaks`
+      )
+
+      await quitKoloft()
+      const panes = tmuxPanesOn(lab, 'kuser')
+      let page = await openKoloftAgain()
+      await expect
+        .poll(() => Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim()), {
+          timeout: 90_000
+        })
+        .toBe(1)
+      const row = wsRows(page, 'kt-key')
+      await expect(row).toHaveClass(/\basked\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      await row.click()
+      const attached = (await row.getAttribute('data-tab-id'))!
+      await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain('Ship it?')
+      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+      expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
+      expect(timesHandedItsQuestion(lab)).toBe(0)
+
+      await quitKoloft()
+      runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
+      page = await openKoloftAgain()
+      await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
+      expect(Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim())).toBe(0)
+      await wsRows(page, 'kt-key').click()
+      await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
+      await expect
+        .poll(
+          async () => (await pendingAttention(page)).find((e) => e.sessionId === sessionId)?.kind,
+          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+        )
+        .toBe('approval')
     })
   })
 
