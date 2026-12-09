@@ -27,20 +27,18 @@ vi.mock('../../src/main/cliRuntime', () => ({
   })
 }))
 
-type CodexFrameIn = (direction: 'client' | 'server', frame: unknown) => void
-
-const codexConnections = vi.hoisted(() => ({ frameIn: [] as CodexFrameIn[] }))
-
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()
   const { CodexRpcThatListsNoHooks } = await import('./helpers/codexRpcStub')
+  const { codexWires } = await import('./helpers/codexWires')
   return {
     ...real,
-    createCodexTransport: async (options: {
-      onFrame: CodexFrameIn
-      upstream?: (frame: () => void, failure: () => void) => { stop(): Promise<void> }
-    }) => {
-      codexConnections.frameIn.push(options.onFrame)
+    createCodexTransport: async (
+      options: (typeof codexWires)[number] & {
+        upstream?: (frame: () => void, failure: () => void) => { stop(): Promise<void> }
+      }
+    ) => {
+      codexWires.push(options)
       const upstream = options.upstream?.(
         () => {},
         () => {}
@@ -76,6 +74,7 @@ import { wireRunState } from '../../src/plugins/sessions/main/runState'
 import { sessionsChangedIn } from '../../src/plugins/sessions/main/sessionsChanged'
 import { WorkspaceManager } from '../../src/plugins/sessions/main/workspaces'
 import { agySessionsIn, codexSessionsIn, makeWorld, type World } from './helpers/agentTabs'
+import { codexWires } from './helpers/codexWires'
 
 const CLAUDE_TAB = 'pty-claude'
 const CLAUDE_SESSION = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
@@ -115,7 +114,7 @@ let stops: (() => Promise<void> | void)[]
 beforeEach(() => {
   world = makeWorld()
   stops = []
-  codexConnections.frameIn.length = 0
+  codexWires.length = 0
 })
 
 afterEach(async () => {
@@ -237,7 +236,7 @@ async function theSessionsOfTheApp() {
   )
 
   const bindCodex = (session: string, cwd: string): void => {
-    const frameIn = codexConnections.frameIn[codexConnections.frameIn.length - 1]
+    const frameIn = codexWires[codexWires.length - 1].onFrame
     frameIn('client', { id: 1, method: 'thread/start', params: { threadId: session } })
     frameIn('server', {
       id: 1,

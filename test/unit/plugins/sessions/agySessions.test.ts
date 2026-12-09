@@ -44,8 +44,10 @@ import {
 } from '../../helpers/agyStore'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
-const mocks = vi.hoisted(() => ({ runtime: vi.fn() }))
-vi.mock('../../../../src/main/cliRuntime', () => ({ resolveCliRuntime: mocks.runtime }))
+import { mocks } from '../../helpers/cliRuntimeStandIn'
+vi.mock('../../../../src/main/cliRuntime', async () => ({
+  resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
+}))
 vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
   launchAgy: async (_on: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> => {
     machine.launches.push(spec)
