@@ -55,6 +55,7 @@ export class StoppedNudge {
   private toldToReport = new Set<string>()
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
+  private toldToAskItsOwnAgain = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -84,7 +85,8 @@ export class StoppedNudge {
   asked(tabId: string): void {
     const itsFirstAskInANudgedTurn =
       this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
-    if (itsFirstAskInANudgedTurn) this.itsAskIsANudges.set(tabId, true)
+    if (itsFirstAskInANudgedTurn)
+      this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
     this.askedInItsTurn.add(tabId)
@@ -95,8 +97,13 @@ export class StoppedNudge {
     return this.itsAskIsANudges.get(tabId)
   }
 
-  askAgain(tabId: string, question?: string): Promise<boolean> {
-    return this.tell(tabId, { ask: 'again', ...(question && { question }) })
+  askAgain(
+    tabId: string,
+    { question, itsOwn }: { question?: string; itsOwn: boolean } = { itsOwn: false }
+  ): Promise<boolean> {
+    const told = this.tell(tabId, { ask: 'again', ...(question && { question }) })
+    if (itsOwn) this.toldToAskItsOwnAgain.add(tabId)
+    return told
   }
 
   didSomething(tabId: string): void {
@@ -144,6 +151,7 @@ export class StoppedNudge {
     this.toldToReport.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
+    this.toldToAskItsOwnAgain.delete(tabId)
   }
 
   private held(tabId: string): boolean {
@@ -181,6 +189,7 @@ export class StoppedNudge {
 
   private tell(tabId: string, nudge: Nudge): Promise<boolean> {
     const at = this.d.now()
+    this.toldToAskItsOwnAgain.delete(tabId)
     this.toldAt.set(tabId, at)
     this.askedInItsTurn.delete(tabId)
     this.workedAfterAnyQuestion.delete(tabId)

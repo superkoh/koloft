@@ -1,6 +1,6 @@
 import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
-import { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from '@core/agent/ask'
+import { A_TAKEN_ANSWER_SHOWS_WITHIN_MS, questionText } from '@core/agent/ask'
 
 export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS }
 export const THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS = A_TAKEN_ANSWER_SHOWS_WITHIN_MS
@@ -9,13 +9,6 @@ export const A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS =
 
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
 const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'
-
-export function questionText(q: Question): string {
-  const options = q.options.map(
-    (o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`
-  )
-  return [q.question, ...options].join('\n')
-}
 
 const asksTo = (who: string, verb: string, what: string): string =>
   `${who} asks to ${verb}: ${what}`

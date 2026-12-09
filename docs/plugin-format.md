@@ -1158,7 +1158,8 @@ either:
 
 `PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `5`. Version 5 took out the `judgesAReply`
 kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of
-`attention-changed` may carry `questionOfANudge` and `questionInFull`. Version 4 changed what a mark that
+`attention-changed` may carry `questionOfANudge`; a mark may since also carry
+`questionInFull`, with no new version. Version 4 changed what a mark that
 `attention-changed` carries means: a mark asks the owner only when its kind is `approval` or it
 has `wasAsking`; any other mark is news, and `seen` says the owner has looked at it. The `fyi`
 field is gone. Version 3 took out the `sidebar-foot`

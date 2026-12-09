@@ -178,8 +178,9 @@ export class AttentionTracker {
     return !!cur.questionInFull && !cur.stoppedByRestart && !this.outlivesKoloft(tabId)
   }
 
-  questionKept(tabId: string): string | undefined {
-    return this.pending.get(tabId)?.questionInFull
+  questionToAskAgain(tabId: string): { question?: string; itsOwn: boolean } {
+    const cur = this.pending.get(tabId)
+    return { question: cur?.questionInFull, itsOwn: !cur?.questionOfANudge }
   }
 
   askedAgain(tabId: string): boolean {

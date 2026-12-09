@@ -487,7 +487,12 @@ test.describe(() => {
           path.join(env.home, WHAT_EACH_AGENT_WAS_TOLD[backend]),
           'utf8'
         )
-        expect(whatItWasTold).toContain(JSON.stringify(question.split('\n')[0]).slice(1, -1))
+        const handedItsQuestion = nudgeWords(
+          { ask: 'again', question },
+          agentManifest(backend).questionToolName
+        )
+        expect(whatItWasTold).toContain(JSON.stringify(handedItsQuestion).slice(1, -1))
+        expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
       } finally {
         await quitAndClose(app)
       }

@@ -1,7 +1,6 @@
 import { basename } from '@shared/preview'
 import { oneLine } from '@core/whatItDid'
-import type { PendingAsk } from '@core/agent/ask'
-import { questionText } from '@plugins/sessions/main/dialog'
+import { questionText, type PendingAsk } from '@core/agent/ask'
 
 const THE_OWNER_MAY_PICK_SEVERAL = '(the owner may pick several)'
 
