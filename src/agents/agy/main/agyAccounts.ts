@@ -663,7 +663,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
         ),
       forget: () => {},
       folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
-      standInForTheVeryHardModel: () => null
+      standInForTheStrongestModel: () => null
     } satisfies AgentAccounts
   }
 }

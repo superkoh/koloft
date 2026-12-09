@@ -11,6 +11,7 @@ export const SETUP_STEPS = [
   ['node', ['scripts/fetch-vendor.cjs']]
 ]
 const SILENT_LOCK_IS_DEAD_MS = 5 * LOCK_HEARTBEAT_MS
+const NPM_HIDDEN_LOCKFILE = path.join('node_modules', '.package-lock.json')
 
 export function worktreeOf(cwd) {
   const [root = '', gitDir = '', commonDir = ''] =
@@ -65,6 +66,28 @@ export function depsState(w) {
     return young && pid > 0 && isAlive(pid) ? 'installing' : 'failed'
   }
   return fs.existsSync(w.failed) ? 'failed' : 'ready'
+}
+
+// ADR-0056
+export function nodeModulesMatchLock(dir) {
+  let wanted
+  let installed
+  try {
+    wanted = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages
+    installed = JSON.parse(fs.readFileSync(path.join(dir, NPM_HIDDEN_LOCKFILE), 'utf8')).packages
+  } catch {
+    return false
+  }
+  if (!wanted || !installed) return false
+  const same = (key) =>
+    key in wanted &&
+    key in installed &&
+    installed[key].version === wanted[key].version &&
+    installed[key].resolved === wanted[key].resolved
+  return (
+    Object.entries(wanted).every(([key, p]) => key === '' || p.optional || same(key)) &&
+    Object.keys(installed).every(same)
+  )
 }
 
 export const needsInstall = (w, state = depsState(w)) =>

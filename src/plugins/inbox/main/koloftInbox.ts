@@ -4,7 +4,6 @@ import {
   CARD_SESSION,
   type InboxAction,
   type InboxAnswers,
-  type InboxBlock,
   type InboxCard,
   type InboxCardInput,
   type InboxQuestion
@@ -15,8 +14,6 @@ import {
   ANSWER_NOT_TAKEN,
   PLAN_IS_IN_ITS_SESSION,
   type Question,
-  type ReplyChoices,
-  type Verdict,
   SHOWS_NO_DIALOG,
   NO_LONGER_OPEN
 } from '@plugins/sessions/api'
@@ -57,8 +54,6 @@ export interface KoloftInboxDeps {
   liveTabOf(ref: string): { tabId: string; backend: BackendId } | undefined
   askOf(tabId: string): Promise<(KoloftAsk & { id: string }) | undefined>
   answer(tabId: string, reply: string, askId: string | undefined): Promise<string | undefined>
-  butlerSide(tabId: string): boolean
-  watching(): string | null
 }
 
 export function askFrom({ what }: PendingAsk): KoloftAsk {
@@ -283,71 +278,6 @@ export function askCard(
   }
 }
 
-const LAST_WORDS_SHOWN = 900
-
-function lastWords(said: string): string {
-  const chars = Array.from(said)
-  return chars.length > LAST_WORDS_SHOWN ? `…${chars.slice(-LAST_WORDS_SHOWN).join('')}` : said
-}
-
-function replyBlock(choices: ReplyChoices | undefined): InboxBlock {
-  if (!choices) return { type: 'input', id: 'reply', placeholder: 'Reply to it…', required: true }
-  return {
-    type: 'choice',
-    id: 'reply',
-    questions: [
-      {
-        id: 'q',
-        text: choices.question,
-        multi: false,
-        ownAnswer: true,
-        options: choices.options.map((label, i) => ({ id: `o${i}`, label }))
-      }
-    ]
-  }
-}
-
-export function doneCard(
-  m: AttentionEvent,
-  s: AskedSession,
-  reply: string | undefined,
-  choices?: ReplyChoices
-): InboxCardInput {
-  const said = reply?.trim()
-  return {
-    key: signalKey(m),
-    level: 'normal',
-    session: s.sessionId,
-    where: where(s),
-    happenedAt: m.at,
-    title: `“${s.title}” finished and waits for you`,
-    blocks: [
-      ...(said
-        ? [
-            {
-              type: 'quote' as const,
-              who: 'It said',
-              text: lastWords(said)
-            }
-          ]
-        : []),
-      replyBlock(choices)
-    ],
-    actions: [
-      {
-        id: 'reply',
-        label: 'Send',
-        style: 'main',
-        takes: ['reply'],
-        busyText: 'Sending…',
-        run: { type: 'session', session: CARD_SESSION, message: '{answer:reply}' },
-        then: { done: { state: 'closed', status: 'Replied' } }
-      }
-    ],
-    links: [{ label: 'Open session', to: { type: 'session', session: s.sessionId } }]
-  }
-}
-
 export function exitCard(m: AttentionEvent, s: AskedSession): InboxCardInput {
   return {
     key: signalKey(m),
@@ -409,7 +339,6 @@ export function exitCard(m: AttentionEvent, s: AskedSession): InboxCardInput {
 // ADR-0049
 export class KoloftInbox {
   private building = new Set<string>()
-  private finished = new Map<string, { reply: string; forTheOwner: boolean }>()
   private planAskedAgain = new Set<string>()
   private askIdOfCard = new Map<string, string>()
   private postAgain = new Map<string, boolean>()
@@ -495,22 +424,6 @@ export class KoloftInbox {
     this.planAskedAgain.add(c.key)
     try {
       this.d.inbox.press(c.id, showAgain.id, {})
-    } catch {}
-  }
-
-  turnEnded(tabId: string, reply: string, handedOff: boolean): void {
-    this.finished.set(tabId, { reply, forTheOwner: !handedOff && !this.d.butlerSide(tabId) })
-  }
-
-  judged(tabId: string, verdict: Verdict): void {
-    const turn = this.finished.get(tabId)
-    this.finished.delete(tabId)
-    if (verdict.news || !turn?.forTheOwner || this.d.watching() === tabId) return
-    const m = this.d.marks().find((x) => x.tabId === tabId && x.kind === 'turn-done' && !x.fyi)
-    const s = this.d.sessionOfTab(tabId)
-    if (!m?.sessionId || !s || this.d.inbox.find(KOLOFT, signalKey(m))) return
-    try {
-      this.d.inbox.add(KOLOFT, doneCard(m, s, turn.reply, verdict.choices))
     } catch {}
   }
 

@@ -1,0 +1,11 @@
+# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys
+
+## Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)
+a second "yes" while the first goes in: Koloft sees no question or approval in it right now.
+the first, once the agent never took it: (taken)
+its card’s button, pressed by someone else: privately, under the button: Only the owner Koloft is paired with can answer here.
+answered "yes" elsewhere: (taken)
+then its card’s button pressed: privately, under the button: This question is no longer open.
+then answered "yes" again: Koloft sees no question or approval in it right now.
+its state back to waiting on the owner, with nothing Koloft can read, then "yes": It is waiting for an answer Koloft cannot read from here. The butler can still answer it by pressing its keys.
+"1, 3" to asks one question that takes several picks, after the owner pressed keys in its terminal: (taken)

@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect, launchApp, pendingAttention, pretendWindowFocused } from './helpers/app'
+import { test, expect, launchApp, ownerWatchesTheWindow, pendingAttention } from './helpers/app'
 import {
   centerTerm,
   FAKE_SESSION_TITLE,
@@ -61,7 +61,7 @@ test('restart (T-LIFE-09 across a real relaunch): the open session comes back ru
   await app2.close()
 })
 
-test('an unread red dot survives a real relaunch on the session’s row, which comes back running; clicking the row in a focused window keeps it, and a new prompt clears it', async ({
+test('the hollow ring of a finished turn nobody saw survives a real relaunch on the session’s row, which comes back running; clicking the row in a focused window with the owner at the Mac puts the ring out and keeps the mark, and a new prompt clears the mark', async ({
   env
 }) => {
   const app1 = await launchApp(env)
@@ -69,7 +69,7 @@ test('an unread red dot survives a real relaunch on the session’s row, which c
   await page1.waitForLoadState('domcontentloaded')
   await waitBooted(page1)
   await startSessionIn(page1, 'ws-a')
-  await expect(page1.locator('.ws .ws-tab.st-waiting .ws-tab-unread')).toHaveCount(1, {
+  await expect(page1.locator('.ws .ws-tab.st-waiting .ws-tab-unread.just-done')).toHaveCount(1, {
     timeout: 25_000
   })
   await app1.close()
@@ -79,15 +79,16 @@ test('an unread red dot survives a real relaunch on the session’s row, which c
   await page2.waitForLoadState('domcontentloaded')
   const row = page2.locator('.ws .ws-tab', { hasText: FAKE_SESSION_TITLE })
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-  await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+  await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
   await expect.poll(() => pendingAttention(page2)).toMatchObject([{ kind: 'turn-done' }])
 
-  await pretendWindowFocused(app2)
+  await ownerWatchesTheWindow(app2, env)
   await row.click()
   await expect(row).toHaveClass(/\bactive\b/)
-  await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+  await expect(row.locator('.ws-tab-unread')).toHaveCount(0)
+  expect(await pendingAttention(page2)).toMatchObject([{ kind: 'turn-done', seen: true }])
   await runIn(page2, centerTerm(page2), '/busy')
-  await expect(row.locator('.ws-tab-unread')).toHaveCount(0, { timeout: 15_000 })
+  await expect.poll(() => pendingAttention(page2), { timeout: 15_000 }).toEqual([])
   await app2.close()
 })
 

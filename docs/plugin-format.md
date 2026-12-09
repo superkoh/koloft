@@ -1,6 +1,6 @@
 # Koloft plugin format
 
-Format version 3. Only plugins built into Koloft exist.
+Format version 5. Only plugins built into Koloft exist.
 
 This page says what a Koloft plugin is, what its manifest (the plain-data file that says what
 the plugin is and what it owns) contains, and how a plugin's code plugs into Koloft. It is
@@ -24,7 +24,7 @@ it is done.
   agent's own manifest (`src/agents/<id>/agent.ts`) holds that part
   ([Text blocks](#text-blocks), [Assist jobs](#assist-jobs)).
 - The shape of the manifest and of what a plugin registers through is pinned for format
-  version 3. Changing it fails Koloft's typecheck until the change is pinned or the version
+  version 5. Changing it fails Koloft's typecheck until the change is pinned or the version
   goes up ([Format version](#format-version)).
 - A change that adds a registration (a moment, a slot, a UI entry, a command, a setting) or
   changes a pinned shape updates this page, and the pin in `test/unit/pluginFormat.test.ts`,
@@ -254,7 +254,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `3` | the format version this manifest is written for |
+| `formatVersion` | the number `5` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -805,7 +805,6 @@ every agent then fills.
 | Kind | What kind of job | Jobs today |
 |---|---|---|
 | `smallAndQuick` | a job that is small and has to come back quickly | `title`, `handover`, `docs` |
-| `judgesAReply` | a job that reads a whole reply and judges it | `turn` |
 | `picksFromAList` | a job that picks the right one from a list of names | `route` |
 
 This is the Butler plugin's one job, in `src/plugins/butler/shared/assistJobs.ts`:
@@ -842,7 +841,6 @@ These are the jobs today:
 |---|---|---|
 | `title` | Sessions core | Name a new session |
 | `handover` | Sessions core | Translate a handover |
-| `turn` | Sessions core | After each turn |
 | `docs` | Workbench | Pick the documents to show |
 | `route` | Butler | Route what you type in ⌘P |
 
@@ -896,13 +894,13 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
 | `turn-started` | a tab id | a prompt started a turn | Sessions core, Butler |
-| `turn-ended` | `TurnEnded` | a turn ended | Sessions core, Workbench, Butler, Inbox, Discord |
+| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so) and `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word | a turn ended | Sessions core, Workbench, Butler, Discord |
 | `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core, Inbox |
 | `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Sessions core, Butler, Inbox, Scheduled tasks, Discord |
 | `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
-| `attention-changed` | the attention marks | the attention marks changed | Butler, Inbox |
+| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Butler, Inbox |
 | `tab-stopping` | `TabStopping` | a tab's process is being stopped, to close, restart or sleep | Browser control |
 | `dialog-closed` | a tab id | a Claude Code dialog closed on screen | Sessions core, Discord |
 
@@ -1000,7 +998,7 @@ export const start: PluginStart<
 - `startPlugins(PLUGINS, PLUGIN_STARTS, core, deps)` calls each start once, in the order of the
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
-  calls. Sessions core's gives back `tookTheTurn`, which the butler's and the Inbox's deps read
+  calls. Sessions core's gives back `tookTheTurn`, which the butler's deps read
   when a turn ends. It gives back two parts it builds first, as the app loads, because
   they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions
@@ -1010,12 +1008,12 @@ export const start: PluginStart<
   `subscribeTabSubsystems`, which the app calls
   once Electron is ready to sign up the `TabLifecycle`'s listeners. It also gives back six
   parts it builds as the app loads, which the app's
-  own code calls from then on: `StartedSessions`, `NewsJudge`, `SlashCommands`,
+  own code calls from then on: `StartedSessions`, `StoppedNudge`, `SlashCommands`,
   `TabLifecycle`, `SleepingTabs` and `SessionSync`. Its own moment listeners use two of them,
-  `NewsJudge` and `SlashCommands`. The judge has one verdict listener: the deps hand it in
-  as `onVerdict`, and the start signs it up right after it builds the judge. It gives back
+  `StoppedNudge` and `SlashCommands`. It gives back
   the `AttentionTracker` it builds as the app loads (from last run's marks,
-  with the five functions its deps hand in set on it right after; the app sets a sixth,
+  with the four functions its deps hand in set on it right after, and two from its own parts,
+  `turnIsItsStarters` and `onlyAnsweredANudge`; the app sets one more,
   `turnTakenElsewhere`, once Electron is ready, from Discord's `turnTakenOnDiscord`), which
   the app's own code tells of each turn, ask and tab and reads the marks from, and `buildAsks`, `buildInstructionAsks`, `buildHandOver`
   and `buildWorkspaces`,
@@ -1037,7 +1035,7 @@ export const start: PluginStart<
   ready, and the CDP relay's functions the app calls (`setRelayEnabled`, `writeRelayEnv`,
   `relayEndpoint`, `sessionDrivingGuest`, …). Todo's gives back `TODO_NEWS`, which the app
   hands the butler. The Inbox's gives back the `KoloftInbox` it builds, which the app tells
-  when a turn's verdict comes in, a session is deleted or a tab is rebound, and
+  when a session asks, a session is deleted or a tab is rebound, and
   `flushInbox`, which the app calls as it quits. Scheduled tasks' gives back `buildRunner`,
   which builds its `CronRunner` once Electron is ready, and `stop`. Passwords and sign-in's
   gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and the
@@ -1111,7 +1109,7 @@ object, which `src/main/index.ts` builds and hands in. A part built by the plugi
 function gets its deps through the start's `deps`, as Workbench's web-page parts,
 Browser control's `CdpOps`, Sessions core's `SessionRuntime`, `SessionBackends`,
 `AttentionTracker`, `StartedSessions`,
-`NewsJudge`, `SlashCommands`, `SleepingTabs` and `SessionSync` (its `TabLifecycle` takes
+`StoppedNudge`, `SlashCommands`, `SleepingTabs` and `SessionSync` (its `TabLifecycle` takes
 no deps), the Inbox's `Inbox` and
 `KoloftInbox` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
@@ -1158,7 +1156,13 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `3`. Version 3 took out the `sidebar-foot`
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `5`. Version 5 took out the `judgesAReply`
+kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of
+`attention-changed` may carry `questionOfANudge`; a mark may since also carry
+`questionInFull`, with no new version. Version 4 changed what a mark that
+`attention-changed` carries means: a mark asks the owner only when its kind is `approval` or it
+has `wasAsking`; any other mark is news, and `seen` says the owner has looked at it. The `fyi`
+field is gone. Version 3 took out the `sidebar-foot`
 place of a `ui` entry and the `turn-about-to-end` kind of `hookMomentRules`. Version 2 took out everything a
 manifest wrote by an agent's name: a text block's own text for one agent or one model, and a
 job's model for each agent. It also changed what `question-asked` carries and what a

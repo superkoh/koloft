@@ -74,6 +74,7 @@ import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { errorText } from '@core/errorText'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
+import { attachedToAnAgentThatKeptRunning } from '../../../main/tabIds'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import {
@@ -950,7 +951,8 @@ export class ClaudeBackend implements SessionBackend {
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
-    return report.tmux ? this.tabRunningTmux(report.tmux) : undefined
+    const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
+    return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {

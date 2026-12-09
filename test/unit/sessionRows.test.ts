@@ -10,7 +10,10 @@ import {
   isOrphanRow,
   marqueeAnim,
   mixesBackends,
-  nextWaitingTab,
+  askedBeforeItStopped,
+  askingInTurnAfter,
+  tabOfMark,
+  unreadMarkClass,
   paneWidthFromDrag,
   PREVIEW_CARD_WIDTH_PX,
   previewCardFits,
@@ -625,47 +628,83 @@ describe('mixesBackends (when a row list shows method icons)', () => {
   })
 })
 
-describe('nextWaitingTab (⌘J and the bell: walk the waiting sessions, longest wait first)', () => {
-  const tabs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+describe('askingInTurnAfter (⌘J and the bell: walk the sessions asking the owner, longest wait first)', () => {
+  const asks = (tabId: string, at: number): AttentionEvent => ({ tabId, kind: 'approval', at })
+  const nextAsking = (
+    pending: AttentionEvent[],
+    activeTab: { id: string; sessionId?: string } | undefined
+  ): AttentionEvent | undefined => askingInTurnAfter(pending, activeTab)[0]
 
-  it('picks the oldest mark of any kind, whatever order the list holds them in', () => {
+  it('lists every asking session in the order to try them, the one you are on last, so one that leads to no tab and no row is passed by for the next', () => {
+    const pending = [asks('c', 30), asks('a', 10), asks('b', 20)]
+    const inTurn = (from: string | undefined): string[] =>
+      askingInTurnAfter(pending, from ? { id: from } : undefined).map((e) => e.tabId)
+    expect(inTurn('a')).toEqual(['b', 'c', 'a'])
+    expect(inTurn(undefined)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('picks the session that has asked longest, whatever order the list holds them in, and never one that only has news', () => {
     const pending: AttentionEvent[] = [
-      { tabId: 'a', kind: 'turn-done', at: 30 },
+      asks('a', 30),
       { tabId: 'b', kind: 'exited', at: 10 },
-      { tabId: 'c', kind: 'approval', at: 20 }
+      { tabId: 'd', kind: 'turn-done', at: 5 },
+      asks('c', 20)
     ]
-    expect(nextWaitingTab(pending, null, tabs)).toBe('b')
+    expect(nextAsking(pending, undefined)?.tabId).toBe('c')
   })
 
-  it('from a waiting tab goes to the one that waited next longest, and from the last back to the first', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'c', kind: 'turn-done', at: 30 },
-      { tabId: 'a', kind: 'turn-done', at: 10 },
-      { tabId: 'b', kind: 'turn-done', at: 20 }
-    ]
-    expect(nextWaitingTab(pending, 'a', tabs)).toBe('b')
-    expect(nextWaitingTab(pending, 'b', tabs)).toBe('c')
-    expect(nextWaitingTab(pending, 'c', tabs)).toBe('a')
+  it('from an asking tab goes to the one that asked next longest, and from the last back to the first', () => {
+    const pending = [asks('c', 30), asks('a', 10), asks('b', 20)]
+    expect(nextAsking(pending, { id: 'a' })?.tabId).toBe('b')
+    expect(nextAsking(pending, { id: 'b' })?.tabId).toBe('c')
+    expect(nextAsking(pending, { id: 'c' })?.tabId).toBe('a')
   })
 
-  it('skips a mark whose tab is gone, so the press lands on a live session instead of silently clearing that mark', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'gone', kind: 'turn-done', at: 1 },
-      { tabId: 'c', kind: 'approval', at: 20 }
-    ]
-    expect(nextWaitingTab(pending, null, tabs)).toBe('c')
+  it('a session that was asking when it stopped is walked too, and found on the tab that now holds it, such as one restored asleep under a new id', () => {
+    const asleep: AttentionEvent = {
+      tabId: 'before-restart',
+      kind: 'turn-done',
+      wasAsking: true,
+      at: 1,
+      sessionId: 's-1'
+    }
+    const pending = [asleep, asks('a', 2)]
+    const tabs = [{ id: 'a' }, { id: 'asleep-1', sessionId: 's-1' }]
+    expect(tabOfMark(nextAsking(pending, tabs[0])!, tabs)?.id).toBe('asleep-1')
+    expect(nextAsking(pending, tabs[1])?.tabId).toBe('a')
+    expect(tabOfMark(asleep, [{ id: 'a' }])).toBeUndefined()
   })
 
-  it('finds a mark from the last run on the tab that now holds its session, such as one restored asleep under a new id', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'before-restart', kind: 'turn-done', at: 1, sessionId: 's-1' }
-    ]
-    expect(nextWaitingTab(pending, null, [{ id: 'asleep-1', sessionId: 's-1' }])).toBe('asleep-1')
+  it('stays on the tab you are on when it is the only one asking, and answers nothing when none asks', () => {
+    expect(nextAsking([{ tabId: 'a', kind: 'turn-done', at: 1 }], undefined)).toBeUndefined()
+    expect(nextAsking([asks('a', 1)], { id: 'a' })?.tabId).toBe('a')
+  })
+})
+
+describe('the mark a row shows', () => {
+  const mark = (more: Partial<AttentionEvent>): AttentionEvent => ({
+    tabId: 't',
+    kind: 'turn-done',
+    at: 1,
+    ...more
   })
 
-  it('stays on the tab you are on when it is the only one waiting, and answers nothing when none waits', () => {
-    expect(nextWaitingTab([], null, tabs)).toBeUndefined()
-    expect(nextWaitingTab([{ tabId: 'a', kind: 'turn-done', at: 1 }], 'a', tabs)).toBe('a')
+  it('is the dot for a session that asks or was asking, the ring for news nobody has seen, and nothing once it is seen', () => {
+    expect(unreadMarkClass(mark({ kind: 'approval' }))).toBe('ws-tab-unread')
+    expect(unreadMarkClass(mark({ wasAsking: true }))).toBe('ws-tab-unread')
+    expect(unreadMarkClass(mark({}))).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass(mark({ kind: 'exited' }))).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass(mark({ seen: true }))).toBeUndefined()
+    expect(unreadMarkClass(undefined)).toBeUndefined()
+  })
+
+  it('a row whose session asked and then lost its question shows the sentence it asked, whether it runs again, sleeps or is gone, until it works', () => {
+    const asked = mark({ wasAsking: true, asked: 'Which fix?' })
+    for (const shown of ['cold', 'st-waiting', 'st-idle', 'st-pending'])
+      expect(askedBeforeItStopped(shown, asked)).toBe('Which fix?')
+    expect(askedBeforeItStopped('st-working', asked)).toBeUndefined()
+    expect(askedBeforeItStopped('st-working st-bg-run', asked)).toBeUndefined()
+    expect(askedBeforeItStopped('cold', mark({ asked: 'Which fix?' }))).toBeUndefined()
   })
 })
 
@@ -728,10 +767,14 @@ describe('rowLookups (which tab, live session and attention mark belong to a sid
     expect(look.sessionOn('pty-none')).toBeUndefined()
   })
 
-  it('a row’s attention mark is the earliest one naming its session or its tab', () => {
-    expect(look.attentionOn('s-1', 'pty-1')).toBe(bySession)
+  it('a row’s attention mark is one naming its session or its tab: the one asking the owner before unseen news, unseen news before seen, the earliest among equals', () => {
+    expect(look.attentionOn('s-1', 'pty-1')).toBe(byTab)
+    expect(look.attentionOn('s-1', undefined)).toBe(bySession)
     expect(look.attentionOn('s-other', 'pty-1')).toBe(byTab)
     expect(look.attentionOn('s-other', undefined)).toBeUndefined()
-    expect(rowLookups([], [], [byTab, bySession]).attentionOn('s-1', 'pty-1')).toBe(byTab)
+    const seen: AttentionEvent = { tabId: 'pty-1', kind: 'turn-done', at: 1, seen: true }
+    const later: AttentionEvent = { ...bySession, tabId: 'pty-y', at: 9 }
+    expect(rowLookups([], [], [seen, bySession, later]).attentionOn('s-1', 'pty-1')).toBe(bySession)
+    expect(rowLookups([], [], [seen]).attentionOn('s-1', 'pty-1')).toBe(seen)
   })
 })

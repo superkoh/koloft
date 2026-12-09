@@ -3,6 +3,8 @@ export const AWAY_AFTER_MS = 5 * 60_000
 const INPUT_IS_THE_MACS_WITHIN_SECONDS = 1
 const HANDS_RECHECKED_AFTER_MS = 1000
 
+const STAYED = { cameBack: false }
+
 const HANDS_ON = new Set(['mouseDown', 'mouseMove', 'mouseWheel', 'rawKeyDown', 'keyDown'])
 
 export function isHandsOn(inputType: string): boolean {
@@ -28,13 +30,15 @@ export class Presence {
     this.lastHands = this.d.now() - this.d.macIdleSeconds() * 1000
   }
 
-  handsOn(): void {
+  handsOn(): { cameBack: boolean } {
     const now = this.d.now()
-    if (now - this.lastAsked < HANDS_RECHECKED_AFTER_MS) return
+    if (now - this.lastAsked < HANDS_RECHECKED_AFTER_MS) return STAYED
     this.lastAsked = now
-    if (this.d.macIdleSeconds() > INPUT_IS_THE_MACS_WITHIN_SECONDS) return
+    if (this.d.macIdleSeconds() > INPUT_IS_THE_MACS_WITHIN_SECONDS) return STAYED
+    const cameBack = this.away()
     this.lastHands = now
     this.locked = false
+    return { cameBack }
   }
 
   screenLocked(): void {
@@ -79,8 +83,8 @@ export class OwnerPresence {
     this.hands.macLastUsed()
   }
 
-  handsOn(): void {
-    this.hands.handsOn()
+  handsOn(): { cameBack: boolean } {
+    return this.hands.handsOn()
   }
 
   screenLocked(): void {

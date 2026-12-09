@@ -158,9 +158,9 @@ describe('Koloft Assist', () => {
     const claude = recordingBinary('claude', 'NEWS')
     const codex = recordingBinary('codex', 'NEWS')
     await assistWith(
-      { backend: 'codex', rows: { turn: { backend: 'claude', model: 'opus', effort: 'high' } } },
+      { backend: 'codex', rows: { route: { backend: 'claude', model: 'opus', effort: 'high' } } },
       { claude: claude.bin, codex: codex.bin }
-    )({ ...JOB, row: 'turn' })
+    )({ ...JOB, row: 'route' })
     expect(
       read(claude.log + '.argv')!
         .split('\n')
@@ -175,13 +175,13 @@ describe('Koloft Assist', () => {
     const reply = await koloftAssist({
       picks: picksOf({
         backend: 'agy',
-        rows: { turn: { backend: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } }
+        rows: { route: { backend: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } }
       }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
       target: async () => ({ binary: agy.bin, env: {}, done: nothingToCleanUp }),
       onThisAccount: async () => ({ model: 'gemini-4-argon' })
-    })({ ...JOB, row: 'turn' })
+    })({ ...JOB, row: 'route' })
     expect(reply).toBe('NEWS')
     const argv = read(agy.log + '.argv')!
       .trim()
@@ -274,7 +274,7 @@ describe('Koloft Assist', () => {
         { codex: codex.bin }
       )({
         ...JOB,
-        row: 'turn'
+        row: 'route'
       })
       expect(reply?.trim()).toBe('ACT')
       expect(codex.models()).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
@@ -305,7 +305,7 @@ describe('Koloft Assist', () => {
         `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\necho "ERROR: not signed in" >&2\nexit 1\n`,
         { mode: 0o755 }
       )
-      const reply = await assistWith({ backend: 'codex' }, { codex: bin })({ ...JOB, row: 'turn' })
+      const reply = await assistWith({ backend: 'codex' }, { codex: bin })({ ...JOB, row: 'route' })
       expect(reply).toBeNull()
       expect(read(runs)?.trim().split('\n')).toHaveLength(1)
     })
@@ -313,9 +313,9 @@ describe('Koloft Assist', () => {
     it('answers nothing, with no second run, when the owner picked that model', async () => {
       const codex = codexWithout('gpt-6-astra')
       const reply = await assistWith(
-        { backend: 'codex', rows: { turn: { backend: 'codex', model: 'gpt-6-astra' } } },
+        { backend: 'codex', rows: { route: { backend: 'codex', model: 'gpt-6-astra' } } },
         { codex: codex.bin }
-      )({ ...JOB, row: 'turn' })
+      )({ ...JOB, row: 'route' })
       expect(reply).toBeNull()
       expect(codex.models()).toEqual(['gpt-6-astra'])
     })

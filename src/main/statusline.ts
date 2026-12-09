@@ -16,7 +16,7 @@ export {
   type StatuslinePaths
 } from './statuslineParts'
 
-// CC§6 PLATFORM§36
+// CC§6 AGY§11 PLATFORM§36
 const PROMPT_CACHE_SEGMENT_COMMAND = String.raw`p=$(sed -n 's/.*"prompt_cache":{\([^}]*\).*/\1/p')
 case $p in ''|*'"caching_observed":false'*) exit 0 ;; *'"warm":false'*) echo 'cache cold'; exit 0 ;; esac
 e=$(expr "$p" : '.*"expires_at":\([0-9][0-9]*\)')

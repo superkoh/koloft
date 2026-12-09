@@ -6,7 +6,8 @@ import {
   test,
   expect,
   launchApp,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
+  pendingAttention,
   quitAndClose,
   triggerRestart
 } from './helpers/app'
@@ -532,7 +533,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
   for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
     const there = ON_THE_MACHINE[agent.label]
 
-    test(`a remote ${agent.label} session’s unread red dot survives a Koloft restart, stays when the row is clicked in a focused window, and goes once the session works again`, async ({
+    test(`the hollow ring of a remote ${agent.label} turn nobody saw survives a Koloft restart, goes out when the row is clicked in a focused window with the owner at the Mac, and its mark goes once the session works again`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -545,7 +546,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await addRemoteWorkspace(page, env)
         id = await startOnTheMachine(page, agent)
         const row = wsRows(page, REMOTE_WS_NAME).first()
-        const unread = row.locator('.ws-tab-unread')
+        const unread = row.locator('.ws-tab-unread.just-done')
         await there.longTurn(env, page)
         await expect(row).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
         await expect(unread).toHaveCount(0)
@@ -567,13 +568,14 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
           timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
         })
         expect(await boundInTheRemoteRow(page2)).toBe(id)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+        await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
 
-        await pretendWindowFocused(app2)
+        await ownerWatchesTheWindow(app2, env)
         await switchToRow(page2, row)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+        await expect(row.locator('.ws-tab-unread')).toHaveCount(0)
+        expect(await pendingAttention(page2)).toMatchObject([{ kind: 'turn-done', seen: true }])
         await there.longTurn(env, page2)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(0, { timeout: 60_000 })
+        await expect.poll(() => pendingAttention(page2), { timeout: 60_000 }).toEqual([])
       } finally {
         await quitAndClose(app2)
       }

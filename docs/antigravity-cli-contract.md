@@ -766,6 +766,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
     input = prompt − cached tokens, output = answer + thinking tokens;
     `context_window_size` is 1048576.
+  - **On the API-key route (Linux build) there is no prompt-cache key: nothing says
+    whether the cache is warm or when it expires.** The only cache facts are the token
+    counts in `context_window.current_usage` (`cache_read_input_tokens` took the server's
+    `cachedContentTokenCount`, 8000; `cache_creation_input_tokens` stayed 0); no
+    `prompt_cache` object, no expiry time, no TTL (time to live) key. 2026-12-08, agy
+    1.5.26 (build `1.5.26-5842117080252416`, Linux arm64 from the manifest, sha512
+    checked), Docker `koloft-probe-muse-agy` `--network none`, tmux, a fake Gemini server
+    whose every answer reported `cachedContentTokenCount` 8000 of 9000 prompt tokens; one
+    script set as both status line and title logged all 19 inputs over launch and two
+    turns (7 carrying the 8000), 1 run.
+    Not probed: the Google sign-in route; the macOS build.
   - The first two inputs at launch (`authenticating`) carry `"model":null` (1.4.0).
 - The scripts run at start and on each state change only: none in 25 s idle, 5 in a
   12 s turn.
@@ -1937,7 +1948,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   before the prompt. A short naming prompt, one at a time, three runs each (seconds): no
   `--model` 10.1 / 11.2 / 11.8 (178–243 thinking tokens), `gemini-3.8-flash` `low` 4.1 /
   4.5 / 5.8 (0), `gemini-4-argon` `low` 6.7 / 7.5 / 13.0 (0). On the owner's 86
-  hand-labelled end-of-turn replies (`src/plugins/sessions/main/turnNews.ts` as shipped, three runs each,
+  hand-labelled end-of-turn replies (judged by a job Assist no longer has, three runs each,
   four at a time, 60 s allowed): no `--model` 82 / 83 / 84 right, no reply that asks the
   owner read as news, mean 18.8 s, 25–29 of 65 calls over 15 s and 6–7 more over 60 s;
   `gemini-4-argon` `medium` 84 / 83 / 83 right, 2–3 asks read as news (two of them in
@@ -1989,6 +2000,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
   and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
   from the three that left.
+- **The model names a signed-in account records, and their prices** (2026-12-09, read
+  only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
+  2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
+  always the configured id with its effort cut off: configured `gemini-4-argon-high` →
+  calls `gemini-4-argon-d` (756 calls, 2026-10-25 to 11-06), `gemini-4-argon-low` and
+  `-medium` → `gemini-4-argon` (125); `gemini-4-hydrogen-tiered-high` →
+  `gemini-4-hydrogen-tiered-high` (7,804, 2026-11-18 to 11-19); `gemini-3.8-flash-tiered`
+  → `gemini-3.8-flash-tiered` (947, 2026-11-04 to 11-05); `gemini-4-carbon-high` and
+  `-medium` → `gemini-4-carbon` (2,108); `gemini-4-neon-high` → `gemini-4-neon` (1,253);
+  `claude-opus-5-5-high` → `claude-opus-5-5-high` (108). So a price is looked up with
+  `-tiered` and `-d` cut off as well as the effort. Google's Gemini API price page
+  (aistudio.google.com/docs/pricing, read that day, Standard paid tier, USD per 1M
+  tokens, input / cached input / output, no prompt-size tiers): Carbon 4 / 0.20 / 20,
+  Neon 3 / 0.15 / 15, Hydrogen 1.50 / 0.075 / 7.50, Argon 4 / 0.20 / 20 (marked
+  deprecated: from 2026-12-15 requests to it route to Carbon at Carbon rates). Its models
+  page gives Carbon, Neon and Hydrogen a 1M-token context window, and Argon's own page
+  1,048,576 tokens. 3.8 and 3.6 Flash
+  read 0.75 / 0.075 / 3.75 through 2026-12-31 and 1.50 / 0.15 / 7.50 from 2027-01-01;
+  3.7 Flash and the `gemini-pro-orchestrator` ids have no row there.
 
 ## §22 Errors and retries
 

@@ -42,13 +42,16 @@ export function butlerFollowsEachTurn(
       marked(): void
     }>
     tookTheTurn(tabId: string): boolean
+    startedByANudge(tabId: string): boolean
     butlerTabChanged(): void
   }
 ): void {
-  moments.listen(plugin.id, TURN_STARTED, (tabId) => d.digest()?.prompted(tabId))
-  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) =>
-    d.digest()?.turnEnded(tabId, turn.reply, d.tookTheTurn(tabId))
-  )
+  moments.listen(plugin.id, TURN_STARTED, (tabId) => {
+    if (!d.startedByANudge(tabId)) d.digest()?.prompted(tabId)
+  })
+  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn, onlyAnsweredANudge }) => {
+    if (!onlyAnsweredANudge) d.digest()?.turnEnded(tabId, turn.reply, d.tookTheTurn(tabId))
+  })
   moments.listen(plugin.id, SESSION_BOUND, ({ tabId, key }) => {
     const butler = d.butler()
     butler?.onBound(tabId, key)

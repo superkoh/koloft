@@ -838,9 +838,9 @@ describe('an Antigravity account', () => {
     expect(touched).toEqual([])
   })
 
-  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
+  it('never has its strongest model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
     const touched: string[] = []
-    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
+    expect(accountsTouching(touched, signInFails()).standInForTheStrongestModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

@@ -1,0 +1,1111 @@
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import { pathToFileURL } from 'url'
+import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
+import {
+  agyTranscript,
+  annotationFile,
+  type SummaryRow
+} from '../../../../src/agents/agy/main/agyStore'
+import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
+import type { Machine } from '../../../../src/main/host/machine'
+import type { SessionEvent } from '../../../../src/shared/sessionEvent'
+import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
+
+vi.mock('../../../../src/main/cliRuntime', async () => ({
+  resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
+}))
+
+vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
+  launchAgy: async (_on: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> => {
+    machine.launches.push(spec)
+    return {
+      attach: machine.attach,
+      tmuxName: spec.resumeId ? `k-${spec.resumeId}` : `m-${spec.tabId}-t`,
+      spawnCwd: home,
+      shell: '/bin/zsh',
+      launchCommand: () => 'ssh devbox',
+      resized: () => undefined
+    }
+  },
+  readAgyConfig: async () => machine.config,
+  agyHeldElsewhere: async () => machine.held,
+  agyConversationTitle: async (_on: Machine, id: string) => {
+    machine.titleReads++
+    return (
+      machine.titles[id] ??
+      (machine.rows as { conversation_id?: string; title?: string }[]).find(
+        (r) => r.conversation_id === id && r.title
+      )?.title
+    )
+  },
+  agyConversations: async () => machine.rows as SummaryRow[],
+  agySend: async () => false
+}))
+
+import {
+  A,
+  B,
+  CHILD,
+  b64,
+  state,
+  REMOTE_WS,
+  LISTED_TITLE_READ_SETTLES_MS,
+  TITLE_LANDS_AFTER_THE_TURN_MS,
+  STANDING_CRON,
+  TIMER,
+  killTask,
+  daemon,
+  command,
+  home,
+  repo,
+  gemini,
+  sessions,
+  runtime,
+  fake,
+  machine,
+  mirror,
+  streamFrame,
+  events,
+  tabEnv,
+  say,
+  sent,
+  hook,
+  title,
+  hooksTaken,
+  launch,
+  boundTab,
+  MADE_AT_STEP,
+  writesBeforeTheResume,
+  storedMember,
+  useAgySessions
+} from '../../helpers/agySessions'
+
+useAgySessions()
+
+describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
+  it("turns agy's status frames into a turn starting, an approval or a question waiting, and the turn ending", async () => {
+    const id = await boundTab()
+    say(id, state('working'))
+    expect(runtime.statusOf(id)).toBe('working')
+    say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: ls')}`))
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    say(id, state('error', `:msg=${b64('Error 500')}`))
+    const shown = vi
+      .mocked(sessions['deps'].events)
+      .mock.calls.map(([, e]) => e)
+      .filter((e) => ['prompt', 'notify', 'stop'].includes(e.type))
+    expect(shown).toEqual([
+      { type: 'stop' },
+      { type: 'prompt' },
+      { type: 'notify', need: 'approval' },
+      { type: 'notify', need: 'input' },
+      { type: 'stop' }
+    ])
+  })
+
+  it('names a new conversation with the title agy makes up for it in its list, without waiting for a /rename', async () => {
+    const id = await boundTab()
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'Tidy the readme',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    say(id, state('working'))
+    say(id, state('done'))
+    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Tidy the readme'))
+    expect(sessions.rows(repo)[0].title).toBe('Tidy the readme')
+  })
+
+  it('takes the title agy makes up even when it reaches agy’s list a few seconds after a short turn ends', async () => {
+    const id = await boundTab()
+    say(id, state('working'))
+    say(id, state('done'))
+    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'Tidy the readme',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Tidy the readme'), {
+      timeout: 3000
+    })
+  })
+
+  it('picks up a title that lands more than a second into the first turn without waiting for the turn to end, even from annotations while step_count is still 0', async () => {
+    const id = await boundTab()
+    say(id, state('working'))
+    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: '',
+        step_count: 0,
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    const ann = annotationFile(gemini, A)
+    fs.mkdirSync(path.dirname(ann), { recursive: true })
+    fs.writeFileSync(ann, 'title:"First turn title"')
+    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('First turn title'), {
+      timeout: 3000
+    })
+    expect(sessions.rows(repo)[0].title).toBe('First turn title')
+  })
+
+  it('syncs a placeholder live title when refreshHistory reads a real title, without clobbering an already-known title with a preview', async () => {
+    await boundTab()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'Refreshed title',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    await sessions.refreshHistory()
+    expect(sessions.rows(repo)[0].title).toBe('Refreshed title')
+    expect(sessions.list()[0].title).toBe('Refreshed title')
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: '',
+        preview: 'first prompt preview text',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    await sessions.refreshHistory()
+    expect(sessions.rows(repo)[0].title).toBe('Refreshed title')
+    expect(sessions.list()[0].title).toBe('Refreshed title')
+  })
+
+  it('picks up a remote Antigravity conversation title mid-turn through agyConversationTitle and does not restart the working chase on repeat working state updates', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const log = path.join(mirror, `${id}.agy.jsonl`)
+    fs.writeFileSync(
+      log,
+      [
+        JSON.stringify({ conversation_id: A, agent_state: 'working' }),
+        JSON.stringify({ conversation_id: A, agent_state: 'working' })
+      ].join('\n') + '\n'
+    )
+    sessions.mirrorPulled('devbox')
+    expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+    await new Promise((resolve) => setTimeout(resolve, TITLE_LANDS_AFTER_THE_TURN_MS))
+    const readsBeforeTitle = machine.titleReads
+    expect(readsBeforeTitle).toBeGreaterThanOrEqual(1)
+    expect(readsBeforeTitle).toBeLessThanOrEqual(2)
+    machine.titles[A] = 'Remote first turn title'
+    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Remote first turn title'), {
+      timeout: 3000
+    })
+  })
+
+  // AGY§16
+  it('a launch given a name keeps it over the title agy makes up, and renames the conversation in agy to it once agy has listed its own', async () => {
+    fake.apiAnswers = true
+    const { id } = await launch({ name: 'Docs pass' })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    say(id, state('working'))
+    say(id, state('done'))
+    const listed = (rowTitle: string): void =>
+      writeSummaries(gemini, [
+        {
+          conversation_id: A,
+          title: rowTitle,
+          workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+        }
+      ])
+    listed('Tidy the readme')
+    await vi.waitFor(
+      () =>
+        expect(sent('UpdateConversationAnnotations')).toContainEqual({
+          cascadeId: A,
+          annotations: { title: 'Docs pass' },
+          mergeAnnotations: true
+        }),
+      { timeout: 3000 }
+    )
+    expect(sessions.list()[0].title).toBe('Docs pass')
+    listed('Docs pass')
+    say(id, state('working'))
+    say(id, state('done'))
+    await sessions.refreshHistory()
+    await vi.waitFor(() => expect(sessions.rows(repo)[0].title).toBe('Docs pass'))
+    expect(sessions.list()[0].title).toBe('Docs pass')
+  })
+
+  it("the owner's own /rename in agy before Koloft has renamed the conversation wins over the name given at launch", async () => {
+    fake.apiAnswers = true
+    const { id } = await launch({ name: 'Docs pass' })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    title(id, { conversation_id: A, conversation_title: 'My own title' })
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'My own title',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    say(id, state('working'))
+    say(id, state('done'))
+    await new Promise((resolve) => setTimeout(resolve, LISTED_TITLE_READ_SETTLES_MS))
+    expect(sessions.list()[0].title).toBe('My own title')
+    await sessions.refreshHistory()
+    expect(sessions.rows(repo)[0].title).toBe('My own title')
+    expect(sent('UpdateConversationAnnotations')).toEqual([])
+  })
+
+  it('a name given at launch is dropped once /clear moves the tab to a new conversation, which takes the title agy makes up', async () => {
+    fake.apiAnswers = true
+    const { id } = await launch({ name: 'Docs pass' })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    writeSummaries(gemini, [
+      {
+        conversation_id: B,
+        title: 'Next thing',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    say(id, state('working'))
+    say(id, state('done'))
+    await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Next thing'), { timeout: 3000 })
+    expect(sent('UpdateConversationAnnotations')).toEqual([])
+  })
+
+  it("hands on a finished turn's reply with the owner's own words, and its tokens and cost for the model agy reports", async () => {
+    const id = await boundTab()
+    appendConversation(gemini, A, [
+      { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+      {
+        type: 'PLANNER_RESPONSE',
+        content: 'Fixed.',
+        input_tokens: 1000,
+        output_tokens: 200,
+        cache_read_tokens: 500
+      }
+    ])
+    say(id, state('working') + state('done', `:msg=${b64('Fixed.')}`))
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+    const [ended] = events('turn-ended') as Extract<SessionEvent, { type: 'turn-ended' }>[]
+    expect(ended.turn.said.map((s) => s.text)).toEqual(['fix the docs'])
+    expect(ended.turn.reply).toBe('Fixed.')
+    const [{ usage }] = events('usage') as Extract<SessionEvent, { type: 'usage' }>[]
+    expect(usage).toMatchObject({
+      inTok: 1000,
+      outTok: 200,
+      cacheReadTok: 500,
+      cacheWriteTok: 0,
+      ctxPct: 0.12,
+      model: 'gemini-3.1-pro-low'
+    })
+    expect(usage.costUsd).toBeCloseTo((1000 * 2 + 200 * 12 + 500 * 0.2) / 1e6, 10)
+    const costFile = tabEnv(id).KOLOFT_AGY_COST!
+    await vi.waitFor(() => expect(fs.readFileSync(costFile, 'utf8')).toBe(String(usage.costUsd)))
+  })
+
+  // ADR-0031 AGY§12
+  it("tells the model the language of the owner's latest words before each model call, so agy replies in it", async () => {
+    const id = await boundTab()
+    appendConversation(gemini, A, [
+      { type: 'USER_INPUT', content: ownerTyped('先别改代码，帮我查一下') }
+    ])
+    const out = hook(id, 'PreInvocation', { transcriptPath: agyTranscript(gemini, A) })
+    expect(JSON.parse(out).injectSteps[0].ephemeralMessage).toMatch(/^The user writes Chinese\. /)
+  })
+
+  it('lists each file agy wrote or edited, with its added and removed lines, and not a file it only read', async () => {
+    const id = await boundTab()
+    const made = path.join(repo, 'new.md')
+    fs.writeFileSync(made, 'a\nb\nc\n')
+    hook(id, 'PostToolUse', { toolCall: { name: 'view_file', args: { AbsolutePath: made } } })
+    hook(id, 'PostToolUse', {
+      toolCall: {
+        name: 'write_to_file',
+        args: { TargetFile: made, CodeContent: JSON.stringify('a\nb\nc\n') }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
+    const edited = path.join(repo, 'old.md')
+    fs.writeFileSync(edited, 'y\nz\nw\n')
+    appendConversation(gemini, A, [
+      {
+        type: 'GENERIC',
+        content: `Edited file://${edited}\n[diff_block_start]\n@@ -1,2 +1,3 @@\n-x\n+y\n+z\n w\n[diff_block_end]`
+      }
+    ])
+    hook(id, 'PostToolUse', {
+      toolCall: { name: 'replace_file_content', args: { TargetFile: JSON.stringify(edited) } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(2))
+    const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
+    expect(files[made]).toMatchObject({ access: 'wrote', added: 3 })
+    expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
+    expect(sessions.list()[0]).toMatchObject({ lastWritten: edited, liveWrites: 2 })
+  })
+
+  // AGY§13
+  it("lists a file agy 1.4.7 wrote with write_file, from its Path, with the Content's lines as added", async () => {
+    const id = await boundTab()
+    const made = path.join(repo, 'made.txt')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    hook(id, 'PostToolUse', {
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
+    expect(sessions.list()[0].files![0]).toMatchObject({ src: made, access: 'wrote', added: 2 })
+    expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
+  })
+
+  // AGY§13
+  it('lists a file agy 1.4.7 edited with edit_file, from its Path, counting only the lines where Target and Replacement differ', async () => {
+    const id = await boundTab()
+    const edited = path.join(repo, 'edited.txt')
+    fs.writeFileSync(edited, 'one\nTWO\n2b\nthree')
+    hook(id, 'PostToolUse', {
+      toolCall: {
+        name: 'edit_file',
+        args: { Path: edited, Target: 'one\ntwo\nthree', Replacement: 'one\nTWO\n2b\nthree' }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
+    expect(sessions.list()[0].files![0]).toMatchObject({
+      src: edited,
+      access: 'wrote',
+      added: 2,
+      removed: 1
+    })
+    expect(sessions.list()[0]).toMatchObject({ lastWritten: edited, liveWrites: 1 })
+  })
+
+  // AGY§13
+  it('does not list a write or edit that agy reports as failed', async () => {
+    const id = await boundTab()
+    const missed = path.join(repo, 'missed.txt')
+    const made = path.join(repo, 'made.txt')
+    fs.writeFileSync(made, 'one\n')
+    hook(id, 'PostToolUse', {
+      toolCall: { name: 'edit_file', args: { Path: missed, Target: 'absent', Replacement: 'x' } },
+      error: 'target not found'
+    })
+    hook(id, 'PostToolUse', {
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\n' } },
+      error: ''
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
+    expect(sessions.list()[0].files![0]).toMatchObject({ src: made })
+    expect(sessions.list()[0]).toMatchObject({ lastWritten: made, liveWrites: 1 })
+  })
+
+  // AGY§8
+  it("a resumed conversation lists the files it wrote before, with their lines, from agy's transcript and as no live write; a write agy reports as failed and a read stay out", async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nw\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(2))
+    const files = Object.fromEntries(sessions.list()[0].files!.map((f) => [f.src, f]))
+    expect(files[made]).toMatchObject({ access: 'wrote', added: 2 })
+    expect(files[edited]).toMatchObject({ access: 'wrote', added: 2, removed: 1 })
+    expect(sessions.list()[0]).toMatchObject({ liveWrites: 0, lastWritten: undefined })
+  })
+
+  // AGY§8 AGY§12
+  it('a write the resumed tab makes while its transcript is read is counted once, by the step agy gives it, and adds to the lines the file had before; the last file written is the live one', async () => {
+    const made = path.join(repo, 'made.txt')
+    const edited = path.join(repo, 'edited.md')
+    fs.writeFileSync(made, 'one\ntwo\n')
+    fs.writeFileSync(edited, 'y\nz\nW\n')
+    appendConversation(gemini, A, writesBeforeTheResume(made, edited, path.join(repo, 'gone.txt')))
+    storedMember(A)
+    const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    hook(id, 'PostToolUse', {
+      stepIdx: MADE_AT_STEP,
+      error: '',
+      toolCall: { name: 'write_file', args: { Path: made, Content: 'one\ntwo\n' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 12,
+      error: '',
+      toolCall: { name: 'edit_file', args: { Path: edited, Target: 'w', Replacement: 'W' } }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0]).toMatchObject({ liveWrites: 2 }))
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].files?.find((f) => f.src === edited)).toMatchObject({
+        added: 3,
+        removed: 2
+      })
+    )
+    expect(sessions.list()[0].files?.find((f) => f.src === made)).toMatchObject({ added: 2 })
+    expect(sessions.list()[0].lastWritten).toBe(edited)
+  })
+
+  it('shows work agy keeps doing after its turn, such as a subagent, until a Stop says it is fully idle', async () => {
+    const id = await boundTab()
+    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
+    expect(sessions.list()[0].background![0]).toMatchObject({ kind: 'agent', state: 'working' })
+    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
+  it("names each command agy left running in the background after its turn, in place of the plain Background work, until it ends; one that finished inside the turn or was declined, so agy's own task list lacks it, never shows, and one the list has stays through the next turn even if no model call followed it", async () => {
+    fake.apiAnswers = true
+    const id = await boundTab()
+    hook(id, 'PreToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2 })
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'PreToolUse', { toolCall: command('echo fast'), stepIdx: 4 })
+    hook(id, 'PostToolUse', { toolCall: command('echo fast'), stepIdx: 4, error: '' })
+    hook(id, 'PreInvocation', { invocationNum: 2 })
+    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'PreToolUse', { toolCall: command('rm -rf build'), stepIdx: 6 })
+    fake.backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-2` } }] }
+    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
+      ])
+    )
+    hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 10 })
+    fake.backgroundTasks = { tasks: [{ conversationId: A, task: { taskId: `${A}/task-10` } }] }
+    title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ label: 'npm test' }])
+    )
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    await hooksTaken(id)
+    expect(sessions.list()[0].background).toMatchObject([{ label: 'npm test' }])
+  })
+
+  it("shows a command agy runs as a daemon as a parked server once the turn is over and agy's own task list has it, through /clear, until it exits, agy kills it or the list loses it, as after a kill from /tasks, which no hook reports; a command still asking, which agy's list lacks, is not one", async () => {
+    fake.apiAnswers = true
+    const id = await boundTab()
+    const listed = (...steps: number[]): void => {
+      fake.backgroundTasks = {
+        tasks: steps.map((n) => ({ conversationId: A, task: { taskId: `${A}/task-${n}` } }))
+      }
+    }
+    const serverIds = (): string[] => (sessions.list()[0].background ?? []).map((item) => item.id)
+    const turnOver = async (conversationId: string, asks: number): Promise<void> => {
+      title(id, { conversation_id: conversationId, agent_state: 'idle', task_count: 1 })
+      await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asks))
+      await hooksTaken(id)
+    }
+    hook(id, 'PreToolUse', { toolCall: daemon('python3 -m http.server 8077'), stepIdx: 2 })
+    hook(id, 'PreToolUse', { toolCall: daemon('npm run watch'), stepIdx: 4 })
+    hook(id, 'PreToolUse', {
+      toolCall: { name: 'run_command', args: { CommandLine: 'sleep 25', WaitMsBeforeAsync: 500 } },
+      stepIdx: 6
+    })
+    title(id, { conversation_id: A, agent_state: 'tool_use', tool_confirmation_pending: true })
+    await hooksTaken(id)
+    expect(sessions.list()[0].background).toBeUndefined()
+    listed(2, 4)
+    await turnOver(A, 1)
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        {
+          id: `${A}/task-2`,
+          kind: 'server',
+          label: 'python3 -m http.server 8077',
+          state: 'waiting'
+        },
+        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+      ])
+    )
+    expect(runtime.statusOf(id)).toBe('waiting')
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
+    expect(serverIds()).toHaveLength(2)
+    hook(id, 'PostToolUse', { conversationId: A, toolCall: daemon('x'), stepIdx: 2 })
+    await hooksTaken(id)
+    expect(serverIds()).toEqual([`${A}/task-4`])
+    hook(id, 'PreToolUse', { conversationId: B, toolCall: daemon('npm run dev'), stepIdx: 3 })
+    hook(id, 'PostToolUse', {
+      conversationId: B,
+      stepIdx: 5,
+      error: '',
+      toolCall: killTask('task-3')
+    })
+    listed(4)
+    await turnOver(B, 3)
+    expect(serverIds()).toEqual([`${A}/task-4`])
+    listed()
+    await turnOver(B, 4)
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
+  it('keeps a tab that set a standing cron, which agy reports fully idle, from closing as idle until the cron has fired for the last time', async () => {
+    const id = await boundTab()
+    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(false)
+    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(true)
+    hook(id, 'PostToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(false)
+  })
+
+  it('keeps holding the tab for a timer after /clear moves it on, since the timer still fires in the old conversation, and lets go once it has', async () => {
+    const id = await boundTab()
+    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 2 })
+    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
+    await hooksTaken(id)
+    title(id, { conversation_id: B })
+    say(id, state('idle'))
+    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
+    expect(await runtime.stillWorking(id)).toBe(true)
+    hook(id, 'PostToolUse', { toolCall: TIMER, stepIdx: 2 })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(false)
+  })
+
+  it('lets go of a standing cron agy killed, by its full or its short task id, and not after a kill that failed', async () => {
+    const id = await boundTab()
+    hook(id, 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' })
+    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 5 })
+    hook(id, 'PreInvocation', { invocationNum: 2 })
+    hook(id, 'PostToolUse', {
+      stepIdx: 8,
+      error: 'no such task',
+      toolCall: killTask(`${A}/task-2`)
+    })
+    hook(id, 'PostToolUse', { stepIdx: 9, error: '', toolCall: killTask(`${A}/task-2`) })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(true)
+    hook(id, 'PostToolUse', { stepIdx: 10, error: '', toolCall: killTask('task-5') })
+    await hooksTaken(id)
+    expect(await runtime.stillWorking(id)).toBe(false)
+  })
+
+  it('tracks concurrent command, subagent, and non-daemon schedule without suppressing subagents or timers, and prunes declined schedule calls', async () => {
+    const id = await boundTab()
+    say(id, state('working'))
+    hook(id, 'PreToolUse', { toolCall: command('sleep 30'), stepIdx: 2 })
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'PreToolUse', {
+      stepIdx: 3,
+      toolCall: {
+        name: 'invoke_subagent',
+        args: { Subagents: [{ TypeName: 'self', Role: 'Verify tests', Prompt: 'Run unit tests' }] }
+      }
+    })
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
+    hook(id, 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' })
+    say(id, state('done'))
+    expect(runtime.statusOf(id)).toBe('working')
+    expect(runtime.turnOver(id)).toBe(true)
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
+        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
+        { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
+      ])
+    )
+    hook(id, 'PostToolUse', { toolCall: command('sleep 30'), stepIdx: 2, error: '' })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
+        { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
+      ])
+    )
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 6 })
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    await hooksTaken(id)
+    expect(sessions.list()[0].background?.some((b) => b.id === `${A}/task-6`)).toBe(false)
+
+    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+    hook(id, 'PostToolUse', { toolCall: TIMER, stepIdx: 4 })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    expect(await runtime.stillWorking(id)).toBe(false)
+  })
+
+  it('tracks manage_subagents kill/kill_all, send_message wakeups, swarm teammates, and standing daemon cron monitors', async () => {
+    const id = await boundTab()
+    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
+    hook(id, 'PreToolUse', {
+      stepIdx: 1,
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          Subagents: [
+            { TypeName: 'teamwork_explorer', Role: 'Survey 1', Prompt: 'Read' },
+            { TypeName: 'teamwork_worker', Role: 'Worker 1', Prompt: 'Edit' }
+          ]
+        }
+      }
+    })
+    const SCOUT = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'SessionStart', { conversationId: CHILD2 })
+    hook(id, 'PreToolUse', { toolCall: STANDING_CRON, stepIdx: 2 })
+    hook(id, 'PreToolUse', {
+      stepIdx: 20,
+      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout', brief: 'Survey' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 20,
+      error: '',
+      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout' } }
+    })
+    hook(id, 'SessionStart', { conversationId: SCOUT })
+    hook(id, 'PreToolUse', {
+      conversationId: SCOUT,
+      stepIdx: 1,
+      toolCall: { name: 'swarm_wait', args: { since: 1 } }
+    })
+    hook(id, 'Stop', { conversationId: SCOUT, fullyIdle: true })
+    hook(id, 'Stop', { fullyIdle: false })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'teamwork_explorer: Survey 1', state: 'working' },
+        { id: CHILD2, kind: 'agent', label: 'teamwork_worker: Worker 1', state: 'working' },
+        {
+          id: `${A}/task-2`,
+          kind: 'monitor',
+          label: 'Cron (0 * * * *): Check the build',
+          state: 'waiting'
+        },
+        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
+      ])
+    )
+    hook(id, 'PostToolUse', {
+      stepIdx: 3,
+      error: '',
+      toolCall: { name: 'manage_subagents', args: { Action: 'kill', ConversationIds: [CHILD] } }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background?.some((b) => b.id === CHILD)).toBe(false)
+    )
+    hook(id, 'PreToolUse', {
+      stepIdx: 4,
+      toolCall: { name: 'post_message', args: { text: '@scout resume' } }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background?.find((b) => b.id === SCOUT)).toEqual({
+        id: SCOUT,
+        kind: 'agent',
+        label: 'scout',
+        state: 'working'
+      })
+    )
+    hook(id, 'PostToolUse', {
+      stepIdx: 5,
+      error: '',
+      toolCall: { name: 'manage_subagents', args: { Action: 'kill_all' } }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        {
+          id: `${A}/task-2`,
+          kind: 'monitor',
+          label: 'Cron (0 * * * *): Check the build',
+          state: 'waiting'
+        }
+      ])
+    )
+    say(id, state('done'))
+    expect(runtime.statusOf(id)).toBe('waiting')
+  })
+
+  it('drains hook log before emitting stop on OSC 7501 done so status never flickers working -> waiting -> working', async () => {
+    const id = await boundTab()
+    const transitions: string[] = []
+    runtime.on('status', ({ next }) => transitions.push(next))
+    say(id, state('working'))
+    hook(id, 'PreToolUse', { toolCall: command('sleep 20'), stepIdx: 2 })
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'Stop', { fullyIdle: false })
+    say(id, state('done'))
+    expect(transitions).toEqual(['working'])
+    expect(runtime.statusOf(id)).toBe('working')
+    expect(runtime.turnOver(id)).toBe(true)
+  })
+
+  it('reconstructs rich TaskSnapshot items from ListBackgroundTasks and handles StreamAgentStateUpdates compaction, tasks, and Esc fullyIdle recovery', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    say(id, state('working'))
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        activeHook: { hookName: 'context_summary' }
+      }
+    })
+    await vi.waitFor(() => expect(events('compacting')).toHaveLength(1))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: {
+          totalLength: 1,
+          backgroundTasks: [
+            {
+              taskSnapshot: {
+                taskId: `${A}/task-9`,
+                toolName: 'run_command',
+                description: 'vite dev',
+                isDaemon: true,
+                startTime: Date.now() - 120_000
+              }
+            }
+          ]
+        }
+      }
+    })
+    await vi.waitFor(() => expect(events('compacted')).toHaveLength(1))
+    expect(sessions.list()[0].background).toMatchObject([
+      { id: `${A}/task-9`, kind: 'server', label: 'vite dev', state: 'waiting' }
+    ])
+    expect(sessions.list()[0].background![0].ageMs).toBeGreaterThanOrEqual(120_000)
+
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: false,
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        {
+          id: 'agy-background',
+          kind: 'agent',
+          label: 'Active background task',
+          state: 'working'
+        }
+      ])
+    )
+
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
+  it('falls back to local conversation_summaries parent_conversation_id to attribute child hooks whose SessionStart was missed', async () => {
+    const id = await boundTab()
+    writeSummaries(gemini, [
+      { conversation_id: A, workspace_uris: JSON.stringify([pathToFileURL(repo).href]) },
+      {
+        conversation_id: CHILD,
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href]),
+        parent_conversation_id: A
+      }
+    ])
+    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 0 })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' }
+      ])
+    )
+    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
+  it('clears working teamwork children on Stop(fullyIdle: true) and StreamAgentStateUpdates(CASCADE_RUN_STATUS_IDLE) while keeping parked teammates, and exits working without 7501 idle', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    const CHILD2 = 'd5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f8a'
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    say(id, state('working'))
+    hook(id, 'PreToolUse', {
+      stepIdx: 1,
+      toolCall: {
+        name: 'invoke_subagent',
+        args: { Subagents: [{ TypeName: 'teamwork_worker', Role: 'Worker 1' }] }
+      }
+    })
+    const SCOUT = 'e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8a9b'
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'PreToolUse', {
+      stepIdx: 10,
+      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout', brief: 'Watch' } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 10,
+      error: '',
+      toolCall: { name: 'swarm', args: { action: 'add', name: 'scout' } }
+    })
+    hook(id, 'SessionStart', { conversationId: SCOUT })
+    hook(id, 'PreToolUse', {
+      conversationId: SCOUT,
+      stepIdx: 1,
+      toolCall: { name: 'swarm_wait', args: { since: 1 } }
+    })
+    hook(id, 'Stop', { conversationId: SCOUT, fullyIdle: true })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'teamwork_worker: Worker 1', state: 'working' },
+        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
+      ])
+    )
+    hook(id, 'Stop', { fullyIdle: true })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
+      ])
+    )
+    say(id, state('done'))
+    expect(runtime.statusOf(id)).toBe('waiting')
+
+    say(id, state('working'))
+    hook(id, 'PreToolUse', {
+      stepIdx: 2,
+      toolCall: {
+        name: 'invoke_subagent',
+        args: { Subagents: [{ TypeName: 'teamwork_worker', Role: 'Worker 2' }] }
+      }
+    })
+    hook(id, 'SessionStart', { conversationId: CHILD2 })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background?.some((b) => b.id === CHILD2)).toBe(true)
+    )
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+    expect(sessions.list()[0].background).toEqual([
+      { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
+    ])
+  })
+
+  it('a turn that ended reaching the stream only after the terminal has started the next one leaves that next turn working until the stream shows it running and then idle', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
+    say(id, state('working'))
+    pushStream(running)
+    say(id, state('done'))
+    say(id, state('working'))
+    expect(runtime.statusOf(id)).toBe('working')
+
+    pushStream(running)
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: {
+          totalLength: 1,
+          backgroundTasks: [
+            {
+              taskSnapshot: {
+                taskId: `${A}/task-9`,
+                toolName: 'run_command',
+                description: 'vite dev',
+                isDaemon: true,
+                startTime: Date.now()
+              }
+            }
+          ]
+        }
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
+    )
+    expect(runtime.statusOf(id)).toBe('working')
+
+    pushStream(running)
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+  })
+
+  it('a turn whose reply came while a command still ran in the background, which agy then carries on by itself once that command ends with no status frame of its own, shows working again until its done', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    const running = { update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } }
+    say(id, state('working'))
+    pushStream(running)
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE' } })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).not.toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', backgroundTasksUpdate: {} }
+    })
+    pushStream(running)
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    say(id, state('done'))
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+
+    const daemon = {
+      totalLength: 1,
+      backgroundTasks: [
+        {
+          taskSnapshot: {
+            taskId: `${A}/task-9`,
+            toolName: 'run_command',
+            description: 'vite dev',
+            isDaemon: true,
+            startTime: Date.now()
+          }
+        }
+      ]
+    }
+    say(id, state('working'))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: daemon
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
+    )
+    say(id, state('done'))
+    say(id, state('working'))
+    const seen: string[] = []
+    runtime.on('status', (e) => e.tabId === id && seen.push(e.next))
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: daemon
+      }
+    })
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    expect(seen).toEqual([])
+    expect(runtime.statusOf(id)).toBe('working')
+  })
+
+  it('a next turn the stream shows running before the terminal has even ended the last one is still ended by its own stream IDLE', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    say(id, state('working'))
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } })
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        fullyIdle: true,
+        backgroundTasksUpdate: {
+          totalLength: 1,
+          backgroundTasks: [
+            {
+              taskSnapshot: {
+                taskId: `${A}/task-9`,
+                toolName: 'run_command',
+                description: 'vite dev',
+                isDaemon: true,
+                startTime: Date.now()
+              }
+            }
+          ]
+        }
+      }
+    })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([{ id: `${A}/task-9` }])
+    )
+    pushStream({
+      update: {
+        conversationId: A,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        backgroundTasksUpdate: { totalLength: 0, backgroundTasks: [] }
+      }
+    })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+    say(id, state('done'))
+    say(id, state('working'))
+    expect(runtime.statusOf(id)).toBe('working')
+
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+  })
+})

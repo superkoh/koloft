@@ -21,7 +21,7 @@ import {
   launchApp,
   osOutlets,
   pendingAttention,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
 import {
@@ -1633,7 +1633,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex session’s unread red dot survives a Koloft restart on its row, which comes back running, and stays when the row is clicked in a focused window', async ({
+  test('the hollow ring of a Codex turn nobody saw survives a Koloft restart on its row, which comes back running, and goes out when the row is clicked in a focused window with the owner at the Mac, the mark kept', async ({
     env
   }) => {
     installCodex(env)
@@ -1643,7 +1643,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       const first = codexCalls(env)[0]
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await quitAndClose(app)
 
       app = await launchApp(env)
@@ -1652,12 +1652,13 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(2)
       expect(codexCalls(env)[1].sessionId).toBe(first.sessionId)
       await expect(codexRows(page)).toHaveClass(/st-waiting/, { timeout: 30_000 })
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread.just-done')).toHaveCount(1)
 
-      await pretendWindowFocused(app)
+      await ownerWatchesTheWindow(app, env)
       await codexRows(page).click()
       await expect(codexRows(page)).toHaveClass(/\bactive\b/)
-      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(codexRows(page).locator('.ws-tab-unread')).toHaveCount(0)
+      expect(await pendingAttention(page)).toMatchObject([{ kind: 'turn-done', seen: true }])
       expect(codexCalls(env)).toHaveLength(2)
     } finally {
       await quitAndClose(app)
