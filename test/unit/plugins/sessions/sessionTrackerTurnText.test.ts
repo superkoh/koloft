@@ -250,6 +250,33 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(caughtUp).toEqual(turns)
   })
 
+  // CC§2
+  it('a turn written after the bind is not ended by its end record in the first read, so its words still reach turn-ended with its Stop', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const replies: string[] = []
+    tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+    tracker.track('tabAfterBind', cwd)
+    const sid = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b'
+    const later = (r: unknown, s: number): unknown => ({
+      ...(r as object),
+      timestamp: new Date(Date.now() + 60_000 + s * 1000).toISOString()
+    })
+    const file = writeJsonl(cwd, sid, [
+      later(user('start the job', { origin: { kind: 'human' } }), 1),
+      later(reply(text('Creating NOTES.md.')), 2),
+      later(turnEnd(53), 3),
+      later(taskNotice, 4),
+      later(reply(text('Picked: Large')), 5)
+    ])
+    tracker.bindSession('tabAfterBind', file, sid, cwd)
+    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
+    tracker.receive('tabAfterBind', { type: 'stop' })
+    await expect
+      .poll(() => replies.join('\n'), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toContain('Creating NOTES.md.')
+  })
+
   // CC§2 CC§34
   it('an API error a turn goes on after does not end it, and a resume’s synthetic "No response requested." is nobody’s reply, read back or caught up', async () => {
     const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(

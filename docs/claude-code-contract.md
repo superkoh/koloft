@@ -885,7 +885,8 @@ Unless a bullet below says more, it is inferred, not checked.
   nothing again and ended), then the `<task-notification>` turn that started on its own
   two seconds later, then a turn whose 5 s `Bash` call had `/compact` typed while it
   ran: each got one `turn_duration` after its last record (the shortest 8 ms), and the
-  mid-turn `/compact` wrote nothing until that turn's `turn_duration`, then its
+  mid-turn `/compact` wrote only a `queue-operation` record until that turn's
+  `turn_duration`, then its
   `compact_boundary`, summary and `<command-name>` records. A census of 400 of this
   Mac's transcripts (CC 2.1.296–2.1.340) agrees: the next turn-bearing record after a
   `turn_duration` was a prompt in every case (a `<task-notification>` 1343 times, an
