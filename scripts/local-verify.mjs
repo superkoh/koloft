@@ -8,7 +8,8 @@ import {
   postE2eRecord,
   readE2eRecord,
   e2eRecordHolds,
-  runE2eSpecs
+  runE2eSpecs,
+  verifiedRecordOf
 } from './local-verify/e2e.mjs'
 import { stopRunningScripts } from './dev-checks.mjs'
 import {
@@ -32,7 +33,8 @@ import {
 
 const USAGE = `Usage:
   node scripts/local-verify.mjs                     verify this checkout: the CI checks, then every unit test
-  node scripts/local-verify.mjs --e2e <spec>...     build, run these e2e specs, and record them on this branch's PR
+  node scripts/local-verify.mjs --e2e <spec>...     build, run these e2e specs, with the CI checks and every unit test
+                                                    beside them, and record them on this branch's PR
   node scripts/local-verify.mjs --no-e2e "<why>"    record on this branch's PR why no e2e spec needs to run
   node scripts/local-verify.mjs --e2e-status [--base <branch>]
                                                     say whether this branch's PR still has an e2e record that counts,
@@ -162,7 +164,8 @@ async function recordE2e(root, given) {
   const notReady = await whyNotReady(root)
   if (notReady) stop(`Cannot run e2e: ${notReady}.`)
   const { pr, head } = await prAtHead(root)
-  const outcome = await runE2eSpecs(root, specs)
+  console.log('Running the e2e specs, with the CI checks and every unit test beside them …')
+  const [outcome, verified] = await Promise.all([runE2eSpecs(root, specs), verify(root)])
   if (outcome.why) stop(`The e2e run does not count: ${outcome.why}. Nothing recorded.`)
   const after = await git(exec, root, ['rev-parse', 'HEAD'])
   if (after !== head || !(await isClean(exec, root)))
@@ -172,11 +175,17 @@ async function recordE2e(root, given) {
     head,
     specs,
     skipped: outcome.skipped,
+    verified: verifiedRecordOf(verified),
     cwd: root
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
   console.log(`Recorded ${specs.length} e2e spec(s) passing on ${head}${skippedNote}: ${url}`)
+  console.log(
+    verified.ok
+      ? `The CI checks and every unit test passed on it too: if ${pr.baseRefName} has not moved when it is handed in alone, it merges without verifying again.`
+      : `${formatVerify(verified)}\nThe CI checks or unit tests failed on it, so the merger will verify it again and send it back unless that is fixed.`
+  )
 }
 
 async function recordNoE2e(root, reason) {

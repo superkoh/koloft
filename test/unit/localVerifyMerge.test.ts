@@ -49,6 +49,11 @@ const lv = untyped as {
     log: (s: string) => void
   }) => (o: { id: string }) => Promise<BatchResult>
   pickE2eSpecs: (prs: { e2e: E2e }[]) => string[]
+  e2eCommentBody: (r: object) => string
+  latestE2eRecord: (
+    c: { body: string; author_association: string; created_at: string }[]
+  ) => object | null
+  verifiedRecordOf: (result: { ok: boolean }) => object | null
   readLedger: (o: { cwd: string }) => Promise<LedgerEntry[]>
   appendLedger: (e: object, o: { cwd: string }) => Promise<void>
   tryLock: (file: string, o: { pid?: number; kind: string; until?: string | null }) => boolean
@@ -533,6 +538,77 @@ describe('which e2e specs a batch runs', () => {
     r.commitOn('pr-1', 'origin/pr-1', { 'a.txt': 'a, changed after the record\n' })
     await r.runBatch()
     expect(r.e2eRuns).toEqual([['test/e2e/a.spec.ts']])
+  })
+})
+
+describe('a lone PR whose record already holds the verification', () => {
+  function recordWithVerify(head: string, verified: object | null): object {
+    return lv.latestE2eRecord([
+      {
+        body: lv.e2eCommentBody({ head, specs: ['test/e2e/s.spec.ts'], verified }),
+        author_association: 'OWNER',
+        created_at: '2026-12-08T00:00:00Z'
+      }
+    ])!
+  }
+  const passed = (): object | null => lv.verifiedRecordOf({ ok: true })
+
+  it('merges it without verifying again while its head holds the base tip and the files the record verified, and marks it so in the ledger', async () => {
+    const r = rig()
+    const head = r.openPr(1, { 'a.txt': 'a\n' })
+    r.records.set(1, recordWithVerify(head, passed()))
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [1] })
+    expect(r.verifies).toEqual([])
+    expect(r.e2eRuns).toEqual([])
+    expect(r.file('main', 'a.txt')).toBe('a\n')
+    expect(await lv.readLedger({ cwd: r.dir })).toContainEqual(
+      expect.objectContaining({ kind: 'stamp', pr: 1, verifiedByPrRecord: head })
+    )
+  })
+
+  it.each([
+    [
+      'the base moved after the record',
+      (r: ReturnType<typeof rig>) => {
+        r.pushToMain({ 'other.txt': 'landed after the record\n' })
+      }
+    ],
+    [
+      'its branch took a merge of the base after the record',
+      (r: ReturnType<typeof rig>) => {
+        r.pushToMain({ 'other.txt': 'landed after the record\n' })
+        git(r.work, 'checkout', '-q', '-B', 'pr-1', 'origin/pr-1')
+        git(r.work, 'merge', '-q', '--no-edit', 'origin/main')
+        git(r.work, 'push', '-q', 'origin', 'HEAD:refs/heads/pr-1')
+      }
+    ],
+    [
+      'a second PR shares its batch',
+      (r: ReturnType<typeof rig>) => {
+        r.openPr(2, { 'b.txt': 'b\n' })
+      }
+    ],
+    [
+      'the record says nothing of the checks and unit tests',
+      (r: ReturnType<typeof rig>) => {
+        r.records.set(1, recordWithVerify(r.branchHead(1), lv.verifiedRecordOf({ ok: false })))
+      }
+    ],
+    [
+      'the record lacks a check the merger runs',
+      (r: ReturnType<typeof rig>) => {
+        r.records.set(1, recordWithVerify(r.branchHead(1), { checks: ['typecheck'], unit: 'all' }))
+      }
+    ]
+  ])('verifies it as before when %s', async (_, change) => {
+    const r = rig()
+    const head = r.openPr(1, { 'a.txt': 'a\n' })
+    r.records.set(1, recordWithVerify(head, passed()))
+    change(r)
+    const result = await r.runBatch()
+    expect(result.merged).toContain(1)
+    expect(r.verifies).toHaveLength(1)
   })
 })
 

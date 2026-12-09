@@ -3,7 +3,7 @@ import { exec, git } from './exec.mjs'
 import { verify, formatVerify } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
-import { e2eRecordHolds, runE2eSpecs } from './e2e.mjs'
+import { e2eRecordHolds, recordCoversVerify, runE2eSpecs } from './e2e.mjs'
 import { isAlive } from '../worktree-deps-state.mjs'
 import { OUTCOME, dropHanded, readHanded, recordResult, writeHanded } from './queue.mjs'
 
@@ -187,7 +187,13 @@ export function makeBatch({
     } catch (error) {
       verdict = { holds: false, why: error.message }
     }
-    if (verdict.holds) return { specs: record.specs ?? [], mustRun: false, reason: record.reason }
+    if (verdict.holds)
+      return {
+        specs: record.specs ?? [],
+        mustRun: false,
+        reason: record.reason,
+        verifiedAt: recordCoversVerify(record) ? record.head : null
+      }
     if (record?.specs) return { specs: record.specs, mustRun: true }
     return {
       reject: `No e2e record counts for its head ${p.head} (${verdict.why}). Hand it in again with --merge ${p.number} --e2e <spec…>, or --no-e2e "<why>".`
@@ -218,7 +224,25 @@ export function makeBatch({
     return steps
   }
 
+  async function recordedVerifyOfTheSameFiles(steps, inherited) {
+    if (steps.length !== 1 || inherited.length > 0 || !steps[0].e2e.verifiedAt) return null
+    const [{ tip, e2e }] = steps
+    const [tipTree, recordedTree] = await Promise.all([
+      g(['rev-parse', `${tip}^{tree}`]),
+      g(['rev-parse', `${e2e.verifiedAt}^{tree}`])
+    ])
+    return tipTree === recordedTree ? e2e.verifiedAt : null
+  }
+
+  // ADR-0056
   async function verifyBatch(steps, inherited) {
+    const byRecord = await recordedVerifyOfTheSameFiles(steps, inherited)
+    if (byRecord) {
+      log(
+        `#${steps[0].number}: its PR records the CI checks and every unit test passing on ${byRecord}, which holds the very files of ${base} with it merged in; merging without verifying again.`
+      )
+      return { result: { ok: true, head: steps[0].tip, ms: 0, steps: [], byRecord }, specs: [] }
+    }
     const names = steps.map((s) => `#${s.number}`).join(' ')
     log(`Verifying ${names} on ${base} …`)
     let result = await verifyHere(`verifying ${names}`)
@@ -289,6 +313,7 @@ export function makeBatch({
           sha: commit,
           base: expected,
           verified: verified.head,
+          ...(verified.byRecord && { verifiedByPrRecord: verified.byRecord }),
           checks: CI_CHECKS.map((c) => c.script),
           unit: 'all',
           e2e:

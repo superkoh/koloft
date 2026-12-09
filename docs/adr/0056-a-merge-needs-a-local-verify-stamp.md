@@ -60,6 +60,18 @@ supports; the run going is never cancelled, and the merger and the hook report a
   happened. So a list handed in on another Mac never reaches the merger.
 - A `--no-e2e` reason whose head moved on stops counting, as a spec list does: the
   reason was given for code that has since changed.
+- A batch of one PR is not verified again when its e2e record also says the CI checks
+  and every unit test passed on its head, and that head holds the very files of `main`
+  with the PR merged in: the batch would run the same checks on the same files. The
+  stamp's ledger entry names the record, and the nightly audit lists each such merge,
+  as a record is a comment anyone signed in as the owner can write. `--e2e` runs the
+  checks and unit tests beside its specs, so the record adds no wait; `--no-e2e` does
+  not run them, as there it would only move the wait from the hand-in to the record,
+  and double it whenever `main` moved meanwhile (most hand-ins: 32 of 45 merges on the
+  first day of the ledger).
+- Skipping on the push hook's checks instead was rejected: they run on the files on
+  disk, uncommitted ones too, leave no record, and run no unit test, the bulk of the
+  verification (162 of 172 s on a lone PR).
 - A release holds the same lock, for at most a set time, from its version bump to its
   push, since it pushes straight to `main` and a merge meanwhile would leave its stamped
   commit behind.

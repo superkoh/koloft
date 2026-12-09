@@ -8,6 +8,7 @@ export {
   postE2eRecord,
   latestE2eRecord,
   e2eCommentBody,
+  verifiedRecordOf,
   e2eRecordHolds,
   e2eRunOutcome,
   runE2eSpecs,

@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git, isAncestor } from './exec.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
+const UNIT_RAN_IN_FULL = 'all'
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
 const MERGE_TREE_FOUND_CONFLICTS = 1
@@ -12,16 +14,39 @@ function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 }
 
-export function e2eCommentBody({ head, specs, skipped = [], reason }) {
-  const record = specs ? { head, specs, skipped } : { head, reason }
-  const human = specs
-    ? [
-        `local-verify: these e2e specs passed on ${head}:`,
-        ...specs.map((s) => `- \`${s}\``),
-        ...(skipped.length > 0 ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)] : [])
-      ].join('\n')
-    : `local-verify: no e2e run for ${head}. Reason: ${reason}`
+export function e2eCommentBody({ head, specs, skipped = [], reason, verified = null }) {
+  const record = {
+    ...(specs ? { head, specs, skipped } : { head, reason }),
+    ...(verified && { verified })
+  }
+  const human = [
+    specs
+      ? [
+          `local-verify: these e2e specs passed on ${head}:`,
+          ...specs.map((s) => `- \`${s}\``),
+          ...(skipped.length > 0
+            ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)]
+            : [])
+        ].join('\n')
+      : `local-verify: no e2e run for ${head}. Reason: ${reason}`,
+    ...(verified
+      ? ['', `The CI checks (${verified.checks.join(', ')}) and every unit test passed on it too.`]
+      : [])
+  ].join('\n')
   return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
+}
+
+export function verifiedRecordOf(result) {
+  return result.ok ? { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL } : null
+}
+
+export function recordCoversVerify(record) {
+  const checks = record?.verified?.checks
+  return (
+    record?.verified?.unit === UNIT_RAN_IN_FULL &&
+    Array.isArray(checks) &&
+    CI_CHECKS.every((c) => checks.includes(c.script))
+  )
 }
 
 const RECORD_ON_LAST_LINE = new RegExp(`\\n<!-- ${E2E_RECORD_MARK} (\\{.*\\}) -->\\s*$`)
@@ -131,10 +156,19 @@ export async function readE2eRecord({ pr, cwd, run = exec }) {
   return latestE2eRecord(comments)
 }
 
-export async function postE2eRecord({ pr, head, specs, skipped, reason, cwd, run = exec }) {
+export async function postE2eRecord({
+  pr,
+  head,
+  specs,
+  skipped,
+  reason,
+  verified,
+  cwd,
+  run = exec
+}) {
   const r = await run('gh', ['pr', 'comment', String(pr), '--body-file', '-'], {
     cwd,
-    input: e2eCommentBody({ head, specs, skipped, reason })
+    input: e2eCommentBody({ head, specs, skipped, reason, verified })
   })
   if (r.status !== 0) throw new Error(`could not comment on #${pr}: ${r.stderr.trim()}`)
   const url = r.stdout.trim()
