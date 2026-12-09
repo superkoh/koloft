@@ -88,4 +88,20 @@ describe('a session left asking goes to sleep only when what it asks need not ke
     expect(slept).toEqual([TAB])
     asking.forget(TAB)
   })
+
+  it('a same-status update while the half-hour check still asks whether work runs does not put the sleep off by another half hour', async () => {
+    vi.useFakeTimers()
+    const asking = new SessionRuntime()
+    let answer: (running: boolean) => void = () => {}
+    asking.workStillRunning = () => new Promise((resolve) => (answer = resolve))
+    const slept: string[] = []
+    asking.on('auto-close', ({ tabId }) => slept.push(tabId))
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    asking.showDialog(TAB, false)
+    answer(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(slept).toEqual([TAB])
+    asking.forget(TAB)
+  })
 })

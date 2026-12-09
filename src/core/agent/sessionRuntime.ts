@@ -228,7 +228,7 @@ export class SessionRuntime extends EventEmitter<{
 
   // CODEX§4
   private async tryAutoClose(tabId: string, e: RuntimeEntry): Promise<void> {
-    e.closeTimer = undefined
+    const timerBeingChecked = e.closeTimer
     const held =
       tabId === this.activeTabId?.() ||
       this.holdsWork(e) ||
@@ -239,11 +239,17 @@ export class SessionRuntime extends EventEmitter<{
       return
     }
     const running = await this.workStillRunning(tabId)
-    if (this.entries.get(tabId) !== e || !sleepsFrom(e.status) || e.closeTimer) return
+    if (
+      this.entries.get(tabId) !== e ||
+      !sleepsFrom(e.status) ||
+      e.closeTimer !== timerBeingChecked
+    )
+      return
     if (running) {
       this.armClose(tabId, e)
       return
     }
+    e.closeTimer = undefined
     this.emit('auto-close', { tabId })
   }
 }
