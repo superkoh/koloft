@@ -1452,16 +1452,18 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     }
   })
 
-  for (const [id, callbackHost] of [
-    ['E-SSH-44', 'localhost'],
-    ['E-SSH-61', '127.0.0.1']
+  for (const [id, callbackHost, machineServerHost] of [
+    ['E-SSH-44', 'localhost', '127.0.0.1'],
+    ['E-SSH-61', '127.0.0.1', '127.0.0.1'],
+    ['E-SSH-62', '[::1]', '::1']
   ]) {
     test(`${id}: koloft secret url, run in a session on a machine behind the jump host, opens the sign-in in that session’s Workbench; once the owner’s sign-in lands on ${callbackHost}, the page is the machine’s and the session hears it finished there, without the address and its code`, async ({
       env
     }) => {
       seedSettings(env, { hintsOff: true })
       const [free, idpPort] = [await portFreeOnTheMac(), await portFreeOnTheMac()]
-      const callback = `http://${callbackHost}:${free}/auth/callback?code=z-44`
+      const code = `z-${id}`
+      const callback = `http://${callbackHost}:${free}/auth/callback?code=${code}`
       const idp = await serveOnTheMac(
         idpPort,
         `<title>sign in</title><a id="go" href="${callback}">Continue</a>`
@@ -1469,7 +1471,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       env.extraArgs.push('--host-resolver-rules=MAP koloft-a.test 127.0.0.1')
       try {
         await withLab(env, async ({ app, page, lab }) => {
-          servePageOnTarget(lab, free, '<title>cb</title><body>signed in on the machine</body>')
+          servePageOnTarget(
+            lab,
+            free,
+            '<title>cb</title><body>signed in on the machine</body>',
+            machineServerHost
+          )
           await addMachine(page, 'kt-key', 'kuser')
           await startSessionIn(page, 'kt-key', { remote: true })
           const remoteRow = wsRows(page, 'kt-key').first()
@@ -1492,7 +1499,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
               timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
             })
             .toContain('itslastpageloadedonkt-key')
-          expect(await terminalText(page, remoteTab)).not.toContain('z-44')
+          expect(await terminalText(page, remoteTab)).not.toContain(code)
           await expect(page.locator('[aria-label="Secret ask"]')).toHaveCount(0)
         })
       } finally {
