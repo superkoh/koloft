@@ -13,11 +13,14 @@ describe('an agent that lists no models an account can run', () => {
       expect(await agents.listedModels(id)).toBeUndefined()
   })
 
-  it('names the model of each task tier by one of its named models, with no stand-in family and no model some accounts lack; one that lists them names each tier by a family', () => {
+  it('names the model of each task tier, and its strongest model, by one of its named models, with no stand-in family and no model some accounts lack; one that lists them names each by a family', () => {
     for (const id of AGENT_IDS) {
       const manifest = agentManifest(id)
       const named = manifest.namedModels.map((m) => m.id)
-      const tierModels = TASK_TIERS.map((tier) => manifest.picksByTaskTier[tier].model)
+      const tierModels = [
+        ...TASK_TIERS.map((tier) => manifest.picksByTaskTier[tier].model),
+        manifest.strongestModelFamily
+      ]
       if (listsItsModels(id)) {
         expect(
           tierModels.filter((model) => named.includes(model)),

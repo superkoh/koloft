@@ -14,7 +14,7 @@ import { agyReady } from './helpers/remote'
 
 test.setTimeout(150_000)
 
-test('a local Antigravity that dies after its session started raises the “exited” mark, drawn as a red dot on its cold row and said in an OS notification naming its folder, as Claude and Codex do', async ({
+test('a local Antigravity that dies after its session started raises the “exited” mark, drawn as a hollow ring on its cold row and said in an OS notification naming its folder, as Claude and Codex do', async ({
   env
 }) => {
   installAgentFor(env, 'Antigravity', env.workspaces.a)
@@ -39,7 +39,7 @@ test('a local Antigravity that dies after its session started raises the “exit
     await expect
       .poll(async () => (await pendingAttention(page)).map((a) => a.kind), { timeout: 10_000 })
       .toEqual(['exited'])
-    await expect(row.locator('.ws-tab-unread')).toHaveAttribute(
+    await expect(row.locator('.ws-tab-unread.just-done')).toHaveAttribute(
       'title',
       attentionReason({ kind: 'exited' })
     )

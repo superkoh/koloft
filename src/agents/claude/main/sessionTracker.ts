@@ -381,6 +381,15 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
+function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
+  if (pieces.length || obj.type !== 'user' || obj.isSidechain === true) return false
+  if (obj.isMeta || compactionSummary(obj)) return false
+  const content = obj.message?.content
+  if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return false
+  const raw = messageText(content)
+  return raw !== null && !INTERRUPT_TEXTS.has(raw)
+}
+
 export function lastTurnsOfLines(
   lines: string[],
   n: number
@@ -511,6 +520,7 @@ export class SessionTracker extends EventEmitter<{
   update: [SessionInfo[]]
   relocated: [{ tabId: string; dir: string; backendId: BackendId }]
   'tool-done': [ToolCall & { tabId: string }]
+  did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
   'turn-ended': [{ tabId: string; turn: TalkTurn }]
 }> {
@@ -782,6 +792,12 @@ export class SessionTracker extends EventEmitter<{
       turn,
       deadline: setTimeout(() => this.finishTurn(t, turn), TURN_TEXT_WAIT_MS)
     }
+  }
+
+  private closeTheTurnItsStopEnded(t: Tracked): void {
+    const open = t.turns.open()
+    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
+    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
@@ -1632,9 +1648,11 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      if (main && !turnedDown(b))
-        t.info.lastAction = claudeToolDid(call.name, call.input) ?? t.info.lastAction
-      if (t.caughtUp) this.emit('tool-done', { tabId: t.info.tabId, ...call })
+      const did = main && !turnedDown(b) ? claudeToolDid(call.name, call.input) : undefined
+      t.info.lastAction = did ?? t.info.lastAction
+      if (!t.caughtUp) continue
+      if (did) this.emit('did', { tabId: t.info.tabId, what: did })
+      this.emit('tool-done', { tabId: t.info.tabId, ...call })
     }
   }
 
@@ -1674,7 +1692,8 @@ export class SessionTracker extends EventEmitter<{
         t.lastMainActivityTs = recTs
       }
     }
-    for (const piece of claudeTurnPieces(obj)) {
+    const pieces = claudeTurnPieces(obj)
+    for (const piece of pieces) {
       if (piece === 'tool') t.replyDone = false
       else {
         const before = t.turns.open()
@@ -1684,8 +1703,12 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant'
       }
     }
+    // CC§34
+    const failed = mainThread && obj.isApiErrorMessage === true ? t.turns.open() : undefined
+    if (failed) failed.cutShort = 'failed'
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
+    if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)

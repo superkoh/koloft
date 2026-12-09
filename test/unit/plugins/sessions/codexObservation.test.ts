@@ -24,6 +24,7 @@ function fixture() {
   })
   runtime.on('status', (edge: StatusEdge) => {
     edges.push(edge)
+    attention.asking(edge.tabId, edge.next === 'approval')
     attention.onStatusChange(edge.tabId, edge.prev, edge.next)
   })
   const observer = new CodexObservation((event) => {
@@ -1153,6 +1154,20 @@ describe('CodexObservation — what each turn said', () => {
         reply: 'I’ll list the files.\n\nDONE\nhello.txt'
       }
     ])
+  })
+
+  it('an ended turn says when it failed or was interrupted, and says nothing of how it ended when it completed', () => {
+    const f = fixture()
+    f.bind()
+    for (const status of ['failed', 'interrupted', 'completed']) {
+      f.server('turn/started', { turn: { id: status } })
+      f.server('item/completed', { item: userMessage('go') })
+      f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+      f.server('turn/completed', { turn: { id: status, status } })
+    }
+    expect(
+      f.events.flatMap((e) => (e.type === 'turn-ended' ? [e.turn.cutShort ?? 'not cut short'] : []))
+    ).toEqual(['failed', 'interrupted', 'not cut short'])
   })
 
   it('a resumed thread starts with the turns its resume reply carried', () => {

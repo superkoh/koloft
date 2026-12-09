@@ -16,7 +16,7 @@ import {
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
-import { TurnLog, type SaidLine } from '@shared/turns'
+import { TurnLog, type SaidLine, type TurnCutShort } from '@shared/turns'
 import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
@@ -81,6 +81,11 @@ const TURN_EVENT: Record<Turn, CodexEvent> = {
   approval: { type: 'notify', need: 'approval' },
   input: { type: 'notify', need: 'input' },
   ended: { type: 'stop' }
+}
+
+const TURN_CUT_SHORT: Record<string, TurnCutShort | undefined> = {
+  failed: 'failed',
+  interrupted: 'interrupted'
 }
 
 function patchDelta(kind: unknown, diff: string): { added: number; removed: number } {
@@ -543,8 +548,13 @@ export class CodexObservation {
       this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
       this.publishActivity()
       const finished = this.turns.open()
+      // CODEX§3 CODEX§39
+      const cutShort = TURN_CUT_SHORT[String(turn.status)]
       if (finished && this.turns.end(finished))
-        this.emit({ type: 'turn-ended', turn: { ...finished, said: [...finished.said] } })
+        this.emit({
+          type: 'turn-ended',
+          turn: { ...finished, said: [...finished.said], ...(cutShort && { cutShort }) }
+        })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
     } else if (method === 'thread/tokenUsage/updated') {

@@ -43,7 +43,7 @@ const DEV_BOT_KEYCHAIN = 'koloft-dev-discord-bot'
 
 const USAGE = `Starts a hidden dev build of Koloft with the real claude and codex, in a home of its own.
 
-  npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy]
+  npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy] [--nudge-after <ms>]
   npm run handtest -- drive <home> <script.ts>
   npm run handtest -- menu <home> <menu item id>
   npm run handtest -- stop <home>
@@ -68,6 +68,8 @@ stop quits it and deletes the home.
              the Keychain item ${DEV_BOT_KEYCHAIN}, never the installed app's), with
              the butler bound to a test channel: a JSON file of userId, userName, guildId,
              channelId and channelName
+  --nudge-after <ms>  how long a stopped session is left alone before Koloft tells it to ask
+             (left out: a day, so no session is told while a hand test runs)
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -301,6 +303,7 @@ async function start(opt: {
   remote: boolean
   agy: boolean
   discord?: string
+  nudgeAfterMs?: string
 }): Promise<void> {
   if (!fs.existsSync(MAIN_ENTRY)) throw new Error(`${MAIN_ENTRY} not found — run npm run build`)
   for (const port of [Number(opt.port), mainInspectorPort(opt.port)])
@@ -311,6 +314,7 @@ async function start(opt: {
   if (!account) throw new Error('the installed Koloft has no Claude account to lend')
   const env = setupE2EEnv()
   delete env.launchEnv.KOLOFT_TEST_MACHINE_FILE
+  if (opt.nudgeAfterMs) env.launchEnv.KOLOFT_NUDGE_AFTER_MS = opt.nudgeAfterMs
   let lab: SshLab | undefined
   try {
     writeGitIdentity(env.home)
@@ -457,6 +461,7 @@ const { positionals, values } = parseArgs({
     remote: { type: 'boolean', default: false },
     agy: { type: 'boolean', default: false },
     discord: { type: 'string' },
+    'nudge-after': { type: 'string' },
     at: { type: 'string' }
   }
 })
@@ -468,7 +473,8 @@ if (command === 'start') {
     port: values.port,
     remote: values.remote,
     agy: values.agy,
-    discord: values.discord
+    discord: values.discord,
+    nudgeAfterMs: values['nudge-after']
   })
 } else if (command === 'stop' && home) {
   if (values.at) {

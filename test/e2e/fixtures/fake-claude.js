@@ -514,6 +514,11 @@ function lazyTranscript() {
   return !resumeId && fs.existsSync(path.join(home, 'fake-claude-lazy'))
 }
 
+// CC§3
+function resumesWithNoTurnAsTheRealOneDoes() {
+  return !!resumeId && fs.existsSync(path.join(home, 'fake-claude-resume-runs-no-turn'))
+}
+
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
@@ -540,6 +545,18 @@ function startupTurn() {
       source: 'startup'
     })
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} bound, no transcript yet\r\n> `)
+    return
+  }
+
+  if (resumesWithNoTurnAsTheRealOneDoes()) {
+    fireHook('start', {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd: startCwd,
+      hook_event_name: 'SessionStart',
+      source: 'resume'
+    })
+    process.stdout.write(`\r\n[fake-claude] session ${sessionId} resumed in ${cwd}\r\n> `)
     return
   }
 
@@ -853,6 +870,7 @@ function lastPlanAsked() {
     .at(-1)
 }
 let turnHeld = false
+const SAID_BY_KOLOFT = '(From Koloft:) '
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13
@@ -872,6 +890,9 @@ function peerTurn(content) {
   }
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
   if (plan !== undefined) return handleLine(`/plan ${plan}`)
+  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  if (content.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks))
+    return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim())
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )

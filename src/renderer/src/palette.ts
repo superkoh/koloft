@@ -8,6 +8,7 @@ import type {
 import { remoteCopyText } from '@shared/remoteKey'
 import { shortenHome } from './browseModel'
 import {
+  unreadMarkClass,
   rowLookups,
   rowsUnder,
   sessionTree,
@@ -23,7 +24,7 @@ export interface PaletteSession {
   row: SessionRow
   title: string
   note: string
-  calling: boolean
+  callingClass: string | undefined
   text: string
 }
 
@@ -120,7 +121,7 @@ export function paletteSessions(
           row: { ...row, running: look.running(row) },
           title,
           note: `${place} · ${row.worktree}`,
-          calling: !!look.attentionOn(row.id, tabId),
+          callingClass: unreadMarkClass(look.attentionOn(row.id, tabId)),
           text: [title, row.worktree, name, ws.remote?.host ?? ''].join(' ')
         }
       })

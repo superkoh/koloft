@@ -50,8 +50,7 @@ const KEYS = Object.keys(MODEL_PRICING).sort((a, b) => b.length - a.length)
 const DATE_STAMP = /^\d{8}$/
 
 export function claudePriceOf(model: string): ModelPricing | undefined {
-  const exact = MODEL_PRICING[model]
-  if (exact) return exact
+  if (Object.hasOwn(MODEL_PRICING, model)) return MODEL_PRICING[model]
   for (const k of KEYS) {
     if (model.startsWith(k + '-') && DATE_STAMP.test(model.slice(k.length + 1)))
       return MODEL_PRICING[k]

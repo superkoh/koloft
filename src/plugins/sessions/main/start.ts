@@ -16,7 +16,7 @@ import { SlashCommands, type SlashDeps } from './slashCommands'
 import { SleepingTabs, type SleepingTabsDeps } from './sleepingTabs'
 import { StartedSessions } from './startedSessions'
 import { TabLifecycle, subscribeTabSubsystems, type TabSubsystems } from './tabLifecycle'
-import { NewsJudge, type NewsJudgeDeps } from './turnNews'
+import { StoppedNudge, type StoppedNudgeDeps } from './stoppedNudge'
 import { WorkspaceManager, type WorkspaceManagerDeps } from './workspaces'
 
 type ChannelDeps = Parameters<typeof registerChannels>[1]
@@ -37,7 +37,7 @@ type BackendHooks = Partial<
 
 type AttentionDeps = Pick<
   AttentionTracker,
-  'asleep' | 'watching' | 'turnDone' | 'outlivesKoloft' | 'waitsOnAnother'
+  'asleep' | 'watching' | 'outlivesKoloft' | 'waitsOnAnother'
 > & {
   onChange: ConstructorParameters<typeof AttentionTracker>[0]
   lastRun: SavedMark[]
@@ -48,15 +48,15 @@ export interface SessionsStartDeps {
   backendLifecycle: SessionLifecycle
   backendHooks: BackendHooks
   startedSessionsFile: ConstructorParameters<typeof StartedSessions>[0]
-  newsJudge: NewsJudgeDeps & { onVerdict: Parameters<NewsJudge['onVerdict']>[0] }
+  nudge: StoppedNudgeDeps
   slash: SlashDeps
   sleepers: SleepingTabsDeps
   sessionSync: SessionSyncDeps
   attention: AttentionDeps
   session: SessionVerbDeps
-  eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'judge' | 'slash' | 'replies'>
+  eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies'>
   commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session'>
-  eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash'>
+  eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge'>
   channels: Omit<ChannelDeps, 'instructionAsks' | 'backends'>
 }
 
@@ -70,7 +70,7 @@ export const start: PluginStart<
       sessionBackends: SessionBackends
       subscribeTabSubsystems: BuildLater<Omit<TabSubsystems, 'attention' | 'backends'>>
       startedSessions: StartedSessions
-      newsJudge: NewsJudge
+      nudge: StoppedNudge
       slash: SlashCommands
       tabLifecycle: TabLifecycle
       sleepers: SleepingTabs
@@ -86,9 +86,7 @@ export const start: PluginStart<
   const sessionBackends = Object.assign(new SessionBackends(d.backendLifecycle), d.backendHooks)
   wireRunState(runtime, sessionBackends)
   const startedSessions = new StartedSessions(d.startedSessionsFile)
-  const { onVerdict, ...judgeDeps } = d.newsJudge
-  const newsJudge = new NewsJudge(judgeDeps)
-  newsJudge.onVerdict(onVerdict)
+  const nudge = new StoppedNudge(d.nudge)
   const slash = new SlashCommands(d.slash)
   const tabLifecycle = new TabLifecycle()
   const sleepers = new SleepingTabs(d.sleepers)
@@ -103,20 +101,21 @@ export const start: PluginStart<
     instructionAsks ?? { views: () => [], answer: () => undefined }
   const sessionCommand = sessionVerb(d.session)
   attention.turnIsItsStarters = sessionCommand.turnIsItsStarters
+  attention.onlyAnsweredANudge = (tabId) => nudge.onlyAnswersANudge(tabId)
   const turnsTaken = followEachTurn(moments, {
     ...d.eachTurn,
     replies: sessionCommand,
-    judge: newsJudge,
     slash,
     asks: asksBuilt
   })
   registerSessionCommands(commands, { ...d.commands, session: sessionCommand.verb })
   forgetAsksOfEndedTabs(moments, {
     slash,
+    nudge,
     asks: asksBuilt,
     instructionAsks: instructionAsksBuilt
   })
-  followEachState(moments, { ...d.eachState, slash, asks: asksBuilt })
+  followEachState(moments, { ...d.eachState, slash, nudge, asks: asksBuilt })
   registerChannels(ipc, {
     ...d.channels,
     backends: sessionBackends,
@@ -136,7 +135,7 @@ export const start: PluginStart<
         backends: sessionBackends
       }),
     startedSessions,
-    newsJudge,
+    nudge,
     slash,
     tabLifecycle,
     sleepers,

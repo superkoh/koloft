@@ -14,6 +14,10 @@ export class RepliesOwed {
   private toSessions = new Map<string, OwedToSession>()
   private toListeners = new Map<string, ReplyListener>()
 
+  owesItsReply(tab: string): boolean {
+    return this.toSessions.has(tab) || this.toListeners.has(tab)
+  }
+
   owesSession(tab: string, sessionId: string): boolean {
     return this.toSessions.get(tab)?.owner === sessionId
   }

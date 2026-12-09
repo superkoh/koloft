@@ -1,0 +1,696 @@
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
+import { encodeCwd } from '@shared/cwdKey'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-run-state-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+import {
+  type SessionTracker,
+  transcriptTurns,
+  lastTurnsOfLines,
+  TRANSCRIPT_TAIL_FIRST_READ_BYTES,
+  home,
+  projectsRoot,
+  TURN_TEXT_WAIT_SHORTENED_MS,
+  newTracker,
+  makeWorkspace,
+  writeJsonl,
+  waitFor,
+  useSessionTrackers
+} from '../../helpers/sessionTracker'
+
+useSessionTrackers()
+
+// CC§2 CC§13
+describe('SessionTracker — what each turn said: the owner, another session, and the reply', () => {
+  const at = (s: number): string => new Date(Date.UTC(2026, 9, 3, 4, 29, s)).toISOString()
+  const human = (text: string, s: number): unknown => ({
+    type: 'user',
+    origin: { kind: 'human' },
+    isSidechain: false,
+    timestamp: at(s),
+    message: { role: 'user', content: text }
+  })
+  const said = (block: unknown, s: number, over: object = {}): unknown => ({
+    type: 'assistant',
+    isSidechain: false,
+    timestamp: at(s),
+    message: { role: 'assistant', content: [block] },
+    ...over
+  })
+  const text = (t: string): unknown => ({ type: 'text', text: t })
+  const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
+  const toolResult = (s: number): unknown => ({
+    type: 'user',
+    isSidechain: false,
+    timestamp: at(s),
+    message: { role: 'user', content: [{ tool_use_id: 'toolu_1', type: 'tool_result' }] }
+  })
+  const queued = (prompt: string, kind: string, s: number): unknown => ({
+    type: 'attachment',
+    isSidechain: false,
+    timestamp: at(s),
+    attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind } }
+  })
+  const transcript = [
+    human('Run exactly this bash command: sleep 15; echo DONE1', 1),
+    said({ type: 'thinking' }, 2),
+    said(text('Running it.'), 3),
+    said(bash, 4),
+    { type: 'queue-operation', operation: 'enqueue', content: 'say the word KIWI' },
+    toolResult(5),
+    queued('say the word KIWI', 'human', 6),
+    said(text('DONE1\n\nKIWI'), 7),
+    { type: 'system', subtype: 'stop_hook_summary', timestamp: at(8) },
+    {
+      type: 'user',
+      isMeta: true,
+      origin: { kind: 'peer', from: 'unknown', verifiedPeerPid: 66273 },
+      timestamp: at(10),
+      message: {
+        role: 'user',
+        content:
+          'Another Claude session sent a message:\nsay the word LYCHEE\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf.'
+      }
+    },
+    said(text('LYCHEE'), 11),
+    said(text('a subagent talking'), 12, { isSidechain: true }),
+    human('Run exactly this bash command: sleep 15; echo DONE2', 13),
+    said(bash, 14),
+    queued('say the word LYCHEE2', 'peer', 15),
+    toolResult(16),
+    {
+      type: 'user',
+      origin: { kind: 'task-notification' },
+      timestamp: at(17),
+      message: { role: 'user', content: '<task-notification><status>completed</status>' }
+    },
+    { type: 'user', isMeta: true, timestamp: at(18), message: { content: 'a caveat' } },
+    human('[Request interrupted by user]', 19),
+    said(text('Done. Command executed and returned DONE2.\n\nLYCHEE2'), 20)
+  ]
+
+  it('reads a transcript: a prompt typed while idle opens a turn, one typed or sent while busy joins it, and every text block of the reply is kept', async () => {
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '22222222-2222-4222-8222-222222222222', transcript)
+    const turns = await transcriptTurns(file, 20)
+    expect(
+      turns.map(({ said, reply }) => ({ said: said.map((l) => [l.who, l.text]), reply }))
+    ).toEqual([
+      {
+        said: [
+          ['owner', 'Run exactly this bash command: sleep 15; echo DONE1'],
+          ['owner', 'say the word KIWI']
+        ],
+        reply: 'Running it.\n\nDONE1\n\nKIWI'
+      },
+      { said: [['peer', 'say the word LYCHEE']], reply: 'LYCHEE' },
+      {
+        said: [
+          ['owner', 'Run exactly this bash command: sleep 15; echo DONE2'],
+          ['peer', 'say the word LYCHEE2']
+        ],
+        reply: 'Done. Command executed and returned DONE2.\n\nLYCHEE2'
+      }
+    ])
+    expect((await transcriptTurns(file, 1)).map((t) => t.said[0].text)).toEqual([
+      'Run exactly this bash command: sleep 15; echo DONE2'
+    ])
+  })
+
+  // CC§2
+  it('neither the "/compact" line nor the summary Claude writes for a compaction is something the owner said', async () => {
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '66666666-6666-4666-8666-666666666666', [
+      { type: 'user', timestamp: at(1), message: { role: 'user', content: '/compact' } },
+      {
+        type: 'user',
+        isCompactSummary: true,
+        timestamp: at(2),
+        message: { role: 'user', content: 'This session is being continued from a previous …' }
+      },
+      human('what changed?', 3),
+      said(text('Nothing yet.'), 4)
+    ])
+    const turns = await transcriptTurns(file, 20)
+    expect(turns.map((t) => t.said.map((l) => l.text))).toEqual([['what changed?']])
+  })
+
+  // CC§2
+  it('a <system-reminder> or <teammate-message> line an older Claude Code wrote with no origin is not something the owner said', async () => {
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '77777777-7777-4777-8777-777777777777', [
+      {
+        type: 'user',
+        timestamp: at(1),
+        message: {
+          role: 'user',
+          content: '<system-reminder>\nYou are running in non-interactive mode.\n</system-reminder>'
+        }
+      },
+      human('what changed?', 2),
+      said(text('Nothing yet.'), 3),
+      {
+        type: 'user',
+        timestamp: at(4),
+        message: {
+          role: 'user',
+          content:
+            '<teammate-message teammate_id="scout3" color="blue">\n{"type":"idle_notification"}\n</teammate-message>'
+        }
+      },
+      said(text('Still nothing.'), 5)
+    ])
+    const turns = await transcriptTurns(file, 20)
+    expect(turns.map((t) => t.said.map((l) => l.text))).toEqual([['what changed?']])
+  })
+
+  it('reading only the end of a large transcript gives the same last 1 to 20 turns as reading all of it, also when the read starts in the middle of a turn or of a character', async () => {
+    const pad = (bytes: number): string => '界'.repeat(Math.ceil(bytes / 3))
+    const lines: unknown[] = []
+    let s = 0
+    const TURNS = 45
+    for (let turn = 0; turn < TURNS; turn++) {
+      const last = turn === TURNS - 1
+      lines.push(human(`question ${turn} ${pad(100)}`, ++s))
+      if (turn % 4 === 1) lines.push(human(`and also ${turn}`, ++s))
+      const steps = last ? 3 : 1 + (turn % 5)
+      for (let step = 0; step < steps; step++) {
+        const bytes = last ? TRANSCRIPT_TAIL_FIRST_READ_BYTES * 2 : 7000 + turn * 1300
+        lines.push(said({ ...bash, input: { command: pad(bytes) } }, ++s))
+        lines.push(toolResult(++s))
+        if (step === 1) lines.push(queued(`while busy ${turn}`, turn % 2 ? 'peer' : 'human', ++s))
+        lines.push(said(text(`step ${step} of ${turn} ${pad(50)}`), ++s))
+      }
+    }
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '55555555-5555-4555-8555-555555555555', lines)
+    expect(fs.statSync(file).size).toBeGreaterThan(TRANSCRIPT_TAIL_FIRST_READ_BYTES * 16)
+    const whole = fs.readFileSync(file, 'utf8').split('\n')
+    for (let n = 1; n <= 20; n++)
+      expect(await transcriptTurns(file, n)).toEqual(lastTurnsOfLines(whole, n).turns)
+  })
+
+  it('a peer message wrapped in the cross-session envelope reads as its plain body, whether it arrived idle or busy', async () => {
+    const wrapped =
+      '<cross-session-message from-mode="bypass">\nsay the word LYCHEE7\n</cross-session-message>'
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '44444444-4444-4444-8444-444444444444', [
+      {
+        type: 'user',
+        isMeta: true,
+        origin: { kind: 'peer', from: 'unknown', verifiedPeerPid: 10917 },
+        timestamp: at(1),
+        message: {
+          role: 'user',
+          content: `Another Claude session sent a message:\n${wrapped}\n\nThis came from another Claude session — not typed by your user.`
+        }
+      },
+      said(text('LYCHEE7'), 2),
+      human('Run exactly this bash command: sleep 15', 3),
+      said(bash, 4),
+      queued(wrapped, 'peer', 5),
+      toolResult(6),
+      said(text('done'), 7)
+    ])
+    expect((await transcriptTurns(file, 2)).map((t) => t.said.map((l) => [l.who, l.text]))).toEqual(
+      [
+        [['peer', 'say the word LYCHEE7']],
+        [
+          ['owner', 'Run exactly this bash command: sleep 15'],
+          ['peer', 'say the word LYCHEE7']
+        ]
+      ]
+    )
+  })
+
+  // CC§34
+  it('a turn the model API ended with an error ends saying it failed; a subagent’s error and a turn that ended as usual say nothing of it', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: (string | undefined)[] = []
+    tracker.on('turn-ended', (e: { turn: { cutShort?: string } }) => ended.push(e.turn.cutShort))
+    tracker.track('tabFailed', cwd)
+    const sid = '66666666-6666-4666-8666-666666666666'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabFailed', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabFailed' && x.title === 'earlier question')
+    const apiError = (s: number, more: object = {}): unknown => ({
+      ...(said(text('API Error: Request rejected (429)'), s) as object),
+      isApiErrorMessage: true,
+      ...more
+    })
+
+    fs.appendFileSync(file, JSON.stringify(human('fix the login', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(apiError(31)) + '\n')
+    tracker.receive('tabFailed', { type: 'stop' })
+    await expect.poll(() => ended).toEqual(['failed'])
+
+    fs.appendFileSync(file, JSON.stringify(human('try again', 40)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(apiError(41, { isSidechain: true })) + '\n')
+    fs.appendFileSync(file, JSON.stringify(said(text('Fixed.'), 42)) + '\n')
+    tracker.receive('tabFailed', { type: 'stop' })
+    await expect.poll(() => ended).toEqual(['failed', undefined])
+  })
+
+  it('a Stop that comes before the reply is on disk waits for it, ends the turn once, and the live log keeps the history read at bind', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: { tabId: string; turn: { said: { text: string }[]; reply: string } }[] = []
+    tracker.on('turn-ended', (e) => ended.push(e))
+    tracker.track('tabTurn', cwd)
+    const sid = '33333333-3333-4333-8333-333333333333'
+    const file = writeJsonl(cwd, sid, [
+      human('earlier question', 1),
+      said(text('earlier answer'), 2)
+    ])
+    tracker.bindSession('tabTurn', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabTurn' && x.title === 'earlier question')
+
+    fs.appendFileSync(file, JSON.stringify(human('fix the login', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(said(text('Looking.'), 31)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(said(bash, 32)) + '\n')
+    tracker.receive('tabTurn', { type: 'stop' })
+    setTimeout(
+      () => fs.appendFileSync(file, JSON.stringify(said(text('Fixed.'), 33)) + '\n'),
+      TURN_TEXT_WAIT_SHORTENED_MS / 3
+    )
+    await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(1)
+    expect(ended[0].tabId).toBe('tabTurn')
+    expect(ended[0].turn.said.map((l) => l.text)).toEqual(['fix the login'])
+    expect(ended[0].turn.reply).toBe('Looking.\n\nFixed.')
+
+    tracker.receive('tabTurn', { type: 'stop' })
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended).toHaveLength(1)
+    expect(tracker.turnsOf(sid, 5)?.map((t) => t.reply)).toEqual([
+      'earlier answer',
+      'Looking.\n\nFixed.'
+    ])
+  })
+
+  const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
+  const promptsThatOpenNoLine: [string, unknown][] = [
+    [
+      'a slash command’s echo',
+      { type: 'user', isSidechain: false, message: { role: 'user', content: '/ask Which size?' } }
+    ],
+    [
+      'a task notification',
+      {
+        type: 'user',
+        isSidechain: false,
+        origin: { kind: 'task-notification' },
+        message: { role: 'user', content: '<task-notification><status>completed</status>' }
+      }
+    ]
+  ]
+  promptsThatOpenNoLine.forEach(([name, prompt], p) =>
+    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const replies: string[] = []
+      tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+      tracker.track('tabGlue', cwd)
+      const sid = `68200000-000${p}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabGlue', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabGlue' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      append(prompt, said(askTool, 33), toolResult(34), said(text('Picked: Large'), 35))
+      tracker.receive('tabGlue', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
+      expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
+    })
+  )
+
+  describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
+    const RCWD = '/home/koh/app'
+    const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
+    let file = ''
+
+    async function remoteTurnTab(sid: string): Promise<SessionTracker> {
+      ended.length = 0
+      const mirror = path.join(home, 'remote', sid, 'projects')
+      file = path.join(mirror, encodeCwd(RCWD), sid + '.jsonl')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(
+        file,
+        [human('earlier question', 1), said(text('earlier answer'), 2)]
+          .map((l) => JSON.stringify(l))
+          .join('\n') + '\n'
+      )
+      const tracker = newTracker()
+      tracker.on('turn-ended', (e) => ended.push(e))
+      tracker.track('tabRT', RCWD, { host: 'devbox', projectsRoot: mirror, tmuxName: `k-${sid}` })
+      tracker.bindSession('tabRT', file, sid, RCWD)
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.title === 'earlier question')
+      return tracker
+    }
+
+    const appendAsWritten = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+    const append = (...lines: unknown[]): void =>
+      appendAsWritten(
+        ...lines.map((l) => ({ ...(l as object), timestamp: new Date().toISOString() }))
+      )
+    const replies = (): string[] => ended.map((e) => e.turn.reply)
+
+    async function stopBeforeAnyLine(tracker: SessionTracker): Promise<void> {
+      tracker.receive('tabRT', { type: 'prompt' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status !== 'working')
+    }
+
+    it('a Stop that finds no turn ends the turn whose lines come after it; the next turn ends on its own, and a repeated Stop, which had no prompt of its own, does not end the turn after it', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-888888888888')
+      await stopBeforeAnyLine(tracker)
+      append(human('pick a colour', 30), said(text('Picked: Green'), 31))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+
+      append(human('pick a size', 40), said(text('Picked: Small'), 41))
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Small'])
+      expect(ended.map((e) => e.turn.said.map((l) => l.text))).toEqual([
+        ['pick a colour'],
+        ['pick a size']
+      ])
+
+      tracker.setStatus('tabRT', 'working')
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status !== 'working')
+      append(human('pick a shape', 50))
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(replies()).toEqual(['Picked: Green', 'Picked: Small'])
+
+      append(said(text('Picked: Circle'), 51))
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Small', 'Picked: Circle'])
+    })
+
+    it('a Stop that finds no turn ends the turn whose lines come after it at a prompt that opens no line, when the next turn’s lines come in the same pull', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-888888888889')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('pick a colour', 30),
+        said(text('Picked: Green'), 31),
+        promptsThatOpenNoLine[0][1],
+        said(askTool, 32),
+        toolResult(33),
+        said(text('Picked: Large'), 34)
+      )
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Large'])
+    })
+
+    it('a /compact typed while a turn waits on its tool does not end that turn at its echo, though the turn’s Stop came before its lines', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888a')
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('check the build', 30),
+        said(bash, 31),
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
+      expect(ended.map((e) => e.turn.said.map((l) => l.text))).toEqual([['check the build']])
+    })
+
+    it('a /compact echo that reaches the mirror after the Stop of a turn waiting for its last words does not end that turn before them', async () => {
+      const tracker = await remoteTurnTab('88888888-8888-4888-8888-88888888888b')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('check the build', 30), said(bash, 31))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 6))
+      append(
+        { type: 'user', isSidechain: false, message: { role: 'user', content: '/compact' } },
+        toolResult(32),
+        said(text('All done.'), 33)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['All done.'])
+    })
+
+    it('a turn whose Stop came before its lines stays done once its prompt and reply reach the mirror, instead of reading as working again with no Stop to come', async () => {
+      const tracker = await remoteTurnTab('12121212-1212-4121-8121-121212121212')
+      await stopBeforeAnyLine(tracker)
+      append(human('hello', 30), said(text('Hi.'), 31))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Hi.'])
+      expect(tracker.list().find((x) => x.tabId === 'tabRT')?.status).not.toBe('working')
+    })
+
+    it('lines written before the bind that reach the mirror after an early Stop are history: the Stop ends the live turn after them, not one of theirs', async () => {
+      const tracker = await remoteTurnTab('66666666-6666-4666-8666-666666666666')
+      await stopBeforeAnyLine(tracker)
+      appendAsWritten(
+        human('older question', 3),
+        said(text('older answer'), 4),
+        human('another older question', 5),
+        said(text('another older answer'), 6)
+      )
+      append(human('pick a colour', 30), said(text('Picked: Green'), 31))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(replies()).toEqual(['Picked: Green'])
+    })
+
+    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one', async () => {
+      const tracker = await remoteTurnTab('99999999-9999-4999-8999-999999999999')
+      await stopBeforeAnyLine(tracker)
+      append(human('pick a colour', 30), said(text('Picked: Green'), 31), human('pick a size', 40))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+
+      append(said(text('Picked: Small'), 41))
+      tracker.receive('tabRT', { type: 'stop' })
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Small'])
+      expect(ended[1].turn.said.map((l) => l.text)).toEqual(['pick a size'])
+    })
+
+    it('two turns whose Stops both come before any of their lines each end on their own, in order', async () => {
+      const tracker = await remoteTurnTab('77777777-7777-4777-8777-777777777777')
+      await stopBeforeAnyLine(tracker)
+      await stopBeforeAnyLine(tracker)
+      append(
+        human('pick a colour', 30),
+        said(text('Picked: Green'), 31),
+        human('pick a size', 40),
+        said(text('Picked: Small'), 41)
+      )
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green', 'Picked: Small'])
+    })
+
+    function bindAsItsPromptedTurnReachesTheMirror(sid: string): SessionTracker {
+      ended.length = 0
+      const mirror = path.join(home, 'remote', sid, 'projects')
+      file = path.join(mirror, encodeCwd(RCWD), sid + '.jsonl')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const justBeforeTheBind = new Date(Date.now() - 500).toISOString()
+      fs.writeFileSync(
+        file,
+        [human('first task', 1), said(text('first answer'), 2)]
+          .map((l) => JSON.stringify({ ...(l as object), timestamp: justBeforeTheBind }))
+          .join('\n') + '\n'
+      )
+      const tracker = newTracker()
+      tracker.on('turn-ended', (e) => ended.push(e))
+      tracker.track('tabRT', RCWD, { host: 'devbox', projectsRoot: mirror, tmuxName: `k-${sid}` })
+      tracker.bindSession('tabRT', file, sid, RCWD)
+      tracker.receive('tabRT', { type: 'prompt' })
+      return tracker
+    }
+
+    for (const [sid, stopAfterTheCatchUp] of [
+      ['55555555-5555-4555-8555-555555555555', false],
+      ['44444444-4444-4444-8444-444444444444', true]
+    ] as const)
+      it(`the Stop of a turn that was already on the mirror when the tab bound belongs to that turn${stopAfterTheCatchUp ? ', even when it comes after the catch-up' : ''}, so the next turn waits for a Stop of its own`, async () => {
+        const tracker = bindAsItsPromptedTurnReachesTheMirror(sid)
+        if (stopAfterTheCatchUp)
+          await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.title === 'first task')
+        await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+        tracker.receive('tabRT', { type: 'stop' })
+        await waitFor(
+          tracker,
+          (x) => x.tabId === 'tabRT' && x.title === 'first task' && x.status !== 'working'
+        )
+
+        append(human('shall I merge it?', 30), said(text('Answer to: shall I merge it?'), 31))
+        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+        expect(replies()).toEqual([])
+
+        tracker.receive('tabRT', { type: 'prompt' })
+        tracker.receive('tabRT', { type: 'stop' })
+        await expect
+          .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+          .toEqual(['Answer to: shall I merge it?'])
+      })
+
+    it('a turn caught up as history that the owner stops with Esc, which sends no Stop, leaves the next turn’s early Stop to that next turn', async () => {
+      const tracker = bindAsItsPromptedTurnReachesTheMirror('33333333-3333-4333-8333-333333333333')
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.title === 'first task')
+      await stopBeforeAnyLine(tracker)
+      append(human('pick a colour', 30), said(text('Picked: Green'), 31))
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+    })
+  })
+
+  // CC§2
+  it('a skill command is the owner’s line that opens its turn, live and on disk, so the turn ends once with its reply even when its Stop comes before any of it is on disk; a built-in command opens no turn', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: { turn: { said: { who: string; text: string }[]; reply: string } }[] = []
+    tracker.on('turn-ended', (e) => ended.push(e))
+    tracker.track('tabSkill', cwd)
+    const sid = '55555555-5555-4555-8555-555555555555'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabSkill', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabSkill' && x.title === 'earlier question')
+
+    const skill = human(
+      '<command-message>koloft:koloft</command-message>\n<command-name>/koloft:koloft</command-name>\n<command-args>session list</command-args>',
+      30
+    )
+    fs.appendFileSync(file, JSON.stringify(skill) + '\n')
+    tracker.receive('tabSkill', { type: 'stop' })
+    setTimeout(() => {
+      fs.appendFileSync(file, JSON.stringify(said(bash, 31)) + '\n')
+      fs.appendFileSync(file, JSON.stringify(said(text('No sessions.'), 33)) + '\n')
+    }, TURN_TEXT_WAIT_SHORTENED_MS / 3)
+    await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(1)
+    expect(ended[0].turn.said.map((l) => [l.who, l.text])).toEqual([
+      ['owner', '/koloft:koloft session list']
+    ])
+    expect(ended[0].turn.reply).toBe('No sessions.')
+
+    const builtIn = human(
+      '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>haiku</command-args>',
+      40
+    )
+    fs.appendFileSync(file, JSON.stringify(builtIn) + '\n')
+    const replies = (turns: { reply: string }[] | undefined): string[] | undefined =>
+      turns?.map((t) => t.reply)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS))
+    expect(ended).toHaveLength(1)
+    expect(replies(tracker.turnsOf(sid, 5))).toEqual(['earlier', 'No sessions.'])
+    expect(replies(await transcriptTurns(file, 5))).toEqual(['earlier', 'No sessions.'])
+  })
+
+  // CC§14
+  it('any tool call, a question or a command, raises tool-done with its name and input once its result lands, but one finished before the bind does not; only the command counts as something the session did', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const answered: unknown[] = []
+    const did: unknown[] = []
+    tracker.on('tool-done', (e: unknown) => answered.push(e))
+    tracker.on('did', (e: unknown) => did.push(e))
+    tracker.track('tabAsk', cwd)
+    const sid = '44444444-4444-4444-8444-444444444444'
+    const ask = (id: string, s: number): unknown =>
+      said({ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }, s)
+    const result = (id: string, s: number): unknown => ({
+      type: 'user',
+      isSidechain: false,
+      timestamp: at(s),
+      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result' }] }
+    })
+    const file = writeJsonl(cwd, sid, [
+      human('earlier', 1),
+      ask('toolu_old', 2),
+      result('toolu_old', 3)
+    ])
+    tracker.bindSession('tabAsk', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabAsk' && x.title === 'earlier')
+    fs.appendFileSync(file, JSON.stringify(ask('toolu_new', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(said(bash, 31)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(toolResult(32)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(result('toolu_new', 33)) + '\n')
+    await expect
+      .poll(() => answered)
+      .toEqual([
+        { tabId: 'tabAsk', name: 'Bash', input: { command: 'sleep 15' } },
+        { tabId: 'tabAsk', name: 'AskUserQuestion', input: {} }
+      ])
+    expect(did).toEqual([{ tabId: 'tabAsk', what: 'Ran sleep 15' }])
+  })
+
+  // CC§2
+  it('the row line says a command the session ran once its result lands, and never one the person turned down, which is not something the session did either', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const done: string[] = []
+    const did: string[] = []
+    tracker.on('tool-done', (e: { input: { command?: string } }) =>
+      done.push(e.input.command ?? '')
+    )
+    tracker.on('did', (e: { what: string }) => did.push(e.what))
+    tracker.track('tabDid', cwd)
+    const sid = '55555555-5555-4555-8555-555555555555'
+    const run = (id: string, command: string, s: number): unknown =>
+      said({ type: 'tool_use', id, name: 'Bash', input: { command } }, s)
+    const result = (id: string, s: number, more: object = {}): unknown => ({
+      type: 'user',
+      isSidechain: false,
+      timestamp: at(s),
+      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', ...more }] }
+    })
+    const file = writeJsonl(cwd, sid, [human('earlier', 1)])
+    tracker.bindSession('tabDid', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabDid' && x.title === 'earlier')
+    fs.appendFileSync(file, JSON.stringify(run('t1', 'npm test', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(result('t1', 31)) + '\n')
+    await waitFor(tracker, (x) => x.tabId === 'tabDid' && x.lastAction === 'Ran npm test')
+    fs.appendFileSync(file, JSON.stringify(run('t2', 'rm -rf build', 32)) + '\n')
+    const turnedDown = {
+      is_error: true,
+      content: "The user doesn't want to proceed with this tool use. The tool use was rejected."
+    }
+    fs.appendFileSync(file, JSON.stringify(result('t2', 33, turnedDown)) + '\n')
+    await expect.poll(() => done).toEqual(['npm test', 'rm -rf build'])
+    const info = (tracker as unknown as { list(): SessionInfo[] })
+      .list()
+      .find((x) => x.tabId === 'tabDid')
+    expect(info?.lastAction).toBe('Ran npm test')
+    expect(did).toEqual(['Ran npm test'])
+  })
+})

@@ -73,6 +73,14 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     expect(resolvePricing('gemini-3.1-pro-ultra')).toBeUndefined()
   })
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    "leaves a model named %s, a name every plain object answers to, unpriced in each agent's price list",
+    (model) => {
+      for (const id of AGENT_IDS)
+        expect(agentManifest(id).pureFunctions.priceOf(model), id).toBeUndefined()
+    }
+  )
+
   it('returns undefined for unknown / synthetic / empty ids (design D6: no $)', () => {
     expect(resolvePricing('gpt-4')).toBeUndefined()
     expect(resolvePricing('<synthetic>')).toBeUndefined()

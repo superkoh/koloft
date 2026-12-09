@@ -464,6 +464,22 @@ describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
     expect(agyQuotaFrom(out)).toEqual([{ label: 'Gemini Models · 7d', used: 1, minutes: 10080 }])
   })
 
+  it('names a bucket whose window is a built-in object property (constructor) by its own name, with no window length', () => {
+    const out = JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [{ name: 'Odd', window: 'constructor', remaining_fraction: 0.5 }]
+            }
+          ]
+        }
+      }
+    })
+    expect(agyQuotaFrom(out)).toEqual([{ label: 'Gemini Models · Odd', used: 0.5 }])
+  })
+
   it('reads the empty list of the API-key route as no meters, and output that is not JSON as unknown', () => {
     expect(agyQuotaFrom(JSON.stringify({ command: { data: { groups: [] } } }))).toEqual([])
     expect(agyQuotaFrom('Loading quota summary...')).toBeUndefined()
@@ -822,9 +838,9 @@ describe('an Antigravity account', () => {
     expect(touched).toEqual([])
   })
 
-  it('never has its very hard model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
+  it('never has its strongest model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
     const touched: string[] = []
-    expect(accountsTouching(touched, signInFails()).standInForTheVeryHardModel()).toBeNull()
+    expect(accountsTouching(touched, signInFails()).standInForTheStrongestModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })
