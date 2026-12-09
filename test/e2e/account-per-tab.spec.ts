@@ -35,8 +35,10 @@ import {
   openMenu,
   openSessionTerminal,
   panelTerm,
+  picksFor,
   runIn,
   sendShortcut,
+  switchToRow,
   terminalText,
   wsRows,
   type AgentName
@@ -163,8 +165,12 @@ const claudeCalls = (env: E2EEnv): ClaudeCall[] =>
     (c) => path.basename(path.dirname(c.cwd)) !== 'conductors'
   )
 
-const assistCalls = (env: E2EEnv): { account: Record<string, string> }[] =>
-  jsonl(path.join(env.home, 'fake-claude-print-calls.jsonl'))
+const THE_TITLE_ONE_SHOTS_SYSTEM_PROMPT = 'You write short titles.'
+
+const titleCalls = (env: E2EEnv): { argv: string[]; account: Record<string, string> }[] =>
+  jsonl<{ argv: string[]; account: Record<string, string> }>(
+    path.join(env.home, 'fake-claude-print-calls.jsonl')
+  ).filter((c) => c.argv.includes(THE_TITLE_ONE_SHOTS_SYSTEM_PROMPT))
 
 interface CodexServer {
   argv: string[]
@@ -350,12 +356,21 @@ test.describe('which account each kind of tab starts on, with which environment 
           )
         )
       }
+      await switchToRow(
+        page,
+        wsRows(page, HERE).filter({ hasText: /^Fake session: project notes/ })
+      )
+      await runIn(
+        page,
+        centerTerm(page),
+        `/koloft session new ${picksFor('claude')} -- Tidy up the notes`
+      )
       await expect
-        .poll(() => assistCalls(env).length, { timeout: A_LAUNCH_IS_LOGGED_WITHIN_MS })
+        .poll(() => titleCalls(env).length, { timeout: A_LAUNCH_IS_LOGGED_WITHIN_MS })
         .toBeGreaterThan(0)
       t.cell('Assist’s one-shot claude -p (the title of a new session)', [
         '  its account environment:',
-        ...sorted(assistCalls(env)[0].account).map((l) => `  ${l}`)
+        ...sorted(titleCalls(env)[0].account).map((l) => `  ${l}`)
       ])
     } finally {
       await quitAndClose(app)
