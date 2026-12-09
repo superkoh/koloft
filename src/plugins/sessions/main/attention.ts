@@ -139,7 +139,7 @@ export class AttentionTracker {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
-      const mayAskAgain = itsAskMayStillShow(cur) && this.outlivesKoloft(tabId)
+      const mayAskAgain = itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId)
       if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
       else this.askKeptThroughWorking.add(tabId)
       return
@@ -211,9 +211,12 @@ export class AttentionTracker {
 
   clear(tabId: string, boundTo?: string): void {
     const cur = this.pending.get(tabId)
-    const itsSessionIsToBeAskedAgain =
-      !!boundTo && cur?.sessionId === boundTo && this.asksAgainOnceOpened(tabId)
-    if (!itsSessionIsToBeAskedAgain && !this.asleep(tabId)) this.drop(tabId)
+    const itsSessionStillAsks =
+      !!boundTo &&
+      cur?.sessionId === boundTo &&
+      (this.asksAgainOnceOpened(tabId) ||
+        (cur.kind !== 'approval' && itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId)))
+    if (!itsSessionStillAsks && !this.asleep(tabId)) this.drop(tabId)
   }
 
   private drop(tabId: string): void {

@@ -419,6 +419,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
   test('E-SSH-E14: a Claude Code tab on the machine asking the question a nudge had it ask when Koloft quits is attached to again, still asking, and is not told to ask again; once tmux there dies while Koloft is closed, the reopened Koloft starts claude again and, the tab open, tells it to ask again, which it does', async ({
     env
   }) => {
+    const nudgedAfterOutsideThisCase = env.launchEnv.KOLOFT_NUDGE_AFTER_MS
     env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(LEFT_ALONE_BEFORE_A_NUDGE_MS)
     await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
       const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
@@ -438,6 +439,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         .toBe(true)
 
       await quitKoloft()
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = nudgedAfterOutsideThisCase
       const panes = tmuxPanesOn(lab, 'kuser')
       let page = await openKoloftAgain()
       await expect

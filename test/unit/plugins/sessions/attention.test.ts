@@ -366,6 +366,18 @@ describe('attention — marks outlive a Koloft restart', () => {
       expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
     })
 
+    it(`${whose} of a session that outlives Koloft keeps its mark when its tab binds to it again`, () => {
+      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+      t.outlivesKoloft = () => true
+      t.bound('tab-new', 'sid-2')
+      t.clear('tab-new', 'sid-2')
+      t.bound('tab-new', 'sid-2')
+      expect(t.list().find((e) => e.sessionId === 'sid-2')).toMatchObject({
+        tabId: 'tab-new',
+        wasAsking: true
+      })
+    })
+
     for (const outlives of [false, true])
       it(`a tab asleep with ${whose} still to be asked again keeps it through every edge its ending process sends${outlives ? ', though it had attached to a session that outlived Koloft' : ''}`, () => {
         const { t } = makeTracker([{ ...lastRun[1], ...mark }])
