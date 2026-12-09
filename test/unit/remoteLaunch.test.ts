@@ -972,6 +972,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(res.stdout).toContain('koloft: bravo')
   })
 
+  const PROCESSES_SHOW_IN_PS_WITHIN = { timeout: 10_000 }
+
   // PLATFORM§76
   it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
     const b = box(spec())
@@ -1006,10 +1008,14 @@ describe('U-TAB-*: the tab script on the machine', () => {
       await vi.waitFor(() => {
         const listed = spawnSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).stdout
         expect(showing.filter((args) => !listed.includes(args))).toEqual([])
-      })
+      }, PROCESSES_SHOW_IN_PS_WITHIN)
       expect(b.run().status).toBe(0)
     } finally {
-      for (const p of running) process.kill(-p.pid!)
+      for (const p of running) {
+        try {
+          process.kill(-p.pid!)
+        } catch {}
+      }
     }
     expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)

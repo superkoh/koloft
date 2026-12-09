@@ -449,6 +449,12 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
           .poll(() => asksTheOwnerNow(page), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
           .toBe(false)
         await quitKoloft()
+        const LEFT_BY_AN_OLDER_KOLOFT = 'pty-older-1'
+        runOnTarget(
+          lab,
+          'kuser',
+          `printf '%s\\n' '{"tabId":"${LEFT_BY_AN_OLDER_KOLOFT}","event":"ask","sessionId":"${sessionId}","tmux":"k-${sessionId}"}' > .koloft/hook-sessions/${LEFT_BY_AN_OLDER_KOLOFT}.status.jsonl`
+        )
 
         page = await openKoloftAgain()
         await expect
@@ -456,6 +462,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
             timeout: 90_000
           })
           .toBe(1)
+        expect(reportsOfTabOn(lab, LEFT_BY_AN_OLDER_KOLOFT)).toEqual([])
         const row = wsRows(page, 'kt-key')
         await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
         await page.waitForTimeout(SEVERAL_MIRROR_PULLS_MS)
