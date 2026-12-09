@@ -123,6 +123,26 @@ describe('store: claude → shell revert, only after a session actually bound', 
       })
     })
 
+  it('a tab on screen whose session left the list before its agent exited with an error gets back the Workbench file it had open', () => {
+    useStore.setState({
+      claimedWorkspaces: [],
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    const id = 'crash-after-end-file'
+    const file = { src: '/w/notes.md', label: 'notes.md' }
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    useStore.setState({ activeTabId: id, openFiles: { [id]: file } })
+    s.setSessions([session(id)])
+    s.setSessions([])
+    expect(useStore.getState().openFiles[id]).toBeUndefined()
+
+    expect(s.keepEndedTab(id, 'exited (code 1)')).toBe(true)
+    expect(useStore.getState().openFiles[id]).toEqual(file)
+  })
+
   it('gives a launch that died before its starting row ever arrived a row of its own, in the workspace holding its folder', () => {
     useStore.setState({
       claimedWorkspaces: [],
