@@ -5,8 +5,13 @@ import { AGY_APP_DIR, TOP_LEVEL_ROWS } from './agyStore'
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   AGY_KEY_ENV,
+  OWNERS_SKILLS,
+  ownersSkillsFrom,
   SHARED_FILES,
-  SHARED_FOLDERS
+  SHARED_FOLDERS,
+  SKILL_FILE,
+  SKILLS_LIST,
+  type OwnersSkills
 } from './agyAccounts'
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
@@ -116,6 +121,7 @@ export interface AgyTabSpec {
   apiToken: string
   settings: string
   hooks: string
+  skillsList?: string
   onboarding?: string
   start?: string
   koloftSkill: boolean
@@ -150,6 +156,8 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
+    // AGY§31
+    ...(s.skillsList ? [`mv -f "$T.skills.json" "$A/${SKILLS_LIST}"`] : []),
     seed('onboarding.json', `${own}/cache/onboarding.json`),
     // PLATFORM§75
     `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
@@ -183,6 +191,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     files: {
       [file('settings.json')]: s.settings,
       [file('hooks.json')]: s.hooks,
+      ...(s.skillsList ? { [file('skills.json')]: s.skillsList } : {}),
       ...(s.onboarding ? { [file('onboarding.json')]: s.onboarding } : {}),
       ...(s.start ? { [file('start.json')]: s.start } : {})
     }
@@ -192,9 +201,10 @@ export function agyTab(s: AgyTabSpec): TabProgram {
 const CONFIG_SPLIT = '\u0001'
 const ACCOUNT_SPLIT = '\u0002'
 
-// AGY§4 AGY§5
+// AGY§4 AGY§5 AGY§31
 export function readAgyConfigCmd(account: string): string {
   const f = (p: string): string => `cat "${p}" 2>/dev/null; printf '${CONFIG_SPLIT}'`
+  const realFolder = (p: string): string => `(cd "${p}" && pwd -P)`
   return remoteAnswerCommand(
     [
       `A=${remoteAgyHome(account)}`,
@@ -202,7 +212,9 @@ export function readAgyConfigCmd(account: string): string {
       f(`${REMOTE_GEMINI}/config/hooks.json`),
       f(`$A/${AGY_APP_DIR}/settings.json`),
       `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
-      `printf '${CONFIG_SPLIT}%s' "$HOME"`
+      `printf '${CONFIG_SPLIT}%s${CONFIG_SPLIT}' "$HOME"`,
+      `d="${REMOTE_GEMINI}/${OWNERS_SKILLS}"`,
+      `if [ -d "$d" ]; then ${realFolder('$d')}; for c in "$d"/*; do if [ -f "$c/${SKILL_FILE}" ]; then ${realFolder('$c')}; fi; done; fi`
     ].join('\n')
   )
 }
@@ -213,6 +225,7 @@ export interface RemoteAgyConfig {
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
   home: string
+  ownersSkills: OwnersSkills | undefined
 }
 
 export function parseAgyConfig(stdout: string): RemoteAgyConfig {
@@ -223,14 +236,16 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
       return {}
     }
   }
-  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = ''] =
+  const [ownersSettings, ownersHooks, ownSettings, accounts = '', home = '', skills = ''] =
     stdout.split(CONFIG_SPLIT)
+  const [skillsFolder, ...itsSkills] = skills.split('\n').filter(Boolean)
   return {
     ownersSettings: parsed(ownersSettings),
     ownersHooks: parsed(ownersHooks),
     ownSettings: parsed(ownSettings),
     accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
-    home
+    home,
+    ownersSkills: skillsFolder ? ownersSkillsFrom(skillsFolder, itsSkills) : undefined
   }
 }
 

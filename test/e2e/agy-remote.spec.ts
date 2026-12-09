@@ -206,10 +206,13 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   test.setTimeout(240_000)
 
   // AGY§4 AGY§11 AGY§12 AGY§31
-  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
+  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill, the machine user's own ~/.gemini/config/skills named in its skills.json and readable with no ask, and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
     env
   }) => {
     setUp(env)
+    const ownersSkills = path.join(machineHome(env), '.gemini', 'config', 'skills')
+    fs.mkdirSync(path.join(ownersSkills, 'mine'), { recursive: true })
+    fs.writeFileSync(path.join(ownersSkills, 'mine', 'SKILL.md'), '---\nname: mine\n---\n')
     fs.writeFileSync(
       path.join(machineHome(env), 'fake-agy-delay'),
       TURN_LONGER_THAN_A_MIRROR_PULL_MS
@@ -226,9 +229,18 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
       const settings = JSON.parse(
         fs.readFileSync(path.join(accountFolder(env), 'antigravity-cli', 'settings.json'), 'utf8')
-      ) as { title: { command: string }; trustedWorkspaces: string[] }
+      ) as {
+        title: { command: string }
+        trustedWorkspaces: string[]
+        permissions: { allow: string[] }
+      }
       expect(settings.title.command).toMatch(/\.koloft\/m-[0-9a-f]+\/agy-title\.sh/)
       expect(settings.trustedWorkspaces).toContain(remoteDir(env))
+      const realOwnersSkills = fs.realpathSync(ownersSkills)
+      expect(
+        JSON.parse(fs.readFileSync(path.join(accountFolder(env), 'config', 'skills.json'), 'utf8'))
+      ).toEqual({ entries: [{ path: realOwnersSkills }] })
+      expect(settings.permissions.allow).toContain(`read_file(${realOwnersSkills})`)
       expect(fs.readlinkSync(path.join(accountFolder(env), 'antigravity-cli', 'brain'))).toBe(
         path.join(machineHome(env), '.gemini', 'antigravity-cli', 'brain')
       )

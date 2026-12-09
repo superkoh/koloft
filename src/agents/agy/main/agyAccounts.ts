@@ -182,6 +182,54 @@ export function ownersPlaywrightMcp(ownersGemini: string): string[] {
   })
 }
 
+// AGY§31
+export const OWNERS_SKILLS = 'config/skills'
+export const SKILLS_LIST = 'config/skills.json'
+export const SKILL_FILE = 'SKILL.md'
+
+export interface OwnersSkills {
+  folder: string
+  skillsElsewhere: string[]
+}
+
+// AGY§26 AGY§31
+export function ownersSkillsFrom(folder: string, realFoldersOfItsSkills: string[]): OwnersSkills {
+  const elsewhere = realFoldersOfItsSkills.filter((real) => !real.startsWith(`${folder}/`))
+  return { folder, skillsElsewhere: [...new Set(elsewhere)] }
+}
+
+// AGY§26 AGY§31
+export function ownersSkillsHere(ownersGemini: string): OwnersSkills | undefined {
+  try {
+    const folder = fs.realpathSync(path.join(ownersGemini, OWNERS_SKILLS))
+    const skills = fs.readdirSync(folder).flatMap((name) => {
+      try {
+        const real = fs.realpathSync(path.join(folder, name))
+        return fs.existsSync(path.join(real, SKILL_FILE)) ? [real] : []
+      } catch {
+        return []
+      }
+    })
+    return ownersSkillsFrom(folder, skills)
+  } catch {
+    return undefined
+  }
+}
+
+// AGY§26 AGY§31
+export const foldersOfOwnersSkills = (owners: OwnersSkills | undefined): string[] =>
+  owners ? [owners.folder, ...owners.skillsElsewhere] : []
+
+// AGY§31
+export const skillsListNaming = (folder: string): Record<string, unknown> => ({
+  entries: [{ path: folder }]
+})
+
+// AGY§31
+export function writeSkillsList(home: string, owners: OwnersSkills | undefined): void {
+  if (owners) writeAgyJson(path.join(home, SKILLS_LIST), skillsListNaming(owners.folder))
+}
+
 // AGY§27
 const NO_FLICKERING_RENDERING = { altScreenMode: 'always' }
 
