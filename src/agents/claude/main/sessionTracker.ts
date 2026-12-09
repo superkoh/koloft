@@ -390,6 +390,11 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2
+function theTurnEndedHere(obj: TranscriptRecord | null): boolean {
+  return obj?.type === 'system' && obj.subtype === 'turn_duration' && obj.isSidechain !== true
+}
+
 export function lastTurnsOfLines(
   lines: string[],
   n: number
@@ -397,7 +402,10 @@ export function lastTurnsOfLines(
   const log = new TurnLog()
   let started = 0
   for (const line of lines) {
-    for (const piece of claudeTurnPieces(parseRecord(line))) {
+    const obj = parseRecord(line)
+    const open = log.open()
+    if (open && theTurnEndedHere(obj)) log.end(open)
+    for (const piece of claudeTurnPieces(obj)) {
       if (piece === 'tool') continue
       const before = log.open()
       log.add(piece.line, piece.midTurn)

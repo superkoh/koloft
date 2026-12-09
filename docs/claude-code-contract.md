@@ -877,6 +877,26 @@ Unless a bullet below says more, it is inferred, not checked.
   the same order on both builds. The 2.1.340 changelog's "Fixed messages sometimes
   missing from a resumed conversation after Claude Code was killed in the middle of a
   response" was not reproduced on 2.1.339 (one run per case); only SIGKILL was tried.
+- **A turn's end is on disk as a main-thread `system` record with `subtype:
+  "turn_duration"`** (and `durationMs`), written right after the turn's last record;
+  the file has no Stop. 2026-12-09, CC 2.1.340 darwin-arm64, a python pty, a throwaway
+  `HOME`, a stand-in Messages API, 1 run: a turn whose text and background `Bash` call
+  were followed by an empty answer (CC added an `isMeta` "no visible output" nudge, got
+  nothing again and ended), then the `<task-notification>` turn that started on its own
+  two seconds later, then a turn whose 5 s `Bash` call had `/compact` typed while it
+  ran: each got one `turn_duration` after its last record (the shortest 8 ms), and the
+  mid-turn `/compact` wrote nothing until that turn's `turn_duration`, then its
+  `compact_boundary`, summary and `<command-name>` records. A census of 400 of this
+  Mac's transcripts (CC 2.1.296–2.1.340) agrees: the next turn-bearing record after a
+  `turn_duration` was a prompt in every case (a `<task-notification>` 1343 times, an
+  `isMeta` prompt 621 — a message from another session, an idle notice, a wake-up —
+  a typed prompt 401, a compaction summary 39), and 1 was the synthetic `"No response
+  requested."` reply of a resume. None sat before a Stop hook's `isMeta` "Stop hook
+  feedback" (22 cases: that Stop writes only a `stop_hook_summary`, and the turn goes
+  on, §21), and none before the 18 compactions that came right after a tool call or its
+  result, mid-turn. 2 task notifications
+  of 1365 (2.1.304, 2.1.322) followed a turn with no `turn_duration` before them; §34:
+  2.1.337 writes none after an API error.
 
 Evidence: full census of 535 on-disk transcripts, 2026-08-10 (CC 2.1.220–227), plus
 controlled experiment E2; lazy write verified live 2026-08-24. The five mid-conversation
@@ -884,7 +904,8 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
 2.1.267. Koloft dependents: `sessionAggregate.extractJsonlMeta`; the
 `sessions:transcriptExists` probe (the ⇧⌘R transcript gate,
 `restart-transcript-gate.spec.ts`); `sessionTracker.followRelocation` and the
-`session-follows-worktree.spec.ts` flow.
+`session-follows-worktree.spec.ts` flow; `lastTurnsOfLines` (the turns read back from a
+session that is not running) ends a turn at its `turn_duration`.
 
 ## §3 Native resume behavior
 

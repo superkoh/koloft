@@ -145,6 +145,88 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   })
 
   // CC§2
+  it('read back from disk, a turn that ended on a tool call is not glued to the task notice’s turn after it, and a /compact typed mid-turn does not split its turn', async () => {
+    const main = { isSidechain: false }
+    const ended = (ms: number): unknown => ({
+      type: 'system',
+      subtype: 'turn_duration',
+      ...main,
+      durationMs: ms
+    })
+    const user = (content: unknown, over: object = {}): unknown => ({
+      type: 'user',
+      ...main,
+      ...over,
+      message: { role: 'user', content }
+    })
+    const reply = (block: unknown): unknown => ({
+      type: 'assistant',
+      ...main,
+      message: { role: 'assistant', content: [block] }
+    })
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '69696969-6969-4969-8969-696969696969', [
+      user('start the job', { origin: { kind: 'human' } }),
+      reply(text('Creating NOTES.md.')),
+      reply({
+        type: 'tool_use',
+        id: 'toolu_bg1',
+        name: 'Bash',
+        input: { command: 'sleep 2; echo done > NOTES.md', run_in_background: true }
+      }),
+      user([
+        {
+          type: 'tool_result',
+          tool_use_id: 'toolu_bg1',
+          content: 'Command running in background with ID: bn1a1rj78.'
+        }
+      ]),
+      user(
+        '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
+        { isMeta: true }
+      ),
+      ended(53),
+      user(
+        '<task-notification>\n<task-id>bn1a1rj78</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>',
+        {
+          origin: { kind: 'task-notification', producer: 'session-task' }
+        }
+      ),
+      reply(text('Picked: Large')),
+      ended(8),
+      user('check the build', { origin: { kind: 'human' } }),
+      reply({
+        type: 'tool_use',
+        id: 'toolu_build2',
+        name: 'Bash',
+        input: { command: 'sleep 5; echo built' }
+      }),
+      user([{ type: 'tool_result', tool_use_id: 'toolu_build2', content: 'built' }]),
+      reply(text('All done.')),
+      ended(5041),
+      { type: 'system', subtype: 'compact_boundary', ...main },
+      user(
+        'This session is being continued from a previous conversation that ran out of context.',
+        { isCompactSummary: true }
+      ),
+      user('<local-command-caveat>The command below was run directly in Claude Code', {
+        isMeta: true
+      }),
+      user(
+        '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'
+      ),
+      user('<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>')
+    ])
+    expect(
+      (await transcriptTurns(file, 20)).map(({ said, reply }) => [said.map((l) => l.text), reply])
+    ).toEqual([
+      [['start the job'], 'Creating NOTES.md.'],
+      [[], 'Picked: Large'],
+      [['check the build'], 'All done.']
+    ])
+  })
+
+  // CC§2
   it('a <system-reminder> or <teammate-message> line an older Claude Code wrote with no origin is not something the owner said', async () => {
     const cwd = makeWorkspace({})
     const file = writeJsonl(cwd, '77777777-7777-4777-8777-777777777777', [
