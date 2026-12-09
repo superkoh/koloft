@@ -75,7 +75,11 @@ const lv = untyped as {
     cwd: string
     github: Github
     run: Run
-  }) => Promise<{ unledgered: { sha: string }[]; unfinished: { batch: string }[] }>
+  }) => Promise<{
+    unledgered: { sha: string }[]
+    unfinished: { batch: string }[]
+    byPrRecord: object[]
+  }>
   writeHanded: (
     folder: string,
     h: { pr: number; head: string; specs?: string[]; reason?: string }
@@ -565,6 +569,25 @@ describe('a lone PR whose record already holds the verification', () => {
     expect(await lv.readLedger({ cwd: r.dir })).toContainEqual(
       expect.objectContaining({ kind: 'stamp', pr: 1, verifiedByPrRecord: head })
     )
+    const audit = await lv.auditLedger({
+      base: 'main',
+      since: '2000-01-01T00:00:00Z',
+      cwd: r.dir,
+      github: r.github,
+      run: r.run
+    })
+    expect(audit.byPrRecord).toEqual([expect.objectContaining({ pr: 1 })])
+  })
+
+  it('verifies each half of a failed batch, though its record would hold alone', async () => {
+    const r = rig()
+    const a = r.openPr(1, { 'a.txt': 'a\n' })
+    const b = r.openPr(2, { 'broken.txt': 'x\n' })
+    r.records.set(1, recordWithVerify(a, passed(a)))
+    r.records.set(2, recordWithVerify(b, passed(b)))
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ merged: [1], rejected: [2] })
+    expect(r.verifies).toHaveLength(3)
   })
 
   it.each([

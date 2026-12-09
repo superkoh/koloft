@@ -60,7 +60,7 @@ supports; the run going is never cancelled, and the merger and the hook report a
   happened. So a list handed in on another Mac never reaches the merger.
 - A `--no-e2e` reason whose head moved on stops counting, as a spec list does: the
   reason was given for code that has since changed.
-- A batch of one PR is not verified again when its e2e record also says the CI checks
+- A batch of one PR, not split from a batch that failed, is not verified again when its e2e record also says the CI checks
   and every unit test passed on its head, and that head holds the very files of `main`
   with the PR merged in: the batch would run the same checks on the same files. Files
   alone do not settle it, as the checks ran on the session's node_modules, so `--e2e`

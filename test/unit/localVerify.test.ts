@@ -232,6 +232,13 @@ describe('whether node_modules was installed from the package-lock.json on disk'
       'a package the lock no longer has is installed',
       { 'node_modules/a': { version: '1.0.0' }, 'node_modules/gone': { version: '2.0.0' } }
     ],
+    [
+      'a package is linked in from elsewhere',
+      {
+        'node_modules/a': { version: '1.0.0' },
+        'node_modules/linked': { link: true, resolved: '../linked' }
+      }
+    ],
     ['npm wrote no record of the install', null]
   ])('says no when %s', (_, installed) => {
     expect(lv.nodeModulesMatchLock(withInstalled(installed))).toBe(false)

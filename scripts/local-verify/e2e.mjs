@@ -36,12 +36,14 @@ export function e2eCommentBody({ head, specs, skipped = [], reason, verified = n
   return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
 }
 
+// ADR-0056
 export function verifiedRecordOf(result, head) {
   return result.ok && result.head === head
     ? { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL }
     : null
 }
 
+// ADR-0056
 export function recordCoversVerify(record) {
   const checks = record?.verified?.checks
   return (

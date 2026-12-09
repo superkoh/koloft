@@ -58,6 +58,7 @@ export async function whyNotReady(dir, { run = exec } = {}) {
   return null
 }
 
+// ADR-0056
 export function nodeModulesMatchLock(dir) {
   let wanted
   let installed
@@ -67,11 +68,15 @@ export function nodeModulesMatchLock(dir) {
   } catch {
     return false
   }
-  const versionOf = (packages, key) => packages[key]?.version
+  if (!wanted || !installed) return false
+  const same = (key) =>
+    key in wanted &&
+    key in installed &&
+    installed[key].version === wanted[key].version &&
+    installed[key].resolved === wanted[key].resolved
   return (
-    Object.entries(wanted).every(
-      ([key, p]) => key === '' || p.optional || versionOf(installed, key) === p.version
-    ) && Object.keys(installed).every((key) => versionOf(installed, key) === versionOf(wanted, key))
+    Object.entries(wanted).every(([key, p]) => key === '' || p.optional || same(key)) &&
+    Object.keys(installed).every(same)
   )
 }
 

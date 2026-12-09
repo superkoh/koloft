@@ -3,13 +3,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exec, git, isClean, stopExecChildren } from './local-verify/exec.mjs'
 import { verify, formatVerify, whyNotReady, nodeModulesMatchLock } from './local-verify/verify.mjs'
-import { REINSTALL } from './worktree-deps-state.mjs'
 import {
   currentPr,
   postE2eRecord,
   readE2eRecord,
   e2eRecordHolds,
   runE2eSpecs,
+  recordCoversVerify,
   verifiedRecordOf
 } from './local-verify/e2e.mjs'
 import { stopRunningScripts } from './dev-checks.mjs'
@@ -169,7 +169,7 @@ async function recordE2e(root, given) {
   console.log(
     depsMatch
       ? 'Running the e2e specs, with the CI checks and every unit test beside them …'
-      : `node_modules does not match package-lock.json, so only the e2e specs run, and the merger verifies the rest (\`${REINSTALL}\` reinstalls it).`
+      : 'node_modules does not match package-lock.json, so only the e2e specs run, and the merger verifies the rest (`npm ci`, then `npm run rebuild`, reinstalls it).'
   )
   const verifying = depsMatch
     ? verify(root).catch((error) => ({ ok: false, head, ms: 0, steps: [], error }))
@@ -180,19 +180,24 @@ async function recordE2e(root, given) {
   const after = await git(exec, root, ['rev-parse', 'HEAD'])
   if (after !== head || !(await isClean(exec, root)))
     stop('The checkout changed while the specs ran; nothing recorded. Run them again.')
+  const depsStillMatch = !verified || nodeModulesMatchLock(root)
   const url = await postE2eRecord({
     pr: pr.number,
     head,
     specs,
     skipped: outcome.skipped,
-    verified: verified && verifiedRecordOf(verified, head),
+    verified: verified && depsStillMatch ? verifiedRecordOf(verified, head) : null,
     cwd: root
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
   console.log(`Recorded ${specs.length} e2e spec(s) passing on ${head}${skippedNote}: ${url}`)
   if (!verified) return
-  if (verified.error)
+  if (!depsStillMatch)
+    console.log(
+      'node_modules changed while the CI checks and unit tests ran, so the record leaves them out and the merger verifies them.'
+    )
+  else if (verified.error)
     console.log(`The CI checks and unit tests could not run (${verified.error.message}).`)
   else if (!verified.ok)
     console.log(
@@ -225,7 +230,10 @@ async function e2eStatus(root, givenBase) {
   })
   if (!verdict.holds) stop(`PR #${pr.number}: no e2e record counts: ${verdict.why}.`)
   const what = record.specs ? `specs ${record.specs.join(', ')}` : `no e2e: ${record.reason}`
-  console.log(`PR #${pr.number}: the e2e record on ${record.head} counts (${what}).`)
+  const checks = recordCoversVerify(record)
+    ? ' It holds the CI checks and every unit test passing on that commit too.'
+    : ''
+  console.log(`PR #${pr.number}: the e2e record on ${record.head} counts (${what}).${checks}`)
 }
 
 async function main(argv) {

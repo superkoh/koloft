@@ -224,8 +224,8 @@ export function makeBatch({
     return steps
   }
 
-  async function recordedVerifyOfTheSameFiles(steps, inherited) {
-    if (steps.length !== 1 || inherited.length > 0 || !steps[0].e2e.verifiedAt) return null
+  async function recordedVerifyOfTheSameFiles(steps, splitFromAFailedBatch) {
+    if (steps.length !== 1 || splitFromAFailedBatch || !steps[0].e2e.verifiedAt) return null
     const [{ tip, e2e }] = steps
     const [tipTree, recordedTree] = await Promise.all([
       g(['rev-parse', `${tip}^{tree}`]),
@@ -235,8 +235,8 @@ export function makeBatch({
   }
 
   // ADR-0056
-  async function verifyBatch(steps, inherited) {
-    const byRecord = await recordedVerifyOfTheSameFiles(steps, inherited)
+  async function verifyBatch(steps, inherited, splitFromAFailedBatch) {
+    const byRecord = await recordedVerifyOfTheSameFiles(steps, splitFromAFailedBatch)
     if (byRecord) {
       log(
         `#${steps[0].number}: its PR records the CI checks and every unit test passing on ${byRecord}, which holds the very files of ${base} with it merged in; merging without verifying again.`
@@ -353,10 +353,10 @@ export function makeBatch({
     return expected
   }
 
-  async function attempt(prs, baseHead, inherited = []) {
+  async function attempt(prs, baseHead, inherited = [], splitFromAFailedBatch = false) {
     const steps = await stitch(prs, baseHead)
     if (steps.length === 0) return baseHead
-    const { result, specs } = await verifyBatch(steps, inherited)
+    const { result, specs } = await verifyBatch(steps, inherited, splitFromAFailedBatch)
     if (result.ok) return land(steps, baseHead, result, specs)
     if (steps.length === 1) {
       await reject(
@@ -372,8 +372,8 @@ export function makeBatch({
         .map((s) => `#${s.number}`)
         .join(' ')} first.`
     )
-    const after = await attempt(steps.slice(0, half), baseHead, specs)
-    return attempt(steps.slice(half), after, specs)
+    const after = await attempt(steps.slice(0, half), baseHead, specs, true)
+    return attempt(steps.slice(half), after, specs, true)
   }
 
   async function haltReport(error, prs) {
