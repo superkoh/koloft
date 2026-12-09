@@ -42,7 +42,7 @@ export const agent = {
   // AGY§31
   skillFolders: {
     inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
-    inTheHome: { skills: [], commands: [] }
+    inTheHome: { skills: ['.gemini/config/skills'], commands: [] }
   },
   // AGY§31
   subagentFolders: ['.agent/agents', '.agents/agents', '_agents/agents'],

@@ -200,6 +200,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
 
 const CONFIG_SPLIT = '\u0001'
 const ACCOUNT_SPLIT = '\u0002'
+const SKILL_SPLIT = '\u0003'
 
 // AGY§4 AGY§5 AGY§31
 export function readAgyConfigCmd(account: string): string {
@@ -213,7 +214,7 @@ export function readAgyConfigCmd(account: string): string {
       `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
       `printf '${CONFIG_SPLIT}%s${CONFIG_SPLIT}' "$HOME"`,
       `d="${REMOTE_GEMINI}/${OWNERS_SKILLS}"`,
-      `if [ -d "$d" ]; then readlink -f "$d"; printf '${CONFIG_SPLIT}'; for f in "$d"/*/${SKILL_FILE}; do if [ -f "$f" ]; then readlink -f "$f"; fi; done; fi`
+      `if [ -d "$d" ]; then (cd -P "$d" && pwd -P); printf '${CONFIG_SPLIT}'; for f in "$d"/*/${SKILL_FILE}; do if [ -f "$f" ]; then printf '%s${SKILL_SPLIT}%s\\n' "$(cd -P "\${f%/*}" && pwd -P)" "$(realpath "$f" 2>/dev/null || readlink -f "$f" 2>/dev/null)"; fi; done; fi`
     ].join('\n')
   )
 }
@@ -252,7 +253,15 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
     ownSettings: parsed(ownSettings),
     accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
     home,
-    ownersSkills: folder ? ownersSkillsFrom(folder, lines(skillFiles)) : undefined
+    ownersSkills: folder
+      ? ownersSkillsFrom(
+          folder,
+          lines(skillFiles).map((line) => {
+            const [skillFolder, file = ''] = line.split(SKILL_SPLIT)
+            return { folder: skillFolder, file }
+          })
+        )
+      : undefined
   }
 }
 

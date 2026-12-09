@@ -27,7 +27,7 @@ cat "$A/antigravity-cli/settings.json" 2>/dev/null; printf ''
 for s in "$HOME/.koloft/agy"/*/antigravity-cli/settings.json; do cat "$s" 2>/dev/null; printf ''; done
 printf '%s' "$HOME"
 d="$HOME/.gemini/config/skills"
-if [ -d "$d" ]; then readlink -f "$d"; printf ''; for f in "$d"/*/SKILL.md; do if [ -f "$f" ]; then readlink -f "$f"; fi; done; fi
+if [ -d "$d" ]; then (cd -P "$d" && pwd -P); printf ''; for f in "$d"/*/SKILL.md; do if [ -f "$f" ]; then printf '%s%s\n' "$(cd -P "${f%/*}" && pwd -P)" "$(realpath "$f" 2>/dev/null || readlink -f "$f" 2>/dev/null)"; fi; done; fi
 === run over ssh, in this order ===
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
 set -- 'pty-t1'

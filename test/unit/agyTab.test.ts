@@ -146,7 +146,7 @@ it("the read of a machine's agy settings brings that machine's home folder, for 
   expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).home).toBe(home)
 })
 
-it("the read of a machine's agy settings brings the real folder of the machine user's ~/.gemini/config/skills and of each skill in it linked from elsewhere, folder or SKILL.md, but not of a linked folder that holds no skill, as agy asks before reading outside those (AGY§26 AGY§31)", () => {
+it("the read of a machine's agy settings brings the real folder of the machine user's ~/.gemini/config/skills, of each skill folder in it linked from elsewhere, and of each SKILL.md linked from elsewhere — that file alone, never the folder it sits in — but nothing for a linked folder that holds no skill, as agy asks before reading outside those (AGY§26 AGY§31)", () => {
   const cmd = readAgyConfigCmd('work')
   expect(parseAgyConfig(onMachine(cmd).stdout).ownersSkills).toBeUndefined()
   const dotfiles = path.join(home, 'dotfiles', 'skills')
@@ -171,7 +171,7 @@ it("the read of a machine's agy settings brings the real folder of the machine u
   fs.symlinkSync(dotfiles, path.join(home, '.gemini', 'config', 'skills'))
   const { ownersSkills } = parseAgyConfig(onMachine(cmd).stdout)
   expect(ownersSkills?.folder).toBe(dotfiles)
-  expect(ownersSkills?.skillsElsewhere.sort()).toEqual([elsewhere, stowed].sort())
+  expect(ownersSkills?.elsewhere.sort()).toEqual([elsewhere, path.join(stowed, 'SKILL.md')].sort())
 })
 
 it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps, not the same words in its prompt, and renames the conversation with it (AGY§16)", async () => {

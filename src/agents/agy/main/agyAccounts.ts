@@ -189,40 +189,56 @@ export const SKILL_FILE = 'SKILL.md'
 
 export interface OwnersSkills {
   folder: string
-  skillsElsewhere: string[]
+  elsewhere: string[]
 }
 
+export interface RealSkill {
+  folder: string
+  file: string
+}
+
+const inside = (parent: string, p: string): boolean => p.startsWith(`${parent}/`)
+
 // AGY§26 AGY§31
-export function ownersSkillsFrom(folder: string, realSkillFiles: string[]): OwnersSkills {
-  const elsewhere = realSkillFiles
-    .map((file) => path.posix.dirname(file))
-    .filter((real) => !real.startsWith(`${folder}/`))
-  return { folder, skillsElsewhere: [...new Set(elsewhere)] }
+export function ownersSkillsFrom(folder: string, skills: RealSkill[]): OwnersSkills {
+  const elsewhere = skills.flatMap((skill) =>
+    !inside(folder, skill.folder)
+      ? [skill.folder]
+      : skill.file && !inside(skill.folder, skill.file) && !inside(folder, skill.file)
+        ? [skill.file]
+        : []
+  )
+  return { folder, elsewhere: [...new Set(elsewhere)] }
 }
 
 // AGY§26 AGY§31
 export function ownersSkillsHere(ownersGemini: string): OwnersSkills | undefined {
   try {
     const folder = fs.realpathSync(path.join(ownersGemini, OWNERS_SKILLS))
-    const skillFiles = fs
+    const skills = fs
       .readdirSync(folder)
       .filter((name) => !name.startsWith('.'))
       .flatMap((name) => {
         try {
-          return [fs.realpathSync(path.join(folder, name, SKILL_FILE))]
+          return [
+            {
+              folder: fs.realpathSync(path.join(folder, name)),
+              file: fs.realpathSync(path.join(folder, name, SKILL_FILE))
+            }
+          ]
         } catch {
           return []
         }
       })
-    return ownersSkillsFrom(folder, skillFiles)
+    return ownersSkillsFrom(folder, skills)
   } catch {
     return undefined
   }
 }
 
 // AGY§26 AGY§31
-export const foldersOfOwnersSkills = (owners: OwnersSkills | undefined): string[] =>
-  owners ? [owners.folder, ...owners.skillsElsewhere] : []
+export const readableOwnersSkills = (owners: OwnersSkills | undefined): string[] =>
+  owners ? [owners.folder, ...owners.elsewhere] : []
 
 // AGY§31
 export const skillsListNaming = (folder: string): Record<string, unknown> => ({

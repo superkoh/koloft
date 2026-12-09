@@ -459,7 +459,7 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26 AGY§31
-  it("hands agy the owner's own skills in ~/.gemini/config/skills, which it skips when run on the account's folder: the account's skills.json names that folder by its real path, and agy reads it and each skill in it linked from elsewhere, folder or SKILL.md, with no ask, here and on a remote machine; with no such folder, or once it is gone, there is neither", async () => {
+  it("hands agy the owner's own skills in ~/.gemini/config/skills, which it skips when run on the account's folder: the account's skills.json names that folder by its real path, and agy reads it, each skill folder in it linked from elsewhere and each SKILL.md linked from elsewhere (that file alone) with no ask, here and on a remote machine; with no such folder, or once it is gone, there is neither", async () => {
     fake.agentTools = false
     const skillsList = (): string => path.join(fake.picked!.home, 'config', 'skills.json')
     const allowHere = (): string[] =>
@@ -495,7 +495,7 @@ describe('AgySessions launch', () => {
         snapshotsHere(),
         `read_file(${dotfiles})`,
         `read_file(${elsewhere})`,
-        `read_file(${stowed})`
+        `read_file(${stowed}/SKILL.md)`
       ].sort()
     )
     fs.unlinkSync(path.join(gemini, 'config', 'skills'))
@@ -511,7 +511,7 @@ describe('AgySessions launch', () => {
       home: '/home/someone',
       ownersSkills: {
         folder: '/home/someone/.gemini/config/skills',
-        skillsElsewhere: ['/home/someone/shared/s']
+        elsewhere: ['/home/someone/shared/s']
       }
     }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })

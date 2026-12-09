@@ -68,7 +68,7 @@ import {
   agyTokenFile,
   agyTrustsFolder,
   anyAccountHomeTrusts,
-  foldersOfOwnersSkills,
+  readableOwnersSkills,
   mergeAgyHooks,
   mergeAgySettings,
   mergedAgyHooks,
@@ -1028,7 +1028,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       // AGY§26
       foldersToReadWithoutAsking: [
         everyTabsPlaywrightOutputRealPath(),
-        ...foldersOfOwnersSkills(ownersSkills)
+        ...readableOwnersSkills(ownersSkills)
       ]
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
@@ -1178,7 +1178,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       // AGY§26
       foldersToReadWithoutAsking: [
         `${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`,
-        ...foldersOfOwnersSkills(config.ownersSkills)
+        ...readableOwnersSkills(config.ownersSkills)
       ]
     })
     const hooks = mergedAgyHooks(

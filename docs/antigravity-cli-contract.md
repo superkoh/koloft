@@ -2854,12 +2854,17 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   `-p` denied, until `read_file(/home/u/.agents/skills/zebra-skill)` was added too. A
   real skill folder whose `SKILL.md` alone is a link to `~/.agents/stow/zebra-skill/SKILL.md`
   asked in the TUI the same way, naming the target, and read with no ask once
-  `read_file(/home/u/.agents/stow/zebra-skill)` was added. A
+  `read_file(/home/u/.agents/stow/zebra-skill)` was added, and the same with only
+  `read_file(/home/u/.agents/stow/zebra-skill/SKILL.md)`, the file itself. A
   `skills.json` entry for a folder that is not there listed no skill and showed no error.
   A link `<gd>/config/skills` → `~/.gemini/config/skills` in place of `skills.json`
   behaved the same in `-p` (listed under the link's path; read with the same rule); the
-  TUI was not run for it. Only `read_file` was probed, not other tools reading a skill's
-  other files, and the macOS build was not run.
+  TUI was not run for it. The macOS build 1.5.27 (`darwin_arm64.json`, sha512 checked)
+  in a throwaway tart VM, `--gemini_dir=<gd>`, a made-up `GEMINI_API_KEY` and
+  `WSL_INTEROP`: `-p /skills --output-format json` did not list the `~/.gemini/config/skills`
+  skill with no `skills.json`, and listed it once `skills.json` named that folder; the read
+  was not run there. Only `read_file` was probed, not other tools reading a skill's other
+  files.
 
 ## §32 The folder's AGENTS.md as a memory
 
