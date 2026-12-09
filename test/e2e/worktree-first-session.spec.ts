@@ -15,21 +15,61 @@ import {
   resumedId,
   runIn,
   sendShortcut,
+  terminalText,
   waitBooted,
   waitForCalls,
   wsGroup,
   wsRows,
   type AgentName
 } from './helpers/p1'
-import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
-import { codexCalls } from './helpers/codex'
+import {
+  agySessionCalls,
+  installAgentFor,
+  seedSettings,
+  trustInAgy,
+  type E2EEnv
+} from './helpers/env'
+import { expectBranchGone } from './helpers/gitFixture'
+import { codexCalls, startCodex } from './helpers/codex'
 import { koloftInSession } from './helpers/remoteTab'
+import type { Page } from '@playwright/test'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import { portOffset } from '../../src/shared/worktreeName'
 
-function lastAgentLaunchCwd(env: E2EEnv, backend: BackendId): string | undefined {
-  return backend === 'codex' ? codexCalls(env).at(-1)?.cwd : agySessionCalls(env).at(-1)?.cwd
+const same = (a: string, b: string): boolean => fs.realpathSync(a) === fs.realpathSync(b)
+
+const AGENTS_BUT_CLAUDE: Record<
+  Exclude<BackendId, 'claude'>,
+  {
+    trustOnlyTheWorkspace: (env: E2EEnv) => void
+    startIn: (page: Page, env: E2EEnv) => Promise<void>
+    launchedIn: (env: E2EEnv, dir: string) => boolean
+  }
+> = {
+  codex: {
+    trustOnlyTheWorkspace: (env) => {
+      fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
+      fs.writeFileSync(
+        path.join(env.home, '.codex', 'config.toml'),
+        `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
+      )
+      fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+    },
+    startIn: async (page, env) => void (await startCodex(page, env)),
+    launchedIn: (env, dir) =>
+      codexCalls(env).some((c) => same(c.cwd, dir) && same(c.effectiveCwd, dir))
+  },
+  agy: {
+    trustOnlyTheWorkspace: (env) => trustInAgy(env, env.workspaces.a),
+    startIn: async (page, env) => {
+      await newSessionInWith(page, 'ws-a', 'Antigravity')
+      await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
+      await runIn(page, centerTerm(page), 'warm up')
+      await agyConversationOnceFirstTurnEnded(page)
+    },
+    launchedIn: (env, dir) => agySessionCalls(env).some((c) => same(c.cwd, dir))
+  }
 }
 
 // CC§9 ADR-0026
@@ -114,26 +154,23 @@ test.describe('the first session in a newly added repo is a worktree session', (
 })
 
 test.describe('a session on this Mac starts a child in a worktree of its own with koloft session new -w', () => {
-  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
-    test(`a ${backend} session's koloft session new -w kid opens a ${backend} child under its row that runs in a new worktree on branch worktree-kid`, async ({
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude')) {
+    const agent = AGENTS_BUT_CLAUDE[backend]
+    test(`a ${backend} session's koloft session new -w kid opens a ${backend} child under its row that runs in a new worktree on branch worktree-kid, past the agent's trust question there, and koloft session close kid refuses while that worktree holds a file not committed, then removes the child, its worktree and its branch`, async ({
       env
     }) => {
       test.setTimeout(180_000)
       const ws = env.workspaces.a
       gitInit(ws)
       installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
+      agent.trustOnlyTheWorkspace(env)
       seedSettings(env, { hintsOff: true })
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
         const parentRow = wsRows(page, 'ws-a').first()
-        await newSessionInWith(page, 'ws-a', BACKEND_LABEL[backend] as AgentName)
-        if (backend === 'agy') {
-          await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
-          await runIn(page, centerTerm(page), 'warm up')
-          await agyConversationOnceFirstTurnEnded(page)
-        }
+        await agent.startIn(page, env)
         await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         const parentTab = (await parentRow.getAttribute('data-tab-id'))!
 
@@ -154,13 +191,26 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         )!
         const tree = path.join(ws, '.claude', 'worktrees', 'kid')
         expect(kid.backendId).toBe(backend)
-        expect(fs.realpathSync(kid.cwd)).toBe(fs.realpathSync(tree))
-        expect(fs.realpathSync(lastAgentLaunchCwd(env, backend)!)).toBe(fs.realpathSync(tree))
+        expect(same(kid.cwd, tree)).toBe(true)
+        expect(agent.launchedIn(env, tree)).toBe(true)
         expect(
           execFileSync('git', ['-C', tree, 'branch', '--show-current'], { encoding: 'utf8' })
         ).toBe('worktree-kid\n')
+
+        fs.writeFileSync(path.join(tree, 'left-behind.txt'), 'not committed')
+        expect(await koloftInSession(page, parentTab, `session close ${kidTab}`)).toBe('1')
+        expect(await terminalText(page, parentTab)).toContain('left-behind.txt')
+        await expect(kidRow).toHaveCount(1)
+
+        fs.rmSync(path.join(tree, 'left-behind.txt'))
+        expect(await koloftInSession(page, parentTab, `session close ${kidTab}`)).toBe('0')
+        await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
+        await expect(parentRow).toHaveAttribute('data-tab-id', parentTab)
+        await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
+        await expectBranchGone(ws, 'worktree-kid')
       } finally {
         await quitAndClose(app)
       }
     })
+  }
 })
