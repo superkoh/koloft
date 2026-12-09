@@ -1130,8 +1130,12 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   record with `{"tool_name": "AskUserQuestion", "tool_use_id": …, "no_message": true}`
   and bookkeeping records. On `--resume` CC wrote the synthetic `"No response
   requested."`, and asked what it had asked, claude answered that it had asked nothing.
-  Whether every question of 2.1.339 is lost this way, or only one in a turn a
-  notification started, is not probed.
+  The same in a turn a typed prompt started: 2026-12-08, CC 2.1.340 (Sonnet 5.5), the
+  hand-test sandbox, a real local tab asked to call `AskUserQuestion`, Koloft restarted
+  30 s after the dialog drew; the transcript again holds `"no_message": true` and no
+  assistant record of the turn, the resumed screen shows the prompt and nothing after
+  it, and CC wrote the synthetic `"No response requested."`. 1 run. This replaces the
+  2.1.321 reading above, where the `tool_use` stayed the transcript's last message.
 
 Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claude
 2.1.227 binary. Koloft dependents: the resume decision tree in `src/main/resumePlan.ts`
