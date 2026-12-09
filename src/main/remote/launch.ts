@@ -147,8 +147,11 @@ const anotherTabsSession = (name: string, tab: string): string =>
 
 const PROCESSES_RUNNING_ON_THE_MACHINE = `running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)`
 
+const TMUX_LINES_DROPPED = `running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')`
+
+// PLATFORM§76
 const removeReportsOfDeadAgentsUnder = (tmuxName: string): string =>
-  `${PROCESSES_RUNNING_ON_THE_MACHINE}; [ -n "$running" ] && for g in "${REMOTE_HOOK_DIR}"/*${STATUS_LOG_SUFFIX}; do grep -qF '"tmux":"${tmuxName}"' "$g" 2>/dev/null || continue; t=\${g##*/}; t=\${t%${STATUS_LOG_SUFFIX}}; case "$running" in *"/.koloft/tabs/$t.sh"*) continue ;; esac; rm -f "$g" "${REMOTE_HOOK_DIR}/$t.json"; done`
+  `grep -lF '"tmux":"${tmuxName}"' "${REMOTE_HOOK_DIR}"/*${STATUS_LOG_SUFFIX} 2>/dev/null | while IFS= read -r g; do [ -n "$running" ] || { ${PROCESSES_RUNNING_ON_THE_MACHINE}; [ -n "$running" ] || break; ${TMUX_LINES_DROPPED}; }; t=\${g##*/}; t=\${t%${STATUS_LOG_SUFFIX}}; case "$running" in *"/.koloft/tabs/$t.sh run"*) continue ;; esac; rm -f "$g" "${REMOTE_HOOK_DIR}/$t.json"; done`
 
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
@@ -324,7 +327,7 @@ const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
 ${PROCESSES_RUNNING_ON_THE_MACHINE}
 [ -n "$running" ] || exit 0
 koloft_tmux=$(printf '%s\\n' "$running" | sed -n '/^[^ ]*tmux -L koloft /p')
-running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')
+${TMUX_LINES_DROPPED}
 for f in *.env *.auth.json; do
   [ -f "$f" ] && [ -n "$(find "$f" -mmin +${SECRET_FILES_NO_TAB_READS_AFTER_MIN} 2>/dev/null)" ] || continue
   case "$f" in *.env) tab=\${f%.env} ;; *) tab=\${f%.auth.json} ;; esac

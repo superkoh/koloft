@@ -15,6 +15,7 @@ import {
 } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
+import { mirrorHookDir } from '../../src/main/remote/paths'
 import {
   addWorkspace,
   centerTerm,
@@ -280,9 +281,6 @@ const reportsOfTabOn = (lab: SshLab, tabId: string): string[] =>
     (name) => name === `${tabId}.json` || name === `${tabId}.status.jsonl`
   )
 
-const mirroredReportsOnThisMac = (env: E2EEnv): string =>
-  path.join(env.userData, 'remote', 'kt-key', 'hook-sessions')
-
 const tabFolderOnThisMac = (env: E2EEnv, tabId: string): string =>
   path.join(env.userData, 'remote', 'tabs', tabId)
 
@@ -435,16 +433,13 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
 
         expect(reportsOfTabOn(lab, tabId)).toHaveLength(2)
+        const mirrored = path.join(mirrorHookDir(env.userData, 'kt-key'), `${tabId}.status.jsonl`)
+        expect(fs.existsSync(mirrored)).toBe(true)
         let page = await openKoloftAgain()
         await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
         expect(reportsOfTabOn(lab, tabId)).toEqual([])
         await expect
-          .poll(
-            () => fs.existsSync(path.join(mirroredReportsOnThisMac(env), `${tabId}.status.jsonl`)),
-            {
-              timeout: A_TURN_THROUGH_THE_MIRROR_MS
-            }
-          )
+          .poll(() => fs.existsSync(mirrored), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
           .toBe(false)
         await wsRows(page, 'kt-key').click()
         await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)

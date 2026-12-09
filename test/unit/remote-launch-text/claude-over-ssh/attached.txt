@@ -73,7 +73,7 @@ unset account_env; account_env=$(cat "$HOME/.koloft/tabs/pty-t1.env" 2>/dev/null
 sh "$M/ensure.sh" || exit $?
 cd '/home/me/proj' || exit 3
 rm -f "$HOME/.koloft/hook-sessions/pty-t1.json" "$HOME/.koloft/hook-sessions/pty-t1.status.jsonl" "$HOME/.koloft/tabs/pty-t1.exit" "$HOME/.koloft/tabs/pty-t1.screen" "$HOME/.koloft/tabs/pty-t1.tmux" "$HOME/.koloft/tabs/pty-t1.started-by"
-running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\000' ' ' < "$p"; echo; done 2>/dev/null); [ -n "$running" ] && for g in "$HOME/.koloft/hook-sessions"/*.status.jsonl; do grep -qF '"tmux":"k-<session id>"' "$g" 2>/dev/null || continue; t=${g##*/}; t=${t%.status.jsonl}; case "$running" in *"/.koloft/tabs/$t.sh"*) continue ;; esac; rm -f "$g" "$HOME/.koloft/hook-sessions/$t.json"; done
+grep -lF '"tmux":"k-<session id>"' "$HOME/.koloft/hook-sessions"/*.status.jsonl 2>/dev/null | while IFS= read -r g; do [ -n "$running" ] || { running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\000' ' ' < "$p"; echo; done 2>/dev/null); [ -n "$running" ] || break; running=$(printf '%s\n' "$running" | sed '/^[^ ]*tmux /d'); }; t=${g##*/}; t=${t%.status.jsonl}; case "$running" in *"/.koloft/tabs/$t.sh run"*) continue ;; esac; rm -f "$g" "$HOME/.koloft/hook-sessions/$t.json"; done
 # CC§10
 CJ="$HOME/.claude.json"
 if [ -n "$account_env" ]; then

@@ -972,7 +972,8 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(res.stdout).toContain('koloft: bravo')
   })
 
-  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
+  // PLATFORM§76
+  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
     const b = box(spec())
     const hooks = path.join(b.home, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -989,17 +990,26 @@ describe('U-TAB-*: the tab script on the machine', () => {
     const said = path.join(hooks, 'pty-dead-1.said')
     fs.writeFileSync(said, 'owner words\n')
     const kept = [...reported('pty-live-1', 'k-sess1'), ...reported('pty-else-1', 'k-other'), said]
-    const runs = path.join(b.logs, 'pty-live-1-runs')
-    fs.writeFileSync(path.join(b.tabs, 'pty-live-1.sh'), `: > ${JSON.stringify(runs)}\nsleep 30\n`)
-    const stillRunning = spawn('/bin/sh', [path.join(b.tabs, 'pty-live-1.sh')], {
-      detached: true,
-      stdio: 'ignore'
-    })
+    const script = (tab: string): string => path.join(b.tabs, `${tab}.sh`)
+    const showing = [
+      `sh ${script('pty-live-1')} run`,
+      `tmux -L koloft new-session -d -s k-sess1 sh ${script('pty-dead-1')} run`,
+      `sh ${script('pty-dead-1')} start 80 24`
+    ]
+    const running = showing.map((args) =>
+      spawn('/bin/bash', ['-c', `exec -a ${JSON.stringify(args)} sleep 30`], {
+        detached: true,
+        stdio: 'ignore'
+      })
+    )
     try {
-      await vi.waitFor(() => expect(fs.existsSync(runs)).toBe(true))
+      await vi.waitFor(() => {
+        const listed = spawnSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).stdout
+        expect(showing.filter((args) => !listed.includes(args))).toEqual([])
+      })
       expect(b.run().status).toBe(0)
     } finally {
-      process.kill(-stillRunning.pid!)
+      for (const p of running) process.kill(-p.pid!)
     }
     expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
