@@ -32,7 +32,10 @@ export const InlineDiff = memo(function InlineDiff({
   const bodyRef = useRef<HTMLDivElement>(null)
   const { rows, oldText, newText } = parsed
   const truncated = rows.length > MAX_INLINE_ROWS
-  const shown = truncated ? rows.slice(0, MAX_INLINE_ROWS) : rows
+  const shown = useMemo(
+    () => (truncated ? rows.slice(0, MAX_INLINE_ROWS) : rows),
+    [rows, truncated]
+  )
   const hasDel = useMemo(() => rows.some((r) => r.kind === 'del'), [rows])
   const [hl, setHl] = useState<Hl | null>(null)
   const colorQueue = useRef({})
@@ -84,18 +87,17 @@ export const InlineDiff = memo(function InlineDiff({
 
   const rowKeys = useMemo(() => {
     let oldAbove = 0
-    const keys = shown.map((r) => {
-      if (r.kind !== 'add') oldAbove = r.oldNo ?? oldAbove
-      return r.kind === 'add' ? `add|${oldAbove}|${r.text}` : `${r.kind}|${r.oldNo}`
+    const copiesAbove = new Map<string, number>()
+    return shown.map((r) => {
+      if (r.kind !== 'add') {
+        oldAbove = r.oldNo ?? oldAbove
+        return `${r.kind}|${r.oldNo}|${r.text}`
+      }
+      const key = `add|${oldAbove}|${r.text}`
+      const n = copiesAbove.get(key) ?? 0
+      copiesAbove.set(key, n + 1)
+      return `${key}|${n}`
     })
-    const copiesBelow = new Map<string, number>()
-    for (let i = keys.length - 1; i >= 0; i--) {
-      if (shown[i].kind !== 'add') continue
-      const n = copiesBelow.get(keys[i]) ?? 0
-      copiesBelow.set(keys[i], n + 1)
-      keys[i] += '|' + n
-    }
-    return keys
   }, [shown])
 
   const jumpedLine = useRef<number | null>(null)
