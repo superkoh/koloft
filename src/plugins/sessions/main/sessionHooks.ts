@@ -64,7 +64,7 @@ export function followEachState(
   d: {
     asks: MadeLater<Pick<SessionAsks, 'dialogGone'>>
     slash: Pick<SlashCommands, 'turnOver'>
-    nudge: Pick<StoppedNudge, 'dialogOpened'>
+    nudge: Pick<StoppedNudge, 'dialogOpened' | 'dialogClosed'>
     attention: { stateChanged(edge: StateChanged): void }
   }
 ): void {
@@ -72,7 +72,9 @@ export function followEachState(
     if (next === 'approval') d.nudge.dialogOpened(tabId)
   })
   moments.listen(plugin.id, STATE_CHANGED, ({ tabId, prev }) => {
-    if (prev === 'approval') d.asks()?.dialogGone(tabId, false)
+    if (prev !== 'approval') return
+    d.nudge.dialogClosed(tabId)
+    d.asks()?.dialogGone(tabId, false)
   })
   moments.listen(plugin.id, STATE_CHANGED, (edge) => d.attention.stateChanged(edge))
   moments.listen(plugin.id, TOOL_DONE, ({ tabId, endsTheAsk }) => {

@@ -52,7 +52,7 @@ function world() {
   }
   const askedAQuestion = (tabId = 't1'): boolean | undefined => {
     nudge.dialogOpened(tabId)
-    return nudge.questionShown(tabId)
+    return nudge.askShown(tabId, 'questions')
   }
   return { state, told, nudge, after, stoppedQuietly, askedAQuestion }
 }
@@ -265,26 +265,11 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     const { told, nudge, after, askedAQuestion } = nudged()
     askedAQuestion()
     nudge.didSomething('t1')
-    nudge.questionShown('t1')
+    nudge.askShown('t1', 'questions')
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     expect(nudge.willNudge('t1')).toBe(true)
     after(QUIET)
     expect(told).toHaveLength(2)
-  })
-
-  it('a permission box is not asking: a nudged turn that only showed one and then only talked only answered the nudge, and one that worked is a reply like any other, told again', () => {
-    const talked = nudged()
-    talked.nudge.dialogOpened('t1')
-    expect(talked.nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
-    talked.after(10 * QUIET)
-    expect(talked.told).toHaveLength(1)
-
-    const worked = nudged()
-    worked.nudge.didSomething('t1')
-    worked.nudge.dialogOpened('t1')
-    expect(worked.nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
-    worked.after(QUIET)
-    expect(worked.told).toHaveLength(2)
   })
 
   it('a nudged turn in which the session asked and then only talked, as when the owner said to leave it, counts as a reply but is not told again until a new turn starts', () => {
@@ -432,23 +417,49 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(askedAQuestion()).toBe(true)
 
     nudge.turnStarted('t1')
-    expect(nudge.questionShown('t1')).toBe(true)
+    expect(nudge.askShown('t1', 'questions')).toBe(true)
     state.status.set('t1', 'working')
     expect(askedAQuestion()).toBe(false)
   })
 
-  it("a permission box the nudged turn shows before its question does not use up the nudge's question, and the question stays the nudge's however often it is looked at", () => {
-    const { state, nudge, after, stoppedQuietly, askedAQuestion } = world()
+  it("a permission box the nudged turn shows before its question does not use up the nudge's question, whether it closes first or turns into the question, and the question stays the nudge's however often it is looked at", () => {
+    for (const closesFirst of [true, false]) {
+      const { nudge, after, stoppedQuietly } = world()
+      stoppedQuietly()
+      after(QUIET)
+      nudge.turnStarted('t1')
+      nudge.dialogOpened('t1')
+      expect(nudge.askShown('t1', 'approval')).toBe(false)
+      if (closesFirst) {
+        nudge.dialogClosed('t1')
+        nudge.dialogOpened('t1')
+      }
+      expect(nudge.askShown('t1', 'questions')).toBe(true)
+      expect(nudge.askShown('t1', 'questions')).toBe(true)
+    }
+  })
+
+  it('a question read before Koloft hears its dialog open, after a permission box closed, is counted once, when its dialog opens', () => {
+    const { nudge, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
-    state.status.set('t1', 'approval')
     nudge.dialogOpened('t1')
-    state.status.set('t1', 'working')
-    state.status.set('t1', 'approval')
-    expect(askedAQuestion()).toBe(true)
-    expect(nudge.questionShown('t1')).toBe(true)
-    expect(nudge.questionShown('t1')).toBe(true)
+    nudge.askShown('t1', 'approval')
+    nudge.dialogClosed('t1')
+    nudge.askShown('t1', 'questions')
+    nudge.dialogOpened('t1')
+    expect(nudge.askShown('t1', 'questions')).toBe(true)
+  })
+
+  it("a dialog that closed before Koloft could read what it asked may have been a question, so the next question of that nudged turn is not taken for the nudge's", () => {
+    const { nudge, after, stoppedQuietly, askedAQuestion } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    nudge.dialogOpened('t1')
+    nudge.dialogClosed('t1')
+    expect(askedAQuestion()).toBe(false)
   })
 
   it('a question already showing before Koloft saw any turn of the tab is not known to be or not be the nudge’s', () => {

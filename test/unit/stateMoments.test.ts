@@ -31,7 +31,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
-    nudge: { dialogOpened: say('nudge.dialogOpened') },
+    nudge: { dialogOpened: say('nudge.dialogOpened'), dialogClosed: () => {} },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
         say('attention.stateChanged')(tabId, prev, next)

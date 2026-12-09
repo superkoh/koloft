@@ -177,7 +177,7 @@ export class AskSurfaces {
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
-      nudge: { dialogOpened: () => {} },
+      nudge: { dialogOpened: () => {}, dialogClosed: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
