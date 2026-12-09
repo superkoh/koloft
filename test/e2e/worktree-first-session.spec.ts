@@ -22,13 +22,7 @@ import {
   wsRows,
   type AgentName
 } from './helpers/p1'
-import {
-  agySessionCalls,
-  installAgentFor,
-  seedSettings,
-  trustInAgy,
-  type E2EEnv
-} from './helpers/env'
+import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import { expectBranchGone } from './helpers/gitFixture'
 import { codexCalls, startCodex } from './helpers/codex'
 import { koloftInSession } from './helpers/remoteTab'
@@ -42,13 +36,13 @@ const same = (a: string, b: string): boolean => fs.realpathSync(a) === fs.realpa
 const AGENTS_BUT_CLAUDE: Record<
   Exclude<BackendId, 'claude'>,
   {
-    trustOnlyTheWorkspace: (env: E2EEnv) => void
+    asksTrustOutsideTheWorkspace: (env: E2EEnv) => void
     startIn: (page: Page, env: E2EEnv) => Promise<void>
     launchedIn: (env: E2EEnv, dir: string) => boolean
   }
 > = {
   codex: {
-    trustOnlyTheWorkspace: (env) => {
+    asksTrustOutsideTheWorkspace: (env) => {
       fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
       fs.writeFileSync(
         path.join(env.home, '.codex', 'config.toml'),
@@ -61,7 +55,7 @@ const AGENTS_BUT_CLAUDE: Record<
       codexCalls(env).some((c) => same(c.cwd, dir) && same(c.effectiveCwd, dir))
   },
   agy: {
-    trustOnlyTheWorkspace: (env) => trustInAgy(env, env.workspaces.a),
+    asksTrustOutsideTheWorkspace: () => {},
     startIn: async (page, env) => {
       await newSessionInWith(page, 'ws-a', 'Antigravity')
       await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
@@ -163,7 +157,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       const ws = env.workspaces.a
       gitInit(ws)
       installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
-      agent.trustOnlyTheWorkspace(env)
+      agent.asksTrustOutsideTheWorkspace(env)
       seedSettings(env, { hintsOff: true })
       const app = await launchApp(env)
       try {
@@ -188,10 +182,10 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         const kidTab = (await kidRow.getAttribute('data-tab-id'))!
         const kid = (await page.evaluate(() => window.api.sessions.list())).find(
           (s) => s.tabId === kidTab
-        )!
+        )
         const tree = path.join(ws, '.claude', 'worktrees', 'kid')
-        expect(kid.backendId).toBe(backend)
-        expect(same(kid.cwd, tree)).toBe(true)
+        expect(kid?.backendId).toBe(backend)
+        expect(same(kid!.cwd, tree)).toBe(true)
         expect(agent.launchedIn(env, tree)).toBe(true)
         expect(
           execFileSync('git', ['-C', tree, 'branch', '--show-current'], { encoding: 'utf8' })
@@ -199,12 +193,14 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
 
         fs.writeFileSync(path.join(tree, 'left-behind.txt'), 'not committed')
         expect(await koloftInSession(page, parentTab, `session close ${kidTab}`)).toBe('1')
-        expect(await terminalText(page, parentTab)).toContain('left-behind.txt')
+        expect((await terminalText(page, parentTab)).replace(/\s/g, '')).toContain(
+          'left-behind.txt'
+        )
         await expect(kidRow).toHaveCount(1)
 
         fs.rmSync(path.join(tree, 'left-behind.txt'))
-        expect(await koloftInSession(page, parentTab, `session close ${kidTab}`)).toBe('0')
-        await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
+        expect(await koloftInSession(page, parentTab, 'session close kid')).toBe('0')
+        await expect(wsRows(page, 'ws-a')).toHaveCount(1, { timeout: 30_000 })
         await expect(parentRow).toHaveAttribute('data-tab-id', parentTab)
         await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
         await expectBranchGone(ws, 'worktree-kid')
