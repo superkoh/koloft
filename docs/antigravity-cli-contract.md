@@ -2000,6 +2000,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
   and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
   from the three that left.
+- **The model names a signed-in account records, and their prices** (2026-12-09, read
+  only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
+  2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
+  always the configured id with its effort cut off: configured `gemini-4-argon-high` →
+  calls `gemini-4-argon-d` (756 calls, 2026-10-25 to 11-06), `gemini-4-argon-low` and
+  `-medium` → `gemini-4-argon` (125); `gemini-4-hydrogen-tiered-high` →
+  `gemini-4-hydrogen-tiered-high` (7,804, 2026-11-18 to 11-19); `gemini-3.8-flash-tiered`
+  → `gemini-3.8-flash-tiered` (947, 2026-11-04 to 11-05); `gemini-4-carbon-high` and
+  `-medium` → `gemini-4-carbon` (2,108); `gemini-4-neon-high` → `gemini-4-neon` (1,253);
+  `claude-opus-5-5-high` → `claude-opus-5-5-high` (108). So a price is looked up with
+  `-tiered` and `-d` cut off as well as the effort. Google's Gemini API price page
+  (aistudio.google.com/docs/pricing, read that day, Standard paid tier, USD per 1M
+  tokens, input / cached input / output, no prompt-size tiers): Carbon 4 / 0.20 / 20,
+  Neon 3 / 0.15 / 15, Hydrogen 1.50 / 0.075 / 7.50, Argon 4 / 0.20 / 20 (marked
+  deprecated: from 2026-12-15 requests to it route to Carbon at Carbon rates). Its models
+  page gives Carbon, Neon and Hydrogen a 1M-token context window, and Argon's own page
+  1,048,576 tokens. 3.8 and 3.6 Flash
+  read 0.75 / 0.075 / 3.75 through 2026-12-31 and 1.50 / 0.15 / 7.50 from 2027-01-01;
+  3.7 Flash and the `gemini-pro-orchestrator` ids have no row there.
 
 ## §22 Errors and retries
 
