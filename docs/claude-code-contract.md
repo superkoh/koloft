@@ -866,8 +866,8 @@ Unless a bullet below says more, it is inferred, not checked.
 - **An interactive reply killed half way is not saved, on 2.1.339 and 2.1.340 alike.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, a python pty with `pyte`, a stand-in
   Messages API streaming its last text reply one word every 0.3 s, `--permission-mode
-  acceptEdits --session-id <id>`; `SIGKILL` about 0.5 s after the screen showed `word05`
-  (at least 12 words drawn), two cases per build: a plain reply, and a reply after one
+  acceptEdits --session-id <id>`; `SIGKILL` once the screen showed `word11` (12 words
+  drawn), two cases per build: a plain reply, and a reply after one
   `Bash echo hi` that had run. On both builds the transcript after the kill held the user
   prompt, and for the tool case the `tool_use` and its `tool_result`, but none of the
   streamed words. `claude -p --resume <id> -- next` then sent the model `user go`,
@@ -2260,9 +2260,10 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   being taken as your answer to the question about Remote Control" could not be probed: a
   session on an API key draws no Remote Control question (2026-12-09, CC 2.1.339 and
   2.1.340 darwin-arm64, the only startup notice was the same auto-mode line). A line typed
-  the moment the logo drew (Koloft types a task first, ADR-0020) and sent with CR 0.5 s
-  later went as the first prompt on both builds (`UserPromptSubmit` got it, the model
-  answered). A real login with Remote Control rights: not probed.
+  the moment the logo drew and sent with CR 0.5 s later went as the first prompt on both
+  builds (`UserPromptSubmit` got it, the model answered); Koloft itself hands a first task
+  as a launch argument after `--`, not by typing. A real login with Remote Control rights:
+  not probed.
 - **Model prices** (USD per million tokens, input/output, and context window): Fable 5.2
   $8/$40, 1M (cache read $0.20) — the default `fable` since CC 2.1.321 (changelog: "Added
   Claude Fable 5.2 (`claude-fable-5-2`), now the default Fable model — 1M context, $8/$40
@@ -3220,8 +3221,8 @@ other bullets of §9 were not re-measured on this build.
   `LAUNCH_PERMISSION.acceptEdits` in `cronRunner.ts`; a new job defaults to `same`,
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
-  open" until someone answers is inferred from `cronRunner.ts` (`openRunOf` /
-  `holdsTheNextRun`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -6067,8 +6068,8 @@ listed in the result's `permission_denials`. One interactive claude in a pty (py
   servers, such as Playwright clicks, when its safety check flags them, even if a rule
   allows them.** Not probed (2026-12-09): it needs the real safety check. It touches the
   owner's own Playwright MCP servers in a Claude tab: Koloft points them at the Workbench
-  page with `PLAYWRIGHT_MCP_CDP_ENDPOINT` (`playwrightMcpEnv` in
-  `src/main/browserControlEnv.ts`) and allows them with `mcp__<server>` in the tab's
+  page with `PLAYWRIGHT_MCP_CDP_ENDPOINT` (set by the Claude shim, `claudeShim.ts`, and
+  on another machine by `src/main/remote/playwrightCli.ts`) and allows them with `mcp__<server>` in the tab's
   `--settings` (`allowEveryToolOf` in `writeTabHookSettings`, ADR-0048). In an auto-mode
   tab such a call may now be refused even with that rule (inferred from the changelog,
   not checked). That the `playwright-cli` Bash route (`PLAYWRIGHT_CLI_SESSION`) does not
@@ -6362,8 +6363,9 @@ first prompt with one `tool_use` — `Read {file_path}` of a page snapshot, or `
   only `∷ Auto mode allowed a read outside the working directories · set
   permissions.blockReadsOutsideWorkingDirectories to true in settings to block such reads`
   (the changelog: "Removed auto mode's one-time question before its first read outside the
-  working directories"). On 2.1.339 and 2.1.340 Koloft's kind of `Read(…)` rule still
-  stops the ask in `default` and `acceptEdits`: 2026-12-09, darwin-arm64, `claude -p
+  working directories"). On 2.1.339 and 2.1.340 a local tab's kind of `Read(…)` rule
+  (`Read(//<absolute folder>/**)`) still stops the ask in `default` and `acceptEdits`
+  (a remote tab's `Read(~/…/**)` shape was not probed yet): 2026-12-09, darwin-arm64, `claude -p
   --output-format stream-json`, a stand-in API answering one `Read` of a file in a folder
   beside the project, one run per case and build. Without a rule `default` and
   `acceptEdits` fired `PermissionRequest` and got "Claude requested permissions to read

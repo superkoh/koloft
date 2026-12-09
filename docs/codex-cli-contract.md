@@ -1714,8 +1714,11 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   Koloft reads none of those three notifications. So if a later build or an owner's own
   `config.toml` turns auto review on, a Koloft tab would show no approval and no red dot
   for those commands. `-c approvals_reviewer="user"` on the app-server is taken on
-  0.174.0 and 0.175.0 (`config/read` shows it, `thread/start` answers `user`) and passes
-  the new `-c` check (§18); whether 0.161.0 takes it is **not probed yet**. In a real tab
+  0.174.0 and 0.175.0 (`config/read` shows it, `thread/start` answers `user`), though
+  `app-server` does not run the new `-c` check (§18). The key is on the frozen list:
+  `codex -c approvals_reviewer="user" login status` on 0.175.0 ran to "Not logged in",
+  where `-c koloft_probe_key=1` on the same command stopped with the unknown-field error
+  (2026-12-09, a throwaway `CODEX_HOME`). Whether 0.161.0 takes it is **not probed yet**. In a real tab
   the TUI sends its own `thread/start`, and #65236 also changed how the TUI picks a
   reviewer on a remote app-server; what that frame carries for a signed-in OpenAI tab was
   **not probed yet** (the TUI probes used a stand-in provider, which is not an eligible
@@ -3422,8 +3425,9 @@ Codex's own full-screen screen from one that prints and exits.
   `features.default_mode_request_user_input`, `model_reasoning_effort`), the server's
   (`mcp_servers.<name>.env_vars`, `mcp_servers.<name>.default_tools_approval_mode`,
   `sandbox_workspace_write.writable_roots` and `.network_access`,
-  `developer_instructions`, a resume's `approval_policy` and `sandbox_mode`, and the five
-  `hooks.<Event>=[{matcher=…,hooks=[{type="command",command=…}]}]`), and Assist's
+  `developer_instructions`, a resume's `approval_policy` and `sandbox_mode`, and the four
+  `hooks.<Event>=[{matcher=…,hooks=[{type="command",command=…}]}]`, one per event, five
+  hooks in all), and Assist's
   `approval_policy="never"`. Each one alone and all of them at once on `exec` exited 0.
   With Koloft's argv the TUI started and showed no warning about `-c` on either build: F2
   lists one startup warning on both, the same "Under-development features enabled:
