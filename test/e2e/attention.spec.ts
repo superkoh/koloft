@@ -238,6 +238,30 @@ async function aLongTurnWorksThenEndsWithNoMark(
   await restsWithNoMark(page, tabId)
 }
 
+const A_TURN_THE_OWNER_TYPES: Record<BackendId, string> = {
+  claude: '/answer what the owner typed here',
+  codex: 'what the owner typed here',
+  agy: 'what the owner typed here'
+}
+
+const A_TURN_THAT_KEEPS_WORKING: Record<Exclude<BackendId, 'agy'>, string> = {
+  claude: '/hold',
+  codex: 'hold on until told'
+}
+const A_TURN_OUTLASTING_THE_STARTERS_LONG_TURN_MS = '180000'
+
+const agyModelCallsOf = (home: string, conversationId: string): number => {
+  const log = path.join(home, 'fake-agy-injected.jsonl')
+  if (!fs.existsSync(log)) return 0
+  return fs
+    .readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((e) => e.event === 'request' && e.conversationId === conversationId).length
+}
+const A_CODEX_HELPER_STARTS_AFTER_ITS_STARTERS_OWN_TURN_RESTS_MS = '3000'
+
 async function launchFor(
   kind: TabKind,
   env: E2EEnv
@@ -493,7 +517,7 @@ test.describe('attention markers come from real session-status transitions (shim
   })
 
   for (const parent of EVERY_TAB_KIND) {
-    test(`a ${parent.kind} turn that ends while a session it started still works leaves no mark and no notification, told by code alone; the first turn of the session it started leaves no mark either, as it is the starter’s to ask about, and a turn the owner types into that session leaves its hollow ring`, async ({
+    test(`a ${parent.kind} turn that ends while a ${parent.kind} session it started still works leaves no mark and no notification, told by code alone; the first turn of the session it started leaves no mark either, as it is the starter’s to ask about, and a turn the owner types into that session leaves its hollow ring`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -504,14 +528,24 @@ test.describe('attention markers come from real session-status transitions (shim
         await waitBooted(page)
         const parentTab = await parent.start(page, env)
         const markAt = async (tab: string): Promise<number> => (await markOn(page, tab))?.at ?? 0
+        const itsHome = parent.remote ? machineHome(env) : env.home
+        if (parent.backend === 'codex')
+          fs.writeFileSync(
+            path.join(itsHome, 'fake-codex-delay'),
+            A_CODEX_HELPER_STARTS_AFTER_ITS_STARTERS_OWN_TURN_RESTS_MS
+          )
 
         expect(
           await koloftInSession(
             page,
             parentTab,
-            `session new ${picksFor('claude')} --backend claude -- help me`
+            `session new ${picksFor(parent.backend)} --backend ${parent.backend} -- help me`
           )
         ).toBe('0')
+        await expect
+          .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
+          .toBe('waiting')
+        const beforeTheHelpersFirstTurn = await markAt(parentTab)
         const helper = page.locator(
           `.ws .ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
         )
@@ -523,13 +557,16 @@ test.describe('attention markers come from real session-status transitions (shim
             timeout: 60_000
           })
           .toBe(true)
-        const theHelpersFirstTurnWasOverAt = Date.now()
         await expect
           .poll(() => markAt(parentTab), { timeout: 60_000 })
-          .toBeGreaterThan(theHelpersFirstTurnWasOverAt)
+          .toBeGreaterThan(beforeTheHelpersFirstTurn)
         await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         expect(await markOn(page, helperTab)).toBeUndefined()
-        await lineTo(page, helperTab, parent.remote ? '/busy' : '/answer what the owner typed here')
+        await lineTo(
+          page,
+          helperTab,
+          parent.remote ? '/busy' : A_TURN_THE_OWNER_TYPES[parent.backend]
+        )
         await expect
           .poll(async () => (await markOn(page, helperTab))?.kind, { timeout: 90_000 })
           .toBe('turn-done')
@@ -541,19 +578,28 @@ test.describe('attention markers come from real session-status transitions (shim
           helperTab,
           `/koloft session send ${starter.nativeSessionId ?? starter.sessionId} the report it owes`
         )
+        await expect.poll(() => markAt(parentTab), { timeout: 60_000 }).not.toBe(beforeTheReport)
         await expect
-          .poll(() => markAt(parentTab), { timeout: 60_000 })
-          .toBeGreaterThan(beforeTheReport)
-        await lineTo(page, helperTab, '/hold')
+          .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
+          .toBe('waiting')
+        if (parent.backend === 'agy') {
+          const helperId = (await sessionAsMainSeesIt(page, helperTab))!.nativeSessionId!
+          const before = agyModelCallsOf(itsHome, helperId)
+          fs.writeFileSync(
+            path.join(itsHome, 'fake-agy-delay'),
+            A_TURN_OUTLASTING_THE_STARTERS_LONG_TURN_MS
+          )
+          await lineTo(page, helperTab, 'keep working')
+          await expect
+            .poll(() => agyModelCallsOf(itsHome, helperId), { timeout: 30_000 })
+            .toBeGreaterThan(before)
+        } else await lineTo(page, helperTab, A_TURN_THAT_KEEPS_WORKING[parent.backend])
         await expect
           .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.status, {
             timeout: 30_000
           })
           .toBe('working')
 
-        await expect
-          .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
-          .toBe('waiting')
         const notices = (await osOutlets(app)).notifications.length
         await aLongTurnWorksThenEndsWithNoMark(page, env, parent, parentTab)
         expect(await turnDoneNoticesSince(app, notices)).toEqual([])
