@@ -1,6 +1,6 @@
 import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git } from './exec.mjs'
-import { verify, formatVerify, UNIT_RAN_IN_FULL } from './verify.mjs'
+import { verify, formatVerify, checksRanInFull, UNIT_RAN_IN_FULL } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
 import { e2eRecordHolds, recordCoversVerify, runE2eSpecs } from './e2e.mjs'
@@ -11,6 +11,12 @@ export const SKIP_CI = '[skip ci]'
 const FAILURE_LINES_IN_A_COMMENT = 60
 const HEARTBEAT_MS = 60_000
 const LIVE_BATCH_POLL_MS = 5_000
+const FILES_THAT_WRITE_THE_RECORD = [
+  'scripts/local-verify.mjs',
+  'scripts/local-verify/',
+  'scripts/dev-checks.mjs',
+  'scripts/worktree-deps-state.mjs'
+]
 
 class Halt extends Error {
   constructor(cause) {
@@ -224,25 +230,36 @@ export function makeBatch({
     return steps
   }
 
-  async function recordedVerifyOfTheSameFiles(steps, splitFromAFailedBatch) {
-    if (steps.length !== 1 || splitFromAFailedBatch || !steps[0].e2e.verifiedAt) return null
-    const [{ tip, e2e }] = steps
-    const [tipTree, recordedTree] = await Promise.all([
-      g(['rev-parse', `${tip}^{tree}`]),
-      g(['rev-parse', `${e2e.verifiedAt}^{tree}`])
+  async function sameTree(a, b) {
+    const [treeA, treeB] = await Promise.all([
+      g(['rev-parse', `${a}^{tree}`]),
+      g(['rev-parse', `${b}^{tree}`])
     ])
-    return tipTree === recordedTree ? e2e.verifiedAt : null
+    return treeA === treeB
   }
 
   // ADR-0056
-  async function verifyBatch(steps, inherited, splitFromAFailedBatch) {
-    const byRecord = await recordedVerifyOfTheSameFiles(steps, splitFromAFailedBatch)
-    if (byRecord) {
-      log(
-        `#${steps[0].number}: its PR records the CI checks and every unit test passing on ${byRecord}, which holds the very files of ${base} with it merged in; merging without verifying again.`
-      )
-      return { result: { ok: true, head: steps[0].tip, ms: 0, steps: [], byRecord }, specs: [] }
-    }
+  async function landAloneOnItsRecord(p, baseHead) {
+    const recorded = p.e2e.verifiedAt
+    if (!recorded) return false
+    const steps = await stitch([p], baseHead)
+    if (steps.length === 0) return true
+    const [{ tip }] = steps
+    const verifierUntouched = await run(
+      'git',
+      ['diff', '--quiet', baseHead, tip, '--', ...FILES_THAT_WRITE_THE_RECORD],
+      { cwd: dir }
+    )
+    if (verifierUntouched.status !== 0 || !(await sameTree(tip, recorded))) return false
+    log(
+      `#${p.number}: its PR records the CI checks and every unit test passing on ${recorded}, which holds the very files of ${base} with it merged in; merging without verifying again.`
+    )
+    const verified = { ok: true, head: tip, ms: 0, steps: [], byRecord: recorded }
+    await land(steps, baseHead, verified, [])
+    return true
+  }
+
+  async function verifyBatch(steps, inherited) {
     const names = steps.map((s) => `#${s.number}`).join(' ')
     log(`Verifying ${names} on ${base} …`)
     let result = await verifyHere(`verifying ${names}`)
@@ -301,8 +318,8 @@ export function makeBatch({
             batches: steps.length,
             base: baseHead,
             checks: CI_CHECKS.length,
-            e2e: specs.length > 0 ? `${specs.length} specs` : 'none',
-            fromPrRecord: Boolean(verified.byRecord)
+            unit: verified.byRecord ? 'all, both by the PR record' : UNIT_RAN_IN_FULL,
+            e2e: specs.length > 0 ? `${specs.length} specs` : 'none'
           }),
           cwd: dir,
           run
@@ -315,8 +332,7 @@ export function makeBatch({
           base: expected,
           verified: verified.head,
           ...(verified.byRecord && { verifiedByPrRecord: verified.byRecord }),
-          checks: CI_CHECKS.map((c) => c.script),
-          unit: UNIT_RAN_IN_FULL,
+          ...checksRanInFull(),
           e2e:
             s.e2e.reason !== undefined
               ? { reason: s.e2e.reason }
@@ -327,11 +343,7 @@ export function makeBatch({
         log(`✓ #${s.number} merged as ${expected}`)
         await github.removeLabel(s.number, label).catch(() => {})
         await g(['fetch', '--quiet', 'origin', expected])
-        const [landed, meant] = await Promise.all([
-          g(['rev-parse', `${expected}^{tree}`]),
-          g(['rev-parse', `${s.tip}^{tree}`])
-        ])
-        if (landed !== meant)
+        if (!(await sameTree(expected, s.tip)))
           throw new Error(
             `${base} at ${expected} does not hold the files verified for it (${s.tip}); something else reached ${base} meanwhile`
           )
@@ -340,11 +352,7 @@ export function makeBatch({
       }
     }
     const tip = await fetchBase()
-    const [tipTree, verifiedTree] = await Promise.all([
-      g(['rev-parse', `${tip}^{tree}`]),
-      g(['rev-parse', `${steps.at(-1).tip}^{tree}`])
-    ])
-    if (tipTree !== verifiedTree)
+    if (!(await sameTree(tip, steps.at(-1).tip)))
       throw new Halt(
         new Error(
           `${base} at ${tip} does not hold the files that were verified (${steps.at(-1).tip}); expected ${base} to be ${expected}`
@@ -353,10 +361,10 @@ export function makeBatch({
     return expected
   }
 
-  async function attempt(prs, baseHead, inherited = [], splitFromAFailedBatch = false) {
+  async function attempt(prs, baseHead, inherited = []) {
     const steps = await stitch(prs, baseHead)
     if (steps.length === 0) return baseHead
-    const { result, specs } = await verifyBatch(steps, inherited, splitFromAFailedBatch)
+    const { result, specs } = await verifyBatch(steps, inherited)
     if (result.ok) return land(steps, baseHead, result, specs)
     if (steps.length === 1) {
       await reject(
@@ -372,8 +380,8 @@ export function makeBatch({
         .map((s) => `#${s.number}`)
         .join(' ')} first.`
     )
-    const after = await attempt(steps.slice(0, half), baseHead, specs, true)
-    return attempt(steps.slice(half), after, specs, true)
+    const after = await attempt(steps.slice(0, half), baseHead, specs)
+    return attempt(steps.slice(half), after, specs)
   }
 
   async function haltReport(error, prs) {
@@ -435,7 +443,8 @@ export function makeBatch({
         if (e2e.reject) await reject(p, e2e.reject)
         else ready.push({ ...p, e2e })
       }
-      await attempt(ready, baseHead)
+      if (!(ready.length === 1 && (await landAloneOnItsRecord(ready[0], baseHead))))
+        await attempt(ready, baseHead)
     } catch (error) {
       if (error instanceof Halt) {
         outcome = 'halted'

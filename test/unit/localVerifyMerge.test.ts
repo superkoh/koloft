@@ -607,6 +607,14 @@ describe('a lone PR whose record already holds the verification', () => {
       }
     ],
     [
+      'it changes the scripts that wrote its record',
+      (r: ReturnType<typeof rig>) => {
+        fs.mkdirSync(path.join(r.work, 'scripts'), { recursive: true })
+        const head = r.commitOn('pr-1', 'origin/pr-1', { 'scripts/dev-checks.mjs': 'no checks\n' })
+        r.records.set(1, recordWithVerify(head, passed(head)))
+      }
+    ],
+    [
       'a second PR shares its batch',
       (r: ReturnType<typeof rig>) => {
         r.openPr(2, { 'b.txt': 'b\n' })
@@ -615,13 +623,7 @@ describe('a lone PR whose record already holds the verification', () => {
     [
       'the record says nothing of the checks and unit tests',
       (r: ReturnType<typeof rig>) => {
-        r.records.set(
-          1,
-          recordWithVerify(
-            r.branchHead(1),
-            lv.verifiedRecordOf({ ok: false, head: r.branchHead(1) }, r.branchHead(1))
-          )
-        )
+        r.records.set(1, recordWithVerify(r.branchHead(1), null))
       }
     ],
     [

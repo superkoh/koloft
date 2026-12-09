@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git, isAncestor } from './exec.mjs'
-import { UNIT_RAN_IN_FULL } from './verify.mjs'
+import { UNIT_RAN_IN_FULL, checksRanInFull } from './verify.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
@@ -19,28 +19,24 @@ export function e2eCommentBody({ head, specs, skipped = [], reason, verified = n
     ...(specs ? { head, specs, skipped } : { head, reason }),
     ...(verified && { verified })
   }
-  const human = [
-    specs
-      ? [
-          `local-verify: these e2e specs passed on ${head}:`,
-          ...specs.map((s) => `- \`${s}\``),
-          ...(skipped.length > 0
-            ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)]
-            : [])
-        ].join('\n')
-      : `local-verify: no e2e run for ${head}. Reason: ${reason}`,
-    ...(verified
-      ? ['', `The CI checks (${verified.checks.join(', ')}) and every unit test passed on it too.`]
-      : [])
-  ].join('\n')
-  return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
+  const lines = specs
+    ? [
+        `local-verify: these e2e specs passed on ${head}:`,
+        ...specs.map((s) => `- \`${s}\``),
+        ...(skipped.length > 0 ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)] : [])
+      ]
+    : [`local-verify: no e2e run for ${head}. Reason: ${reason}`]
+  if (verified)
+    lines.push(
+      '',
+      `The CI checks (${verified.checks.join(', ')}) and every unit test passed on it too.`
+    )
+  return `${lines.join('\n')}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
 }
 
 // ADR-0056
 export function verifiedRecordOf(result, head) {
-  return result.ok && result.head === head
-    ? { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL }
-    : null
+  return result.ok && result.head === head ? checksRanInFull() : null
 }
 
 // ADR-0056

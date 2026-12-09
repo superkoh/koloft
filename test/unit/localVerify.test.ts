@@ -38,6 +38,7 @@ const lv = untyped as {
     batches: number
     base: string
     checks: number
+    unit: string
     e2e: string
   }) => string
   appendLedger: (e: object, o: { cwd: string }) => Promise<void>
@@ -253,6 +254,7 @@ describe('stamp', () => {
         batches: 12,
         base: '4f2a9c1e5d0b8a7f',
         checks: 7,
+        unit: 'all',
         e2e: '2 specs'
       })
     ).toBe('batch 3/12 of 4f2a9c1 · checks 7 · unit all · e2e 2 specs')
@@ -264,6 +266,7 @@ describe('stamp', () => {
       batches: 1,
       base: 'abcdef0',
       checks: 7,
+      unit: 'all',
       e2e: `none: ${'·'.repeat(200)}`
     })
     expect([...text]).toHaveLength(140)

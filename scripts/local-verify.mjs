@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exec, git, isClean, stopExecChildren } from './local-verify/exec.mjs'
-import { verify, formatVerify, whyNotReady, nodeModulesMatchLock } from './local-verify/verify.mjs'
+import { verify, formatVerify, whyNotReady, notReady } from './local-verify/verify.mjs'
+import { nodeModulesMatchLock } from './worktree-deps-state.mjs'
 import {
   currentPr,
   postE2eRecord,
@@ -162,8 +163,8 @@ async function recordE2e(root, given) {
   const specs = given.map((s) => path.relative(root, path.resolve(s)))
   const missing = specs.filter((s) => !fs.existsSync(path.join(root, s)))
   if (missing.length > 0) stop(`No such spec file: ${missing.join(', ')}`)
-  const notReady = await whyNotReady(root)
-  if (notReady) stop(`Cannot run e2e: ${notReady}.`)
+  const cannot = await whyNotReady(root)
+  if (cannot) stop(`Cannot run e2e: ${cannot}.`)
   const { pr, head } = await prAtHead(root)
   const depsMatch = nodeModulesMatchLock(root)
   console.log(
@@ -172,7 +173,7 @@ async function recordE2e(root, given) {
       : 'node_modules does not match package-lock.json, so only the e2e specs run, and the merger verifies the rest (`npm ci`, then `npm run rebuild`, reinstalls it).'
   )
   const verifying = depsMatch
-    ? verify(root).catch((error) => ({ ok: false, head, ms: 0, steps: [], error }))
+    ? verify(root).catch((error) => notReady(head, `could not run: ${error.message}`))
     : null
   const outcome = await runE2eSpecs(root, specs)
   if (outcome.why) stop(`The e2e run does not count: ${outcome.why}. Nothing recorded.`)
@@ -180,25 +181,23 @@ async function recordE2e(root, given) {
   const after = await git(exec, root, ['rev-parse', 'HEAD'])
   if (after !== head || !(await isClean(exec, root)))
     stop('The checkout changed while the specs ran; nothing recorded. Run them again.')
-  const depsStillMatch = !verified || nodeModulesMatchLock(root)
+  const depsChanged = verified && !nodeModulesMatchLock(root)
   const url = await postE2eRecord({
     pr: pr.number,
     head,
     specs,
     skipped: outcome.skipped,
-    verified: verified && depsStillMatch ? verifiedRecordOf(verified, head) : null,
+    verified: verified && !depsChanged ? verifiedRecordOf(verified, head) : null,
     cwd: root
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
   console.log(`Recorded ${specs.length} e2e spec(s) passing on ${head}${skippedNote}: ${url}`)
   if (!verified) return
-  if (!depsStillMatch)
+  if (depsChanged)
     console.log(
       'node_modules changed while the CI checks and unit tests ran, so the record leaves them out and the merger verifies them.'
     )
-  else if (verified.error)
-    console.log(`The CI checks and unit tests could not run (${verified.error.message}).`)
   else if (!verified.ok)
     console.log(
       `${formatVerify(verified)}\nThe CI checks or unit tests failed on it, so the merger will verify it again and send it back unless that is fixed.`

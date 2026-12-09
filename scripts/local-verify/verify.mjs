@@ -7,7 +7,6 @@ import { exec, git, isClean } from './exec.mjs'
 
 export const UNIT_SCRIPT = 'test:unit'
 export const UNIT_RAN_IN_FULL = 'all'
-const NPM_HIDDEN_LOCKFILE = path.join('node_modules', '.package-lock.json')
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
@@ -58,29 +57,11 @@ export async function whyNotReady(dir, { run = exec } = {}) {
   return null
 }
 
-// ADR-0056
-export function nodeModulesMatchLock(dir) {
-  let wanted
-  let installed
-  try {
-    wanted = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages
-    installed = JSON.parse(fs.readFileSync(path.join(dir, NPM_HIDDEN_LOCKFILE), 'utf8')).packages
-  } catch {
-    return false
-  }
-  if (!wanted || !installed) return false
-  const same = (key) =>
-    key in wanted &&
-    key in installed &&
-    installed[key].version === wanted[key].version &&
-    installed[key].resolved === wanted[key].resolved
-  return (
-    Object.entries(wanted).every(([key, p]) => key === '' || p.optional || same(key)) &&
-    Object.keys(installed).every(same)
-  )
+export function checksRanInFull() {
+  return { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL }
 }
 
-function notReady(head, failure) {
+export function notReady(head, failure) {
   return {
     ok: false,
     head,

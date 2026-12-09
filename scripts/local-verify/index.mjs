@@ -1,5 +1,6 @@
 export { exec, stopExecChildren } from './exec.mjs'
-export { verify, formatVerify, whyNotReady, nodeModulesMatchLock, UNIT_SCRIPT } from './verify.mjs'
+export { verify, formatVerify, whyNotReady, UNIT_SCRIPT } from './verify.mjs'
+export { nodeModulesMatchLock } from '../worktree-deps-state.mjs'
 export { stamp, stampDescription, STAMP_CONTEXT, STAMP_DESCRIPTION_MAX_CHARS } from './stamp.mjs'
 export { appendLedger, readLedger, ledgerPath, LEDGER_KIND } from './ledger.mjs'
 export {
