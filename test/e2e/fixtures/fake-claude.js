@@ -581,7 +581,7 @@ function startupTurn() {
   if (firstPrompt) {
     const taskLine = path.join(home, 'fake-claude-task-line')
     const inPlaceOfTheTask = fs.existsSync(taskLine) && fs.readFileSync(taskLine, 'utf8').trim()
-    if (inPlaceOfTheTask) fs.unlinkSync(taskLine)
+    if (inPlaceOfTheTask !== false) fs.unlinkSync(taskLine)
     setImmediate(() => handleLine(inPlaceOfTheTask || firstPrompt))
     renderStatuslineWithoutBlockingSessionStart()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} ready in ${cwd}\r\n> `)

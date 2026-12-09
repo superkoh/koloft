@@ -766,18 +766,18 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       }
       await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
       const { tabId: tab, sessionId: helperId } = (await helper())!
-      await expect
-        .poll(() => uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)]), {
-          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
-        })
-        .toEqual([[CHANNEL, ['a screenshot']]])
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nMerge #41?\n1. Merge"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
         .toBe(true)
-      const [merge] = fake.posted.find((p) => p.content.startsWith(card))!.buttons!
+      expect(uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)])).toEqual([
+        [CHANNEL, ['a screenshot']]
+      ])
+      const cardPost = fake.posted.find((p) => p.content.startsWith(card))!
+      expect(fake.posted.indexOf(uploads(fake)[0])).toBeLessThan(fake.posted.indexOf(cardPost))
+      const [merge] = cardPost.buttons!
       fake.press(OWNER, merge, CHANNEL)
       await expect
         .poll(() => terminalText(page, tab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
