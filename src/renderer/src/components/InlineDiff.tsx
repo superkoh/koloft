@@ -82,6 +82,16 @@ export const InlineDiff = memo(function InlineDiff({
     [rowsHtml]
   )
 
+  const rowKeys = useMemo(() => {
+    const seen = new Map<string, number>()
+    return shown.map((r) => {
+      const key = r.kind + '|' + r.text
+      const n = seen.get(key) ?? 0
+      seen.set(key, n + 1)
+      return key + '|' + n
+    })
+  }, [shown])
+
   const jumpedLine = useRef<number | null>(null)
   useEffect(() => {
     if (!line || jumpedLine.current === line) return
@@ -95,7 +105,11 @@ export const InlineDiff = memo(function InlineDiff({
   return (
     <div className="idiff" ref={bodyRef}>
       {shown.map((r, i) => (
-        <div key={i} className={'idiff-row idiff-' + r.kind} data-newno={r.newNo ?? undefined}>
+        <div
+          key={rowKeys[i]}
+          className={'idiff-row idiff-' + r.kind}
+          data-newno={r.newNo ?? undefined}
+        >
           <span className="idiff-num">{r.oldNo ?? ''}</span>
           <span className="idiff-num">{r.newNo ?? ''}</span>
           <span className="idiff-sign">
