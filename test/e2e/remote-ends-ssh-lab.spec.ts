@@ -3,11 +3,13 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { asksTheOwner, ATTENTION_REASON } from '../../src/shared/types'
 import {
   test,
   expect,
   expectNoToastAtAnyMomentOfAWindow,
   launchApp,
+  osOutlets,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
@@ -73,6 +75,7 @@ interface Lab {
   lab: SshLab
   quitKoloft: () => Promise<void>
   openKoloftAgain: () => Promise<Page>
+  koloftNow: () => ElectronApplication
 }
 
 async function withLab(
@@ -102,7 +105,8 @@ async function withLab(
       ...(await open()),
       lab,
       quitKoloft,
-      openKoloftAgain: async () => (await open()).page
+      openKoloftAgain: async () => (await open()).page,
+      koloftNow: () => app!
     })
   } finally {
     await quitKoloft()
@@ -256,6 +260,7 @@ async function koloftHelpAnswersInCodexTab(page: Page, tabId: string): Promise<v
 
 const A_QUESTION_OF_ITS_OWN = '/ask Ship it?|Yes|No'
 const AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS = 15_000
+const SEVERAL_MIRROR_PULLS_MS = 30_000
 
 const ASK_AGAIN_WORDS = JSON.stringify(
   nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
@@ -269,6 +274,14 @@ const claudesResumingOn = (lab: SshLab, sessionId: string): number =>
   lines(runOnTarget(lab, 'kuser', 'ps -eo args= || true')).filter(
     (args) => args.includes('/usr/local/bin/claude') && args.includes(`--resume ${sessionId}`)
   ).length
+
+const reportsOfTabOn = (lab: SshLab, tabId: string): string[] =>
+  lines(runOnTarget(lab, 'kuser', 'ls -A .koloft/hook-sessions 2>/dev/null || true')).filter(
+    (name) => name === `${tabId}.json` || name === `${tabId}.status.jsonl`
+  )
+
+const mirroredReportsOnThisMac = (env: E2EEnv): string =>
+  path.join(env.userData, 'remote', 'kt-key', 'hook-sessions')
 
 const tabFolderOnThisMac = (env: E2EEnv, tabId: string): string =>
   path.join(env.userData, 'remote', 'tabs', tabId)
@@ -400,6 +413,66 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         )
         .toBe('approval')
     })
+  })
+
+  test('E-SSH-E13: a Claude Code tab on the machine that asked a question, whose tmux there then died, and that the reopened Koloft started again and handed that question, which it answered, is attached to by the next Koloft with nothing asking: what the dead claude reported under the same tmux name is not shown as a question', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain, koloftNow }) => {
+        const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
+        await runIn(firstWindow, centerTerm(firstWindow), A_QUESTION_OF_ITS_OWN)
+        await expect
+          .poll(
+            async () =>
+              (await pendingAttention(firstWindow)).find((e) => e.tabId === tabId)?.questionInFull,
+            { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+          )
+          .toBeTruthy()
+        runOnTarget(lab, 'kuser', 'touch fake-claude-resume-runs-no-turn')
+        await quitKoloft()
+        runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
+
+        expect(reportsOfTabOn(lab, tabId)).toHaveLength(2)
+        let page = await openKoloftAgain()
+        await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
+        expect(reportsOfTabOn(lab, tabId)).toEqual([])
+        await expect
+          .poll(
+            () => fs.existsSync(path.join(mirroredReportsOnThisMac(env), `${tabId}.status.jsonl`)),
+            {
+              timeout: A_TURN_THROUGH_THE_MIRROR_MS
+            }
+          )
+          .toBe(false)
+        await wsRows(page, 'kt-key').click()
+        await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
+        const asksTheOwnerNow = async (p: Page): Promise<boolean> =>
+          (await pendingAttention(p)).some((e) => e.sessionId === sessionId && asksTheOwner(e))
+        await expect
+          .poll(() => asksTheOwnerNow(page), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+          .toBe(false)
+        await quitKoloft()
+
+        page = await openKoloftAgain()
+        await expect
+          .poll(() => Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim()), {
+            timeout: 90_000
+          })
+          .toBe(1)
+        const row = wsRows(page, 'kt-key')
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+        await page.waitForTimeout(SEVERAL_MIRROR_PULLS_MS)
+        expect(await asksTheOwnerNow(page)).toBe(false)
+        expect(
+          (await osOutlets(koloftNow())).notifications.filter((n) =>
+            n.body.startsWith(ATTENTION_REASON.approval)
+          )
+        ).toEqual([])
+        await expect(row).not.toHaveClass(/\basked\b/)
+      }
+    )
   })
 
   test('E-SSH-E9: a Claude Code session left running in tmux on the machine while Koloft was closed, which the reopened Koloft opened no tab for, is counted when its workspace is removed and, once that is confirmed, ended there', async ({

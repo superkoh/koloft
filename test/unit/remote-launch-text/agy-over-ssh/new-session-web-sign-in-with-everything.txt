@@ -181,6 +181,7 @@ unset account_env; account_env=$(cat "$HOME/.koloft/tabs/pty-t1.env" 2>/dev/null
 sh "$M/ensure.sh" agy || exit $?
 cd '/home/me/proj' || exit 3
 rm -f "$HOME/.koloft/hook-sessions/pty-t1.json" "$HOME/.koloft/hook-sessions/pty-t1.status.jsonl" "$HOME/.koloft/tabs/pty-t1.exit" "$HOME/.koloft/tabs/pty-t1.screen" "$HOME/.koloft/tabs/pty-t1.tmux" "$HOME/.koloft/tabs/pty-t1.started-by"
+running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\000' ' ' < "$p"; echo; done 2>/dev/null); [ -n "$running" ] && for g in "$HOME/.koloft/hook-sessions"/*.status.jsonl; do grep -qF '"tmux":"m-pty-t1-t"' "$g" 2>/dev/null || continue; t=${g##*/}; t=${t%.status.jsonl}; case "$running" in *"/.koloft/tabs/$t.sh"*) continue ;; esac; rm -f "$g" "$HOME/.koloft/hook-sessions/$t.json"; done
 if tmux -L koloft show-environment -t "m-pty-t1-t" KOLOFT_TAB_PASS >/dev/null 2>&1; then [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "m-pty-t1-t" pty-t1 "m-pty-t1-t" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"; fi
 [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'KOLOFT_TAB_PASS=%s\n' "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.pass" ); unset KOLOFT_TAB_PASS
 [ -n "$account_env" ] && ( umask 077; printf '%s\n' "$account_env" > "$HOME/.koloft/tabs/pty-t1.env" ); unset account_env

@@ -972,6 +972,39 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(res.stdout).toContain('koloft: bravo')
   })
 
+  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
+    const b = box(spec())
+    const hooks = path.join(b.home, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const reported = (tab: string, tmux: string): string[] => {
+      const files = [`${tab}.status.jsonl`, `${tab}.json`].map((n) => path.join(hooks, n))
+      for (const f of files)
+        fs.writeFileSync(
+          f,
+          `{"tabId":"${tab}","event":"ask","sessionId":"sess1","tmux":"${tmux}"}\n`
+        )
+      return files
+    }
+    const gone = reported('pty-dead-1', 'k-sess1')
+    const said = path.join(hooks, 'pty-dead-1.said')
+    fs.writeFileSync(said, 'owner words\n')
+    const kept = [...reported('pty-live-1', 'k-sess1'), ...reported('pty-else-1', 'k-other'), said]
+    const runs = path.join(b.logs, 'pty-live-1-runs')
+    fs.writeFileSync(path.join(b.tabs, 'pty-live-1.sh'), `: > ${JSON.stringify(runs)}\nsleep 30\n`)
+    const stillRunning = spawn('/bin/sh', [path.join(b.tabs, 'pty-live-1.sh')], {
+      detached: true,
+      stdio: 'ignore'
+    })
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(runs)).toBe(true))
+      expect(b.run().status).toBe(0)
+    } finally {
+      process.kill(-stillRunning.pid!)
+    }
+    expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
+    expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
+  })
+
   // CC§12 AGY§29 PLATFORM§35
   it.skipIf(!PYTHON_WITH_PTY).each([
     { agent: 'claude', boxed: (): Box => box(spec()), arg: [0, '--settings'] as const },
