@@ -1131,8 +1131,7 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   and bookkeeping records. On `--resume` CC wrote the synthetic `"No response
   requested."`, and asked what it had asked, claude answered that it had asked nothing.
   Whether every question of 2.1.339 is lost this way, or only one in a turn a
-  notification started, is not probed. So Koloft keeps the question itself and hands it
-  back when it has the session ask again.
+  notification started, is not probed.
 
 Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claude
 2.1.227 binary. Koloft dependents: the resume decision tree in `src/main/resumePlan.ts`

@@ -754,7 +754,7 @@ test.describe('attention markers come from real session-status transitions (shim
     )
     const handedItsQuestion = JSON.stringify(
       nudgeWords(
-        { ask: 'again', question: 'Ship it?\n- Yes\n- No' },
+        { ask: 'again', question: 'Ship it?\n1. Yes — The Yes one\n2. No — The No one' },
         agentManifest('claude').questionToolName
       )
     ).slice(1, -1)

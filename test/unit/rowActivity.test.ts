@@ -362,7 +362,7 @@ describe('what a row says while the session waits on you', () => {
     )
   })
 
-  it('the question kept to hand back holds every question with its options and what each means, and nothing is kept for a plan or an approval', () => {
+  it('the question kept to hand back holds every question with its options, what each means and whether several may be picked, and nothing is kept for a plan or an approval', () => {
     const inFull = (p: AskPayload): string | undefined =>
       questionInFull({ id: '1', what: whatOf(p) })
     expect(
@@ -374,11 +374,11 @@ describe('what a row says while the session waits on you', () => {
               question: 'Ship it?',
               options: [{ label: 'Yes', description: 'merge now' }, { label: 'No' }]
             },
-            { question: 'Second?', options: ['a'] }
+            { question: 'Second?', options: ['a'], multiSelect: true }
           ]
         }
       })
-    ).toBe('Ship it?\n- Yes: merge now\n- No\n\nSecond?\n- a')
+    ).toBe('Ship it?\n1. Yes — merge now\n2. No\n\nSecond?\n1. a\n(the owner may pick several)')
     expect(inFull({ tool_name: 'ExitPlanMode', tool_input: { plan: '1. a' } })).toBeUndefined()
     expect(inFull({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
   })

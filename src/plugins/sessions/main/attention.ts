@@ -38,7 +38,6 @@ export class AttentionTracker {
   ) {
     for (const saved of lastRun) {
       const { tabId, kind, at, title, sessionId, asked, seen, stoppedByRestart } = saved
-      const { questionOfANudge, questionInFull } = saved
       const mark: AttentionEvent = {
         tabId,
         kind: kind === 'approval' ? 'turn-done' : kind,
@@ -49,8 +48,8 @@ export class AttentionTracker {
           ? {
               wasAsking: true,
               ...(asked && { asked }),
-              ...(questionInFull && { questionInFull }),
-              ...(questionOfANudge && { questionOfANudge })
+              ...(saved.questionInFull && { questionInFull: saved.questionInFull }),
+              ...(saved.questionOfANudge && { questionOfANudge: true })
             }
           : seen && { seen }),
         ...(stoppedByRestart && { stoppedByRestart })
@@ -98,7 +97,9 @@ export class AttentionTracker {
     if (cur?.kind === 'approval') {
       if (!asks) return this.drop(tabId)
       const asked = subject.asked || cur.asked
-      const questionInFull = subject.asked ? subject.questionInFull : cur.questionInFull
+      const whatItShowsIsNotKnown = questionOfANudge === undefined
+      const questionInFull =
+        subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
       const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
       const sameAsShown =
         asked === cur.asked &&
@@ -173,11 +174,12 @@ export class AttentionTracker {
   asksAgainOnceOpened(tabId: string): boolean {
     const cur = this.pending.get(tabId)
     if (!cur || cur.kind === 'approval') return false
-    return !!cur.questionOfANudge || (!!cur.questionInFull && !cur.stoppedByRestart)
+    if (cur.questionOfANudge) return true
+    return !!cur.questionInFull && !cur.stoppedByRestart && !this.outlivesKoloft(tabId)
   }
 
-  questionToAskAgain(tabId: string): string | undefined {
-    return this.asksAgainOnceOpened(tabId) ? this.pending.get(tabId)?.questionInFull : undefined
+  questionKept(tabId: string): string | undefined {
+    return this.pending.get(tabId)?.questionInFull
   }
 
   askedAgain(tabId: string): boolean {
@@ -253,7 +255,7 @@ export class AttentionTracker {
     quietly = false
   ): void {
     const cur = this.pending.get(tabId)
-    if (cur?.questionOfANudge && this.asleep(tabId)) return
+    if (this.asksAgainOnceOpened(tabId) && this.asleep(tabId)) return
     const watched = this.watching() === tabId
     const event: AttentionEvent = { ...subject, tabId, kind, at: Date.now(), ...(watched && SEEN) }
     this.pending.set(tabId, event)

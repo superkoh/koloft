@@ -1,6 +1,9 @@
 import { basename } from '@shared/preview'
 import { oneLine } from '@core/whatItDid'
 import type { PendingAsk } from '@core/agent/ask'
+import { questionText } from '@plugins/sessions/main/dialog'
+
+const THE_OWNER_MAY_PICK_SEVERAL = '(the owner may pick several)'
 
 export function askLine({ what }: PendingAsk): string {
   if (what.kind === 'questions') {
@@ -15,13 +18,8 @@ export function askLine({ what }: PendingAsk): string {
 }
 
 export function questionInFull({ what }: PendingAsk): string | undefined {
-  if (what.kind !== 'questions' || !what.questions.length) return undefined
+  if (what.kind !== 'questions') return undefined
   return what.questions
-    .map((q) =>
-      [
-        q.question,
-        ...q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ''}`)
-      ].join('\n')
-    )
+    .map((q) => questionText(q) + (q.picksSeveral ? `\n${THE_OWNER_MAY_PICK_SEVERAL}` : ''))
     .join('\n\n')
 }

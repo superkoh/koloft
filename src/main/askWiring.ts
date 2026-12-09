@@ -23,15 +23,15 @@ export function askWiring(d: AskWiringDeps) {
     const agent = agentOf(tabId)
     return agent && waitedFor(agent, tabId)
   }
+  const shownWhileItAsks = (tabId: string): PendingAsk | undefined =>
+    d.runtime().statusOf(tabId) === 'approval' ? agentOf(tabId)?.askShown(tabId) : undefined
   return {
     askingOf: (tabId: string): string | undefined => {
-      if (d.runtime().statusOf(tabId) !== 'approval') return undefined
-      const ask = agentOf(tabId)?.askShown(tabId)
+      const ask = shownWhileItAsks(tabId)
       return ask && askLine(ask)
     },
     questionInFullOf: (tabId: string): string | undefined => {
-      if (d.runtime().statusOf(tabId) !== 'approval') return undefined
-      const ask = agentOf(tabId)?.askShown(tabId)
+      const ask = shownWhileItAsks(tabId)
       return ask && questionInFull(ask)
     },
     pendingAskOf,

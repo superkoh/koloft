@@ -874,8 +874,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
-    if (await nudge.askAgain(tabId, attention.questionToAskAgain(tabId)))
-      attention.askedAgain(tabId)
+    if (await nudge.askAgain(tabId, attention.questionKept(tabId))) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
   }

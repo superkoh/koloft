@@ -319,7 +319,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     t.bound('tab-new', 'sid-2')
     t.clear('tab-new', 'sid-2')
     expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
-    expect(t.questionToAskAgain('tab-new')).toBe(question)
+    expect(t.questionKept('tab-new')).toBe(question)
     expect(t.askedAgain('tab-new')).toBe(true)
     expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
@@ -334,7 +334,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
     const { t: next } = makeTracker(t.list() as SavedMark[])
     next.bound('tab-new', 'sid-2')
-    expect(next.questionToAskAgain('tab-new')).toBe(question)
+    expect(next.questionKept('tab-new')).toBe(question)
     next.onStatusChange('tab-new', 'waiting', 'working')
     expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
   })
@@ -348,8 +348,26 @@ describe('attention — marks outlive a Koloft restart', () => {
       questionInFull: 'Which fix?\n- A'
     })
     expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
-    t.asking('tab-new', true, { asked: 'Wants to run: ls' })
+    t.asking('tab-new', true, {})
+    expect(t.questionKept('tab-new')).toBe('Which fix?\n- A')
+    t.asking('tab-new', true, { asked: 'Wants to run: ls' }, false)
     expect(t.list()[0]).not.toHaveProperty('questionInFull')
+  })
+
+  it('a question of a session that outlives Koloft is not asked again, as Koloft did not close it', () => {
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
+    t.outlivesKoloft = () => true
+    t.bound('tab-new', 'sid-2')
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+  })
+
+  it('a tab asleep with a question still to be asked again keeps it through every edge its ending process sends', () => {
+    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
+    t.bound('tab-new', 'sid-2')
+    t.asleep = () => true
+    t.onStatusChange('tab-new', 'working', 'waiting')
+    t.onExited('tab-new')
+    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
   })
 
   it('a question stopped by its own tab restarting is not asked again', () => {

@@ -443,6 +443,58 @@ test.describe(() => {
 })
 
 test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
+
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
+    test(`a ${backend} session that was asking a question of its own when Koloft quit comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
+      env
+    }) => {
+      seedSettings(env, { hintsOff: true })
+      asksWhenKoloftSpeaks(env.home, backend)
+      installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      let sessionId = ''
+      let question = ''
+      const first = await launchApp(env)
+      try {
+        const page = await first.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
+        const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
+        await expect
+          .poll(async () => (await mark())?.questionInFull, { timeout: 60_000 })
+          .toBeTruthy()
+        ;({ sessionId = '', questionInFull: question = '' } = (await mark())!)
+        await startSessionIn(page, 'ws-b', { method: 'Claude' })
+      } finally {
+        await quitAndClose(first)
+      }
+
+      const told = (): number => timesToldToAskAgain(backend, env.home)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await expect
+          .poll(async () => (await markOfSession(page, sessionId))?.wasAsking, { timeout: 60_000 })
+          .toBe(true)
+        await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: 60_000
+        })
+        await page.waitForTimeout(LEFT_ALONE_FOR_MS)
+        await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
+        const whatItWasTold = fs.readFileSync(
+          path.join(env.home, WHAT_EACH_AGENT_WAS_TOLD[backend]),
+          'utf8'
+        )
+        expect(whatItWasTold).toContain(JSON.stringify(question.split('\n')[0]).slice(1, -1))
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
+test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
   test.setTimeout(A_REMOTE_CASE_TAKES_MS)
   test.afterEach(({ env }) => killFakeRemote(env))
