@@ -144,86 +144,137 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(turns.map((t) => t.said.map((l) => l.text))).toEqual([['what changed?']])
   })
 
-  // CC§2
-  it('read back from disk, a turn that ended on a tool call is not glued to the task notice’s turn after it, and a /compact typed mid-turn does not split its turn', async () => {
-    const main = { isSidechain: false }
-    const ended = (ms: number): unknown => ({
-      type: 'system',
-      subtype: 'turn_duration',
-      ...main,
-      durationMs: ms
-    })
-    const user = (content: unknown, over: object = {}): unknown => ({
-      type: 'user',
-      ...main,
-      ...over,
-      message: { role: 'user', content }
-    })
-    const reply = (block: unknown): unknown => ({
-      type: 'assistant',
-      ...main,
-      message: { role: 'assistant', content: [block] }
-    })
+  const main = { isSidechain: false }
+  const turnEnd = (ms: number): unknown => ({
+    type: 'system',
+    subtype: 'turn_duration',
+    ...main,
+    durationMs: ms
+  })
+  const user = (content: unknown, over: object = {}): unknown => ({
+    type: 'user',
+    ...main,
+    ...over,
+    message: { role: 'user', content }
+  })
+  const reply = (block: unknown, over: object = {}): unknown => ({
+    type: 'assistant',
+    ...main,
+    ...over,
+    message: { role: 'assistant', content: [block] }
+  })
+  const taskNotice = user(
+    '<task-notification>\n<task-id>bn1a1rj78</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>',
+    { origin: { kind: 'task-notification', producer: 'session-task' } }
+  )
+  const turnsReadBackAndCaughtUp = async (
+    sid: string,
+    records: unknown[]
+  ): Promise<{ readBack: unknown; caughtUp: unknown }> => {
     const cwd = makeWorkspace({})
-    const file = writeJsonl(cwd, '69696969-6969-4969-8969-696969696969', [
-      user('start the job', { origin: { kind: 'human' } }),
-      reply(text('Creating NOTES.md.')),
-      reply({
-        type: 'tool_use',
-        id: 'toolu_bg1',
-        name: 'Bash',
-        input: { command: 'sleep 2; echo done > NOTES.md', run_in_background: true }
-      }),
-      user([
+    const file = writeJsonl(cwd, sid, records)
+    const shape = (turns: { said: { text: string }[]; reply: string; cutShort?: string }[]) =>
+      turns.map(({ said, reply, cutShort }) => [said.map((l) => l.text), reply, cutShort])
+    const readBack = shape(await transcriptTurns(file, 20))
+    const tracker = newTracker()
+    tracker.track(`tab-${sid}`, cwd)
+    tracker.bindSession(`tab-${sid}`, file, sid, cwd)
+    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
+    return { readBack, caughtUp: shape(tracker.turnsOf(sid, 20)!) }
+  }
+
+  // CC§2
+  it('a turn ends where Claude Code wrote its end, so the task notice’s reply after a turn that ended on a tool call is a turn of its own, read back from disk or caught up at bind', async () => {
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '69696969-6969-4969-8969-696969696969',
+      [
+        user('start the job', { origin: { kind: 'human' } }),
+        reply(text('Creating NOTES.md.')),
+        reply({
+          type: 'tool_use',
+          id: 'toolu_bg1',
+          name: 'Bash',
+          input: { command: 'sleep 2; echo done > NOTES.md', run_in_background: true }
+        }),
+        user([
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_bg1',
+            content: 'Command running in background with ID: bn1a1rj78.'
+          }
+        ]),
+        user(
+          '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
+          { isMeta: true }
+        ),
+        turnEnd(53),
+        taskNotice,
+        reply(text('Picked: Large')),
+        turnEnd(8),
+        user('check the build', { origin: { kind: 'human' } }),
+        reply({
+          type: 'tool_use',
+          id: 'toolu_build2',
+          name: 'Bash',
+          input: { command: 'sleep 5; echo built' }
+        }),
+        user([{ type: 'tool_result', tool_use_id: 'toolu_build2', content: 'built' }]),
+        reply(text('All done.')),
+        turnEnd(5041),
+        { type: 'system', subtype: 'compact_boundary', ...main },
+        user(
+          'This session is being continued from a previous conversation that ran out of context.',
+          { isCompactSummary: true }
+        ),
+        user('<local-command-caveat>The command below was run directly in Claude Code', {
+          isMeta: true
+        }),
+        user(
+          '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'
+        ),
+        user('<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>'),
+        user('go on', { origin: { kind: 'human' } })
+      ]
+    )
+    const turns = [
+      [['start the job'], 'Creating NOTES.md.', undefined],
+      [[], 'Picked: Large', undefined],
+      [['check the build'], 'All done.', undefined],
+      [['go on'], '', undefined]
+    ]
+    expect(readBack).toEqual(turns)
+    expect(caughtUp).toEqual(turns)
+  })
+
+  // CC§2 CC§34
+  it('a turn the model API ended with an error ends there and says it failed, so a task notice’s reply after it is a turn of its own, and a resume’s synthetic "No response requested." is nobody’s reply, read back or caught up', async () => {
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a',
+      [
+        user('start the job', { origin: { kind: 'human' } }),
+        reply(text('API Error: Request rejected (429)'), { isApiErrorMessage: true }),
+        taskNotice,
+        reply(text('Picked: Large')),
+        turnEnd(8),
         {
-          type: 'tool_result',
-          tool_use_id: 'toolu_bg1',
-          content: 'Command running in background with ID: bn1a1rj78.'
-        }
-      ]),
-      user(
-        '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
-        { isMeta: true }
-      ),
-      ended(53),
-      user(
-        '<task-notification>\n<task-id>bn1a1rj78</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>',
-        {
-          origin: { kind: 'task-notification', producer: 'session-task' }
-        }
-      ),
-      reply(text('Picked: Large')),
-      ended(8),
-      user('check the build', { origin: { kind: 'human' } }),
-      reply({
-        type: 'tool_use',
-        id: 'toolu_build2',
-        name: 'Bash',
-        input: { command: 'sleep 5; echo built' }
-      }),
-      user([{ type: 'tool_result', tool_use_id: 'toolu_build2', content: 'built' }]),
-      reply(text('All done.')),
-      ended(5041),
-      { type: 'system', subtype: 'compact_boundary', ...main },
-      user(
-        'This session is being continued from a previous conversation that ran out of context.',
-        { isCompactSummary: true }
-      ),
-      user('<local-command-caveat>The command below was run directly in Claude Code', {
-        isMeta: true
-      }),
-      user(
-        '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'
-      ),
-      user('<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>')
-    ])
-    expect(
-      (await transcriptTurns(file, 20)).map(({ said, reply }) => [said.map((l) => l.text), reply])
-    ).toEqual([
-      [['start the job'], 'Creating NOTES.md.'],
-      [[], 'Picked: Large'],
-      [['check the build'], 'All done.']
-    ])
+          type: 'assistant',
+          ...main,
+          message: {
+            role: 'assistant',
+            model: '<synthetic>',
+            content: [text('No response requested.')]
+          }
+        },
+        user('go on', { origin: { kind: 'human' } })
+      ]
+    )
+    const turns = [
+      [['start the job'], 'API Error: Request rejected (429)', 'failed'],
+      [[], 'Picked: Large', undefined],
+      [['go on'], '', undefined]
+    ]
+    expect(readBack).toEqual(turns)
+    expect(caughtUp).toEqual(turns)
   })
 
   // CC§2

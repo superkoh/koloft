@@ -374,6 +374,7 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   }
   const content = obj.message?.content
   if (obj.type !== 'assistant' || !Array.isArray(content)) return []
+  if (obj.message?.model === '<synthetic>' && obj.isApiErrorMessage !== true) return []
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
     if (b?.type !== 'text' || typeof b.text !== 'string' || !b.text.trim()) return []
@@ -390,9 +391,16 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
-// CC§2
-function theTurnEndedHere(obj: TranscriptRecord | null): boolean {
-  return obj?.type === 'system' && obj.subtype === 'turn_duration' && obj.isSidechain !== true
+// CC§2 CC§34
+function theTurnEndsHere(obj: TranscriptRecord | null): boolean {
+  if (!obj || obj.isSidechain === true) return false
+  return (
+    (obj.type === 'system' && obj.subtype === 'turn_duration') || obj.isApiErrorMessage === true
+  )
+}
+
+function endTheTurnItsRecordsEnded(log: TurnLog, ended: TalkTurn | undefined): void {
+  if (ended && ended === log.open()) log.end(ended)
 }
 
 export function lastTurnsOfLines(
@@ -401,16 +409,20 @@ export function lastTurnsOfLines(
 ): { turns: TalkTurn[]; started: number } {
   const log = new TurnLog()
   let started = 0
+  let ended: TalkTurn | undefined
   for (const line of lines) {
     const obj = parseRecord(line)
-    const open = log.open()
-    if (open && theTurnEndedHere(obj)) log.end(open)
     for (const piece of claudeTurnPieces(obj)) {
       if (piece === 'tool') continue
+      endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before) started++
     }
+    const open = log.open()
+    if (open && obj?.isApiErrorMessage === true && obj.isSidechain !== true)
+      open.cutShort = 'failed'
+    if (theTurnEndsHere(obj)) ended = open
   }
   return { turns: log.last(n), started }
 }
@@ -515,6 +527,7 @@ interface Tracked {
   promptSinceLastStop: boolean
   promptedSinceBind: boolean
   historyTurnAwaitsItsStop: boolean
+  historyTurnEnded?: TalkTurn
   inode?: number
   swept?: boolean
   relocatedCwd?: string
@@ -1704,6 +1717,7 @@ export class SessionTracker extends EventEmitter<{
     for (const piece of pieces) {
       if (piece === 'tool') t.replyDone = false
       else {
+        if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
         t.turns.add(piece.line, piece.midTurn)
         if (before && before !== t.turns.open() && this.takeStopBeforeItsLines(t, before))
@@ -1714,6 +1728,7 @@ export class SessionTracker extends EventEmitter<{
     // CC§34
     const failed = mainThread && obj.isApiErrorMessage === true ? t.turns.open() : undefined
     if (failed) failed.cutShort = 'failed'
+    if (!t.caughtUp && theTurnEndsHere(obj)) t.historyTurnEnded = t.turns.open()
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)

@@ -905,7 +905,9 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
 `sessions:transcriptExists` probe (the ⇧⌘R transcript gate,
 `restart-transcript-gate.spec.ts`); `sessionTracker.followRelocation` and the
 `session-follows-worktree.spec.ts` flow; `lastTurnsOfLines` (the turns read back from a
-session that is not running) ends a turn at its `turn_duration`.
+session that is not running) and the tracker's catch-up at bind end a turn at its
+`turn_duration` (or its API error record, §34), and `claudeTurnPieces` drops the
+synthetic `"No response requested."` reply of a resume.
 
 ## §3 Native resume behavior
 
