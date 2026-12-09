@@ -50,7 +50,11 @@ function world() {
     nudge.turnStarted(tabId)
     nudge.turnEnded(tabId, A_NORMAL_TURN)
   }
-  return { state, told, nudge, after, stoppedQuietly }
+  const askedAQuestion = (tabId = 't1'): boolean | undefined => {
+    nudge.dialogOpened(tabId)
+    return nudge.questionShown(tabId)
+  }
+  return { state, told, nudge, after, stoppedQuietly, askedAQuestion }
 }
 
 describe('StoppedNudge — a session that stopped and is left alone is told to ask', () => {
@@ -165,7 +169,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
-    nudge.asked('t1')
+    nudge.dialogOpened('t1')
     nudge.didSomething('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
     after(10 * QUIET)
@@ -258,18 +262,34 @@ describe('StoppedNudge — the turn a nudge starts', () => {
   })
 
   it('a nudged turn in which the session asked and then did something is a turn like any other: its reply counts, and left alone again it is told again', () => {
-    const { told, nudge, after } = nudged()
-    nudge.asked('t1')
+    const { told, nudge, after, askedAQuestion } = nudged()
+    askedAQuestion()
     nudge.didSomething('t1')
+    nudge.questionShown('t1')
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     expect(nudge.willNudge('t1')).toBe(true)
     after(QUIET)
     expect(told).toHaveLength(2)
   })
 
+  it('a permission box is not asking: a nudged turn that only showed one and then only talked only answered the nudge, and one that worked is a reply like any other, told again', () => {
+    const talked = nudged()
+    talked.nudge.dialogOpened('t1')
+    expect(talked.nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+    talked.after(10 * QUIET)
+    expect(talked.told).toHaveLength(1)
+
+    const worked = nudged()
+    worked.nudge.didSomething('t1')
+    worked.nudge.dialogOpened('t1')
+    expect(worked.nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    worked.after(QUIET)
+    expect(worked.told).toHaveLength(2)
+  })
+
   it('a nudged turn in which the session asked and then only talked, as when the owner said to leave it, counts as a reply but is not told again until a new turn starts', () => {
-    const { told, nudge, after } = nudged()
-    nudge.asked('t1')
+    const { told, nudge, after, askedAQuestion } = nudged()
+    askedAQuestion()
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     expect(nudge.willNudge('t1')).toBe(false)
     after(10 * QUIET)
@@ -284,23 +304,23 @@ describe('StoppedNudge — the turn a nudge starts', () => {
   it('what the session did before it asked is not work on the answer, and neither is what it did before a second question', () => {
     const first = nudged()
     first.nudge.didSomething('t1')
-    first.nudge.asked('t1')
+    first.askedAQuestion()
     first.nudge.turnEnded('t1', A_NORMAL_TURN)
     first.after(10 * QUIET)
     expect(first.told).toHaveLength(1)
 
     const second = nudged()
-    second.nudge.asked('t1')
+    second.askedAQuestion()
     second.nudge.didSomething('t1')
-    second.nudge.asked('t1')
+    second.askedAQuestion()
     second.nudge.turnEnded('t1', A_NORMAL_TURN)
     second.after(10 * QUIET)
     expect(second.told).toHaveLength(1)
   })
 
   it('an agent that says it started working again once its question was answered has started no new turn: the turn is still the nudge’s', () => {
-    const { state, told, nudge, after } = nudged()
-    nudge.asked('t1')
+    const { state, told, nudge, after, askedAQuestion } = nudged()
+    askedAQuestion()
     state.status.set('t1', 'approval')
     nudge.turnStarted('t1')
     state.status.set('t1', 'waiting')
@@ -311,8 +331,8 @@ describe('StoppedNudge — the turn a nudge starts', () => {
   })
 
   it('work that is only heard of after the turn ended, as from another machine, still counts when the minute is up', () => {
-    const { told, nudge, after } = nudged()
-    nudge.asked('t1')
+    const { told, nudge, after, askedAQuestion } = nudged()
+    askedAQuestion()
     nudge.turnEnded('t1', A_NORMAL_TURN)
     nudge.didSomething('t1')
     after(QUIET)
@@ -322,7 +342,7 @@ describe('StoppedNudge — the turn a nudge starts', () => {
   it('an ordinary turn in which the session asked and then only talked is told as usual', () => {
     const w = world()
     w.nudge.turnStarted('t1')
-    w.nudge.asked('t1')
+    w.askedAQuestion()
     w.nudge.turnEnded('t1', A_NORMAL_TURN)
     w.after(QUIET)
     expect(w.told).toHaveLength(1)
@@ -331,7 +351,7 @@ describe('StoppedNudge — the turn a nudge starts', () => {
   it('a question from the turn before does not count for the nudged turn', () => {
     const w = world()
     w.nudge.turnStarted('t1')
-    w.nudge.asked('t1')
+    w.askedAQuestion()
     w.nudge.turnEnded('t1', A_NORMAL_TURN)
     w.after(QUIET)
     w.nudge.turnStarted('t1')
@@ -401,50 +421,58 @@ describe('StoppedNudge — who else may hold back for it', () => {
   })
 
   it("only the first question of a turn the nudge started is the nudge's question: one asked in the owner's own turn, or after the owner answered it, is not", () => {
-    const { state, nudge, after, stoppedQuietly } = world()
+    const { state, nudge, after, stoppedQuietly, askedAQuestion } = world()
     nudge.turnStarted('t1')
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBe(false)
+    expect(askedAQuestion()).toBe(false)
 
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     state.status.set('t1', 'approval')
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(askedAQuestion()).toBe(true)
 
     nudge.turnStarted('t1')
-    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(nudge.questionShown('t1')).toBe(true)
     state.status.set('t1', 'working')
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBe(false)
+    expect(askedAQuestion()).toBe(false)
+  })
+
+  it("a permission box the nudged turn shows before its question does not use up the nudge's question, and the question stays the nudge's however often it is looked at", () => {
+    const { state, nudge, after, stoppedQuietly, askedAQuestion } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'approval')
+    nudge.dialogOpened('t1')
+    state.status.set('t1', 'working')
+    state.status.set('t1', 'approval')
+    expect(askedAQuestion()).toBe(true)
+    expect(nudge.questionShown('t1')).toBe(true)
+    expect(nudge.questionShown('t1')).toBe(true)
   })
 
   it('a question already showing before Koloft saw any turn of the tab is not known to be or not be the nudge’s', () => {
-    const { nudge } = world()
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBeUndefined()
+    const { askedAQuestion } = world()
+    expect(askedAQuestion()).toBeUndefined()
   })
 
   it('a session Koloft closed the question of is told to ask it again, and the question it then asks is again the nudge’s', () => {
-    const { state, told, nudge } = world()
+    const { state, told, nudge, askedAQuestion } = world()
     nudge.askAgain('t1')
     expect(told).toEqual([['t1', { ask: 'again' }]])
     nudge.turnStarted('t1')
     state.status.set('t1', 'approval')
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(askedAQuestion()).toBe(true)
     expect(nudgeWords({ ask: 'again' }, 'its_question_tool')).toContain('its_question_tool')
   })
 
   it('a session told to ask again a question of its own is handed the question Koloft kept, as its own record may not hold it, and the question it then asks is not the nudge’s', () => {
-    const { state, told, nudge } = world()
+    const { state, told, nudge, askedAQuestion } = world()
     nudge.askAgain('t1', { question: 'Ship it?\n- Yes\n- No', itsOwn: true })
     expect(told).toEqual([['t1', { ask: 'again', question: 'Ship it?\n- Yes\n- No' }]])
     nudge.turnStarted('t1')
     state.status.set('t1', 'approval')
-    nudge.asked('t1')
-    expect(nudge.asksForANudge('t1')).toBe(false)
+    expect(askedAQuestion()).toBe(false)
     const words = nudgeWords({ ask: 'again', question: 'Ship it?\n- Yes\n- No' }, 'its_tool')
     expect(words).toContain(nudgeWords({ ask: 'again' }, 'its_tool'))
     expect(words).toContain('Ship it?\n- Yes\n- No')

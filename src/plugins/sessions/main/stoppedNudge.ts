@@ -56,6 +56,7 @@ export class StoppedNudge {
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
+  private dialogsNotYetSeenAsQuestions = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -82,19 +83,24 @@ export class StoppedNudge {
     return at !== undefined && this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS
   }
 
-  asked(tabId: string): void {
-    const itsFirstAskInANudgedTurn =
+  dialogOpened(tabId: string): void {
+    this.dialogsNotYetSeenAsQuestions.add(tabId)
+  }
+
+  questionShown(tabId: string): boolean | undefined {
+    if (this.dialogsNotYetSeenAsQuestions.delete(tabId)) this.askedAQuestion(tabId)
+    return this.itsAskIsANudges.get(tabId)
+  }
+
+  private askedAQuestion(tabId: string): void {
+    const itsFirstQuestionInANudgedTurn =
       this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
-    if (itsFirstAskInANudgedTurn)
+    if (itsFirstQuestionInANudgedTurn)
       this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
     this.askedInItsTurn.add(tabId)
     this.workedAfterAnyQuestion.delete(tabId)
-  }
-
-  asksForANudge(tabId: string): boolean | undefined {
-    return this.itsAskIsANudges.get(tabId)
   }
 
   askAgain(
@@ -152,6 +158,7 @@ export class StoppedNudge {
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
+    this.dialogsNotYetSeenAsQuestions.delete(tabId)
   }
 
   private held(tabId: string): boolean {

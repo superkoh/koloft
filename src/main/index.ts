@@ -847,7 +847,7 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
   const shown = shownAskKindOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return shown === 'questions' ? nudge.questionShown(tabId) : false
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
