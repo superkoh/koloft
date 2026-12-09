@@ -202,6 +202,8 @@ export const shellCall = (keyField: string): string =>
 export const SHELL_WROTE_FIELD = 'wrote'
 export const SHELL_WROTE_EVENT = 'shell-wrote'
 
+const OLDER_THAN_A_DAY = '-mtime +0'
+
 // CC§15 CODEX§27 AGY§12
 export const SHELL_WRITES_FNS = `files_now() {
   top="$(cd "$1" 2>/dev/null && inside="$(git rev-parse --show-prefix 2>/dev/null)" && here="$PWD/" && printf '%s' "\${here%"$inside"}")"
@@ -216,7 +218,7 @@ shell_key() {
 }
 shell_before() {
   [ -n "$2" ] || return 0
-  find "\${TMPDIR:-/tmp}/" -maxdepth 1 -name 'koloft-shell-*' -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+  find "\${TMPDIR:-/tmp}/" -maxdepth 1 -name 'koloft-shell-*' -type f ${OLDER_THAN_A_DAY} -exec rm -f {} + 2>/dev/null
   files_now "$1" | LC_ALL=C sort > "\${TMPDIR:-/tmp}/koloft-shell-$2" 2>/dev/null
 }
 shell_wrote() {

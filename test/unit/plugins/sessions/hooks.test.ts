@@ -1947,7 +1947,7 @@ describe("a shell command's written files", () => {
     })
   })
 
-  it("a call's before hook removes a day-old snapshot a call with no after hook left, and keeps a fresh one and other files, also under dash as on a Linux machine", () => {
+  it("a call's before hook removes a day-old snapshot a call with no after hook left, and keeps a fresh one and other files, also under dash", () => {
     const repo = repoWithChanges()
     const tmp = fs.mkdtempSync(path.join(base, 'shell-tmp-'))
     const leftover = path.join(tmp, 'koloft-shell-call_old')
@@ -1960,8 +1960,10 @@ describe("a shell command's written files", () => {
       input: JSON.stringify({ session_id: 'th', cwd: repo, tool_use_id: 'call_new' }),
       env: hookEnv({ TMPDIR: tmp })
     })
-    expect(fs.readdirSync(tmp).sort()).toEqual(
-      ['koloft-shell-call_fresh', 'koloft-shell-call_new', 'someone-else'].sort()
-    )
+    expect(fs.readdirSync(tmp).sort()).toEqual([
+      'koloft-shell-call_fresh',
+      'koloft-shell-call_new',
+      'someone-else'
+    ])
   })
 })
