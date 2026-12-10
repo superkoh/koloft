@@ -55,9 +55,15 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     ['gemini-3.1-pro-low', { inPerM: 2, outPerM: 12, cacheReadPerM: 0.2 }],
     ['gemini-3.1-pro-preview', { inPerM: 2, outPerM: 12, cacheReadPerM: 0.2 }],
     ['gemini-3.8-flash-high', { inPerM: 0.75, outPerM: 3.75, cacheReadPerM: 0.075 }],
-    ['gemini-3.1-flash-lite-preview', { inPerM: 0.25, outPerM: 1.5, cacheReadPerM: 0.025 }]
+    ['gemini-3.1-flash-lite-preview', { inPerM: 0.25, outPerM: 1.5, cacheReadPerM: 0.025 }],
+    ['gemini-3.8-flash-tiered', { inPerM: 0.75, outPerM: 3.75, cacheReadPerM: 0.075 }],
+    ['gemini-4-carbon-high', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
+    ['gemini-4-argon-medium', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
+    ['gemini-4-argon-d', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
+    ['gemini-4-neon-xhigh', { inPerM: 3, outPerM: 15, cacheReadPerM: 0.15 }],
+    ['gemini-4-hydrogen-tiered-high', { inPerM: 1.5, outPerM: 7.5, cacheReadPerM: 0.075 }]
   ])(
-    'prices the Gemini id %s, effort or preview suffix and all, at its base model, with no cache-write charge and a 1M window',
+    'prices the Gemini id %s, effort, preview or recorded-name suffix and all, at its base model, with no cache-write charge and a 1M window',
     (id, expected) => {
       expect(resolvePricing(id)).toEqual({
         ...expected,

@@ -113,7 +113,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
     line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
     waits on the question it asks then; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in).
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
+    `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
+    task after `--`, whichever session it is, runs that line in its place, inside the turn
+    the task opens, then deletes the file).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
