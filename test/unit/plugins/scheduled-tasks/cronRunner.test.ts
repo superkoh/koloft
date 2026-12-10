@@ -989,6 +989,32 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.jobs[0].history[0].state).toBe('finished')
   })
 
+  it('with "Close it" on, a finished run whose check of its folder or of the sessions it started fails stays open without a word, and closes at a later check once the check works', async () => {
+    for (const failing of ['whatIsLeft', 'sessionsItStartedOpen'] as const) {
+      let fails = true
+      const h = makeHarness([makeJob({ autoClose: true })], {
+        [failing]: async () => {
+          if (fails) throw new Error('index.lock exists')
+          return failing === 'whatIsLeft' ? [] : 0
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(h.closeForGood, failing).not.toHaveBeenCalled()
+      expect(h.runner.state().live[0], failing).toMatchObject({ state: 'done' })
+      expect(h.notify, failing).not.toHaveBeenCalled()
+
+      fails = false
+      await h.fireTimers(T0 + 2 * MIN)
+      expect(h.closeForGood, failing).toHaveBeenCalledTimes(1)
+      expect(h.jobs[0].history[0].state, failing).toBe('finished')
+    }
+  })
+
   it('with "Close it" on, a finished run that would lose work stays open, says what is left once, and closes at a later check once nothing is left', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.left = ['Changes not committed:\n?? report.md']

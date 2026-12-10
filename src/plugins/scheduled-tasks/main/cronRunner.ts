@@ -279,6 +279,7 @@ function saveErrors(
 }
 
 const MANUAL = { manual: true } as const
+const aCheckThatFailedHoldsItOpen = { busy: true, left: [], open: 0 }
 
 type RunFields = 'dueAt' | 'worktree' | 'manual' | 'sessionId' | 'note'
 
@@ -761,7 +762,9 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const { busy, left, open } = await this.whatHoldsItOpen(run, job)
+    const { busy, left, open } = await this.whatHoldsItOpen(run, job).catch(
+      () => aCheckThatFailedHoldsItOpen
+    )
     if (!this.isStillDone(run)) return
     if (open > 0) return this.waitForSessionsItStarted(run, job, open)
     if (!busy && left.length === 0) {
