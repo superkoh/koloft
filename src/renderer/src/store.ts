@@ -318,12 +318,14 @@ function terminalOwner(s: AppState, ptyId: string): string | undefined {
   return undefined
 }
 
-const shellsWaitingForTheirTab = new Map<string, string>()
+const shellsWaitingForTheirTab = new Map<string, ShellTabBack>()
+
+function shellsWaitingFor(tabId: string): ShellTabBack[] {
+  return [...shellsWaitingForTheirTab.values()].filter((s) => s.ownerTabId === tabId)
+}
 
 function terminalsOf(s: AppState, tabId: string): string[] {
-  const waiting = [...shellsWaitingForTheirTab].flatMap(([id, owner]) =>
-    owner === tabId ? [id] : []
-  )
+  const waiting = shellsWaitingFor(tabId).map((shell) => shell.id)
   for (const id of waiting) shellsWaitingForTheirTab.delete(id)
   return [
     ...(s.workbench[tabId]?.tabs ?? []).filter((t) => t.kind === 'terminal').map((t) => t.id),
@@ -494,6 +496,8 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
     workbenchParked.set(newId, parked)
   }
   rekeyOwner(oldId, newId)
+  for (const shell of shellsWaitingFor(oldId))
+    useStore.getState().adoptTerminalTab({ ...shell, ownerTabId: newId })
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
@@ -1368,9 +1372,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   adoptTerminalTab: (shell) => {
     if (!get().tabs.some((t) => t.id === shell.ownerTabId)) return get().closeTerminalTab(shell.id)
-    shellsWaitingForTheirTab.set(shell.id, shell.ownerTabId)
+    shellsWaitingForTheirTab.set(shell.id, shell)
     get().updateWorkbenchTabs(shell.ownerTabId, (prev) => {
-      if (!shellsWaitingForTheirTab.delete(shell.id)) return prev
+      if (shellsWaitingForTheirTab.get(shell.id)?.ownerTabId !== shell.ownerTabId) return prev
+      shellsWaitingForTheirTab.delete(shell.id)
       return {
         ...openTab(prev, {
           kind: 'terminal',

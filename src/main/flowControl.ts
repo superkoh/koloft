@@ -113,42 +113,53 @@ export function asksTheTerminal(data: string): boolean {
 }
 
 const EVERY_QUESTION_FOR_THE_TERMINAL = new RegExp(QUESTION_FOR_THE_TERMINAL.source, 'g')
+const EVERY_WHOLE_SETTINGS_QUESTION = /\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
 
-export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 1024 * 1024
+export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 256 * 1024
+const KEPT_PIECES_JOINED_BELOW = 16 * 1024
 
-const ALTERNATE_SCREEN_SWITCH = /\x1b\[\?(?:1049|1047|47)([hl])/g
-const ENTER_THE_ALTERNATE_SCREEN = '\x1b[?1049h'
+const MODE_SWITCH = /\x1b\[\?([\d;]+)([hl])/g
+const LONGEST_MODE_SWITCH = 32
 const A_LINE_OR_SEQUENCE_START = /\n|\x1b/
 
 class KeptText {
-  private chunks: string[] = []
+  private pieces: string[] = []
   private units = 0
   private cutAtTheFront = false
-  private onTheAlternateScreenWhereCut = false
+  private readonly modesWhereCut = new Map<string, string>()
+  private droppedTail = ''
 
   add(data: string): void {
-    this.chunks.push(data)
+    const last = this.pieces.length - 1
+    if (last >= 0 && this.pieces[last].length < KEPT_PIECES_JOINED_BELOW) this.pieces[last] += data
+    else this.pieces.push(data)
     this.units += data.length
     while (
-      this.chunks.length > 1 &&
-      this.units - this.chunks[0].length >= SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX
-    ) {
-      const dropped = this.chunks.shift()!
-      this.units -= dropped.length
-      this.cutAtTheFront = true
-      const lastSwitch = [...dropped.matchAll(ALTERNATE_SCREEN_SWITCH)].at(-1)
-      if (lastSwitch) this.onTheAlternateScreenWhereCut = lastSwitch[1] === 'h'
-    }
+      this.pieces.length > 1 &&
+      this.units - this.pieces[0].length >= SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX
+    )
+      this.drop(this.pieces.shift()!)
+  }
+
+  private drop(piece: string): void {
+    this.units -= piece.length
+    this.cutAtTheFront = true
+    for (const [, modes, onOrOff] of (this.droppedTail + piece).matchAll(MODE_SWITCH))
+      for (const mode of modes.split(';')) this.modesWhereCut.set(mode, onOrOff)
+    this.droppedTail = piece.slice(-LONGEST_MODE_SWITCH)
   }
 
   forANewScreen(): string {
-    let all = this.chunks.join('')
+    let all = this.pieces.join('')
     if (this.cutAtTheFront) {
       const at = all.search(A_LINE_OR_SEQUENCE_START)
       all = at < 0 ? all : all.slice(all[at] === '\n' ? at + 1 : at)
-      if (this.onTheAlternateScreenWhereCut) all = ENTER_THE_ALTERNATE_SCREEN + all
+      const modes = [...this.modesWhereCut].map(([mode, onOrOff]) => `\x1b[?${mode}${onOrOff}`)
+      all = modes.join('') + all
     }
-    return all.replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
+    return all
+      .replace(EVERY_WHOLE_SETTINGS_QUESTION, '')
+      .replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
   }
 }
 
@@ -195,11 +206,12 @@ export class TerminalOutput {
 
   keepForAReload(id: string): void {
     this.kept.set(id, new KeptText())
+    if (!this.d.rendererUp()) this.shownOnALostScreen.add(id)
   }
 
   attach(id: string): void {
     const kept = this.kept.get(id)
-    if (kept && this.shownOnALostScreen.delete(id)) {
+    if (kept && this.d.rendererUp() && this.shownOnALostScreen.delete(id)) {
       const text = kept.forANewScreen()
       this.drop(id, false)
       if (text) this.queue(id, text)

@@ -802,9 +802,13 @@ describe('store: a shell main kept through a window reload comes back to its tab
 
   beforeEach(() => {
     rec = stubTerminalApi()
-    const api = (globalThis as unknown as { window: { api: { workbench: { get: unknown } } } })
-      .window.api
+    const api = (
+      globalThis as unknown as {
+        window: { api: { workbench: { get: unknown }; tabs?: { moved: () => void } } }
+      }
+    ).window.api
     api.workbench.get = () => new Promise((resolve) => (readPanel = resolve))
+    api.tabs = { moved: () => {} }
     useStore.setState({
       tabs: [{ id: 't1', kind: 'claude', title: 'Claude', cwd: '/w', alive: true }],
       sessions: [session('t1')],
@@ -841,6 +845,29 @@ describe('store: a shell main kept through a window reload comes back to its tab
     readPanel({ open: true, tabs: [] })
     await vi.waitFor(() => expect(useStore.getState().workbenchFetched.t1).toBe(true))
     expect(strip()).toEqual([{ id: FILES_TAB_ID, kind: 'files' }])
+  })
+
+  it('follows its tab to the new id when a new launch of the same session takes the tab over while it waits, and is killed with it there', async () => {
+    useStore.setState({
+      tabs: [
+        { id: 't5', kind: 'claude', title: 'C', cwd: '/w', alive: false, sessionId: 'sid-t5' }
+      ],
+      sessions: [session('t5')]
+    })
+    useStore.getState().adoptTerminalTab({ ...shell('kept5'), ownerTabId: 't5' })
+    useStore
+      .getState()
+      .addTab({ id: 't6', kind: 'claude', title: 'C', cwd: '/w', alive: true, sessionId: 'sid-t5' })
+    useStore.setState({ sessions: [{ ...session('t6'), sessionId: 'sid-t5' }] })
+    readPanel({ open: true, tabs: [] })
+    await vi.waitFor(() => readPanel({ open: true, tabs: [] }))
+    await vi.waitFor(() =>
+      expect(useStore.getState().workbench.t6?.tabs.map((t) => t.id)).toContain('kept5')
+    )
+    expect(useStore.getState().workbench.t5).toBeUndefined()
+
+    useStore.getState().removeTab('t6')
+    expect(rec.killed).toEqual(['kept5'])
   })
 
   it('is killed at once when its tab did not come back', () => {
