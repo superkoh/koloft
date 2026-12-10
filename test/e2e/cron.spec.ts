@@ -180,19 +180,18 @@ async function expectAClosingRunsFirstMessage(
 ): Promise<void> {
   const first = (): string | undefined =>
     sent().find((s): s is string => typeof s === 'string' && s.startsWith('Last run of this task'))
-  await expect
-    .poll(first, { timeout })
-    .toMatch(
-      /^Last run of this task: 2026-11-18T05:00[+-]\d\d:\d\d, session s-last-run\.\n\nlook around/
-    )
   const agent = agentManifest(backend)
-  expect(first()!.split('\n\n')).toEqual([
-    expect.any(String),
-    'look around',
-    ...(agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo
-      ? [askOnlyWhatTheOwnerMustDecide(agent.questionToolName)]
-      : [])
-  ])
+  await expect
+    .poll(() => first()?.split('\n\n'), { timeout })
+    .toEqual([
+      expect.stringMatching(
+        /^Last run of this task: 2026-11-18T05:00[+-]\d\d:\d\d, session s-last-run\.$/
+      ),
+      'look around',
+      ...(agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo
+        ? [askOnlyWhatTheOwnerMustDecide(agent.questionToolName)]
+        : [])
+    ])
 }
 
 function runTree(root: string, wt: string): string {
@@ -875,7 +874,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test('a "Close it" run that closes itself once its turn ends is not told to ask the owner, and nudges.log says why under its session', async ({
+  test('a "Close it" run that closes itself once its turn ends is not nudged, and nudges.log says why under its session', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -886,10 +885,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const page = await app.firstWindow()
       await waitBooted(page)
       const dlg = await openCron(page, 'ws-a')
-      await dlg.locator('button.mini', { hasText: 'New job' }).click()
-      await fillForm(dlg, { name: 'Push issues', task: 'Look at the issues' })
-      await dlg.locator('.chip', { hasText: 'Close it' }).click()
-      await dlg.locator('.modal-foot .btn-primary').click()
+      await createClosingJob(dlg, { name: 'Push issues', task: 'Look at the issues' })
       await clickRunNow(page, 'Push issues')
       const call = await waitNewCall(env, 0)
       await expect
@@ -902,7 +898,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : [])
           .filter((l) => l.includes(call.sessionId!))
           .map((l) => l.slice(l.indexOf(call.sessionId!) + call.sessionId!.length + 1))
-      await expect.poll(notesOfItsSession).toEqual(['not told: closes-itself-when-done'])
+      await expect.poll(notesOfItsSession).toEqual(['not told: closed itself once done'])
     } finally {
       await quitAndClose(app)
     }
@@ -1272,10 +1268,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await waitBooted(page)
 
         const dlg = await openCron(page, 'ws-a')
-        await dlg.locator('button.mini', { hasText: 'New job' }).click()
-        await fillForm(dlg, { agent, name: 'Colour check', task: '/ask Which colour?|Red|Blue' })
-        await dlg.locator('.chip', { hasText: 'Close it' }).click()
-        await dlg.locator('.modal-foot .btn-primary').click()
+        await createClosingJob(dlg, {
+          agent,
+          name: 'Colour check',
+          task: '/ask Which colour?|Red|Blue'
+        })
         await clickRunNow(page, 'Colour check')
 
         const row = cronRows(page, 'ws-a')

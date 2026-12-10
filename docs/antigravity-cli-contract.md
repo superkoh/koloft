@@ -2985,18 +2985,19 @@ a turn it ends without asking is left to Koloft's nudge.
 2026-12-10, agy 1.5.28, `gemini-4-neon-high`, the bench, tasks and wordings of CC§38
 (Koloft's quiet agy prompt as the system message, the sentence naming `ask_question`).
 
-| Wording | nothing to decide: asked | a fork: asked |
-| --- | --- | --- |
-| none (the control) | 0/2 | 3/6 (the file clash 3/3, the major version 0/3) |
-| the long form of CC§38 | 0/6 | 6/6 |
-| the long form less "the run closes when the turn ends" | 0/4 | 4/4 |
-| the long form less "in the owner's language" | not run | 4/4 |
-| the long form less "otherwise end with the reply alone" | 0/4 | not run |
-| `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 |
-| `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 |
+| Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
+| --- | --- | --- | --- |
+| none (the control) | 0/2 | 3/6 (the file clash 3/3, the major version 0/3) | not run |
+| the long form of CC§38 | 0/6 | 6/6 | not run |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 | not run |
+| the long form less "in the owner's language" | not run | 4/4 | not run |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run | not run |
+| `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 | 3/3 |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question, unless the task says not to ask.` | 0/6 | 6/6 | 0/3 |
 
-Every question was in Chinese and came after the rest of the work was done. Unlike CC,
-it still asked 3/3 when the task also said "do not stop to ask me anything" (CC§38).
+Every question was in Chinese and came after the rest of the work was done. Without
+the last clause it asked even when the task said not to, which CC did not (CC§38).
 
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`

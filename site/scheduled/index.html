@@ -139,10 +139,12 @@
           also ends with one line after yours:
           <code
             >If anything in this run needs the owner's decision, ask the owner with &lt;its question
-            tool&gt;.</code
+            tool&gt;, unless the task says not to ask.</code
           >
           So a run that finds something only you can decide asks you, and its tab stays open for
-          your answer; a run with nothing to ask closes as before. A message that starts with
+          your answer; a run with nothing to ask, or whose task says not to ask, closes as before.
+          While a run waits for your answer, the job's next times are skipped, as for any run still
+          open. A message that starts with
           <code>/</code> does not get it, and nor does a Codex run.
         </p>
 
