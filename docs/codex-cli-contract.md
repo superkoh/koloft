@@ -5772,7 +5772,7 @@ Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
 
-## 40. Told in its instructions to end each turn asking, it does not
+## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
 
 2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §36 (the
 sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
