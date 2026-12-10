@@ -6461,3 +6461,35 @@ and reports the rest as the turn's `stop`, without first handing back a waiting 
 (CC§21), for a tab on this Mac and on a machine alike; `ingestLine` in
 `src/agents/claude/main/sessionTracker.ts` reads the main thread's `isApiErrorMessage`
 record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
+
+## §35 Words the model writes between tools can land in a `thinking` block
+
+2026-12-10, CC 2.1.341 (macOS arm64). Two looks:
+
+1. A real-model bench run (`claude.K1.11` of the ask-each-turn bench, a throwaway config
+   folder, `--append-system-prompt-file` with a rule to end each turn asking): the task
+   was to write a file and say what it did. The transcript holds `assistant` `Write`,
+   then one `assistant` record whose only block is `{"type":"thinking","thinking":"我在当前目录新建了
+   hello.txt……","signature":…}`, then `AskUserQuestion` under the same `message.id`. The
+   screen showed those words as the reply. About half of that bench's Claude runs that
+   used a tool before answering did the same.
+2. Every transcript under `~/.claude/projects` written in the 3 days before (649 files,
+   models `claude-opus-5-5` and `claude-fable-5-2`): 11,199 `thinking` blocks held an
+   empty `thinking` text, 706 held words. Each of the 706 sat right before a tool call
+   in the same message (Bash 439, Edit 85, Write 73, Read 58, `AskUserQuestion` 13, the
+   rest a handful each), and read as a progress note or a reply to the owner, in the
+   owner's language. Of 708 messages with a worded `thinking` block, 4 also had a
+   `text` block, never with the same words.
+
+- **The model's own reasoning is stored empty.** The binary's API notes say thinking
+  "is omitted (empty thinking text)" on these models unless a summary is asked for.
+- **A worded `thinking` block is what the model said to the owner**, the same as a
+  `text` block, as long as thinking summaries are off. The setting
+  `showThinkingSummaries` ("Request API-side thinking summaries and show them in the
+  conversation and in the transcript view") turns them on; with it on, a `thinking`
+  block may hold a summary of the reasoning instead. Not probed: what such a summary
+  looks like in the transcript, and the setting's default on an account.
+
+Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
+reads a worded `thinking` block as an `assistant` line, like a `text` block, so
+`koloft session read`, a reply handed to the session that asked, and Discord carry it.

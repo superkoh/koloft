@@ -126,6 +126,22 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  // CC§35
+  it('the words Claude writes into a thinking block between its tools are its reply, and an empty thinking block says nothing', async () => {
+    const cwd = makeWorkspace({})
+    const ask = { type: 'tool_use', id: 'toolu_2', name: 'AskUserQuestion', input: {} }
+    const file = writeJsonl(cwd, '35353535-3535-4353-8353-353535353535', [
+      human('Make hello.txt and tell me what you did.', 1),
+      said({ type: 'thinking', thinking: '', signature: 'sig' }, 2),
+      said({ type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }, 3),
+      toolResult(4),
+      said({ type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' }, 5),
+      said(ask, 6)
+    ])
+    const [turn] = await transcriptTurns(file, 1)
+    expect(turn.reply).toBe('I made hello.txt with one line.')
+  })
+
   // CC§2
   it('neither the "/compact" line nor the summary Claude writes for a compaction is something the owner said', async () => {
     const cwd = makeWorkspace({})

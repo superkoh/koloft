@@ -376,9 +376,15 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   if (obj.type !== 'assistant' || !Array.isArray(content)) return []
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
-    if (b?.type !== 'text' || typeof b.text !== 'string' || !b.text.trim()) return []
-    return [{ line: { who: 'assistant', text: b.text.trim(), at }, midTurn: true }]
+    const said = wordsItWroteToTheOwner(b)
+    return said ? [{ line: { who: 'assistant', text: said, at }, midTurn: true }] : []
   })
+}
+
+// CC§35
+function wordsItWroteToTheOwner(b: { type?: unknown; text?: unknown; thinking?: unknown }): string {
+  const words = b?.type === 'text' ? b.text : b?.type === 'thinking' ? b.thinking : undefined
+  return typeof words === 'string' ? words.trim() : ''
 }
 
 function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
