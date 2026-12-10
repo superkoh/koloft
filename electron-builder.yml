@@ -72,6 +72,10 @@ mac:
   # the mic or camera, and these let the hardened runtime grant them.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # The sentence macOS shows when it asks to allow Koloft on the local network
+  # (docs/platform-contract.md §84).
+  extendInfo:
+    NSLocalNetworkUsageDescription: Tools in your sessions, and remote workspaces you open over SSH, connect to computers on your local network.
   artifactName: ${productName}-${version}-${arch}.${ext}
 
 dmg:
