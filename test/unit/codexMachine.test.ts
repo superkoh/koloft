@@ -3,7 +3,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
-import { spawn, spawnSync } from 'child_process'
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
@@ -421,4 +421,105 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(lines).toBe(1)
     expect(errors).toEqual([])
   }, 30_000)
+
+  // CODEX§16
+  it('sends again, over the new line, a prompt the screen typed while the old ssh line was dying, and not one the resumed thread already holds', async () => {
+    const machine = await machineServer()
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    let line: ChildProcessWithoutNullStreams | undefined
+    const upstream = new MachineCodexUpstream(
+      {
+        connect: () =>
+          (line = spawn(
+            process.execPath,
+            [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock],
+            {
+              stdio: 'pipe',
+              env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
+            }
+          )),
+        login: { params: async () => undefined, refreshed: async () => ({}) },
+        macCwd: '/Users/someone',
+        machineCwd: () => '/home/someone/proj',
+        stopServer: async () => {},
+        maxFrameBytes: 1 << 20,
+        report: () => {}
+      },
+      () => {},
+      (error) => {
+        throw error
+      }
+    )
+    stops.push(
+      () => upstream.stop(),
+      machine.close,
+      () => void line?.kill('SIGKILL')
+    )
+    const typed = (id: number, method: string, clientUserMessageId: string): string =>
+      JSON.stringify({
+        id,
+        method,
+        params: {
+          threadId: 'thread-1',
+          clientUserMessageId,
+          input: [{ type: 'text', text: clientUserMessageId, text_elements: [] }],
+          ...(method === 'turn/steer' ? { expectedTurnId: 'turn-1' } : {})
+        }
+      })
+    const lastGot = (): Frame | undefined => machine.got.at(-1)
+
+    upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'))
+    upstream.write(JSON.stringify({ method: 'initialized' }))
+    upstream.write(JSON.stringify({ id: 2, method: 'thread/start', params: {} }))
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('thread/start'))
+    machine.send({ method: 'thread/started', params: { thread: { id: 'thread-1' } } })
+    upstream.write(typed(3, 'turn/start', 'reached-the-machine'))
+    await vi.waitFor(() => expect(lastGot()?.id).toBe(3))
+
+    process.kill(line!.pid!, 'SIGSTOP')
+    upstream.write(typed(4, 'turn/steer', 'typed-into-the-dying-line'))
+    await new Promise((r) => setTimeout(r, 200))
+    const sentBeforeTheDrop = machine.got.length
+    process.kill(line!.pid!, 'SIGKILL')
+
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'), { timeout: 5000 })
+    machine.send({ id: lastGot()!.id, result: {} })
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('thread/resume'))
+    machine.send({
+      id: lastGot()!.id,
+      result: {
+        thread: {
+          id: 'thread-1',
+          status: { type: 'active', activeFlags: [] },
+          turns: [
+            {
+              id: 'turn-1',
+              status: 'inProgress',
+              items: [
+                {
+                  type: 'userMessage',
+                  id: 'item-1',
+                  clientId: 'reached-the-machine',
+                  content: [{ type: 'text', text: 'reached-the-machine', text_elements: [] }]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+    upstream.write(JSON.stringify({ id: 5, method: 'thread/loaded/list', params: {} }))
+    await vi.waitFor(() => expect(lastGot()?.id).toBe(5))
+    expect(machine.got.slice(sentBeforeTheDrop).map((f) => f.method ?? f.id)).toEqual([
+      'initialize',
+      'initialized',
+      'thread/resume',
+      'turn/steer',
+      'thread/loaded/list'
+    ])
+    expect(machine.got.at(-2)).toEqual(
+      JSON.parse(typed(4, 'turn/steer', 'typed-into-the-dying-line'))
+    )
+  }, 15_000)
 })

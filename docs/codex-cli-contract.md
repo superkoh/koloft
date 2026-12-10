@@ -3028,6 +3028,22 @@ holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, cur
 and an emoji (23,942 bytes in all): the one `/v1/responses` request held it as one exact
 string, last in its item, 2 of 2 runs, each on a new tab.
 
+**What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
+codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
+`CODEX_HOME` whose model provider was a local HTTP server that never answered (no
+account); one run each.
+- A real TUI on `--remote` behind a logging relay: Enter on an idle thread sent
+  `turn/start`, and Enter while that turn ran sent `turn/steer` with `expectedTurnId` set
+  to it. Both carried a fresh `clientUserMessageId` (a UUID); the TUI's own title turn on
+  a temporary thread sent `null`. The server's `userMessage` item for the `turn/start`
+  carried that id as `clientId`.
+- A Node client sent `turn/start` and `turn/steer` (each with a `clientUserMessageId`),
+  then `ws.terminate()`d. A second connection's `thread/resume` answered `active` with
+  the running turn `inProgress` and its `userMessage` (`clientId` kept). The steer,
+  answered `{turnId}` but not yet read by the model, was in no item. After
+  `turn/interrupt`, a `turn/steer` was answered `-32600 "no active turn to steer"`, and
+  `thread/read` showed only the first `userMessage`: steers the model never read are gone.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it

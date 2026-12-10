@@ -389,6 +389,28 @@ const STDERR_KEPT_BYTES = 2000
 const isInitialized = (line: string | Buffer): boolean =>
   line.includes('"initialized"') && record(JSON.parse(line.toString())).method === 'initialized'
 
+const PROMPT_METHODS: unknown[] = ['turn/start', 'turn/steer']
+
+const typedPrompt = (line: string | Buffer): { id: unknown; clientId: string } | undefined => {
+  if (!line.includes('"clientUserMessageId"')) return undefined
+  const frame = record(JSON.parse(line.toString()))
+  const clientId = record(frame.params).clientUserMessageId
+  return PROMPT_METHODS.includes(frame.method) && typeof clientId === 'string'
+    ? { id: frame.id, clientId }
+    : undefined
+}
+
+const userMessageClientIds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
+  const turns = record(record(resumed?.result).thread).turns
+  if (!Array.isArray(turns)) return undefined
+  return new Set(
+    turns.flatMap((turn) => {
+      const items = record(turn).items
+      return Array.isArray(items) ? items.map((item) => record(item).clientId) : []
+    })
+  )
+}
+
 // ADR-0039 CODEX§16
 export class MachineCodexUpstream implements CodexUpstream {
   readonly ready = Promise.resolve()
@@ -405,6 +427,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private sentToken?: string
   private nextOwn = 0
   private own = new Map<string, (frame: CodexFrame | undefined) => void>()
+  private promptsNotAnswered = new Map<unknown, { line: string | Buffer; clientId: string }>()
   private loginCompleted?: () => void
   private retryMs = RECONNECT_FIRST_MS
 
@@ -432,6 +455,8 @@ export class MachineCodexUpstream implements CodexUpstream {
 
   private sendSigningInAfterInitialized(line: string | Buffer): boolean {
     this.send(line)
+    const prompt = typedPrompt(line)
+    if (prompt) this.promptsNotAnswered.set(prompt.id, { line, clientId: prompt.clientId })
     if (this.signedIn || !isInitialized(line)) return false
     this.tuiJoined = true
     this.queue ??= []
@@ -446,6 +471,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.tuiJoined = false
     this.queue = []
     this.queuedBytes = 0
+    this.promptsNotAnswered.clear()
     this.ws?.terminate()
   }
 
@@ -535,8 +561,21 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.ownRequest('initialize', KOLOFT_INITIALIZE)
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
-    if (this.threadId) await this.ownRequest('thread/resume', { threadId: this.threadId })
+    if (this.threadId)
+      this.sendAgainPromptsThatNeverArrived(
+        await this.ownRequest('thread/resume', { threadId: this.threadId })
+      )
     if (!this.stopping && this.ws) this.release()
+  }
+
+  // CODEX§16
+  private sendAgainPromptsThatNeverArrived(resumed: CodexFrame | undefined): void {
+    const arrived = userMessageClientIds(resumed)
+    if (!arrived) return
+    for (const [id, { line, clientId }] of this.promptsNotAnswered) {
+      if (arrived.has(clientId)) this.promptsNotAnswered.delete(id)
+      else this.send(line)
+    }
   }
 
   private received(raw: Buffer): void {
@@ -550,6 +589,7 @@ export class MachineCodexUpstream implements CodexUpstream {
         if (typeof answer === 'function') answer(read.parse())
         return
       }
+      if (replyTo !== undefined) this.promptsNotAnswered.delete(replyTo)
       // CODEX§16
       if (method === 'account/chatgptAuthTokens/refresh' && read.parse().id !== undefined) {
         void this.answerRefresh(read.parse().id)
