@@ -384,12 +384,7 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
-  answer(
-    tabId: string,
-    reply: string,
-    byTheOverseer: boolean,
-    sayAsItsOwnMessage: SaysWords
-  ): Promise<string | undefined>
+  answer(tabId: string, reply: string, sayAsItsOwnMessage: SaysWords): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
     callerTab: string,
@@ -1316,7 +1311,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () => d.answer(tab, text, d.overseer.is(caller.tabId), sayAsTheCallersMessage),
+        () => d.answer(tab, text, sayAsTheCallersMessage),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)

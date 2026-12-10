@@ -1786,8 +1786,8 @@ const sessionDeps: SessionVerbDeps = {
   bound: tabBound,
   asking: asksTheOwner,
   stop: killTabFromMain,
-  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
-    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
+  answer: (tabId, reply, sayAsItsOwnMessage) =>
+    answerSession(tabId, reply, true, undefined, sayAsItsOwnMessage),
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1881,12 +1881,12 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false,
+  byASession = false,
   askId?: string,
   sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
 ): Promise<string | undefined> {
   return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
+    ? sessionAsks.answerSession(tabId, reply, { byASession, askId, sayAsItsOwnMessage })
     : STILL_STARTING
 }
 

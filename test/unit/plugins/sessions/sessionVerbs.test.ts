@@ -150,7 +150,7 @@ function harness(
   pressed: { tabId: string; keys: string[] }[]
   resumed: string[]
   stopped: string[]
-  answers: { tabId: string; reply: string; byTheOverseer: boolean }[]
+  answers: { tabId: string; reply: string }[]
   commands: { callerTab: string; key: string; text: string }[]
   tells: ((said: string) => void)[]
   undelivered: { callerTab: string; name: string; why: string }[]
@@ -159,7 +159,7 @@ function harness(
   moveTab: (oldTabId: string, newTabId: string) => void
 } {
   const openTabs = new Set<string>()
-  const answers: { tabId: string; reply: string; byTheOverseer: boolean }[] = []
+  const answers: { tabId: string; reply: string }[] = []
   const commands: { callerTab: string; key: string; text: string }[] = []
   const tells: ((said: string) => void)[] = []
   const undelivered: { callerTab: string; name: string; why: string }[] = []
@@ -271,8 +271,8 @@ function harness(
     stop: (tabId) => {
       stopped.push(tabId)
     },
-    answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
-      answers.push({ tabId, reply, byTheOverseer })
+    answer: async (tabId, reply, sayAsItsOwnMessage) => {
+      answers.push({ tabId, reply })
       return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
     },
     undelivered: (callerTab, target, why) => {
@@ -2039,7 +2039,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(inbox.lines).toEqual([])
   })
 
-  it('answer hands the reply to the dialog the session shows and touches it; a closed session, the caller itself and a session with no dialog are refused, and an open session Koloft cannot answer is refused with how to see its screen and press its keys, and Koloft is told whether the butler is the one answering', async () => {
+  it('answer hands the reply to the dialog the session shows and touches it; a closed session, the caller itself and a session with no dialog are refused, and an open session Koloft cannot answer is refused with how to see its screen and press its keys', async () => {
     const h = harness(
       live,
       {},
@@ -2064,9 +2064,9 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     })
     expect((await h.verb(['answer', CODEX_THREAD, 'no'], from('fix'))).exit).not.toBe(0)
     expect(h.answers).toEqual([
-      { tabId: 'fix', reply: '2', byTheOverseer: true },
-      { tabId: 'cx', reply: 'yes', byTheOverseer: true },
-      { tabId: 'cx', reply: 'no', byTheOverseer: false }
+      { tabId: 'fix', reply: '2' },
+      { tabId: 'cx', reply: 'yes' },
+      { tabId: 'cx', reply: 'no' }
     ])
   })
 
@@ -2791,7 +2791,7 @@ describe('a conductor given a session name with spaces and no quotes', () => {
     expect(h.queued).toEqual([
       { tabId: 'cx', text: ownerSays('check the links'), clientId: 'koloft-conductor-1' }
     ])
-    expect(h.answers).toEqual([{ tabId: 'fix', reply: '2', byTheOverseer: true }])
+    expect(h.answers).toEqual([{ tabId: 'fix', reply: '2' }])
     expect(h.commands).toEqual([{ callerTab: 'cond', key: 'fix-id', text: '/compact keep it' }])
     const keys = await h.verb(words('keys Check the docs Down Enter'), from('cond'))
     expect(keys.text).toBe(
