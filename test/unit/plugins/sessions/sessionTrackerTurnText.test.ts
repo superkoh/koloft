@@ -144,6 +144,168 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(turns.map((t) => t.said.map((l) => l.text))).toEqual([['what changed?']])
   })
 
+  const main = { isSidechain: false }
+  const turnEnd = (ms: number): unknown => ({
+    type: 'system',
+    subtype: 'turn_duration',
+    ...main,
+    durationMs: ms
+  })
+  const user = (content: unknown, over: object = {}): unknown => ({
+    type: 'user',
+    ...main,
+    ...over,
+    message: { role: 'user', content }
+  })
+  const reply = (block: unknown, over: object = {}): unknown => ({
+    type: 'assistant',
+    ...main,
+    ...over,
+    message: { role: 'assistant', content: [block] }
+  })
+  const taskNotice = user(
+    '<task-notification>\n<task-id>bn1a1rj78</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>',
+    { origin: { kind: 'task-notification', producer: 'session-task' } }
+  )
+  const turnsReadBackAndCaughtUp = async (
+    sid: string,
+    records: unknown[]
+  ): Promise<{ readBack: unknown; caughtUp: unknown }> => {
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(
+      cwd,
+      sid,
+      records.map((r, i) => ({ timestamp: at(i + 1), ...(r as object) }))
+    )
+    const shape = (turns: { said: { text: string }[]; reply: string }[]) =>
+      turns.map(({ said, reply }) => [said.map((l) => l.text), reply])
+    const readBack = shape(await transcriptTurns(file, 20))
+    const tracker = newTracker()
+    tracker.track(`tab-${sid}`, cwd)
+    tracker.bindSession(`tab-${sid}`, file, sid, cwd)
+    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
+    return { readBack, caughtUp: shape(tracker.turnsOf(sid, 20)!) }
+  }
+
+  // CC§2
+  it('a turn ends where Claude Code wrote its end, so the task notice’s reply after a turn that ended on a tool call is a turn of its own, read back from disk or caught up at bind', async () => {
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '69696969-6969-4969-8969-696969696969',
+      [
+        user('start the job', { origin: { kind: 'human' } }),
+        reply(text('Creating NOTES.md.')),
+        reply({
+          type: 'tool_use',
+          id: 'toolu_bg1',
+          name: 'Bash',
+          input: { command: 'sleep 2; echo done > NOTES.md', run_in_background: true }
+        }),
+        user([
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_bg1',
+            content: 'Command running in background with ID: bn1a1rj78.'
+          }
+        ]),
+        user(
+          '[Your previous response had no visible output. Please continue and produce a user-visible response.]',
+          { isMeta: true }
+        ),
+        turnEnd(53),
+        taskNotice,
+        reply(text('Picked: Large')),
+        turnEnd(8),
+        user('check the build', { origin: { kind: 'human' } }),
+        reply({
+          type: 'tool_use',
+          id: 'toolu_build2',
+          name: 'Bash',
+          input: { command: 'sleep 5; echo built' }
+        }),
+        user([{ type: 'tool_result', tool_use_id: 'toolu_build2', content: 'built' }]),
+        reply(text('All done.')),
+        turnEnd(5041),
+        { type: 'system', subtype: 'compact_boundary', ...main },
+        user(
+          'This session is being continued from a previous conversation that ran out of context.',
+          { isCompactSummary: true }
+        ),
+        user('<local-command-caveat>The command below was run directly in Claude Code', {
+          isMeta: true
+        }),
+        user(
+          '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'
+        ),
+        user('<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>'),
+        user('go on', { origin: { kind: 'human' } })
+      ]
+    )
+    const turns = [
+      [['start the job'], 'Creating NOTES.md.'],
+      [[], 'Picked: Large'],
+      [['check the build'], 'All done.'],
+      [['go on'], '']
+    ]
+    expect(readBack).toEqual(turns)
+    expect(caughtUp).toEqual(turns)
+  })
+
+  // CC§2
+  it('a turn written after the bind is not ended by its end record in the first read, so its words still reach turn-ended with its Stop', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const replies: string[] = []
+    tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+    tracker.track('tabAfterBind', cwd)
+    const sid = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b'
+    const later = (r: unknown, s: number): unknown => ({
+      ...(r as object),
+      timestamp: new Date(Date.now() + 60_000 + s * 1000).toISOString()
+    })
+    const file = writeJsonl(cwd, sid, [
+      later(user('start the job', { origin: { kind: 'human' } }), 1),
+      later(reply(text('Creating NOTES.md.')), 2),
+      later(turnEnd(53), 3),
+      later(taskNotice, 4),
+      later(reply(text('Picked: Large')), 5)
+    ])
+    tracker.bindSession('tabAfterBind', file, sid, cwd)
+    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
+    tracker.receive('tabAfterBind', { type: 'stop' })
+    await expect
+      .poll(() => replies.join('\n'), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toContain('Creating NOTES.md.')
+  })
+
+  // CC§2 CC§34
+  it('an API error a turn goes on after does not end it, and a resume’s synthetic "No response requested." is nobody’s reply, read back or caught up', async () => {
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a',
+      [
+        user('start the job', { origin: { kind: 'human' } }),
+        reply(text('API Error: Connection lost mid-response.'), { isApiErrorMessage: true }),
+        reply(text('Picked: Large')),
+        turnEnd(8),
+        {
+          type: 'assistant',
+          ...main,
+          message: {
+            role: 'assistant',
+            model: '<synthetic>',
+            content: [text('No response requested.')]
+          }
+        },
+        user('go on', { origin: { kind: 'human' } })
+      ]
+    )
+    const turns = [
+      [['start the job'], 'API Error: Connection lost mid-response.\n\nPicked: Large'],
+      [['go on'], '']
+    ]
+    expect(readBack).toEqual(turns)
+    expect(caughtUp).toEqual(turns)
+  })
+
   // CC§2
   it('a <system-reminder> or <teammate-message> line an older Claude Code wrote with no origin is not something the owner said', async () => {
     const cwd = makeWorkspace({})

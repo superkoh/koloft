@@ -48,6 +48,7 @@ export interface ToolUseResult {
 // CC§1 CC§2 CC§8 CC§9 CC§13 CC§34
 export interface TranscriptRecord {
   type?: string
+  subtype?: string
   cwd?: string
   timestamp?: string
   requestId?: string
