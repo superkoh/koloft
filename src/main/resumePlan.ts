@@ -79,11 +79,18 @@ export function worktreeNameAround(dir: string): string | undefined {
 const RENAME_SUFFIX_CAP = 100
 
 // CC§3
-async function freeWorktreeName(base: string, home: string, probes: ResumeProbes): Promise<string> {
-  const taken = async (dir: string): Promise<boolean> =>
-    !!probes.recorded?.(dir) || (await probes.dirExists(dir))
+async function freeWorktreeName(
+  base: string,
+  repo: string,
+  home: string,
+  probes: ResumeProbes
+): Promise<string> {
+  const taken = async (name: string): Promise<boolean> =>
+    !!probes.recorded?.(`${home}/${name}`) ||
+    (await probes.dirExists(`${home}/${name}`)) ||
+    (await probes.branchExists(repo, `worktree-${name}`))
   let n = 2
-  while (n < RENAME_SUFFIX_CAP && (await taken(`${home}/${base}-${n}`))) n++
+  while (n < RENAME_SUFFIX_CAP && (await taken(`${base}-${n}`))) n++
   return `${base}-${n}`
 }
 
@@ -137,6 +144,11 @@ export async function planResume(
     worktreeName: ws.worktreeName,
     occupiedBy,
     resumeCwd,
-    renamedName: await freeWorktreeName(ws.worktreeName, path.dirname(ws.worktreePath), probes)
+    renamedName: await freeWorktreeName(
+      ws.worktreeName,
+      ws.originalCwd,
+      path.dirname(ws.worktreePath),
+      probes
+    )
   }
 }

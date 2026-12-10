@@ -1,6 +1,7 @@
 import { worktreeBase } from './cronNames'
 import { ROUTABLE_FEATURES } from './paletteFeatures'
 import {
+  firstFreeName,
   isValidWorktreeName,
   NEW_WORKTREE_NAME_MAX_CHARS,
   newWorktreeNameFrom
@@ -174,8 +175,12 @@ export function distinctName(name: string, taken: string[]): string {
   return `${name}-${n}`
 }
 
-export function freshWorktreeName(taken: string[], now: number, wished?: string): string {
-  return distinctName(wished ?? worktreeBase('session', now), taken)
+export function freshWorktreeName(
+  taken: (name: string) => boolean | Promise<boolean>,
+  now: number,
+  wished?: string
+): Promise<string> {
+  return firstFreeName(wished ?? worktreeBase('session', now), taken)
 }
 
 function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {

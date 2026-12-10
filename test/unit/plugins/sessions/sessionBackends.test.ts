@@ -220,6 +220,36 @@ describe('session backend boundary', () => {
     ).resolves.toMatchObject({ ok: true })
   })
 
+  // CC§3
+  it('a worktree name Koloft picked takes the next free -N when it is taken on the machine or another launch is starting in it until that tab ends; a name typed by hand and a replayed launch keep their name', async () => {
+    const registry = new SessionBackends(lifecycle())
+    let tabs = 0
+    const asked: (string | undefined)[] = []
+    for (const id of SESSION_BACKENDS)
+      registry.register({
+        ...stubBackend(id),
+        create: async (o) => {
+          asked.push(o.worktree)
+          return { ok: true as const, id: `tab-${++tabs}`, cwd: '/repo' }
+        }
+      })
+    registry.worktreeNameTaken = async (_workspace, name) => name === 'issue-7'
+    const picked = (kind: BackendId) =>
+      registry.create({ kind, cwd: '/repo', worktree: 'issue-7', anyFreeWorktreeName: true })
+    const [first, second] = await Promise.all([picked('claude'), picked('codex')])
+    const third = await picked('agy')
+    await registry.create({ kind: 'claude', cwd: '/repo', worktree: 'issue-7' })
+    registry.tabExited({ tabId: 'tab-1', exitCode: 0, crashed: false }, () => undefined)
+    const fourth = await picked('claude')
+    expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7-4', 'issue-7', 'issue-7-2'])
+    expect([first, second, third, fourth].map((r) => r.ok && r.worktree)).toEqual([
+      'issue-7-2',
+      'issue-7-3',
+      'issue-7-4',
+      'issue-7-2'
+    ])
+  })
+
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {
     const registry = new SessionBackends(lifecycle())
     const asked: string[] = []

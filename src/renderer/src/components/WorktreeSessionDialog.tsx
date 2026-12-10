@@ -220,7 +220,11 @@ export function WorktreeSessionDialog({
       })
       const makeWorktree = item.makeWorktree
       if (dir) void sessionLaunch.launch(withItem({ kind: 'existing', name, dir }), method)
-      else if (!makeWorktree) void sessionLaunch.launch(withItem({ kind: 'create', name }), method)
+      else if (!makeWorktree)
+        void sessionLaunch.launch(
+          { ...withItem({ kind: 'create', name }), anyFreeWorktreeName: true },
+          method
+        )
       else
         void sessionLaunch.launch(
           async () => withItem({ kind: 'existing', name, dir: await makeWorktree() }),

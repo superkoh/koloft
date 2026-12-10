@@ -1,0 +1,44 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { worktreeNameTaken, type GitOut } from '@core/worktree'
+
+const git: GitOut = async (dir, args) => {
+  try {
+    return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' })
+  } catch {
+    return null
+  }
+}
+
+function repo(): string {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-taken-')))
+  const run = (...args: string[]): void => void execFileSync('git', args, { cwd: root })
+  run('init', '-q', '-b', 'main')
+  run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+  run('worktree', 'add', '-q', '-b', 'worktree-left', '.claude/worktrees/left')
+  fs.rmSync(path.join(root, '.claude/worktrees/left'), { recursive: true })
+  run('worktree', 'prune')
+  fs.mkdirSync(path.join(root, '.claude/worktrees/plain-folder'), { recursive: true })
+  return root
+}
+
+describe('worktreeNameTaken (the one check every launch path asks before it picks a worktree name)', () => {
+  // CC§3
+  it('counts a name taken by its folder, by a branch left after its folder was removed, or by a record or a folder being prepared, and nothing else', async () => {
+    const root = repo()
+    const held = `${root}/.claude/worktrees/recorded`
+    const probes = {
+      git,
+      held: (tree: string) => tree === held,
+      dirExists: (dir: string) => fs.existsSync(dir)
+    }
+    const taken = async (name: string) => worktreeNameTaken(probes, root, name)
+    expect(await taken('left')).toBe(true)
+    expect(await taken('plain-folder')).toBe(true)
+    expect(await taken('recorded')).toBe(true)
+    expect(await taken('fresh')).toBe(false)
+  })
+})

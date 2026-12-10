@@ -25,6 +25,7 @@ import {
 } from './worktreeRecords'
 import { identityOf, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
+import { firstFreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
@@ -156,6 +157,8 @@ export class SessionBackends {
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
+  worktreeNameTaken: (workspace: string, name: string) => Promise<boolean> = async () => false
+  private worktreesStarting = new Set<{ workspace: string; name: string; tabId?: string }>()
   readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
     this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
   )
@@ -367,6 +370,8 @@ export class SessionBackends {
   }
 
   tabExited(exit: TabExit, endFailed: (error: unknown) => void): void {
+    for (const s of this.worktreesStarting)
+      if (s.tabId === exit.tabId) this.worktreesStarting.delete(s)
     for (const backend of this.builtInListOrder())
       void Promise.resolve(backend.tabExited(exit)).catch(endFailed)
   }
@@ -520,7 +525,38 @@ export class SessionBackends {
       (!options.resumeSessionId && this.turnedOff(options.kind)) ||
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
-    return this.get(options.kind).create(options)
+    const backend = this.get(options.kind)
+    if (!options.anyFreeWorktreeName || !options.worktree || options.resumeSessionId)
+      return backend.create(options)
+    return this.createInAFreeWorktree(backend, options, options.worktree)
+  }
+
+  private async createInAFreeWorktree(
+    backend: SessionBackend,
+    options: CreateTabOptions,
+    wished: string
+  ): Promise<CreateTabResult> {
+    const workspace = options.cwd ?? ''
+    const startingHere = (name: string): boolean =>
+      [...this.worktreesStarting].some(
+        (s) => s.workspace === workspace && s.name.toLowerCase() === name.toLowerCase()
+      )
+    let name: string
+    do {
+      name = await firstFreeName(
+        wished,
+        (n) => startingHere(n) || this.worktreeNameTaken(workspace, n)
+      )
+    } while (startingHere(name))
+    const starting: { workspace: string; name: string; tabId?: string } = { workspace, name }
+    this.worktreesStarting.add(starting)
+    try {
+      const made = await backend.create({ ...options, worktree: name })
+      if (made.ok) starting.tabId = made.id
+      return made.ok && name !== wished ? { ...made, worktree: name } : made
+    } finally {
+      if (starting.tabId === undefined) this.worktreesStarting.delete(starting)
+    }
   }
 
   // ADR-0030

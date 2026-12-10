@@ -8,6 +8,16 @@ export function isValidWorktreeName(name: string): boolean {
 
 export const NEW_WORKTREE_NAME_MAX_CHARS = 30
 
+export async function firstFreeName(
+  name: string,
+  taken: (name: string) => boolean | Promise<boolean>
+): Promise<string> {
+  if (!(await taken(name))) return name
+  let n = 2
+  while (await taken(`${name}-${n}`)) n++
+  return `${name}-${n}`
+}
+
 // CC§3
 export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'
 

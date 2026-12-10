@@ -374,6 +374,7 @@ export interface SessionVerbDeps extends Pick<
   speaksForTheOwner(tabId: string): boolean
   sidebar(): WorkspaceRows[]
   worktrees(workspace: string): Promise<WorktreeInfo[]>
+  worktreeNameTaken(workspace: string, name: string): Promise<boolean>
   readTurns(key: string, n: number): Promise<Turn[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   resume(row: SessionRow): Promise<string>
@@ -617,14 +618,27 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
       return hold(distinctTitle(title, taken))
     },
     worktree: async (workspace, wished) => {
-      const taken = (await d.worktrees(workspace)).map((w) => w.name)
-      for (const h of heldTrees) {
-        if (h.tabId !== undefined && !d.tabOpen(h.tabId)) heldTrees.delete(h)
-        else if (h.workspace === workspace) taken.push(h.name)
+      const listed = new Set((await d.worktrees(workspace)).map((w) => w.name.toLowerCase()))
+      const heldHere = (name: string): boolean => {
+        for (const h of heldTrees) {
+          if (h.tabId !== undefined && !d.tabOpen(h.tabId)) heldTrees.delete(h)
+          else if (h.workspace === workspace && h.name.toLowerCase() === name.toLowerCase())
+            return true
+        }
+        return false
       }
-      const h = { workspace, name: freshWorktreeName(taken, Date.now(), wished) }
-      heldTrees.add(h)
-      return h
+      const now = Date.now()
+      for (;;) {
+        const name = await freshWorktreeName(
+          (n) => listed.has(n.toLowerCase()) || heldHere(n) || d.worktreeNameTaken(workspace, n),
+          now,
+          wished
+        )
+        if (heldHere(name)) continue
+        const h = { workspace, name }
+        heldTrees.add(h)
+        return h
+      }
     },
     launched: (h, tabId) => {
       if (tabId) h.tabId = tabId
