@@ -38,7 +38,7 @@ import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
-import { messageText } from './messageText'
+import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
 import {
   parseRecord,
   type TextBlock,
@@ -339,7 +339,7 @@ export function whoTyped(record: { origin?: unknown }, text: string): 'owner' | 
   return kind === 'peer' ? 'peer' : null
 }
 
-type TurnPiece = { line: SaidLine; midTurn: boolean } | 'tool'
+type TurnPiece = { line: SaidLine; midTurn: boolean; moreFollows?: true } | 'tool'
 
 // CC§2 CC§13
 function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
@@ -374,10 +374,15 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   }
   const content = obj.message?.content
   if (obj.type !== 'assistant' || !Array.isArray(content)) return []
+  const readsThinking = thinkingIsWrittenToTheOwner(obj.thinkingDisplay)
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
-    if (b?.type !== 'text' || typeof b.text !== 'string' || !b.text.trim()) return []
-    return [{ line: { who: 'assistant', text: b.text.trim(), at }, midTurn: true }]
+    const words =
+      b?.type === 'text' ? b.text : readsThinking && b?.type === 'thinking' ? b.thinking : ''
+    const said = typeof words === 'string' ? words.trim() : ''
+    if (!said) return []
+    const line: SaidLine = { who: 'assistant', text: said, at }
+    return [{ line, midTurn: true, ...(b.type === 'thinking' && { moreFollows: true }) }]
   })
 }
 
@@ -1700,7 +1705,7 @@ export class SessionTracker extends EventEmitter<{
         t.turns.add(piece.line, piece.midTurn)
         if (before && before !== t.turns.open() && this.takeStopBeforeItsLines(t, before))
           this.finishTurn(t, before)
-        t.replyDone = piece.line.who === 'assistant'
+        t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
     // CC§34

@@ -141,7 +141,9 @@ export const agent = {
     // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // CC§37
+    endsEachTurnAskingWhenTold: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

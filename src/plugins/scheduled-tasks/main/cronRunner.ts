@@ -637,6 +637,13 @@ export class CronRunner {
     this.push()
   }
 
+  ranTheSession(sessionId: string): boolean {
+    return (
+      [...this.live.values()].some((run) => run.sessionId === sessionId) ||
+      this.jobs.some((job) => job.history.some((h) => h.sessionId === sessionId))
+    )
+  }
+
   expectReopened(sessionIds: string[]): void {
     const ids = new Set(sessionIds)
     for (const job of this.jobs)

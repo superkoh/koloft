@@ -16,6 +16,10 @@ function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent 
   return !!e && asksTheOwner(e) && !e.stoppedByRestart
 }
 
+function asksOnlyAQuestion(e: AttentionEvent | undefined): e is AttentionEvent {
+  return e?.kind === 'approval' && (!!e.questionOfANudge || !!e.questionInFull)
+}
+
 export function turnJustEnded(prev: SessionStatus | undefined, next: SessionStatus): boolean {
   return next === 'waiting' && (prev === 'working' || prev === 'approval')
 }
@@ -159,14 +163,13 @@ export class AttentionTracker {
     return this.pending.get(tabId)?.kind === 'approval'
   }
 
-  asksOnlyTheQuestionOfANudge(tabId: string): boolean {
-    const cur = this.pending.get(tabId)
-    return cur?.kind === 'approval' && !!cur.questionOfANudge
+  asksOnlyAQuestion(tabId: string): boolean {
+    return asksOnlyAQuestion(this.pending.get(tabId))
   }
 
   sleepsAsking(tabId: string): void {
     const cur = this.pending.get(tabId)
-    if (cur?.kind !== 'approval' || !cur.questionOfANudge) return
+    if (!asksOnlyAQuestion(cur)) return
     this.pending.set(tabId, { ...cur, kind: 'turn-done', wasAsking: true })
     this.onChange(this.list(), null)
   }

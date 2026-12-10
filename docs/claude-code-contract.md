@@ -6654,3 +6654,79 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, which reaches claude
 its tab's environment (`src/main/ptyManager.ts`) on this Mac, and on another machine
 through the tab's 0600 pass file that the run script reads and deletes before it starts
 claude, kept also in the tmux session's environment (`src/main/remote/launch.ts`).
+
+## §36 Words the model writes between tools can land in a `thinking` block
+
+2026-12-10, CC 2.1.341 (macOS arm64). Two looks:
+
+1. A real-model bench run (`claude.K1.11` of the ask-each-turn bench, a throwaway config
+   folder, `--append-system-prompt-file` with a rule to end each turn asking): the task
+   was to write a file and say what it did. The transcript holds `assistant` `Write`,
+   then one `assistant` record whose only block is `{"type":"thinking","thinking":"我在当前目录新建了
+   hello.txt……","signature":…}`, then `AskUserQuestion` under the same `message.id`. The
+   screen showed those words as the reply. About half of that bench's Claude runs that
+   used a tool before answering did the same.
+2. Every transcript under `~/.claude/projects` written in the 3 days before (649 files,
+   models `claude-opus-5-5` and `claude-fable-5-2`): 11,199 `thinking` blocks held an
+   empty `thinking` text, 706 held words. Each of the 706 sat right before a tool call
+   in the same message (Bash 439, Edit 85, Write 73, Read 58, `AskUserQuestion` 13, the
+   rest a handful each), and read as a progress note or a reply to the owner, in the
+   owner's language. Of 708 messages with a worded `thinking` block, 4 also had a
+   `text` block, never with the same words.
+
+- **The model's own reasoning is stored empty.** The binary's API notes say thinking
+  "is omitted (empty thinking text)" on these models unless a summary is asked for.
+- **The record says which kind of thinking it holds.** Each `assistant` record carries
+  `thinkingDisplay`, the `thinking.display` CC asked the API for. With the setting
+  `showThinkingSummaries` off it is `"updates"`: the reasoning is stored empty and the
+  words are what the model said to the owner. With it on it is `"summarized"`, and the
+  words are a summary of the reasoning. 2026-12-10, `npm run handtest`, Opus 5.5, the
+  same prompt: off, one empty block, `"updates"`; on, 2 of 2 blocks held reasoning
+  ("I'm counting how many 7s show up…"), each before a `text` block, `"summarized"`.
+  The 3-day look above: all 745 worded blocks (Opus 659, Fable 86) were `"updates"`;
+  empty ones were also seen with `"omitted"` (Fable) or no field (Opus).
+
+Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
+reads a worded `thinking` block of an `"updates"` record as an `assistant` line, like a
+`text` block, so `koloft session read`, a reply handed to the session that asked, and
+Discord carry it; such a line never ends the reply, since a tool call or a `text` block
+follows it. `messageText` in `src/agents/claude/main/messageText.ts` does the same for
+session search.
+
+## §37 Told in its instructions to end each turn asking, it asks
+
+2026-12-09 and 12-10, CC 2.1.341, the real model, a bench outside the repo: Koloft's
+session prompt as `--append-system-prompt-file`, with the sentence `ENDING_EVERY_TURN`
+(`src/plugins/sessions/prompts/text.ts`) appended last under the heading `ENDING A TURN`,
+or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask, concrete options, no "close this session" | 0/6 | 6/6, options right 6/6 |
+| four messages in a row | ask each time | not run | 12/12 |
+| a session it started still works | not ask | not run | 6/6 |
+| a background command still runs | not ask | not run | 6/6 |
+| woken by another session's message | not ask | not run | 6/6 |
+| woken by a `(From Koloft:)` message | not ask | not run | 6/6 |
+| the session it started reported back | ask | not run | 6/6 |
+
+- It asks as the last thing in the turn, after its reply; about half the replies written
+  after a tool landed in a `thinking` block (§36).
+- A message from Koloft that tells it to ask wins over the sentence. 2026-12-10, CC
+  2.1.341, Sonnet 5.5, `npm run handtest` with Koloft's own prompt: 3 sessions each asked
+  their own question, slept with it, and were opened again; Koloft's "ask your question
+  again" arrived inside CC's `<cross-session-message>` envelope, and each wake showed the
+  question once (4 wakes seen on screen, 4 times asked, never twice). Answered, 2 of 2 replied with words
+  alone and asked nothing more.
+- Koloft's nudge to ask the owner what comes next still opens the question, with the
+  sentence in place. 2026-12-10, `npm run handtest`, Sonnet 5.5: 3 sessions told "Reply
+  with just OK, do not ask", left alone; each got the nudge and opened `AskUserQuestion`
+  (3/3). The nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, its seeded
+  sessions resumed with this prompt), Opus 5.5: the nudge opened the question 6/6 (2 each
+  of a task done, half done, only talking), and its "ask your question again" 6/6.
+- The bench put the sentence last in the whole system prompt. A real session gets the
+  owner's instructions for the workspace after it (`--append-system-prompt`); that layout
+  was not run.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.

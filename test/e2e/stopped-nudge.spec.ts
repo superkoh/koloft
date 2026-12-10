@@ -186,6 +186,41 @@ async function stillAsksWithItsRedDot(page: Page, ws: string, sessionId: string)
   })
 }
 
+async function asksItsOwnQuestion(
+  page: Page,
+  tabId: string,
+  backend: BackendId
+): Promise<{ sessionId: string; question: string }> {
+  await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
+  const mark = () => markOfTab(page, tabId)
+  await expect.poll(async () => (await mark())?.questionInFull, { timeout: 90_000 }).toBeTruthy()
+  const { sessionId, questionInFull } = (await mark())!
+  return { sessionId: sessionId!, question: questionInFull! }
+}
+
+async function stillAsksItsOwnQuestion(
+  page: Page,
+  ws: string,
+  sessionId: string,
+  question: string
+): Promise<void> {
+  const row = wsRows(page, ws).first()
+  await expect(row.locator(RED_DOT)).toHaveCount(1)
+  expect(await markOfSession(page, sessionId)).toMatchObject({
+    wasAsking: true,
+    questionInFull: question
+  })
+  expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
+}
+
+const whatItWasTold = (home: string, backend: BackendId): string =>
+  fs.readFileSync(path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend]), 'utf8')
+
+const handedItsQuestion = (backend: BackendId, question: string): string =>
+  JSON.stringify(
+    nudgeWords({ ask: 'again', question }, agentManifest(backend).questionToolName)
+  ).slice(1, -1)
+
 async function opensAndIsAskedAgain(
   page: Page,
   ws: string,
@@ -591,6 +626,34 @@ test.describe(() => {
       }
     })
 
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session left with a question of its own goes to sleep keeping its red dot and that question, and opening it hands it that question to ask again`, async ({
+      env
+    }) => {
+      sleepsSoonFromAQuestion(env)
+      seedSettings(env, { hintsOff: true })
+      fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        const { sessionId, question } = await asksItsOwnQuestion(page, tabId, backend)
+        asksWhenKoloftSpeaks(env.home, backend)
+        await startSessionIn(page, 'ws-b', backend === 'claude' ? {} : { method: 'Claude' })
+
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 60_000 }).toBe(true)
+        await stillAsksItsOwnQuestion(page, 'ws-a', sessionId, question)
+        await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
+          timesToldToAskAgain(backend, env.home)
+        )
+        expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
   test('a session that was asking the question a nudge had it ask when Koloft quit comes back with its red dot and that question, and is asked again only once the owner opens it', async ({
     env
   }) => {
@@ -650,12 +713,7 @@ test.describe(() => {
         const page = await first.firstWindow()
         await waitBooted(page)
         const tabId = await startLocalTab(page, backend)
-        await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
-        const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
-        await expect
-          .poll(async () => (await mark())?.questionInFull, { timeout: 60_000 })
-          .toBeTruthy()
-        ;({ sessionId = '', questionInFull: question = '' } = (await mark())!)
+        ;({ sessionId, question } = await asksItsOwnQuestion(page, tabId, backend))
         await startSessionIn(page, 'ws-b', { method: 'Claude' })
       } finally {
         await quitAndClose(first)
@@ -674,15 +732,7 @@ test.describe(() => {
         })
         await page.waitForTimeout(LEFT_ALONE_FOR_MS)
         await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
-        const whatItWasTold = fs.readFileSync(
-          path.join(env.home, WHAT_EACH_AGENT_WAS_TOLD[backend]),
-          'utf8'
-        )
-        const handedItsQuestion = nudgeWords(
-          { ask: 'again', question },
-          agentManifest(backend).questionToolName
-        )
-        expect(whatItWasTold).toContain(JSON.stringify(handedItsQuestion).slice(1, -1))
+        expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
         expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
       } finally {
         await quitAndClose(app)
@@ -716,6 +766,34 @@ test.describe(() => {
         await stillAsksWithItsRedDot(page, REMOTE_WS_NAME, sessionId)
         await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
           timesToldToAskAgain(backend, machineHome(env))
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine left with a question of its own goes to sleep there keeping its red dot and that question, and opening it hands it that question to ask again`, async ({
+      env
+    }) => {
+      sleepsSoonFromAQuestion(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        fs.writeFileSync(path.join(machineHome(env), 'fake-claude-resume-runs-no-turn'), '')
+        const tabId = await startRemoteTab(page, env, backend)
+        const { sessionId, question } = await asksItsOwnQuestion(page, tabId, backend)
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+        await wsRows(page, 'ws-a').first().click()
+
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
+        await stillAsksItsOwnQuestion(page, REMOTE_WS_NAME, sessionId, question)
+        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
+          timesToldToAskAgain(backend, machineHome(env))
+        )
+        expect(whatItWasTold(machineHome(env), backend)).toContain(
+          handedItsQuestion(backend, question)
         )
       } finally {
         await quitAndClose(app)

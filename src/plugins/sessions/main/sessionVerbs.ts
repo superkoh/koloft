@@ -689,6 +689,7 @@ async function launchSibling(
       // ADR-0028
       permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
       ownerWords,
+      quietTurnEnds: true,
       // ADR-0026
       trustFolder: !worktree && (helper || d.pinnedWorkspaces().some((w) => w.path === workspace)),
       ...d.handOverLaunch(backend, preamble, args.prompt)

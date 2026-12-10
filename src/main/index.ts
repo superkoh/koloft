@@ -499,6 +499,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
 }
 const backendHooks: PluginStartDeps['sessions']['backendHooks'] = {}
 backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
+backendHooks.endsItsTurnsQuietly = (sessionId) =>
+  startedSessions.parentOfRow(sessionId) !== undefined || !!cronRunner?.ranTheSession(sessionId)
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
@@ -874,7 +876,8 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
-    attention.asksOnlyTheQuestionOfANudge(tabId) &&
+    attention.asksOnlyAQuestion(tabId) &&
+    shownAskKindOf(tabId) === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)

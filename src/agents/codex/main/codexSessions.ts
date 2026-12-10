@@ -1067,7 +1067,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         : undefined
     )
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     )

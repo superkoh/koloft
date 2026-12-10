@@ -5771,3 +5771,14 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
 Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
+
+## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
+
+2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §37 (the
+sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
+it asked after a small task 0/5 and after only talking 0/6 (0/5 and 0/6 without it); a
+harder wording asked 4/5 and 4/6. The final sentence was not measured: on 2026-12-10,
+for two hours, nearly every run ended with the model at capacity.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
+is false, so a Codex session is not given the sentence and relies on Koloft's nudge.

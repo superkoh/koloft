@@ -2958,3 +2958,24 @@ tab's environment (`src/main/ptyManager.ts`).
 
 Koloft dependents: `removesItsWorktreeAsItExits` in `src/agents/agy/agent.ts` and `worktreeExitWatch`
 in `src/agents/agy/main/backend.ts`.
+
+## §36 Told in its instructions to end each turn asking, it asks after work and half the time after talk
+
+2026-12-09 and 12-10, agy 1.5.27, the real model, the bench and sentence of CC§37 (the
+sentence given as agy's system message), 6 runs a case.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask | 0/6 | 3/6; when it asked, the options were right |
+| four messages in a row | ask each time | not run | 11/12 |
+| a session it started still works, a background command still runs, woken by another session's or by Koloft's message | not ask | not run | 6/6 each |
+| the session it started reported back | ask | not run | 6/6 |
+
+Koloft's nudge still opens the question with the sentence in place: 2026-12-10, the
+nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, Koloft's agy prompt
+with the sentence), the nudge opened `ask_question` 6/6 (2 each of a task done, half
+done, only talking), and "ask your question again" 6/6.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/agy/agent.ts`;
+a turn it ends without asking is left to Koloft's nudge.
