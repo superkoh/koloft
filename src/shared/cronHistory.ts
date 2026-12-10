@@ -46,9 +46,14 @@ function histBase(h: HistoryLine): string {
       ? `Missed ${n} times — Koloft was closed or asleep`
       : 'Missed — Koloft was closed or asleep'
   }
-  return n > 1
-    ? `Skipped ${n} times — the last run was still open`
-    : 'Skipped — the last run was still open'
+  const why = h.runsStillWaiting
+    ? runsStillWaitingOnWorkTheyLeft(h.runsStillWaiting)
+    : 'the last run was still open'
+  return n > 1 ? `Skipped ${n} times — ${why}` : `Skipped — ${why}`
+}
+
+export function runsStillWaitingOnWorkTheyLeft(n: number): string {
+  return `${n} runs are still waiting on work they left`
 }
 
 export function histFolder(h: HistoryLine): string {

@@ -1371,6 +1371,7 @@ export interface HistoryLine {
   liveState?: 'running' | 'done'
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
+  runsStillWaiting?: number
 }
 
 export interface CronFile {

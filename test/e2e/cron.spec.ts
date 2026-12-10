@@ -1300,6 +1300,62 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     })
   }
 
+  test('with "Close it" on, once 3 runs of a job are left waiting on work they left, the next run is skipped and the owner told each time; one of them ending lets the next run start again', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Nightly report', task: '/bg-monitor 2.1.329' })
+      const stillWaiting = expect.stringMatching(/^Done — still waiting on monitor · /)
+      const waitingRuns: unknown[] = []
+      for (let i = 0; i < 3; i++) {
+        await clickRunNow(page, 'Nightly report')
+        waitingRuns.push(stillWaiting)
+        await expect
+          .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+          .toEqual(waitingRuns)
+      }
+
+      const skipped = 'Skipped — 3 runs are still waiting on work they left'
+      const SKIPPED_TWICE = 'Skipped 2 times — 3 runs are still waiting on work they left'
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 30_000 })
+        .toEqual([...waitingRuns, skipped])
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 30_000 })
+        .toEqual([...waitingRuns, SKIPPED_TWICE])
+      const toldSkipped = (await osOutlets(app)).notifications.filter((n) =>
+        n.body.startsWith('Skipped')
+      )
+      expect(toldSkipped).toEqual([
+        { title: 'Nightly report', body: skipped },
+        { title: 'Nightly report', body: skipped }
+      ])
+
+      const [oldest] = await page.evaluate(async () =>
+        (await window.api.cron.list()).live.sort((a, b) => a.dueAt - b.dueAt).map((l) => l.tabId)
+      )
+      await stopEverythingItLeftWaiting(page, env, [oldest])
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+        .toEqual(['Done — closed itself', stillWaiting, stillWaiting, SKIPPED_TWICE])
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+        .toEqual(['Done — closed itself', stillWaiting, stillWaiting, stillWaiting, SKIPPED_TWICE])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test(`BB-M37 after a relaunch: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
     env
   }) => {

@@ -31,7 +31,8 @@ import {
   oncePassed,
   openRunOf,
   sessionsItStartedStillOpen,
-  stillWaitingOn
+  stillWaitingOn,
+  runsStillWaitingOnWorkTheyLeft
 } from '@shared/cronHistory'
 import {
   endedRowNote,
@@ -64,6 +65,7 @@ import { AGENT_NO_LONGER_SUPPORTED_NOTE } from './cronStore'
 const MAX_WORKTREE_NAME = 64
 const STAMP_LEN = 12
 const MAX_HISTORY = 20
+export const RUNS_LEFT_WAITING_AT_MOST = 3
 
 const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
   same: 'default',
@@ -562,7 +564,7 @@ export class CronRunner {
 
   private skippedForOpenRun(job: CronJob, dueAt: number, manual: boolean): boolean {
     const open = this.liveRunOf(job.id) ?? this.runComingBack(job.id)
-    if (!open) return false
+    if (!open) return this.skippedForRunsStillWaiting(job, dueAt, manual)
     const newest = job.history[0]
     if (newest && newest.state === 'skipped' && newest.dueAt > open.dueAt) {
       newest.count = (newest.count ?? 1) + 1
@@ -575,6 +577,34 @@ export class CronRunner {
       this.writeHistory(job, { dueAt, state: 'skipped', count: 1, ...(manual ? MANUAL : {}) })
       this.d.toast(`⏰ ${job.name} skipped: the last run is still open`)
     }
+    return true
+  }
+
+  private skippedForRunsStillWaiting(job: CronJob, dueAt: number, manual: boolean): boolean {
+    const waiting = [...this.live.values()].filter(
+      (r) => r.jobId === job.id && r.closing === 'after-parked-work'
+    ).length
+    if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
+    const newest = job.history[0]
+    if (newest?.state === 'skipped' && newest.runsStillWaiting) {
+      newest.count = (newest.count ?? 1) + 1
+      newest.until = dueAt
+      newest.runsStillWaiting = waiting
+      if (manual) newest.manual = true
+      this.d.store.save(this.jobs)
+      this.push()
+    } else {
+      this.writeHistory(job, {
+        dueAt,
+        state: 'skipped',
+        count: 1,
+        runsStillWaiting: waiting,
+        ...(manual ? MANUAL : {})
+      })
+    }
+    const why = runsStillWaitingOnWorkTheyLeft(waiting)
+    this.d.toast(`⏰ ${job.name} skipped: ${why}`)
+    this.d.notify(job.name, `Skipped — ${why}`)
     return true
   }
 

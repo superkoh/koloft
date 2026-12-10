@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   CronRunner,
+  RUNS_LEFT_WAITING_AT_MOST,
   worktreeNameFor,
   type CarryOn,
   type LaunchRequest,
@@ -12,7 +13,11 @@ import {
   sanitizeCron
 } from '../../../../src/plugins/scheduled-tasks/main/cronStore'
 import type { TidyResult } from '../../../../src/core/worktree'
-import { askOnlyWhatTheOwnerMustDecide, lastRunOf } from '../../../../src/shared/cronHistory'
+import {
+  askOnlyWhatTheOwnerMustDecide,
+  histText,
+  lastRunOf
+} from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -1166,6 +1171,32 @@ describe('CronRunner — a live run growing up', () => {
     await h.fireTimers(T0 + 3 * MIN)
     expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-1'])
     expect(h.jobs[0].history[0]).toMatchObject({ state: 'finished', sessionId: 'sess-1' })
+  })
+
+  it(`with "Close it" on, once ${RUNS_LEFT_WAITING_AT_MOST} runs of a job are left waiting on work they left, every later tick is skipped and told to the owner, each time; one of them ending lets the next run start again`, async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.notify.mockClear()
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    const skipped = `Skipped — ${RUNS_LEFT_WAITING_AT_MOST} runs are still waiting on work they left`
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', skipped],
+      ['Nightly report', skipped]
+    ])
+    expect(histText(h.jobs[0].history[0])).toBe(
+      `Skipped 2 times — ${RUNS_LEFT_WAITING_AT_MOST} runs are still waiting on work they left`
+    )
+
+    h.runner.onPtyExit('tab-1')
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
   })
 
   it('with "Close it" on, a finished run that left work waiting and a session it started still open names the open session first, as the one the owner may have to close', async () => {
