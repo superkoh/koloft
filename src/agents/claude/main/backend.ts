@@ -1245,6 +1245,7 @@ export class ClaudeBackend implements SessionBackend {
       role: opts.role,
       ownerText: opts.ownerText,
       conductor: opts.conductor,
+      quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
   }
@@ -1328,6 +1329,7 @@ export class ClaudeBackend implements SessionBackend {
       rows: req.rows,
       role: req.role,
       conductor: req.conductor,
+      quietTurnEnds: req.quietTurnEnds,
       permission: req.permission,
       trustFolder: req.trustFolder,
       model: req.model,

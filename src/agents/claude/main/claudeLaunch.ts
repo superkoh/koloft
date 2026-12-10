@@ -6,7 +6,7 @@ import { shq } from '@shared/shellQuote'
 import { portOffset } from '@shared/worktreeName'
 import { pictureFolderIn } from '@shared/pastedPictures'
 import { aboveItsTools } from '../../../main/agentLift'
-import { AGENT_PROMPT_FILE } from './claudePlugin'
+import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
@@ -51,6 +51,7 @@ export interface ClaudeLaunch {
   role?: string
   ownerText?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   trustFolder?: boolean
   projectRules?: string
   workspaceParts?: string[]
@@ -99,7 +100,7 @@ export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   agentPlugin(): string | undefined
-  projectPromptFile(folder: string, rules: string): string | undefined
+  projectPromptFile(folder: string, rules: string, quietTurnEnds: boolean): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   pastedPicturesDir(): string
@@ -109,7 +110,7 @@ export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
   settings(): { skipPermissions: boolean }
   agentTools(): boolean
-  projectPrompt(rules: string): string
+  projectPrompt(rules: string, quietTurnEnds: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
@@ -153,10 +154,12 @@ export async function launchClaudeHere(
     spec.workspaceParts
   )
   const agentPlugin = d.agentPlugin()
+  const quiet = !!spec.quietTurnEnds
   const prompt =
     agentPlugin && !conductor
-      ? (spec.projectRules && d.projectPromptFile(path.dirname(agentPlugin), spec.projectRules)) ||
-        path.join(agentPlugin, AGENT_PROMPT_FILE)
+      ? (spec.projectRules &&
+          d.projectPromptFile(path.dirname(agentPlugin), spec.projectRules, quiet)) ||
+        path.join(agentPlugin, agentPromptFile(quiet))
       : undefined
   return {
     ok: true,
@@ -270,6 +273,7 @@ export interface ClaudeTab {
   agentPlugin?: boolean
   docsPlugin?: boolean
   projectPrompt?: string
+  quietTurnEnds?: boolean
   ownerText?: string
   claudeArgs: string[]
   trustFolder?: boolean
@@ -315,7 +319,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = pushesProjectPrompt(c)
     ? projectPromptOfThisRun(tabId)
-    : `"$M/${AGENT_PLUGIN_DIR}${AGENT_PROMPT_FILE}"`
+    : `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
   return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
@@ -374,7 +378,8 @@ export async function launchClaudeOnMachine(
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
-  const projectPrompt = spec.projectRules && d.projectPrompt(spec.projectRules)
+  const projectPrompt =
+    spec.projectRules && d.projectPrompt(spec.projectRules, !!spec.quietTurnEnds)
   return {
     ok: true,
     spawnCwd: opened.spawnCwd,
@@ -403,6 +408,7 @@ export async function launchClaudeOnMachine(
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
             projectPrompt,
+            quietTurnEnds: spec.quietTurnEnds,
             ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
             claudeArgs,
             trustFolder: spec.trustFolder,

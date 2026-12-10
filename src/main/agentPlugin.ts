@@ -110,7 +110,7 @@ export function agentPluginFiles(agents: AgentsMain): Files {
     {
       name: KOLOFT_SKILL,
       description: 'Lets this session use Koloft, the app it runs in.',
-      koloftPromptFor: koloftPrompt
+      koloftPromptFor: (agent, quietTurnEnds) => koloftPrompt(agent, undefined, quietTurnEnds)
     },
     koloftSkillFiles()
   )
@@ -128,15 +128,16 @@ export function docsPluginFiles(agents: AgentsMain): Files {
   )
 }
 
-export const projectPrompt = (agent: BackendId, rules: string): string =>
-  `${koloftPrompt(agent, rules)}\n`
+export const projectPrompt = (agent: BackendId, rules: string, quietTurnEnds = false): string =>
+  `${koloftPrompt(agent, rules, quietTurnEnds)}\n`
 
 export function projectPromptFile(
   agent: BackendId,
   folder: string,
-  rules: string
+  rules: string,
+  quietTurnEnds = false
 ): string | undefined {
-  const text = projectPrompt(agent, rules)
+  const text = projectPrompt(agent, rules, quietTurnEnds)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
   const file = path.join(folder, 'agent-prompts', `${name}.md`)
   try {

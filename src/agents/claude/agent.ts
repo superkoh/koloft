@@ -140,7 +140,9 @@ export const agent = {
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // CC§36
+    endsEachTurnAskingWhenTold: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

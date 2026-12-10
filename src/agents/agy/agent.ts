@@ -145,7 +145,9 @@ export const agent = {
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
     aOneShotRunSometimesAnswersLate: false,
     // AGY§30
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // AGY§36
+    endsEachTurnAskingWhenTold: true
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

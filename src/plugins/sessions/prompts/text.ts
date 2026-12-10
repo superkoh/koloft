@@ -35,6 +35,12 @@ const SHARED_CHECKOUT_RULE =
 const ONE_SESSION_PER_PULL_REQUEST =
   'When work will end in several pull requests, split it by pull request first: each pull request gets its own -w session, whose task covers only that pull request and asks it to push its branch; this session then only plans the order, hands out the work and collects the results. Stacked pull requests (each one built on the one before) go one at a time: start the next session only once the branch it builds on is pushed, and tell it to start its own branch from that one. If you already work in a worktree of your own on such work, even when your task names all of it, make only one pull request yourself, then start the next session the same way and collect its result before you report back.'
 
+// CC§36 AGY§36
+export const ENDING_EVERY_TURN =
+  'End every turn by asking the owner what comes next with {{question-tool}}, in the owner\'s language, also a turn where you only answered a question: do the work, then ask as the last thing in the turn. Offer concrete next steps on the subject you just worked on or discussed, your pick first; never a bare "something else" or "nothing more". Offer closing this session (koloft session close) only once you finished a task the owner gave you, never after only answering; never put closing any session in the first option. Do not ask, and end with your reply alone, when the turn\'s message came from Koloft or from a session you did not start (it starts with "(From Koloft:)" or "(From the session"), or while a session you started or a background command you ran is still working.'
+
+export const ENDING_A_TURN_SLOT = 'session-ending-a-turn'
+
 export const WAITING_QUESTION_TOOL = ofEachAgent((b) => agentManifest(b).questionToolName)
 
 const SESSION_PROMPT = `You are running inside Koloft, an app that runs and manages coding sessions for its owner (the person you work for). Run "koloft help" in your shell to see what Koloft lets you do{{session-opening}}.
@@ -53,6 +59,11 @@ ${REMEMBER_FOR_THIS_WORKSPACE}{{session-questions}}`
 
 export const TEXT: readonly TextBlock[] = [
   { slot: 'session', text: SESSION_PROMPT },
+  {
+    slot: ENDING_A_TURN_SLOT,
+    whenAgentFlag: 'endsEachTurnAskingWhenTold',
+    text: `\n\nENDING A TURN\n\n${ENDING_EVERY_TURN}`
+  },
   { slot: 'helper-rule-own-worktree', text: OWN_WORKTREE_RULE },
   {
     slot: 'helper-rule-shared-checkout',

@@ -135,7 +135,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       said({ type: 'thinking', thinking: '', signature: 'sig' }, 2),
       said({ type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }, 3),
       toolResult(4),
-      said({ type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' }, 5),
+      said(
+        { type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' },
+        5
+      ),
       said(ask, 6)
     ])
     const [turn] = await transcriptTurns(file, 1)

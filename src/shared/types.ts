@@ -561,6 +561,7 @@ export interface CreateTabOptions {
   ownerText?: string
   ownerWords?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   trustFolder?: boolean
 }
 
@@ -1618,6 +1619,7 @@ export interface SessionResumeRequest {
   rebuild?: { worktreePath: string; branch: string; baseRef: string }
   role?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   permission?: LaunchPermission
   trustFolder?: boolean
   model?: string

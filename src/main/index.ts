@@ -499,6 +499,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
 }
 const backendHooks: PluginStartDeps['sessions']['backendHooks'] = {}
 backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
+backendHooks.endsItsTurnsQuietly = (sessionId) =>
+  startedSessions.parentOfRow(sessionId) !== undefined || !!cronRunner?.ranTheSession(sessionId)
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
@@ -4498,7 +4500,8 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
       permission: req.permission,
       firstPrompt: req.firstPrompt,
       name: req.name,
-      scheduled: true
+      scheduled: true,
+      quietTurnEnds: true
     }
     const tabId = await launchQuietTab(options, req.name, { jobId: req.jobId })
     return tabId ? { ok: true, tabId, ...(note && { note }) } : { ok: false }

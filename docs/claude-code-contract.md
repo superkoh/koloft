@@ -6493,3 +6493,28 @@ record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-cla
 Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
 reads a worded `thinking` block as an `assistant` line, like a `text` block, so
 `koloft session read`, a reply handed to the session that asked, and Discord carry it.
+
+## §36 Told in its instructions to end each turn asking, it asks
+
+2026-12-09 and 12-10, CC 2.1.341, the real model, a bench outside the repo: Koloft's
+session prompt as `--append-system-prompt-file`, with the sentence `ENDING_EVERY_TURN`
+(`src/plugins/sessions/prompts/text.ts`) appended last under the heading `ENDING A TURN`,
+or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask, concrete options, no "close this session" | 0/6 | 6/6, options right 6/6 |
+| four messages in a row | ask each time | not run | 12/12 |
+| a session it started still works | not ask | not run | 6/6 |
+| a background command still runs | not ask | not run | 6/6 |
+| woken by another session's message | not ask | not run | 6/6 |
+| woken by a `(From Koloft:)` message | not ask | not run | 6/6 |
+| the session it started reported back | ask | not run | 6/6 |
+
+- It asks as the last thing in the turn, after its reply; about half the replies written
+  after a tool landed in a `thinking` block (§35).
+- Not run: a message from Koloft that tells it to ask (Koloft's nudge, or its "ask your
+  question again"), with the sentence in place.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.

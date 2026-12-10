@@ -127,7 +127,7 @@ export interface StoredSessionDeps {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string): string
+  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
   fallbackBin?: string
   gitBin?: string
   gitAccounts: { configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv }
@@ -1134,6 +1134,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           rows: req.rows,
           role: req.role,
           conductor: req.conductor,
+          quietTurnEnds: req.quietTurnEnds,
           permission: req.permission ?? m?.permission,
           trustFolder: req.trustFolder,
           model: req.model,
