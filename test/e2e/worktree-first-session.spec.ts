@@ -15,7 +15,6 @@ import {
   resumedId,
   runIn,
   sendShortcut,
-  startSessionIn,
   terminalText,
   waitBooted,
   waitForCalls,
@@ -179,7 +178,10 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await startSessionIn(page, 'ws-a', { method: 'Claude' })
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await dlg.getByRole('textbox').click()
+      await page.keyboard.type('parent')
+      await page.keyboard.press('Enter')
       const parentRow = wsRows(page, 'ws-a').first()
       await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const parentTab = (await parentRow.getAttribute('data-tab-id'))!
