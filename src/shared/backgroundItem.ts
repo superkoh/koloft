@@ -1,0 +1,11 @@
+import type { BackgroundItem } from './types'
+
+export function idleTeammateCount(item: Pick<BackgroundItem, 'label'>): number {
+  return parseInt(item.label, 10) || 1
+}
+
+export function parkedItemName(item: Pick<BackgroundItem, 'kind' | 'label'>): string {
+  if (item.kind !== 'teammate') return `${item.kind} · ${item.label}`
+  const k = idleTeammateCount(item)
+  return `${k} teammate${k === 1 ? '' : 's'} idle`
+}

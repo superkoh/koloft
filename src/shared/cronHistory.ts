@@ -96,12 +96,17 @@ export function sessionsItStartedStillOpen(count: number): string {
     : `${count} sessions it started are still open`
 }
 
+export function stillWaitingOn(what: string): string {
+  return `still waiting on ${what}`
+}
+
 export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string {
   if (run.state !== 'done' || !job.autoClose || !run.closing || run.kept) {
     return LIVE_WORDS[run.state]
   }
   if (run.closing === 'after-sessions-it-started')
     return `done — ${sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)}`
+  if (run.closing === 'after-parked-work') return `done — ${stillWaitingOn(run.waitsOn ?? '')}`
   return run.closing === 'after-background-work' ? 'done — still finishing' : 'done — closing'
 }
 

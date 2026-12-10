@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
 import {
   addRemoteWorkspace,
   installCodexOnFakeRemote,
@@ -1126,6 +1126,68 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await quitAndClose(app)
     }
   })
+
+  for (const left of [
+    { task: '/bg-monitor', what: 'a monitor', waits: /^monitor · tail -f bot\.log$/ },
+    { task: '/loop check the build', what: 'a wakeup', waits: /^monitor · .+/ }
+  ]) {
+    test(`with "Close it" on, a run whose turn ended leaving only ${left.what} that waits stays open and says once what it waits on, does not hold the next run, and closes for good once that is gone`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      gitInit(env.workspaces.a)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const dlg = await openCron(page, 'ws-a')
+        await createClosingJob(dlg, { name: 'Nightly report', task: left.task })
+        await clickRunNow(page, 'Nightly report')
+
+        const waitsOn = (state: string | undefined): string =>
+          state?.replace(/^Done — still waiting on /, '') ?? ''
+        await expect
+          .poll(async () => waitsOn((await histStates(page))[0]), { timeout: 90_000 })
+          .toMatch(left.waits)
+        const what = waitsOn((await histStates(page))[0])
+        await expect(card(page, 'Nightly report').locator('.job-last')).toContainText(
+          `done — still waiting on ${what}`
+        )
+        await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
+        const notClosed = (await osOutlets(app)).notifications.filter((n) =>
+          n.body.startsWith('Finished, but not closed')
+        )
+        expect(notClosed).toEqual([
+          {
+            title: 'Nightly report',
+            body: `Finished, but not closed — still waiting on ${what}`
+          }
+        ])
+
+        await clickRunNow(page, 'Nightly report')
+        await waitForCalls(env, 2)
+        await expect
+          .poll(() => histStates(page), { timeout: 90_000 })
+          .toEqual([`Done — still waiting on ${what}`, `Done — still waiting on ${what}`])
+
+        const tabs = await cronRows(page, 'ws-a').evaluateAll((rows) =>
+          rows.map((r) => r.getAttribute('data-tab-id') ?? '')
+        )
+        expect(tabs).toHaveLength(2)
+        await closeCron(page)
+        for (const tab of tabs)
+          await page.evaluate((id) => window.api.terminal.write(id, '/loop-stop\r'), tab)
+        await expect(cronRows(page, 'ws-a')).toHaveCount(0, { timeout: 90_000 })
+        await openCron(page, 'ws-a')
+        await expect
+          .poll(() => histStates(page), { timeout: 30_000 })
+          .toEqual(['Done — closed itself', 'Done — closed itself'])
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
 
   test(`BB-M37 after a relaunch: ${HELD_FROM_THE_MOMENT_THE_RELAUNCH_REOPENS_IT}`, async ({
     env

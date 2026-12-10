@@ -67,6 +67,7 @@ function makeHarness(
     folders: string[]
     branches: string[] | null
     busy: boolean
+    parked: string[]
     turnUnderWay: boolean
     left: string[]
     startedOpen: number
@@ -103,6 +104,7 @@ function makeHarness(
     folders: [] as string[],
     branches: null as string[] | null,
     busy: false,
+    parked: [] as string[],
     turnUnderWay: false,
     left: [] as string[],
     startedOpen: 0,
@@ -153,6 +155,7 @@ function makeHarness(
     launch,
     killTab,
     stillWorking: async () => flags.busy,
+    parkedWork: () => flags.parked,
     whatIsLeft: async () => flags.left,
     sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
@@ -1128,6 +1131,41 @@ describe('CronRunner — a live run growing up', () => {
       ['finished', 'sess-1']
     ])
     expect(h.runner.state().live).toEqual([])
+  })
+
+  it('with "Close it" on, a finished run whose background holds only work that waits stays open, says once what it waits on, lets the next run start, and closes for good once that work is gone', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.busy = true
+    h.flags.parked = ['monitor · tail -f bot.log']
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    await h.fireTimers(T0 + 1 * MIN)
+
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still waiting on monitor · tail -f bot.log'
+    )
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — still waiting on monitor · tail -f bot.log']
+    ])
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound('tab-2', 'sess-2')
+
+    h.flags.parked = ['monitor · tail -f bot.log', 'server · npm run dev']
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.runner.state().live.find((l) => l.tabId === 'tab-1')).toMatchObject({
+      closing: 'after-parked-work',
+      waitsOn: 'monitor · tail -f bot.log, server · npm run dev'
+    })
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    h.flags.parked = []
+    h.flags.busy = false
+    await h.fireTimers(T0 + 3 * MIN)
+    expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-1'])
+    expect(h.jobs[0].history[0]).toMatchObject({ state: 'finished', sessionId: 'sess-1' })
   })
 
   it('a run still working stays the last run when a later tick was skipped, missed or could not start, as those ticks never ran', () => {
