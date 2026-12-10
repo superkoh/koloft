@@ -48,6 +48,20 @@ const IDLE_TO_SLEEP_MS = 3000
 const ROOM_FOR_A_WRONG_RESTART_MS = 2000
 const ON_THE_MACHINE_WITHIN_MS = 60_000
 
+function screenModes(page: Page, tabId: string): Promise<Record<string, unknown>> {
+  return page.evaluate((id) => {
+    const term = (
+      window as unknown as {
+        __koloftTerms: Record<
+          string,
+          { modes: Record<string, unknown>; buffer: { active: { type: string } } }
+        >
+      }
+    ).__koloftTerms[id]
+    return { buffer: term.buffer.active.type, ...term.modes }
+  }, tabId)
+}
+
 // PLATFORM§18
 function inRenderer<T>(app: ElectronApplication, expr: string): Promise<T> {
   return app.evaluate(
@@ -58,7 +72,7 @@ function inRenderer<T>(app: ElectronApplication, expr: string): Promise<T> {
 }
 
 test.describe("a renderer reload re-adopts main's live ptys instead of orphaning them, proven on process boundaries rather than DOM", () => {
-  test('T-REL-01: a reload re-adopts the session — same pty, one claude, repaint, typing works', async ({
+  test('T-REL-01: a reload re-adopts the session — same pty, one claude, repaint, the terminal modes it set, typing works', async ({
     page,
     env
   }) => {
@@ -69,11 +83,14 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
     const idsBefore = await termIds(page)
     expect(idsBefore).toHaveLength(1)
     const row = wsRows(page, 'ws-a').first()
+    const modesBefore = await screenModes(page, idsBefore[0])
+    expect(modesBefore).toMatchObject({ bracketedPasteMode: true })
 
     await page.reload()
     await waitBooted(page)
     await expect.poll(() => termIds(page), { timeout: 30_000 }).toEqual(idsBefore)
     await expect(centerTerm(page)).toContainText('[fake-claude] winch', { timeout: 30_000 })
+    expect(await screenModes(page, idsBefore[0])).toEqual(modesBefore)
 
     await expect(row).not.toHaveClass(/\bcold\b/)
     await row.click()
@@ -527,7 +544,7 @@ async function reloadKeepsItAsleepAndAClickWakesIt(
 
 test.describe('every other kind of session tab is re-adopted by a reload just as a local Claude Code tab is', () => {
   for (const kind of TAB_KINDS) {
-    test(`T-REL-07: a reload re-adopts a ${kindName(kind)} tab — same terminal, the same agent process, nothing launched or attached again, and typing reaches the agent`, async ({
+    test(`T-REL-07: a reload re-adopts a ${kindName(kind)} tab — same terminal, the same agent process, nothing launched or attached again, the terminal modes it set, and typing reaches the agent`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -542,12 +559,14 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
         expect(links).toBe(kind.remote ? 1 : 0)
         const holders = tab.holders()
         expect(holders.every((pid) => stillThisTestsProcess(env, pid))).toBe(true)
+        const modesBefore = await screenModes(page, tab.tabId)
 
         await page.reload()
         await waitBooted(page)
         await expect.poll(() => termIds(page), { timeout: 30_000 }).toEqual(idsBefore)
         await expect(row).not.toHaveClass(/\bcold\b/)
         await switchToRow(page, row)
+        await expect.poll(() => screenModes(page, tab.tabId)).toEqual(modesBefore)
         await page.waitForTimeout(ROOM_FOR_A_WRONG_FORCE_CLOSE_MODAL_MS)
         await expect(page.locator('.modal')).toHaveCount(0)
 

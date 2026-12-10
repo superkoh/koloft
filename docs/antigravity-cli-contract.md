@@ -3002,3 +3002,16 @@ the last clause it asked even when the task said not to, which CC did not (CC§3
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
 (`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
+
+## §38 A resize redraws the screen but does not set the full screen again
+
+2026-12-08, agy 1.5.27, the real binary against a local stand-in model server; Koloft's
+main process wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach
+probe, outside the repo), re-read 2026-12-10. At start agy sets `?1049h ?2004h ?1004h
+?1003h ?1006h ?1002h`. After a one-row shrink and the size put back (ADR-0007) it redraws,
+but never sends `?1049h` again: a terminal that starts empty then shows agy on the main
+screen. Which of its other modes it sends again was not pinned down: the bytes after the
+resize also hold that probe's own later steps.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
+ledger §39 says.

@@ -6778,3 +6778,23 @@ decide and with a clear fork were run; a task done with a harmless remark was no
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/claude/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
 (`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
+
+## §39 A resize redraws the screen and sends the mouse modes again, never the full screen, bracketed paste or focus reports
+
+2026-12-08, CC 2.1.340, the real binary with a made-up key and a seeded 600-turn
+transcript, `tui: "fullscreen"`, and again in the default `tui`; Koloft's main process
+wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach probe, outside
+the repo), re-read 2026-12-10. At start CC sets `?2004h ?2031h ?1004h ?1049h ?1000h
+?1002h ?1003h ?1006h`. After a one-row shrink and the size put back (ADR-0007) it redraws
+the whole screen and sends `?1000h ?1002h ?1003h ?1006h` again, but not `?1049h`,
+`?2031h` or `?1004h`; it sent `?2004h` again only at a later redraw (once 8.5 s later,
+after a scroll). In the default `tui` it sends neither `?2031h` nor `?1004h` again.
+
+So a terminal that starts empty after a window reload draws CC's full screen on the main
+screen, takes a multi-line paste unbracketed (seen 2026-12-10 with the e2e fake, which
+also sets `?2004h` only once: the paste's first line went in as a prompt of its own), and
+reports neither focus nor a colour-scheme change.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), kept per tab by
+`TerminalOutput` (`src/main/flowControl.ts`), which hands a new view the modes it would
+otherwise miss, ahead of any output.

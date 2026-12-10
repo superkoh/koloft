@@ -9,6 +9,7 @@ export const PTY_OUTPUT_COALESCE_OFF_SCREEN_MS = 200
 
 import type { FlowStats } from '@shared/types'
 import { endsMidPair } from '@shared/utf16'
+import { TerminalModes } from './terminalModes'
 
 export interface FlowGateCallbacks {
   onPause(): void
@@ -148,10 +149,17 @@ export class TerminalOutput {
   private readonly tabs = new Map<string, TabOutput>()
   private readonly gates = new Map<string, FlowGate>()
   private readonly offScreen = new Set<string>()
+  private readonly modesNoViewWillGet = new Map<string, TerminalModes>()
 
   constructor(private readonly d: TerminalOutputDeps) {}
 
   attach(id: string): void {
+    const modes = this.modesNoViewWillGet.get(id)?.replay()
+    if (modes) {
+      const tab = this.tab(id)
+      tab.chunks.unshift(modes)
+      tab.units += modes.length
+    }
     this.gate(id).attach()
     this.wake(id)
   }
@@ -170,12 +178,8 @@ export class TerminalOutput {
   }
 
   push(id: string, data: string): void {
-    if (!this.d.rendererUp()) return
-    let tab = this.tabs.get(id)
-    if (!tab) {
-      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
-      this.tabs.set(id, tab)
-    }
+    if (!this.d.rendererUp()) return this.gone(id, data)
+    const tab = this.tab(id)
     tab.chunks.push(data)
     tab.units += data.length
     const offScreen = this.offScreen.has(id)
@@ -209,14 +213,33 @@ export class TerminalOutput {
     this.drop(id, showTheRest)
     this.gates.get(id)?.reset()
     this.gates.delete(id)
+    this.modesNoViewWillGet.delete(id)
   }
 
   clear(): void {
-    for (const tab of this.tabs.values()) if (tab.timer) clearTimeout(tab.timer)
+    for (const [id, tab] of this.tabs) {
+      if (tab.timer) clearTimeout(tab.timer)
+      for (const chunk of tab.chunks) this.gone(id, chunk)
+    }
     this.tabs.clear()
     for (const gate of this.gates.values()) gate.reset()
     this.gates.clear()
     this.offScreen.clear()
+  }
+
+  private tab(id: string): TabOutput {
+    let tab = this.tabs.get(id)
+    if (!tab) {
+      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
+      this.tabs.set(id, tab)
+    }
+    return tab
+  }
+
+  private gone(id: string, data: string): void {
+    let modes = this.modesNoViewWillGet.get(id)
+    if (!modes) this.modesNoViewWillGet.set(id, (modes = new TerminalModes()))
+    modes.read(data)
   }
 
   private gate(id: string): FlowGate {
@@ -247,6 +270,7 @@ export class TerminalOutput {
     if (tab.timer) clearTimeout(tab.timer)
     this.tabs.delete(id)
     while (showTheRest && tab.units) this.d.send(id, takeSlice(tab))
+    for (const chunk of tab.chunks) this.gone(id, chunk)
   }
 
   private schedule(id: string, tab: TabOutput, ms: number): void {
@@ -260,10 +284,16 @@ export class TerminalOutput {
     const gate = this.gate(id)
     if (!gate.maySend()) {
       if (gate.isAttached()) gate.onBacklog(tab.units)
-      else while (tab.units > HELD_FOR_AN_UNSEEN_TAB_MAX) tab.units -= tab.chunks.shift()!.length
+      else
+        while (tab.units > HELD_FOR_AN_UNSEEN_TAB_MAX) {
+          const oldest = tab.chunks.shift()!
+          tab.units -= oldest.length
+          this.gone(id, oldest)
+        }
       return
     }
     const slice = takeSlice(tab)
+    this.gone(id, slice)
     if (!this.d.send(id, slice)) {
       gate.reset()
       this.drop(id, false)
