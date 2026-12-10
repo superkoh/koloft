@@ -134,6 +134,8 @@ const ACCOUNT_MAIN_ALREADY_PICKED = {
 }
 const NO_ACCOUNT_PICKED_YET = { KOLOFT_ACCOUNT_PICKED: '', CLAUDE_CODE_OAUTH_TOKEN: '' }
 
+const GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS = 14_000
+
 function runShim(
   args: string[],
   extraEnv: Record<string, string> = {},
@@ -593,7 +595,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
   })
 
   // ADR-0030
-  it('res timeout → refused with the reason, and the req best-effort removed', () => {
+  it('res timeout → it waits out the pick and the sealed read (~8 s), then refuses with the reason rather than hanging, and the req best-effort removed', () => {
     const t0 = Date.now()
     const r = runShim([], {
       ...NO_ACCOUNT_PICKED_YET,
@@ -601,12 +603,13 @@ describe('claude shim (multi-account pick section — U5)', () => {
       KOLOFT_PID: String(process.pid)
     })
     const elapsed = Date.now() - t0
-    expect(elapsed).toBeGreaterThan(2500)
+    expect(elapsed).toBeGreaterThan(7_500)
+    expect(elapsed).toBeLessThan(GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS)
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
     expect(startedClaude(r)).toBe(false)
     expect(r.stderr).toContain('took too long')
     expect(fs.readdirSync(pickDir).filter((f) => f.startsWith('req-'))).toHaveLength(0)
-  }, 15_000)
+  }, 20_000)
 
   // ADR-0030
   it('missing keychain entry → refused with the reason, claude never starts', async () => {

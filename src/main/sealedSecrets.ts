@@ -30,6 +30,20 @@ export async function sealedRead(service: string, account: string): Promise<Seal
   return { found: opened.result }
 }
 
+async function onDisk(
+  target: string,
+  flags: 'w' | 'r',
+  work: (handle: fs.promises.FileHandle) => Promise<void>
+): Promise<void> {
+  const handle = await fs.promises.open(target, flags, 0o600)
+  try {
+    await work(handle)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
 export async function sealedWrite(
   service: string,
   account: string,
@@ -40,8 +54,9 @@ export async function sealedWrite(
   try {
     const sealed = await safeStorage.encryptStringAsync(secret)
     await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
-    await fs.promises.writeFile(tmp, sealed, { mode: 0o600 })
+    await onDisk(tmp, 'w', (handle) => handle.writeFile(sealed))
     await fs.promises.rename(tmp, file)
+    await onDisk(path.dirname(file), 'r', async () => {})
     return true
   } catch {
     await fs.promises.rm(tmp, { force: true }).catch(() => {})

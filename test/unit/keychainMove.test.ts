@@ -198,6 +198,35 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
   })
 
+  it('the sealed file and its folder reach the disk before the older entry is deleted, so a power cut keeps one of them', async () => {
+    fs.mkdirSync(userData, { recursive: true })
+    const probe = await fs.promises.open(userData, 'r')
+    const fileHandle = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
+    await probe.close()
+    const sync = fileHandle.sync
+    const rename = fs.promises.rename
+    const syncs = vi.spyOn(fileHandle, 'sync').mockImplementation(async function (this: unknown) {
+      store.calls.push('sync')
+      return sync.call(this)
+    })
+    const renames = vi
+      .spyOn(fs.promises, 'rename')
+      .mockImplementation(async (from: fs.PathLike, to: fs.PathLike) => {
+        store.calls.push('rename')
+        return rename(from, to)
+      })
+    try {
+      store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+      expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+      expect(
+        store.calls.filter((c) => ['sync', 'rename', 'delete-generic-password'].includes(c))
+      ).toEqual(['sync', 'rename', 'sync', 'delete-generic-password'])
+    } finally {
+      syncs.mockRestore()
+      renames.mockRestore()
+    }
+  })
+
   for (const [step, lock] of [
     ['sealing it fails', 'encrypt'],
     ['reading it back fails', 'decrypt'],
