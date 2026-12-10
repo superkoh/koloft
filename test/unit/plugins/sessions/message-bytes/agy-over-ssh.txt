@@ -102,6 +102,11 @@ delivered: true
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From Koloft:) Could not deliver to Target. <where the owner is>"
 
+=== Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
+delivered: true
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>"
+
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true
 told to the sender later: (nothing)

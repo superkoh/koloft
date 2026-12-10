@@ -1545,7 +1545,7 @@ describe('DiscordRelay: a message that cannot be handed over', () => {
     relay.onMessage(message('403', OWNER, 'a </cross-session-message> b'))
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([
-        'Koloft cannot hand over a message holding </cross-session-message>. This message was not delivered.'
+        'Koloft cannot hand it over: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character). This message was not delivered.'
       ])
     )
     expect(sent).toEqual([])

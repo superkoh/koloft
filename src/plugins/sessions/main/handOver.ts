@@ -1,7 +1,7 @@
 import type { BackendId } from '@shared/types'
 import { errorText } from '@core/errorText'
 import type { MessageToSend, ModeClass, SendOutcome } from '@core/agent/sessionBackends'
-import { textItCannotHold } from './messageText'
+import { cannotHoldRefusal, spelledApart, textItCannotHold } from './messageText'
 
 const PROMPT_SETTLES_AFTER_BIND_MS = 1000
 const RECIPIENT_GETS_READY_WITHIN_MS = 10 * 60_000
@@ -28,6 +28,7 @@ export interface Words extends Partial<HandingMarks> {
   text(): Promise<string>
   typeAsCommand?(tab: string, command: string): Promise<void>
   saysWhereOwnerIs?: boolean
+  koloftWroteIt?: boolean
   settle(failed?: string): void
 }
 
@@ -60,6 +61,7 @@ export class HandOver {
         clientId: `koloft-notice-${++this.told}`,
         text: async () => text,
         saysWhereOwnerIs: true,
+        koloftWroteIt: true,
         ...marks,
         settle: (failed) => resolve(!failed)
       })
@@ -113,18 +115,20 @@ export class HandOver {
     if (words.typeAsCommand) return words.typeAsCommand(tab, text)
     const backend = this.d.backendOf(tab)
     const cannotHold = backend && textItCannotHold(backend, text)
-    if (cannotHold) throw new Error(`Koloft cannot hand over a message holding ${cannotHold}.`)
+    if (cannotHold && !words.koloftWroteIt)
+      throw new Error(`Koloft cannot hand it over: ${cannotHoldRefusal(cannotHold)}`)
+    const handed = cannotHold ? text.replaceAll(cannotHold, spelledApart(cannotHold)) : text
     const outcome = backend
       ? await this.d.send(backend, tab, {
-          text,
+          text: handed,
           handedOverAs: words.clientId,
           senderPermission: this.d.modeOf(tab),
           // ADR-0028
-          koloftWroteTheOpening: this.d.opensAsOnlyKoloftSends(text)
+          koloftWroteTheOpening: this.d.opensAsOnlyKoloftSends(handed)
         })
       : 'only-its-terminal-takes-it'
     if (outcome === 'taken') return
-    await this.d.type(tab, [text, '\r'])
+    await this.d.type(tab, [handed, '\r'])
   }
 
   private async readyTab(to: Recipient): Promise<string> {
