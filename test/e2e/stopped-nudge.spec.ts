@@ -18,6 +18,7 @@ import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
+  closeActiveTab,
   newSessionInWith,
   picksFor,
   processAlive,
@@ -242,7 +243,7 @@ test.describe(() => {
     }
   })
 
-  test('a session the owner is looking at is not told, and is told once they have been away from it for the quiet time', async ({
+  test('a session the owner is looking at is told to ask like any other, but not while words the owner typed sit unsent in its box, and why is written down', async ({
     env
   }) => {
     nudgesAfter(env)
@@ -254,15 +255,19 @@ test.describe(() => {
       const tabId = await startLocalTab(page, 'claude')
       await doesATurnThatEndsAsUsual(page, tabId)
       await expect.poll(() => terminalText(page, tabId), { timeout: 30_000 }).toContain('say hello')
+      await typeInto(page, tabId, 'half a thought')
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await new Promise((r) =>
         setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
       )
       expect(timesToldToAsk('claude', env.home)).toBe(0)
-      fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'idle')
+      await typeInto(page, tabId, '\r')
       await expect
         .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
         .toBe(1)
+      expect(fs.readFileSync(path.join(env.userData, 'nudges.log'), 'utf8')).toMatch(
+        /held: owner-has-unsent-words[\s\S]*told to ask the owner/
+      )
     } finally {
       await quitAndClose(app)
     }
@@ -444,6 +449,63 @@ test.describe(() => {
         await expect(
           page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
         ).toHaveCount(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session whose reply went to the session that started it is not told to ask while that session is open, and is told to ask the owner itself once that session's tab is closed`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const helperRow = page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`)
+        await expect(helperRow).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const notedOfTheHelper = (): string[] => {
+          const log = path.join(env.userData, 'nudges.log')
+          const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
+          return lines.filter((l) => l.includes(helperSessionId))
+        }
+        const noted = (what: string) => (): boolean =>
+          notedOfTheHelper().some((l) => l.endsWith(what))
+        await expect
+          .poll(noted('not told: its-reply-went-to-another-session'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBe(true)
+        expect(noted('told to ask the owner')()).toBe(false)
+
+        await starterRow.click()
+        await expect(starterRow).toHaveClass(/\bactive\b/)
+        await closeActiveTab(app, page)
+        await expect
+          .poll(noted('told to ask the owner'), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBe(true)
+        const home = kind.remote ? machineHome(env) : env.home
+        await expect
+          .poll(() => timesToldToAsk(kind.backend, home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBeGreaterThan(0)
       } finally {
         await quitAndClose(app)
       }

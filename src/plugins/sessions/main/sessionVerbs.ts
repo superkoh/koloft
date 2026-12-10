@@ -987,6 +987,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
+  itsStarterIsGone(tabId: string): boolean
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
@@ -1009,11 +1010,16 @@ export function sessionVerb(d: SessionVerbDeps): {
   const repliesOwed = new RepliesOwed()
   const messagedBy = new Map<string, Set<string>>()
   const starterTurns = new StarterTurns()
-  const openStarterOf = (tab: string): SessionInfo | undefined => {
-    const open = d.allSessions()
-    const me = open.find((s) => s.tabId === tab)
+  const startersOf = (tab: string): { starters: string[]; open: SessionInfo | undefined } => {
+    const sessions = d.allSessions()
+    const me = sessions.find((s) => s.tabId === tab)
     const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
-    return open.find((s) => s.alive && starters.includes(s.sessionId))
+    return { starters, open: sessions.find((s) => s.alive && starters.includes(s.sessionId)) }
+  }
+  const openStarterOf = (tab: string): SessionInfo | undefined => startersOf(tab).open
+  const itsStarterIsGone = (tab: string): boolean => {
+    const { starters, open } = startersOf(tab)
+    return starters.length > 0 && !open
   }
   const messaged = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
@@ -1605,6 +1611,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     waitsOnAnother,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
+    itsStarterIsGone,
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
     messaged,
     sentItself,

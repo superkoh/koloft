@@ -515,19 +515,25 @@ function allSessions(): SessionInfo[] {
 }
 
 const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
+let nudgeLog: ((line: string) => void) | undefined
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
-  watching: watchedTab,
   ownerHasUnsentWords: (tabId) => slashDeps.ownerHasUnsentWords(tabId),
+  ownerPressedEnterAt: (tabId) => enterPressedAt.get(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
     closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
     replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId),
-    openStarter: sessionCommand.openStarterOf(tabId)
+    openStarter: sessionCommand.openStarterOf(tabId),
+    itsStarterIsGone: sessionCommand.itsStarterIsGone(tabId)
   }),
+  note: (tabId, what) => {
+    nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
+    nudgeLog(`${sessionOfTab(tabId)?.sessionId || tabId} ${what}`)
+  },
   tell: (tabId, told) => {
     const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
     if (!backend) return Promise.resolve(false)
