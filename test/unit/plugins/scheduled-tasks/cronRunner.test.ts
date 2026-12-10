@@ -989,6 +989,60 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.jobs[0].history[0].state).toBe('finished')
   })
 
+  it('with "Close it" on, a finished run whose check of its folder or of the sessions it started fails stays open without a word and reads as before, and closes at a later check once the check works', async () => {
+    for (const failing of ['whatIsLeft', 'sessionsItStartedOpen'] as const) {
+      let fails = true
+      const h = makeHarness([makeJob({ autoClose: true })], {
+        [failing]: async () => {
+          if (fails) throw new Error('index.lock exists')
+          return failing === 'whatIsLeft' ? [] : 0
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(h.closeForGood, failing).not.toHaveBeenCalled()
+      expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words, failing).toBe(
+        'done — closing'
+      )
+      expect(h.notify, failing).not.toHaveBeenCalled()
+
+      fails = false
+      await h.fireTimers(T0 + 2 * MIN)
+      expect(h.closeForGood, failing).toHaveBeenCalledTimes(1)
+      expect(h.jobs[0].history[0].state, failing).toBe('finished')
+    }
+  })
+
+  it('with "Close it" on, a run held by sessions it started still reads how many hold it while a later check of them fails, and closes once the check works and none is left', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    fails = true
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+
+    fails = false
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
   it('with "Close it" on, a finished run that would lose work stays open, says what is left once, and closes at a later check once nothing is left', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.left = ['Changes not committed:\n?? report.md']
@@ -1086,6 +1140,55 @@ describe('CronRunner — a live run growing up', () => {
         null
       ])
     }
+  })
+
+  it('the run that started last is the last run, though an earlier run that closed after it started has its line below a later skipped tick', () => {
+    const job = makeJob({
+      schedule: { kind: 'every', n: 1, unit: 'hours' },
+      history: [
+        { dueAt: at(11, 0), state: 'skipped' },
+        { dueAt: at(9, 0), until: at(10, 30), state: 'closed' }
+      ]
+    })
+    const working: LiveRun = {
+      jobId: 'j1',
+      tabId: 'tab-2',
+      state: 'running',
+      startedAt: at(10, 0),
+      dueAt: at(10, 0)
+    }
+    const last = lastRunOf(job, [working], new Date(at(11, 5)))
+    expect([last?.lead, last?.words, last?.earlier]).toEqual([
+      'last run today 10:00 · ',
+      'working',
+      null
+    ])
+  })
+
+  it('a run that ended after a later run started is not the last run, so an open run that started between them stays an earlier run', () => {
+    const job = makeJob({
+      autoClose: true,
+      history: [
+        { dueAt: at(10, 0), until: at(10, 5), state: 'finished' },
+        { dueAt: at(9, 0), until: at(10, 30), state: 'closed' }
+      ]
+    })
+    const heldBySessionsItStarted: LiveRun = {
+      jobId: 'j1',
+      tabId: 'tab-2',
+      state: 'done',
+      startedAt: at(9, 30),
+      dueAt: at(9, 30),
+      letTheNextRunGo: true,
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 1
+    }
+    const last = lastRunOf(job, [heldBySessionsItStarted], new Date(at(11, 0)))
+    expect([last?.lead, last?.words, last?.earlier?.lead]).toEqual([
+      'last run today 10:05 · ',
+      'done — closed itself',
+      'earlier run today 09:30 · '
+    ])
   })
 
   it('the last-run line counts the earlier runs still held open by sessions they started once there are two or more, and names the newest of them', async () => {
