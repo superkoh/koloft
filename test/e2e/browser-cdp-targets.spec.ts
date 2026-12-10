@@ -390,6 +390,47 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
     }
   })
 
+  test('BB-69: an agent clicks and types inside a cross-origin iframe and a same-origin one, and the parent page under them gets none of it', async ({
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const server = await startEchoServer()
+    try {
+      const url = await session(page, env)
+      const counter = `<button id="hit" onclick="document.getElementById('n').textContent = String(Number(document.getElementById('n').textContent) + 1)">hit</button><span id="n">0</span><input id="field">`
+      const crossOrigin = server.localhostUrl('/cross-child')
+      const sameOrigin = server.url('/same-child')
+      server.page('/cross-child', `<body style="margin:30px">${counter}</body>`)
+      server.page('/same-child', `<body style="margin:30px">${counter}</body>`)
+      const parent = server.page(
+        '/both-frames',
+        `<body onclick="document.title = 'parent got a click'"><div style="height:900px">tall</div><iframe src="${sameOrigin}" width="300" height="150" style="border:7px solid #888;padding:23px;margin-left:140px"></iframe><iframe src="${crossOrigin}" width="300" height="150" style="margin-left:90px"></iframe></body>`
+      )
+
+      const browser = await chromium.connectOverCDP(url)
+      try {
+        const p = await browser.contexts()[0].newPage()
+        await p.goto(parent)
+        await expect.poll(() => p.frames().length, { timeout: 30_000 }).toBe(3)
+        for (const childUrl of [crossOrigin, sameOrigin]) {
+          const frame = p.frames().find((f) => f.url() === childUrl)!
+          await frame.click('#hit')
+          await frame.click('#hit')
+          await expect.poll(() => frame.textContent('#n'), { timeout: 10_000 }).toBe('2')
+          await frame.fill('#field', `typed into ${childUrl}`)
+          await frame.press('#field', 'Backspace')
+          expect(await frame.inputValue('#field')).toBe(`typed into ${childUrl}`.slice(0, -1))
+        }
+        expect(await p.title()).not.toBe('parent got a click')
+      } finally {
+        await browser.close().catch(() => {})
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
   test('BB-61: a crash of a driven page is reported, and the tab survives it', async ({
     app,
     page,
