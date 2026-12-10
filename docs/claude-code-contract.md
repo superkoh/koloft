@@ -6583,43 +6583,58 @@ and reports the rest as the turn's `stop`, without first handing back a waiting 
 `src/agents/claude/main/sessionTracker.ts` reads the main thread's `isApiErrorMessage`
 record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
 
-## §35 The model's commands see `KOLOFT_TAB_PASS`, and CC keeps it off disk
+## §35 The model's commands see `KOLOFT_TAB_PASS`, and CC keeps it off disk until a command prints it
 
 2026-12-10, CC 2.1.341: the macOS arm64 build from its versions folder, and the linux-arm64
 build (downloaded from `downloads.claude.ai`) in the e2e SSH lab image with `--network
-none` as the non-root `node` user. Each run: interactive claude in a python pty (160×45),
-a throwaway `HOME` (with a `.zshrc` and `.bashrc` holding an alias, a function and an
+none` as the non-root `node` user. Each run: claude in a python pty (160×45), a
+throwaway `HOME` (with a `.zshrc` and `.bashrc` holding an alias, a function and an
 `export`), `TMPDIR` and project folder, `settings.json` with `apiKeyHelper` giving a
 made-up key, the folder trusted in `.claude.json`, `--strict-mcp-config` with no servers,
 `--dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at a stand-in Messages API on
 localhost. The environment held a random `KOLOFT_TAB_PASS` and `KOLOFT_TAB_ID`. The
 stand-in answered with one Bash call per request: `true`, `env | wc -l`, `sleep 3; true`,
 `printenv KOLOFT_TAB_PASS >/dev/null && echo has-pass`, then text. Every half second
-during the run and once after `/exit`, the probe read every file under the `HOME`,
+during the run and once after claude ended, the probe read every file under the `HOME`,
 `TMPDIR`, the project folder, the files at the top of `/tmp`, and `/tmp/claude-<uid>`,
-looking for either value. Runs: macOS with `SHELL=/bin/zsh` and with `/bin/bash`, and
-`claude -p` with zsh; linux with bash.
+looking for either value. One run each:
+
+| Build | Shell | How it ran and ended |
+| --- | --- | --- |
+| macOS | zsh | interactive, `/exit` |
+| macOS | zsh | interactive, SIGHUP (as a closed tab gets) |
+| macOS | bash | interactive, `/exit` |
+| macOS | zsh | `claude -p`, ended on its own |
+| linux | bash | interactive, `/exit` |
+| linux | bash | interactive inside `tmux -L koloft new-session`, the pass in the tmux server's environment, `/exit` |
+
+Two control runs (macOS zsh, linux bash, interactive) added a last step
+`printenv KOLOFT_TAB_PASS; sleep 3`.
 
 - **The model's Bash commands get `KOLOFT_TAB_PASS`**: the `printenv` step answered
-  `has-pass` on both builds.
+  `has-pass` on every run.
 - **No file holds it when no command prints it**, on every run: not the transcript
   `.jsonl`, `history.jsonl`, `.claude.json`, `~/.claude/sessions/<pid>.json` and its
   `.key`, the shell snapshot, `/tmp/claude-<n>-cwd`, nor the `tasks/*.output` files under
-  `/tmp/claude-<uid>/<project>/<session>/` (macOS) or `$TMPDIR/claude-<uid>/…` (linux).
-  `KOLOFT_TAB_ID` was in none either. The pass was in no request to the API.
+  `/tmp/claude-<uid>/<project>/<session>/` (macOS, whatever `TMPDIR` says) or
+  `$TMPDIR/claude-<uid>/…` (linux). `KOLOFT_TAB_ID` was in none either. The pass was in no
+  request to the API.
 - **The shell snapshot keeps no environment but `PATH`.**
-  `~/.claude/shell-snapshots/snapshot-<shell>-<ms>-<id>.sh` appeared during the session
-  and was gone once claude had exited; it held the rc file's function and setopts and one
-  `export PATH=…`, not the rc file's own `export` nor anything from claude's environment.
-  The two newest of twelve snapshots left in a real `~/.claude/shell-snapshots`, on a Mac
-  whose claude runs in Koloft tabs, held no `KOLOFT_` name at all; the newest exported
-  only `PATH`. `claude -p` wrote no snapshot.
-- **A command that prints it puts it in the transcript.** The control run, which added
-  `printenv KOLOFT_TAB_PASS`, sent the value to the API in the next request and left it in
-  the transcript `.jsonl` alone; the `tasks/*.output` file did not keep it.
-- Not probed: claude inside tmux (a remote tab runs it there; tmux does not change which
-  files claude writes, inferred, not checked), a file that lives less than half a second.
+  `~/.claude/shell-snapshots/snapshot-<shell>-<ms>-<id>.sh` appeared during every run,
+  `claude -p` too, and was gone once claude had ended, after `/exit` and after SIGHUP
+  alike; it held the rc file's function and setopts and one `export PATH=…`, not the rc
+  file's own `export` nor anything from claude's environment. The ten snapshots left in a
+  real `~/.claude/shell-snapshots`, on a Mac whose claude runs in Koloft tabs, held no
+  `KOLOFT_` name at all; the newest exported only `PATH`. That those sessions had a pass
+  in their environment is inferred, not checked.
+- **A command that prints it puts it in two files that outlive the session.** In both
+  control runs the value went to the API in the next request and stayed, after claude
+  ended, in the transcript `.jsonl` and in that command's `tasks/*.output`.
+- Not probed: zsh on linux (the lab image has none), Koloft's own remote launch (the pass
+  carried in its tab's 0600 file, then `tmux set-environment`), a file that lives less
+  than half a second.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, which reaches claude through
-its tab's environment (`src/main/ptyManager.ts`) on this Mac, and through its tmux
-session's environment (`src/main/remote/launch.ts`) on another machine.
+its tab's environment (`src/main/ptyManager.ts`) on this Mac, and on another machine
+through the tab's 0600 pass file that the run script reads and deletes before it starts
+claude, kept also in the tmux session's environment (`src/main/remote/launch.ts`).
