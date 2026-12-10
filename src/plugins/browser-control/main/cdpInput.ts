@@ -51,7 +51,7 @@ function (ev) {
   if (ev.kind === 'mouse') {
     var x = ev.x || 0, y = ev.y || 0
     var el = doc.elementFromPoint(x, y) || doc.documentElement
-    if (frameOwner(el)) return el
+    var into = frameOwner(el)
     var btn = ev.button === 'right' ? 2 : ev.button === 'middle' ? 1 : ev.button === 'back' ? 3 : ev.button === 'forward' ? 4 : 0
     var base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -77,8 +77,13 @@ function (ev) {
         el.dispatchEvent(new MouseEvent('mouseenter', Object.assign({}, base, { bubbles: false })))
         w.__koloftHover = el
       }
+      if (into) return el
       fire('pointermove'); fire('mousemove')
       return true
+    }
+    if (into) {
+      if (ev.type === 'mousePressed') { try { el.focus({ preventScroll: true }) } catch (e) {} }
+      return el
     }
     if (ev.type === 'mousePressed') {
       fire('pointerdown')
@@ -271,8 +276,10 @@ export async function emulateInput(
   params: unknown,
   sessionId: string | undefined
 ): Promise<void> {
+  const mouse = method === 'Input.dispatchMouseEvent'
   let place: Place = { sessionId }
   let p = (params ?? {}) as MouseParams
+  let inSessionRoot = { x: p.x ?? 0, y: p.y ?? 0 }
   for (;;) {
     const expression = inputEmulation(method, p)
     if (!expression) return
@@ -281,21 +288,21 @@ export async function emulateInput(
     }
     const owner = answer?.result?.subtype === 'node' ? answer.result.objectId : undefined
     if (!owner) return
+    const on = place.sessionId
     const [described, box] = (await Promise.all([
-      routes.send('DOM.describeNode', { objectId: owner }, place.sessionId),
-      routes.send('DOM.getBoxModel', { objectId: owner }, place.sessionId)
+      routes.send('DOM.describeNode', { objectId: owner }, on),
+      mouse ? routes.send('DOM.getBoxModel', { objectId: owner }, on) : null
     ]).finally(
-      () =>
-        void routes
-          .send('Runtime.releaseObject', { objectId: owner }, place.sessionId)
-          .catch(() => {})
-    )) as [{ node: { frameId?: string } }, { model: { content: number[] } }]
+      () => void routes.send('Runtime.releaseObject', { objectId: owner }, on).catch(() => {})
+    )) as [{ node: { frameId?: string } }, { model: { content: number[] } } | null]
     const frameId = described.node.frameId
     if (!frameId) return
-    const [left = 0, top = 0] = box.model.content
-    if (p.x !== undefined || p.y !== undefined)
-      p = { ...p, x: (p.x ?? 0) - left, y: (p.y ?? 0) - top }
     const own = routes.sessionOfFrame(frameId)
-    place = own ? { sessionId: own } : { sessionId: place.sessionId, frameId }
+    if (box) {
+      const [left = 0, top = 0] = box.model.content
+      p = { ...p, x: inSessionRoot.x - left, y: inSessionRoot.y - top }
+      if (own) inSessionRoot = { x: p.x ?? 0, y: p.y ?? 0 }
+    }
+    place = own ? { sessionId: own } : { sessionId: on, frameId }
   }
 }

@@ -1139,10 +1139,17 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   - `Runtime.evaluate` handing back that `<iframe>` as a node, `DOM.describeNode
     {objectId}` gives the frame's id in `node.frameId` (for the out-of-process frame,
     its target id, the one in the client's `Target.attachedToTarget`), and
-    `DOM.getBoxModel {objectId}`'s `content` quad its place in the parent's viewport.
-    The same script, run with the point less that offset on the frame's own session
-    (out of process) or in `Page.createIsolatedWorld {frameId}` (same origin), clicked
-    and typed in the frame.
+    `DOM.getBoxModel {objectId}`'s `content` quad its place in the viewport of the
+    topmost frame of that process, not of the frame that holds it: for a same-origin
+    iframe inside a same-origin iframe, taking the outer frame's corner off first and
+    then the inner one's missed the button; taking only the inner one's corner off
+    the top page's point hit it. The same script, run with the point so moved on the
+    frame's own session (out of process, where its own viewport starts again) or in
+    `Page.createIsolatedWorld {frameId}` (same process), clicked and typed in the frame.
+  - A click inside a frame leaves the parent's `document.activeElement` where it was
+    unless something focuses the `<iframe>`: with an `<input>` of the parent focused,
+    a click on plain text in the frame and then `keyboard.type` put the text in the
+    parent's input. `focus()` on the `<iframe>` at the press moved it there.
   - On the out-of-process frame's session, `execCommand('insertText')` in its focused
     field typed, but `execCommand('delete')` for a Backspace removed nothing until
     `Emulation.setFocusEmulationEnabled {enabled: true}` was sent on that session too
