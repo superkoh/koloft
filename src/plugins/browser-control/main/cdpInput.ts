@@ -47,7 +47,8 @@ function (ev) {
 
   var mods = ev.modifiers || 0
   var alt = !!(mods & 1), ctrl = !!(mods & 2), meta = !!(mods & 4), shift = !!(mods & 8)
-  if (ev.kind === 'insert') return frameOwner(a) ? a : insert(ev.text)
+  if ((ev.kind === 'insert' || ev.kind === 'key') && frameOwner(a)) return a
+  if (ev.kind === 'insert') return insert(ev.text)
   if (ev.kind === 'mouse') {
     var x = ev.x || 0, y = ev.y || 0
     var el = doc.elementFromPoint(x, y) || doc.documentElement
@@ -121,7 +122,6 @@ function (ev) {
     return true
   }
   if (ev.kind !== 'key') return true
-  if (frameOwner(a)) return a
   var init = {
     key: ev.key || '', code: ev.code || '', bubbles: true, cancelable: true, composed: true,
     altKey: alt, ctrlKey: ctrl, metaKey: meta, shiftKey: shift,
@@ -220,20 +220,13 @@ function inputEmulation(method: string, params: unknown): string | null {
   return `(${EMULATOR})(${JSON.stringify(ev)})`
 }
 
-const EMULATED_INPUT = new Set([
-  'Input.insertText',
-  'Input.dispatchKeyEvent',
-  'Input.imeSetComposition',
-  'Input.dispatchMouseEvent'
-])
-
 export function emulatesInput(method: string): boolean {
-  return EMULATED_INPUT.has(method)
+  return inputEmulation(method, {}) !== null
 }
 
 export interface FrameRoutes {
   send(method: string, params: object, sessionId: string | undefined): Promise<unknown>
-  sessionOfFrame(frameId: string): string | undefined
+  frameSessions: Map<string, string>
   inputWorlds: Map<string, number>
 }
 
@@ -251,7 +244,7 @@ async function evaluateAt(routes: FrameRoutes, place: Place, expression: string)
       contextId === undefined ? { expression } : { expression, contextId },
       place.sessionId
     )
-  if (!place.frameId) return await run()
+  if (!place.frameId) return run()
   const known = routes.inputWorlds.get(place.frameId)
   if (known !== undefined) {
     try {
@@ -268,9 +261,8 @@ async function evaluateAt(routes: FrameRoutes, place: Place, expression: string)
     )
     .catch(() => null)) as { executionContextId: number } | null
   if (!world) return null
-  const { executionContextId } = world
-  routes.inputWorlds.set(place.frameId, executionContextId)
-  return await run(executionContextId)
+  routes.inputWorlds.set(place.frameId, world.executionContextId)
+  return run(world.executionContextId)
 }
 
 // PLATFORM§16
@@ -285,8 +277,7 @@ export async function emulateInput(
   let p = (params ?? {}) as MouseParams
   let inSessionRoot = { x: p.x ?? 0, y: p.y ?? 0 }
   for (;;) {
-    const expression = inputEmulation(method, p)
-    if (!expression) return
+    const expression = inputEmulation(method, p) as string
     const answer = (await evaluateAt(routes, place, expression)) as {
       result?: { subtype?: string; objectId?: string }
     }
@@ -301,11 +292,13 @@ export async function emulateInput(
     )) as [{ node: { frameId?: string } }, { model: { content: number[] } } | null]
     const frameId = described.node.frameId
     if (!frameId) return
-    const own = routes.sessionOfFrame(frameId)
+    const own = routes.frameSessions.get(frameId)
     if (box) {
       const [left = 0, top = 0] = box.model.content
-      p = { ...p, x: inSessionRoot.x - left, y: inSessionRoot.y - top }
-      if (own) inSessionRoot = { x: p.x ?? 0, y: p.y ?? 0 }
+      const x = inSessionRoot.x - left
+      const y = inSessionRoot.y - top
+      p = { ...p, x, y }
+      if (own) inSessionRoot = { x, y }
     }
     place = own ? { sessionId: own } : { sessionId: on, frameId }
   }

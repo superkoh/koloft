@@ -451,7 +451,7 @@ function backendFor(client: Client): RelayBackend {
       ? emulateInput(
           {
             send,
-            sessionOfFrame: (id) => held?.frameSessions.get(id),
+            frameSessions: held?.frameSessions ?? new Map(),
             inputWorlds: held?.inputWorlds ?? new Map()
           },
           method,
