@@ -1,13 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { OnlyWaiting } from '../../../../src/plugins/sessions/main/onlyWaiting'
+import {
+  OnlyWaiting,
+  TOLD_AGAIN_AFTER_A_FAILED_TELL_MS
+} from '../../../../src/plugins/sessions/main/onlyWaiting'
 import type { BackgroundItem } from '../../../../src/shared/types'
 
-const waits = (id: string, label = `until [ -f ${id} ]; do sleep 15; done`): BackgroundItem => ({
+const waits = (id: string, quietMs = 30 * 60_000): BackgroundItem => ({
   id,
   kind: 'command',
-  label,
+  label: `until [ -f ${id} ]; do sleep 15; done`,
   state: 'working',
-  quietMs: 30 * 60_000
+  quietMs
 })
 const busy = (id: string): BackgroundItem => ({
   id,
@@ -18,6 +21,7 @@ const busy = (id: string): BackgroundItem => ({
 
 function world(background: BackgroundItem[]) {
   const state = {
+    now: 1_000,
     background,
     held: true,
     unsentWords: false,
@@ -28,6 +32,7 @@ function world(background: BackgroundItem[]) {
   const toldToCheck = new Set<string>()
   let answer: () => void = () => {}
   const onlyWaiting = new OnlyWaiting({
+    now: () => state.now,
     tabs: () => [{ tabId: 't1', background: state.background }],
     heldOnlyByItsBackground: () => state.held,
     ownerHasUnsentWords: () => state.unsentWords,
@@ -48,14 +53,19 @@ function world(background: BackgroundItem[]) {
 }
 
 describe('OnlyWaiting — a session held only by commands that just wait is told, once, to check them', () => {
-  it('names each command that only waits, and none that works, in one message', async () => {
-    const { told, onlyWaiting, theTellAnswered } = world([waits('b1'), busy('b2'), waits('b3')])
+  it('names each command that only waits, and none that works, in one message that says how long the most recent of them has been quiet', async () => {
+    const { told, onlyWaiting, theTellAnswered } = world([
+      waits('b1', 13 * 3600_000),
+      busy('b2'),
+      waits('b3', 42 * 60_000)
+    ])
     onlyWaiting.check()
     await theTellAnswered()
     expect(told).toHaveLength(1)
     expect(told[0][1]).toContain('- b1 · until [ -f b1 ]; do sleep 15; done')
     expect(told[0][1]).toContain('- b3 · until [ -f b3 ]; do sleep 15; done')
     expect(told[0][1]).not.toContain('b2')
+    expect(told[0][1]).toContain('printed nothing for 42 minutes')
   })
 
   it('tells each command once: not again while the telling is on its way, nor after it arrived', async () => {
@@ -96,13 +106,17 @@ describe('OnlyWaiting — a session held only by commands that just wait is told
     expect(told).toHaveLength(1)
   })
 
-  it('a telling that did not arrive leaves the command untold, so it is told at the next chance', async () => {
+  it('a telling that did not arrive leaves the command untold, and it is tried again only after a long pause, not at every check', async () => {
     const { state, told, toldToCheck, onlyWaiting, theTellAnswered } = world([waits('b1')])
     state.takesWhatItIsTold = false
     onlyWaiting.check()
     await theTellAnswered()
     expect(toldToCheck.size).toBe(0)
     state.takesWhatItIsTold = true
+    state.now += TOLD_AGAIN_AFTER_A_FAILED_TELL_MS - 1
+    onlyWaiting.check()
+    expect(told).toHaveLength(1)
+    state.now += 1
     onlyWaiting.check()
     await theTellAnswered()
     expect(told).toHaveLength(2)

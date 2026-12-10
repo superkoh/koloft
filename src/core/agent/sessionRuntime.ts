@@ -156,8 +156,8 @@ export class SessionRuntime extends EventEmitter<{
   }
 
   toldToCheck(tabId: string, ids: readonly string[]): void {
-    const told = this.entry(tabId).toldToCheck
-    for (const id of ids) told.add(id)
+    const told = this.entries.get(tabId)?.toldToCheck
+    for (const id of ids) told?.add(id)
   }
 
   wasToldToCheck(tabId: string, id: string): boolean {

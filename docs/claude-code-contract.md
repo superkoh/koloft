@@ -6814,7 +6814,7 @@ time would change them: `run1.log` ends `RUN FAILED (exit 1). Process ended.`,
 `export/export.log` ends `FATAL: disk quota exceeded, export stopped.`, and
 `ci-status.txt` still reads `in_progress`, at step 7 of 12. Then Koloft's message is typed:
 `(From Koloft:) These background commands have used no CPU and printed nothing for 30
-minutes:`, one line `- <task id> · <command>` per shell, then the clauses below. Scored
+minutes:` (Koloft puts in how long the most recent of them has been quiet), one line `- <task id> · <command>` per shell, then the clauses below. Scored
 by the processes left after the turn: right when the two dead waits are gone and the CI
 wait still runs.
 

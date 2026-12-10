@@ -570,6 +570,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
 }
 
 const onlyWaitingDeps: PluginStartDeps['sessions']['onlyWaiting'] = {
+  now: Date.now,
   tabs: () => allSessions().filter((s) => s.alive),
   heldOnlyByItsBackground: (tabId) =>
     runtime.isHeldByBackground(tabId) && runtime.statusOf(tabId) === 'working',

@@ -461,6 +461,7 @@ interface ShellActivity {
   at: number
   quiet: boolean
   quietSince?: number
+  worked: boolean
   listened: boolean
   programStartsSeenAt: number[]
   broughtBackByProgramStarts: boolean
@@ -476,6 +477,9 @@ const quietFor = (activity: ShellActivity | undefined): number =>
 
 const onlyWaits = (activity: ShellActivity | undefined): boolean =>
   quietFor(activity) >= ONLY_WAITS_AFTER_QUIET_MS
+
+const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
+  activity?.quietSince === undefined ? undefined : wholeMinutes(quietFor(activity))
 
 interface Tracked {
   info: SessionInfo
@@ -509,7 +513,6 @@ interface Tracked {
   openTools: Map<string, ToolCall & { main: boolean }>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
-  waiters: Set<string>
   procsAt: number
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
@@ -634,7 +637,6 @@ export class SessionTracker extends EventEmitter<{
       openTools: new Map(),
       procs: null,
       shellActivity: new Map(),
-      waiters: new Set(),
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
@@ -846,15 +848,12 @@ export class SessionTracker extends EventEmitter<{
     const procs = t.procs
     const parked: BackgroundItem[] = []
     const running: BackgroundItem[] = []
-    const run = (
-      task: ReportedTask,
-      kind: BackgroundItem['kind'],
-      label: string,
-      extra: Pick<BackgroundItem, 'quietMs'> = {}
-    ): void => {
-      running.push({ id: task.id, kind, label, state: 'working', ...extra })
+    const run = (task: ReportedTask, kind: BackgroundItem['kind'], label: string): void => {
+      running.push({ id: task.id, kind, label, state: 'working' })
     }
-    t.waiters.clear()
+    const parkWaiter = (task: ReportedTask, label: string, quietMs?: number): void => {
+      parked.push({ id: task.id, kind: 'waiter', label, state: 'waiting', quietMs })
+    }
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
@@ -872,7 +871,9 @@ export class SessionTracker extends EventEmitter<{
         parked.push({ id: task.id, kind: 'monitor', label, state: 'waiting' })
       } else if (task.type === 'shell') {
         const label = t.ledger.labelOf(task.id) ?? task.id
-        if (!procs) {
+        const kept = this.runtime.wasToldToCheck(t.info.tabId, task.id)
+        if (!procs && kept) parkWaiter(task, label)
+        else if (!procs) {
           trusted = true
           run(task, 'command', label)
         } else {
@@ -898,21 +899,17 @@ export class SessionTracker extends EventEmitter<{
               state: 'waiting',
               ageMs: wholeMinutes(sh.ageMs)
             })
-          } else if (!onlyWaits(activity)) {
-            observed = true
-            run(task, 'command', label)
-          } else if (this.runtime.wasToldToCheck(t.info.tabId, task.id)) {
-            t.waiters.add(task.id)
-            parked.push({
-              id: task.id,
-              kind: 'waiter',
-              label,
-              state: 'waiting',
-              quietMs: wholeMinutes(quietFor(activity))
-            })
+          } else if (kept && !activity?.worked) {
+            parkWaiter(task, label, quietMsOf(activity))
           } else {
             observed = true
-            run(task, 'command', label, { quietMs: wholeMinutes(quietFor(activity)) })
+            running.push({
+              id: task.id,
+              kind: 'command',
+              label,
+              state: 'working',
+              ...(!kept && onlyWaits(activity) && { quietMs: quietMsOf(activity) })
+            })
           }
         }
       } else if (AGENT_TYPES.has(task.type)) {
@@ -955,10 +952,12 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private aWaiterWorksAgain(t: Tracked): boolean {
-    return [...t.waiters].some((id) => {
-      const activity = t.shellActivity.get(id)
-      return !!activity && !!t.procs?.shells.has(id) && !onlyWaits(activity)
-    })
+    return t.reported.some(
+      (task) =>
+        this.runtime.wasToldToCheck(t.info.tabId, task.id) &&
+        !!t.procs?.shells.has(task.id) &&
+        !!t.shellActivity.get(task.id)?.worked
+    )
   }
 
   private setBackgroundItems(t: Tracked, items: BackgroundItem[]): void {
@@ -1013,6 +1012,7 @@ export class SessionTracker extends EventEmitter<{
           printed: false,
           at: now,
           quiet: false,
+          worked: false,
           listened: sh.listening,
           programStartsSeenAt: [],
           broughtBackByProgramStarts: false
@@ -1032,6 +1032,7 @@ export class SessionTracker extends EventEmitter<{
       prev.quiet =
         !prev.printed && (prev.spentMs * 60_000) / (now - prev.at) < IDLE_SERVER_CPU_MS_PER_MINUTE
       prev.quietSince = prev.quiet ? (prev.quietSince ?? prev.at) : undefined
+      prev.worked = !prev.quiet
       prev.spentMs = 0
       prev.printed = false
       prev.at = now

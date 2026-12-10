@@ -242,9 +242,12 @@ describe('run-state from the typed task list: each task judged by what it is, an
     }
   }, 12_000)
 
-  it('on a remote tab, a reported shell quiet past the only-waiting mark holds the turn until the session is told to check it, then is parked as waiting, as on a local tab', async () => {
+  it('on a remote tab, a reported shell quiet past the only-waiting mark holds the turn until the session is told to check it, then is parked as waiting, as on a local tab, and stays parked through a spell the machine cannot be reached and after it answers again', async () => {
     const tracker = await remoteTabWithAShell('tabR4', 'until [ -f done ]; do sleep 15; done')
-    const stop = heartbeats(tracker, () => machineSaid([machineShell('btoolu_r')]))
+    let reachable = true
+    const stop = heartbeats(tracker, () =>
+      reachable ? machineSaid([machineShell('btoolu_r')]) : null
+    )
     try {
       await sleep(PROCS_SCAN_MS)
       tracker.setStatus('tabR4', 'working')
@@ -271,10 +274,26 @@ describe('run-state from the typed task list: each task judged by what it is, an
           quietMs: 0
         }
       ])
+      const keptWaiting = [
+        {
+          id: 'btoolu_r',
+          kind: 'waiter',
+          label: 'until [ -f done ]; do sleep 15; done',
+          state: 'waiting'
+        }
+      ]
+      reachable = false
+      await sleep(MACHINE_ANSWER_TRUSTED_MS + SCAN_MS * 2)
+      expect(status(tracker, 'tabR4')).not.toBe('working')
+      expect(parked(tracker, 'tabR4')).toEqual(keptWaiting)
+      reachable = true
+      await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
+      expect(status(tracker, 'tabR4')).not.toBe('working')
+      expect(parked(tracker, 'tabR4')).toMatchObject([{ id: 'btoolu_r', kind: 'waiter' }])
     } finally {
       stop()
     }
-  }, 20_000)
+  }, 30_000)
 
   it("on a remote tab, heartbeats that could not reach the machine keep the machine's last answer, even past the silence cap, and only once that answer is too old to trust is a reported shell held no longer than the silence cap, as before the machine could be asked", async () => {
     const tracker = await remoteTabWithAShell('tabR3', 'npm test')

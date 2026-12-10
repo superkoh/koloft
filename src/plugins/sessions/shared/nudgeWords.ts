@@ -6,8 +6,11 @@ export const askYourQuestionAgain = (questionTool: string, question?: string): s
   (question ? ` Your record of this conversation may not hold it. It was:\n${question}` : '')
 
 // CC§39
-export const checkYourWaitingCommands = (commands: { id: string; label: string }[]): string =>
-  `These background commands have used no CPU and printed nothing for 30 minutes:\n${commands.map((c) => `- ${c.id} · ${c.label}`).join('\n')}\nFor each one, check whether what it waits for can still happen.`
+export const checkYourWaitingCommands = (
+  commands: { id: string; label: string }[],
+  quietMinutes: number
+): string =>
+  `These background commands have used no CPU and printed nothing for ${quietMinutes} minutes:\n${commands.map((c) => `- ${c.id} · ${c.label}`).join('\n')}\nFor each one, check whether what it waits for can still happen.`
 
 export const reportToYourStarter = (starterSessionId: string): string =>
   `You stopped, and the session that started you has not heard how it went. Send it your result, or what you are stuck on: koloft session send ${starterSessionId} "<your result>".`
