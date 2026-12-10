@@ -1,7 +1,7 @@
 # 0057 Scripts Koloft runs outside its own process use a Node shipped in the app
 
 **Constraint**: the packaged app turns off Electron's `RunAsNode` fuse, so its own binary
-can no longer be run as plain Node with `ELECTRON_RUN_AS_NODE=1` (PLATFORM§83). Three
+can no longer be run as plain Node with `ELECTRON_RUN_AS_NODE=1` (PLATFORM§84). Three
 things Koloft hands to other programs were run that way: the Claude Code status line
 wrapper, Antigravity's status line wrapper and the `playwright-cli` command agents call.
 **Decision**: the app ships Node's own darwin-arm64 binary, the same major version as

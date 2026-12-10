@@ -7,7 +7,7 @@ import tls from 'tls'
 
 const NATIVE_DIGESTS_KEY = 'KoloftNativeDigests'
 const LAUNCHCTL_ANSWERS_WITHIN_MS = 2000
-// PLATFORM§83
+// PLATFORM§84
 const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
   'remote-debugging-port',
   'remote-debugging-pipe',
@@ -16,7 +16,7 @@ const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
   'renderer-cmd-prefix',
   'utility-cmd-prefix'
 ]
-// PLATFORM§83
+// PLATFORM§84
 const NODE_VARIABLES_THE_FUSE_CLEARS = ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS']
 
 // ADR-0058
@@ -74,7 +74,7 @@ function addCaCertificates(file: string): void {
   }
 }
 
-// PLATFORM§83
+// PLATFORM§84
 export function restoreNodeVariables(launchd: (name: string) => string = fromLaunchd): void {
   for (const name of NODE_VARIABLES_THE_FUSE_CLEARS) {
     if (process.env[name]) continue
@@ -85,7 +85,7 @@ export function restoreNodeVariables(launchd: (name: string) => string = fromLau
 }
 
 export function lockThePackagedApp(): boolean {
-  // PLATFORM§83
+  // PLATFORM§84
   if (process.env.ELECTRON_RUN_AS_NODE) {
     app.exit(1)
     return false

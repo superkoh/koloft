@@ -323,6 +323,50 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  const whatComesWhileATurnWaitsForItsLastWords: [
+    string,
+    (t: SessionTracker, append: (...lines: unknown[]) => void) => void,
+    boolean
+  ][] = [
+    ['the next prompt’s line opens a turn', (_, append) => append(human('hold on', 33)), true],
+    [
+      'only the next prompt’s hook comes before the wait runs out',
+      (t) => t.receive('tabLate', { type: 'prompt' }),
+      true
+    ],
+    [
+      'a bash-mode line, which starts no turn, comes',
+      (_, append) =>
+        append({ type: 'user', message: { role: 'user', content: '<bash-input>ls</bash-input>' } }),
+      false
+    ]
+  ]
+  whatComesWhileATurnWaitsForItsLastWords.forEach(([what, comes, late], n) =>
+    it(`a turn that waits for its last words ${late ? 'says' : 'does not say'} it ended after the next began when ${what}; a turn that ends at its own Stop never says it`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const ended: (boolean | undefined)[] = []
+      tracker.on('turn-ended', (e) => ended.push(e.endedAfterTheNextBegan))
+      tracker.track('tabLate', cwd)
+      const sid = `68300000-000${n}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabLate', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabLate' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabLate', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      comes(tracker, append)
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(1)
+      append(human('next task', 40), said(text('Done.'), 41))
+      tracker.receive('tabLate', { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(2)
+      expect(ended.map(Boolean)).toEqual([late, false])
+    })
+  )
+
   // CC§36
   it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
     const cwd = makeWorkspace({})
@@ -391,7 +435,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
 
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
-    const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
+    const ended: {
+      turn: { said: { text: string }[]; reply: string }
+      endedAfterTheNextBegan?: boolean
+    }[] = []
     let file = ''
 
     async function remoteTurnTab(sid: string): Promise<SessionTracker> {
@@ -539,7 +586,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(replies()).toEqual(['Picked: Green'])
     })
 
-    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one', async () => {
+    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one, and the first says it ended after the next began', async () => {
       const tracker = await remoteTurnTab('99999999-9999-4999-8999-999999999999')
       await stopBeforeAnyLine(tracker)
       append(human('pick a colour', 30), said(text('Picked: Green'), 31), human('pick a size', 40))
@@ -553,6 +600,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small'])
       expect(ended[1].turn.said.map((l) => l.text)).toEqual(['pick a size'])
+      expect(ended.map((e) => !!e.endedAfterTheNextBegan)).toEqual([true, false])
     })
 
     it('two turns whose Stops both come before any of their lines each end on their own, in order', async () => {

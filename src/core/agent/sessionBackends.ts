@@ -137,7 +137,7 @@ export interface SessionLifecycle {
   exited(tabId: string, subject: AttentionSubject): void
   clearAttention(tabId: string, boundTo?: string): void
   open(tabId: string, target: string): void
-  turnEnded(tabId: string, turn: Turn): void
+  turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean): void
   asked(tabId: string, id: string): void
 }
 
@@ -184,7 +184,7 @@ export class SessionBackends {
       case 'open':
         return this.lifecycle.open(tabId, event.target)
       case 'turn-ended':
-        return this.lifecycle.turnEnded(tabId, event.turn)
+        return this.lifecycle.turnEnded(tabId, event.turn, !!event.endedAfterTheNextBegan)
       case 'asked':
         return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':

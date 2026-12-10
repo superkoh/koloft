@@ -510,6 +510,7 @@ interface Tracked {
   endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
   stopsBeforeTheirLines: number[]
   promptSinceLastStop: boolean
+  openWhenTheNextPromptCame?: TalkTurn
   promptedSinceBind: boolean
   historyTurnAwaitsItsStop: boolean
   inode?: number
@@ -527,7 +528,7 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
-  'turn-ended': [{ tabId: string; turn: TalkTurn }]
+  'turn-ended': [{ tabId: string; turn: TalkTurn; endedAfterTheNextBegan?: boolean }]
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
@@ -665,13 +666,17 @@ export class SessionTracker extends EventEmitter<{
       t.idleCompaction = false
     }
     if (event.type === 'prompt' && t) {
+      if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
       if (t.caughtUp) t.historyTurnAwaitsItsStop = false
     }
     if (event.type === 'stop') {
       const hasAPromptOfItsOwn = !!t?.promptSinceLastStop
-      if (t) t.promptSinceLastStop = false
+      if (t) {
+        t.promptSinceLastStop = false
+        t.openWhenTheNextPromptCame = undefined
+      }
       void this.endTurn(tabId, hasAPromptOfItsOwn)
     }
     const turn = turnOf(event)
@@ -821,12 +826,20 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private finishTurn(t: Tracked, turn: TalkTurn): void {
+    const theNextPromptOpensATurnOfItsOwn = !!turn.reply
+    const endedAfterTheNextBegan =
+      turn !== t.turns.open() ||
+      (turn === t.openWhenTheNextPromptCame && theNextPromptOpensATurnOfItsOwn)
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
     }
     if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
-      this.emit('turn-ended', { tabId: t.info.tabId, turn: { ...turn, said: [...turn.said] } })
+      this.emit('turn-ended', {
+        tabId: t.info.tabId,
+        turn: { ...turn, said: [...turn.said] },
+        ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
+      })
   }
 
   private judgeReported(t: Tracked, holding = true): boolean {
