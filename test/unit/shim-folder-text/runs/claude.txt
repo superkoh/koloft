@@ -100,7 +100,7 @@ koloft: claude runs here only inside a Koloft tab, on an account from Settings �
 --- exit code ---
 78
 --- stderr ---
-koloft: could not read the sign-in of ghost from the Keychain. Try again, or sign it in again in Settings ▸ Accounts.
+koloft: Koloft could not open the sign-in of ghost. Try again, or sign it in again in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
 {"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}

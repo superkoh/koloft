@@ -39,7 +39,7 @@ WSL_INTEROP=koloft
 --- exit code ---
 78
 --- stderr ---
-koloft: could not read the key of ghost from the Keychain. Try again, or add it again in Settings ▸ Accounts.
+koloft: Koloft could not open the key of ghost. Try again, or add it again in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
 {"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}

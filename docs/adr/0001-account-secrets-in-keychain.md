@@ -17,7 +17,11 @@ account's secret and hands it over with the pick answer, in a 0600 file next to 
 only to a request carrying its tab's pass (ADR-0052). An entry an older Koloft wrote
 through `security` is read through `security` (its access list trusts that tool), sealed,
 read back and compared, and only then deleted; any step that fails leaves it in place and
-working. Each start does this for every known account, so one never read moves too. A
+working. Each start does this for every known account, so one never read moves too. An
+older entry still there wins over a sealed copy, since only an older Koloft writes one (a
+downgrade, then an upgrade), so every read looks for one first; a write whose older entry
+cannot be removed reports failure for the same reason. All work on one entry runs one step
+at a time, so a move never puts an older secret back over a newer write. A
 Codex account's login is the file Codex itself writes inside that account's `CODEX_HOME`
 (CODEX§15); Koloft never reads it or copies it.
 **Rejected**: a native module calling `SecItemAdd` — the item it makes has the same access

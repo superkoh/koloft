@@ -17,12 +17,36 @@ export interface PickRequestDeps {
 function handPickedSecret(pickDir: string, pickId: string, secret: string): void {
   const file = path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}${pickId}`)
   const tmp = `${file}.${crypto.randomUUID()}.tmp`
-  fs.writeFileSync(tmp, secret, { mode: 0o600 })
-  fs.renameSync(tmp, file)
+  try {
+    fs.writeFileSync(tmp, secret, { mode: 0o600 })
+    fs.renameSync(tmp, file)
+  } catch {
+    fs.rmSync(tmp, { force: true })
+    return
+  }
   setTimeout(
     () => fs.rmSync(file, { force: true }),
     A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS
   ).unref()
+}
+
+export function removeSecretsLeftInPicks(pickDir: string): void {
+  let names: string[]
+  try {
+    names = fs.readdirSync(pickDir)
+  } catch {
+    return
+  }
+  const now = Date.now()
+  for (const name of names) {
+    if (!name.startsWith(PICKED_SECRET_FILE_PREFIX)) continue
+    const full = path.join(pickDir, name)
+    try {
+      if (now - fs.statSync(full).mtimeMs > A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS) {
+        fs.rmSync(full, { force: true })
+      }
+    } catch {}
+  }
 }
 
 export async function answerPickRequest(
@@ -41,8 +65,8 @@ export async function answerPickRequest(
   const { answer, secret } = holdsPass(obj.tabId, obj.pass)
     ? await deps.pick(obj.backend, { tabId: obj.tabId, resumeSessionId: tab.resumeSessionId })
     : { answer: {}, secret: undefined }
+  if (secret) handPickedSecret(pickDir, id, secret)
   try {
-    if (secret) handPickedSecret(pickDir, id, secret)
     writeWholeBeforeVisible(resPath, JSON.stringify(answer))
   } catch {}
 }

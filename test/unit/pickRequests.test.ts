@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { answerPickRequest, PICKED_SECRET_FILE_PREFIX } from '../../src/main/pickRequests'
+import {
+  answerPickRequest,
+  PICKED_SECRET_FILE_PREFIX,
+  removeSecretsLeftInPicks
+} from '../../src/main/pickRequests'
 import { passOf } from '../../src/main/tabPass'
 
 const TAB = 'tab-1'
@@ -54,4 +58,18 @@ describe('a request for the account of a start gets the sign-in only when it pro
       expect(picked).toBe(0)
     })
   }
+})
+
+describe('a sign-in a shim never took does not stay on disk', () => {
+  it('one older than a shim waits for it is removed, one just handed over is kept', () => {
+    const left = path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}old`)
+    const fresh = path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}new`)
+    fs.writeFileSync(left, SECRET, { mode: 0o600 })
+    fs.writeFileSync(fresh, SECRET, { mode: 0o600 })
+    const aMinuteAgo = new Date(Date.now() - 60_000)
+    fs.utimesSync(left, aMinuteAgo, aMinuteAgo)
+    removeSecretsLeftInPicks(pickDir)
+    expect(fs.existsSync(left)).toBe(false)
+    expect(fs.existsSync(fresh)).toBe(true)
+  })
 })

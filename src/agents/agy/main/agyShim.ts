@@ -72,7 +72,7 @@ const AGY_UTIL_TERMINAL_ACCOUNT: ToolTerminalAccount = {
     ${exportsOf(agyAccountEnv())}
     if [ "$(pick_field kind)" = "apikey" ]; then
       [ -n "$ptok" ] ||
-        refuse "could not read the key of $pacct from the Keychain. Try again, or add it again in Settings ▸ Accounts."
+        refuse "Koloft could not open the key of $pacct. Try again, or add it again in Settings ▸ Accounts."
       export ${AGY_KEY_ENV}="$ptok"
       ptok=""
     fi

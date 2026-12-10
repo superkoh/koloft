@@ -20,11 +20,14 @@ export async function sealedRead(service: string, account: string): Promise<Seal
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'unreadable'
   }
+  let opened: { result: string; shouldReEncrypt: boolean }
   try {
-    return { found: (await safeStorage.decryptStringAsync(sealed)).result }
+    opened = await safeStorage.decryptStringAsync(sealed)
   } catch {
     return 'unreadable'
   }
+  if (opened.shouldReEncrypt) await sealedWrite(service, account, opened.result)
+  return { found: opened.result }
 }
 
 export async function sealedWrite(

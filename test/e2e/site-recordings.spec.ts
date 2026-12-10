@@ -96,7 +96,7 @@ function seedDemoWorkspaces(env: E2EEnv): { tide: string; harbor: string } {
 function claudeTokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',

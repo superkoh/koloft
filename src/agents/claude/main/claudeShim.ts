@@ -178,7 +178,7 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   pmodel="$(pick_field model)"
   pflag="$(printf '%s\\n' "$pjson" | sed -n 's/.*"skipFlag":true.*/1/p')"
   [ -n "$ptok" ] ||
-    refuse "could not read the sign-in of $pacct from the Keychain. Try again, or sign it in again in Settings ▸ Accounts."
+    refuse "Koloft could not open the sign-in of $pacct. Try again, or sign it in again in Settings ▸ Accounts."
   if [ "$pkind" = "apikey" ]; then
     export ANTHROPIC_API_KEY="$ptok"
   elif [ "$pkind" = "custom" ]; then

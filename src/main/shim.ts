@@ -4,6 +4,7 @@ import path from 'path'
 import type { AgentShimScript } from '@core/agent/agentsMain'
 import { OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
 import { SHARED_FOLDER_AGENT_SHIM } from './agentShim'
+import { removeSecretsLeftInPicks } from './pickRequests'
 import {
   SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
   writeSudoShims
@@ -72,6 +73,7 @@ export function setupShim(
   pruneStale(regDir)
   pruneStale(openDir, OPEN_REQUEST_STILL_WANTED_MS)
   pruneStale(pickDir, STALE_PICK_AGE_MS)
+  removeSecretsLeftInPicks(pickDir)
   pruneStale(agentDir, STALE_PICK_AGE_MS)
 
   for (const { command, script } of agentShims) {

@@ -118,15 +118,38 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
     expect(sealedFiles()).toEqual([])
   })
 
-  it('a sealed secret the Keychain will not open now reads as none, and nothing is overwritten or removed', async () => {
+  it('a sealed secret the Keychain will not open now reads as none, and is kept for when it opens', async () => {
     await keychainWrite('oauth', 'bravo', 'sealed-one')
-    store.legacy.set(`${OAUTH}|bravo`, 'older')
     store.lock.decrypt = true
     expect(await keychainRead('oauth', 'bravo')).toBeNull()
     expect(sealedFiles()).toHaveLength(1)
-    expect(olderEntry('bravo')).toBe('older')
     store.lock.decrypt = false
     expect(await keychainRead('oauth', 'bravo')).toBe('sealed-one')
+  })
+
+  it('a write whose older entry cannot be removed reports failure, as that entry would win the next read', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'old')
+    store.lock.legacyDelete = true
+    expect(await keychainWrite('oauth', 'bravo', 'new')).toBe(false)
+    expect(await keychainRead('oauth', 'bravo')).toBe('old')
+  })
+
+  it('a write made while the start-up move works on the same entry is the one kept', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+    upsertAccountMeta({
+      name: 'bravo',
+      kind: 'oauth',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 1
+    })
+    const moving = moveLegacySecrets([])
+    const writing = keychainWrite('oauth', 'bravo', 'signed-in-again')
+    await Promise.all([moving, writing])
+    expect(await writing).toBe(true)
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-again')
   })
 
   it('a delete removes the sealed copy and an entry an older Koloft left', async () => {
@@ -183,6 +206,14 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
   })
 
+  it('an entry an older Koloft wrote after this one sealed its own (a downgrade, then an upgrade) wins, and moves over', async () => {
+    await keychainWrite('oauth', 'bravo', 'sealed-before-downgrade')
+    store.legacy.set(`${OAUTH}|bravo`, 'signed-in-on-the-older-build')
+    expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-on-the-older-build')
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-on-the-older-build')
+  })
+
   it('at start, every account, git account and bot token an older Koloft left moves, read or not', async () => {
     for (const [name, enabled] of [
       ['on', true],
@@ -202,11 +233,9 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     store.legacy.set('koloft-discord-bot|bot', 'bot-token')
     await moveLegacySecrets([{ host: 'github.com', login: 'carol' }])
     expect(store.legacy.size).toBe(0)
-    store.calls.length = 0
     expect(await keychainRead('oauth', 'on')).toBe('tok-on')
     expect(await keychainRead('oauth', 'off')).toBe('tok-off')
     expect(await gitTokenRead('github.com', 'carol')).toBe('gho-carol')
     expect(await discordTokenRead()).toBe('bot-token')
-    expect(store.calls).toEqual([])
   })
 })

@@ -613,7 +613,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
     const r = await runShimPick([], { account: 'ghost', kind: 'oauth', banner: 'koloft: → ghost' })
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
     expect(startedClaude(r)).toBe(false)
-    expect(r.stderr).toContain('could not read the sign-in of ghost')
+    expect(r.stderr).toContain('could not open the sign-in of ghost')
   })
 
   // ADR-0030
@@ -912,7 +912,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
       'agy'
     )
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(r.stderr).toContain('could not read the key of ghost')
+    expect(r.stderr).toContain('could not open the key of ghost')
     expect(r.realArgs).toBeNull()
   })
 })

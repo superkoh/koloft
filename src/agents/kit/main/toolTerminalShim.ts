@@ -12,6 +12,7 @@ export function utilTerminalRefusal(agent: string, nonInteractiveExamples: strin
 }
 
 const HELP_OR_VERSION = '-h|--help|-V|--version'
+const PICK_AND_ITS_SECRET_WAIT_STEPS_OF_50_MS = 160
 
 export function utilTerminalRefusesInteractive(
   label: string,
@@ -58,7 +59,7 @@ pick_account() {
   ptokf="$KOLOFT_PICK_DIR/${PICKED_SECRET_FILE_PREFIX}$pickid"
   printf '{"tabId":"%s","pass":"%s","ts":%s,"backend":"%s"}\\n' "$KOLOFT_TAB_ID" "$${TAB_PASS_ENV}" "$(date +%s)" "$1" > "$preq" 2>/dev/null
   pwaits=0
-  while [ ! -f "$pres" ] && [ "$pwaits" -lt 60 ]; do sleep 0.05; pwaits=$((pwaits+1)); done
+  while [ ! -f "$pres" ] && [ "$pwaits" -lt ${PICK_AND_ITS_SECRET_WAIT_STEPS_OF_50_MS} ]; do sleep 0.05; pwaits=$((pwaits+1)); done
   pjson="$(cat "$pres" 2>/dev/null)"
   ptok="$(cat "$ptokf" 2>/dev/null)"
   rm -f "$preq" "$pres" "$ptokf" 2>/dev/null

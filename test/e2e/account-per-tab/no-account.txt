@@ -8,7 +8,7 @@
   New Antigravity session: shut
 === Claude Code on this Mac, its account’s secret gone from the Keychain ===
   claude started: no
-  the refusal names the account and the Keychain: yes
+  the refusal names the account: yes
 === Claude Code over SSH, its account’s secret gone from the Keychain ===
   claude started: no
   a notice says it did not start for want of an account: yes
