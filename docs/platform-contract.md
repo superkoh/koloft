@@ -4840,6 +4840,14 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
 - **Changing a byte of Electron's linker-signed main executable stops it starting**:
   macOS kills it (exit 137) until it is signed again; `codesign -s - -f` on that one file
   is enough for it to run. (2026-12-10, Electron 43.9.1, macOS 27.2, `--version`.)
+- **electron-builder's distribution signing keeps the UUID afterPack wrote**: the release
+  command (`electron-builder --mac --arm64 --dir -c.forceCodeSigning=true`) signed the
+  app with hardened runtime, Apple's timestamp and the release entitlements after
+  afterPack, the main executable kept the UUID of the unsigned pack, `codesign --verify
+  --deep --strict` passed, and the app started; that build got its own prompt with its
+  description on a fresh Mac, and after an older build's Allow it got none and connected.
+  (2026-12-10, electron-builder 26.18.0, macOS 27.2 tart VMs, a self-made certificate
+  named like a Developer ID one and trusted only in the signing VM; not notarized.)
 - **Apple's linker writes a version-3 UUID** (the digit after the second dash is `3`):
   Electron 43.9.1's main and helper executables, every slice of `/usr/bin/true`, and a
   file `cc` linked on the spot. (2026-12-10, macOS 27.2, `dwarfdump --uuid`.)
