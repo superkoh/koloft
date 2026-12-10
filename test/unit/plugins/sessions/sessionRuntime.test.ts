@@ -30,7 +30,12 @@ describe('a session has finished all its work only once its turn ended and nothi
 
   it('what a finished turn left behind is parked only while every item of it waits: one at work, one of unknown state, or a turn not over yet parks nothing', () => {
     const server = { id: 's1', kind: 'server', label: 'npm run dev', state: 'waiting' } as const
-    const monitor = { id: 'm1', kind: 'monitor', label: 'tail -f bot.log', state: 'waiting' } as const
+    const monitor = {
+      id: 'm1',
+      kind: 'monitor',
+      label: 'tail -f bot.log',
+      state: 'waiting'
+    } as const
     runtime.recordTurn(TAB, 'ended')
     expect(runtime.parkedWork(TAB)).toEqual([])
     runtime.setBackground(TAB, [server, monitor])
