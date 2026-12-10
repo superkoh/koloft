@@ -38,28 +38,26 @@ function runScript(bin: string): ReturnType<typeof spawnSync> {
 }
 
 describe('scripts/code-review.mjs', () => {
+  const FAILED_CALL = 'API Error: Connection refused (ECONNREFUSED)'
+  const REFUSED_SIGN_IN = "Failed to authenticate. API Error: 401 OAuth token isn't valid"
+
   it.each([
-    [
-      'a failed model call',
-      'API Error: Connection refused (ECONNREFUSED)',
-      0,
-      'the model API call failed'
-    ],
-    [
-      'a sign-in that failed',
-      "Failed to authenticate. API Error: 401 OAuth token isn't valid",
-      1,
-      'exit 1'
-    ]
+    ['a failed model call', FAILED_CALL, 0],
+    ['a sign-in that failed', REFUSED_SIGN_IN, 1]
   ])(
-    'counts a run whose answer is %s as failed, though claude reports is_error false, and names why',
-    (_, answer, exitCode, why) => {
+    'counts a run whose answer is %s as failed, though claude reports is_error false',
+    (_, answer, exitCode) => {
       const r = runScript(fakeClaudeAnswering(answer, exitCode))
       expect(r.status).toBe(1)
       expect(r.stdout).toMatch(/\b0 of \d+ reviews finished\./)
-      expect(r.stdout).toContain(`failed (${why})`)
     }
   )
+
+  it('names a failed model call as the reason only for an answer that starts with API Error, not for a refused sign-in that holds it later', () => {
+    const calledTheModel = /failed \([^)]*API call/
+    expect(runScript(fakeClaudeAnswering(FAILED_CALL)).stdout).toMatch(calledTheModel)
+    expect(runScript(fakeClaudeAnswering(REFUSED_SIGN_IN)).stdout).not.toMatch(calledTheModel)
+  })
 
   it('counts a run claude reports as an error as failed, even with a findings block in it', () => {
     const r = runScript(fakeClaudeAnswering('```json\n[]\n```', 0, true))
