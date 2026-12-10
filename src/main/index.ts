@@ -4785,9 +4785,10 @@ function registerIpc(): void {
     // ADR-0007
     shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs)
     const asleep = [...sleepers].map(([id, t]): AdoptableTab => ({ id, ...t, asleep: true }))
-    const shells = shellsComingBack(ptyMgr.list(), new Set(tabs.map((t) => t.id)))
+    const all = [...tabs, ...asleep]
+    const shells = shellsComingBack(ptyMgr.list(), new Set(all.map((t) => t.id)))
     endShellsNobodyShows(shells.nobodyShows)
-    return { tabs: [...tabs, ...asleep], shells: shells.back, activeTabBeforeReload: active }
+    return { tabs: all, shells: shells.back, activeTabBeforeReload: active }
   })
 
   ipcMain.handle(CH.update.check, () => checkForUpdates())

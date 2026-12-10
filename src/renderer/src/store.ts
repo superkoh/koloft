@@ -318,8 +318,17 @@ function terminalOwner(s: AppState, ptyId: string): string | undefined {
   return undefined
 }
 
+const shellsWaitingForTheirTab = new Map<string, string>()
+
 function terminalsOf(s: AppState, tabId: string): string[] {
-  return (s.workbench[tabId]?.tabs ?? []).filter((t) => t.kind === 'terminal').map((t) => t.id)
+  const waiting = [...shellsWaitingForTheirTab].flatMap(([id, owner]) =>
+    owner === tabId ? [id] : []
+  )
+  for (const id of waiting) shellsWaitingForTheirTab.delete(id)
+  return [
+    ...(s.workbench[tabId]?.tabs ?? []).filter((t) => t.kind === 'terminal').map((t) => t.id),
+    ...waiting
+  ]
 }
 
 function killTerminalsOf(tabId: string): string[] {
@@ -1359,16 +1368,20 @@ export const useStore = create<AppState>((set, get) => ({
 
   adoptTerminalTab: (shell) => {
     if (!get().tabs.some((t) => t.id === shell.ownerTabId)) return get().closeTerminalTab(shell.id)
-    get().updateWorkbenchTabs(shell.ownerTabId, (prev) => ({
-      ...openTab(prev, {
-        kind: 'terminal',
-        id: shell.id,
-        cwd: shell.cwd,
-        title: shell.title ?? DEFAULT_TERMINAL_TITLE,
-        source: 'user'
-      }).set,
-      activeId: prev.activeId
-    }))
+    shellsWaitingForTheirTab.set(shell.id, shell.ownerTabId)
+    get().updateWorkbenchTabs(shell.ownerTabId, (prev) => {
+      if (!shellsWaitingForTheirTab.delete(shell.id)) return prev
+      return {
+        ...openTab(prev, {
+          kind: 'terminal',
+          id: shell.id,
+          cwd: shell.cwd,
+          title: shell.title ?? DEFAULT_TERMINAL_TITLE,
+          source: 'user'
+        }).set,
+        activeId: prev.activeId
+      }
+    })
   },
 
   closeTerminalTab: (ptyId) => {
@@ -1378,6 +1391,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   terminalExited: (ptyId) => {
     if (closedTermPtys.delete(ptyId)) return true
+    if (shellsWaitingForTheirTab.delete(ptyId)) return true
     const owner = terminalOwner(get(), ptyId)
     if (!owner) return false
     get().updateWorkbenchTabs(owner, (prev) => closeWbTab(prev, ptyId))

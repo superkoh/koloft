@@ -621,7 +621,7 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
   })
 
   test.describe('a reload keeps every shell; a restart brings none back', () => {
-    test('T-WT-11: a reload brings back each terminal tab on the same shell, with the text it showed before, more than a screen of it, and typing still reaches it; closing its tab or its session afterwards ends it', async ({
+    test('T-WT-20: a reload brings back each terminal tab on the same shell, with the text it showed before, more than a screen of it, and typing still reaches it; closing its tab or its session afterwards ends it', async ({
       app,
       page,
       env
@@ -629,13 +629,13 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       test.setTimeout(300_000)
       await sessionWithShell(app, page, 'ws-a')
       const kept = (await termBodies(page).first().getAttribute('data-pty'))!
-      await runIn(page, panelTerm(page), 'for i in $(seq 1 300); do echo WT11_LINE_$i; done')
-      await expect(panelTerm(page)).toContainText('WT11_LINE_300', { timeout: 25_000 })
-      const keptPid = await panelShellPid(page, 'WT11KEPT')
+      await runIn(page, panelTerm(page), 'for i in $(seq 1 300); do echo WT20_LINE_$i; done')
+      await expect(panelTerm(page)).toContainText('WT20_LINE_300', { timeout: 25_000 })
+      const keptPid = await panelShellPid(page, 'WT20KEPT')
       await openSessionTerminal(app, page)
       await expect(termBodies(page)).toHaveCount(2, { timeout: 20_000 })
       const closed = (await termBodies(page).nth(1).getAttribute('data-pty'))!
-      const closedPid = await panelShellPid(page, 'WT11CLOSED')
+      const closedPid = await panelShellPid(page, 'WT20CLOSED')
       const [session] = await waitForCalls(env, 1)
 
       await page.reload()
@@ -650,9 +650,9 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       expect(processAlive(closedPid)).toBe(true)
       await expect
         .poll(() => terminalText(page, kept), { timeout: 25_000 })
-        .toMatch(/WT11_LINE_1\n/)
-      expect(await terminalText(page, kept)).toContain('WT11_LINE_300')
-      expect(await terminalText(page, kept)).toContain(`WT11KEPT_${keptPid}`)
+        .toMatch(/WT20_LINE_1\n/)
+      expect(await terminalText(page, kept)).toContain('WT20_LINE_300')
+      expect(await terminalText(page, kept)).toContain(`WT20KEPT_${keptPid}`)
 
       await shellTabs.nth(1).click()
       await panelTerm(page).click()
@@ -661,27 +661,25 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await expect(termBodies(page)).toHaveCount(1, { timeout: 20_000 })
 
       await shellTabs.first().click()
-      await runIn(page, panelTerm(page), 'echo WT11_AFTER_$$')
-      await expect(panelTerm(page)).toContainText(`WT11_AFTER_${keptPid}`, { timeout: 25_000 })
+      await runIn(page, panelTerm(page), 'echo WT20_AFTER_$$')
+      await expect(panelTerm(page)).toContainText(`WT20_AFTER_${keptPid}`, { timeout: 25_000 })
 
       killSession(session.pid, env)
       await closeKeptTab(page, wsRows(page, 'ws-a').first())
       await expect.poll(() => processAlive(keptPid), { timeout: 40_000 }).toBe(false)
     })
 
-    test('T-WT-11b: a shell whose session tab does not come back with the reload is ended, not left running', async ({
+    test('T-WT-21: a shell whose session tab does not come back with the reload is ended, not left running', async ({
       env
     }) => {
       test.setTimeout(240_000)
+      env.launchEnv.KOLOFT_TEST_NO_ADOPT = '1'
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
         await sessionWithShell(app, page, 'ws-a')
-        const pid = await panelShellPid(page, 'WT11B')
-        await app.evaluate(() => {
-          process.env.KOLOFT_TEST_NO_ADOPT = '1'
-        })
+        const pid = await panelShellPid(page, 'WT21')
 
         await page.reload()
         await waitBooted(page)

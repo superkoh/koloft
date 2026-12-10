@@ -614,6 +614,26 @@ describe('TerminalOutput — a shell kept for a reload shows its earlier text on
     expect(back).toMatch(/^(head|tail)x/)
   })
 
+  it('a full-screen program whose start was cut off comes back on the alternate screen, from the start of one of its sequences', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.push('sh', 'prompt$ vim\r\n\x1b[?1049h')
+    const frame = '\x1b[H' + 'y'.repeat(4093)
+    for (let i = 0; i < (2 * SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX) / frame.length; i++)
+      out.push('sh', frame.slice(2) + frame.slice(0, 2))
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    const back = sent
+      .slice(before)
+      .map((s) => s.data)
+      .join('')
+    expect(back.startsWith('\x1b[?1049h\x1b[Hy')).toBe(true)
+  })
+
   it('a tab nobody kept and a kept shell that ended get nothing back after the window goes', () => {
     const { out, sent, drainAcking, window } = keptShellAcrossAReload()
     out.attach('agent')

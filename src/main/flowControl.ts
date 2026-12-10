@@ -116,10 +116,15 @@ const EVERY_QUESTION_FOR_THE_TERMINAL = new RegExp(QUESTION_FOR_THE_TERMINAL.sou
 
 export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 1024 * 1024
 
+const ALTERNATE_SCREEN_SWITCH = /\x1b\[\?(?:1049|1047|47)([hl])/g
+const ENTER_THE_ALTERNATE_SCREEN = '\x1b[?1049h'
+const A_LINE_OR_SEQUENCE_START = /\n|\x1b/
+
 class KeptText {
   private chunks: string[] = []
   private units = 0
   private cutAtTheFront = false
+  private onTheAlternateScreenWhereCut = false
 
   add(data: string): void {
     this.chunks.push(data)
@@ -128,15 +133,22 @@ class KeptText {
       this.chunks.length > 1 &&
       this.units - this.chunks[0].length >= SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX
     ) {
-      this.units -= this.chunks.shift()!.length
+      const dropped = this.chunks.shift()!
+      this.units -= dropped.length
       this.cutAtTheFront = true
+      const lastSwitch = [...dropped.matchAll(ALTERNATE_SCREEN_SWITCH)].at(-1)
+      if (lastSwitch) this.onTheAlternateScreenWhereCut = lastSwitch[1] === 'h'
     }
   }
 
   forANewScreen(): string {
-    const all = this.chunks.join('')
-    const fromALineStart = this.cutAtTheFront ? all.slice(all.indexOf('\n') + 1) : all
-    return fromALineStart.replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
+    let all = this.chunks.join('')
+    if (this.cutAtTheFront) {
+      const at = all.search(A_LINE_OR_SEQUENCE_START)
+      all = at < 0 ? all : all.slice(all[at] === '\n' ? at + 1 : at)
+      if (this.onTheAlternateScreenWhereCut) all = ENTER_THE_ALTERNATE_SCREEN + all
+    }
+    return all.replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
   }
 }
 
