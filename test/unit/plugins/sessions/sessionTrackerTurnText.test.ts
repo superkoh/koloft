@@ -316,6 +316,31 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  // CC§35
+  it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: string[] = []
+    tracker.on('turn-ended', (e) => ended.push(e.turn.reply))
+    tracker.track('tabThink', cwd)
+    const sid = '35353535-3535-4353-8353-000000000036'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabThink', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabThink' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+    append(human('fix the login', 30), said(bash, 31), toolResult(32))
+    tracker.receive('tabThink', { type: 'stop' })
+    setTimeout(
+      () => append(said({ type: 'thinking', thinking: 'Summing up.', signature: 's' }, 33)),
+      TURN_TEXT_WAIT_SHORTENED_MS / 4
+    )
+    setTimeout(() => append(said(text('Fixed.'), 34)), TURN_TEXT_WAIT_SHORTENED_MS / 2)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 3))
+    expect(ended).toEqual(['Summing up.\n\nFixed.'])
+  })
+
   const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
   const promptsThatOpenNoLine: [string, unknown][] = [
     [

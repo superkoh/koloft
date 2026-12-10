@@ -245,7 +245,7 @@ export class SessionBackends {
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds = request.quietTurnEnds || this.endsItsTurnsQuietly(request.sessionId)
+    const quietTurnEnds = this.endsItsTurnsQuietly(request.sessionId)
     return (
       this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
@@ -524,6 +524,7 @@ export class SessionBackends {
     if (refused) return Promise.reject(new Error(refused))
     const quietTurnEnds =
       options.quietTurnEnds ||
+      options.scheduled ||
       (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
     return this.get(options.kind).create({ ...options, quietTurnEnds })
   }

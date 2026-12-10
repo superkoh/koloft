@@ -29,7 +29,13 @@ export interface ImageBlock {
   type: 'image'
 }
 
-export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ImageBlock
+// CC§35
+export interface ThinkingBlock {
+  type: 'thinking'
+  thinking: string
+}
+
+export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ImageBlock | ThinkingBlock
 
 export interface Origin {
   kind?: string

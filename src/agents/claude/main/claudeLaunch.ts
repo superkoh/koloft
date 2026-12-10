@@ -100,7 +100,7 @@ export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   agentPlugin(): string | undefined
-  projectPromptFile(folder: string, rules: string, quietTurnEnds: boolean): string | undefined
+  projectPromptFile(folder: string, rules: string, quietTurnEnds?: boolean): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   pastedPicturesDir(): string
@@ -110,7 +110,7 @@ export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
   settings(): { skipPermissions: boolean }
   agentTools(): boolean
-  projectPrompt(rules: string, quietTurnEnds: boolean): string
+  projectPrompt(rules: string, quietTurnEnds?: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
@@ -154,12 +154,11 @@ export async function launchClaudeHere(
     spec.workspaceParts
   )
   const agentPlugin = d.agentPlugin()
-  const quiet = !!spec.quietTurnEnds
   const prompt =
     agentPlugin && !conductor
       ? (spec.projectRules &&
-          d.projectPromptFile(path.dirname(agentPlugin), spec.projectRules, quiet)) ||
-        path.join(agentPlugin, agentPromptFile(quiet))
+          d.projectPromptFile(path.dirname(agentPlugin), spec.projectRules, spec.quietTurnEnds)) ||
+        path.join(agentPlugin, agentPromptFile(spec.quietTurnEnds))
       : undefined
   return {
     ok: true,
@@ -378,8 +377,7 @@ export async function launchClaudeOnMachine(
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
-  const projectPrompt =
-    spec.projectRules && d.projectPrompt(spec.projectRules, !!spec.quietTurnEnds)
+  const projectPrompt = spec.projectRules && d.projectPrompt(spec.projectRules, spec.quietTurnEnds)
   return {
     ok: true,
     spawnCwd: opened.spawnCwd,

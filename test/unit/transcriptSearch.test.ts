@@ -37,15 +37,18 @@ describe('searchTranscript', () => {
     })
   })
 
-  it('finds words in any text block of a reply, the second one included', async () => {
+  // CC§35
+  it('finds words in any text block of a reply, the second one included, and in the words a thinking block holds', async () => {
     const file = transcript('a', [
       assistant([
         { type: 'text', text: 'First I read the file.' },
         { type: 'tool_use', id: 't1', name: 'Read', input: {} },
-        { type: 'text', text: 'The tokenizer was the culprit.' }
+        { type: 'text', text: 'The tokenizer was the culprit.' },
+        { type: 'thinking', thinking: 'I fixed the lexer too.', signature: 's' }
       ])
     ])
     expect((await searchTranscript(file, 'tokenizer'))?.match).toBe('tokenizer')
+    expect((await searchTranscript(file, 'lexer'))?.match).toBe('lexer')
   })
 
   it('ignores tool output, tool calls and Koloft or Claude meta records', async () => {

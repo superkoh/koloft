@@ -339,7 +339,7 @@ export function whoTyped(record: { origin?: unknown }, text: string): 'owner' | 
   return kind === 'peer' ? 'peer' : null
 }
 
-type TurnPiece = { line: SaidLine; midTurn: boolean } | 'tool'
+type TurnPiece = { line: SaidLine; midTurn: boolean; moreFollows?: true } | 'tool'
 
 // CC§2 CC§13
 function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
@@ -377,7 +377,9 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
     const said = wordsItWroteToTheOwner(b)
-    return said ? [{ line: { who: 'assistant', text: said, at }, midTurn: true }] : []
+    if (!said) return []
+    const line: SaidLine = { who: 'assistant', text: said, at }
+    return [{ line, midTurn: true, ...(b.type === 'thinking' && { moreFollows: true }) }]
   })
 }
 
@@ -1706,7 +1708,7 @@ export class SessionTracker extends EventEmitter<{
         t.turns.add(piece.line, piece.midTurn)
         if (before && before !== t.turns.open() && this.takeStopBeforeItsLines(t, before))
           this.finishTurn(t, before)
-        t.replyDone = piece.line.who === 'assistant'
+        t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
     // CC§34

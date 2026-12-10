@@ -433,6 +433,9 @@ async function waitNewCall(env: E2EEnv, before: number, timeout = 60_000): Promi
   return calls[calls.length - 1]
 }
 
+const promptOf = (call: ClaudeCall): string =>
+  fs.readFileSync(call.argv[call.argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+
 function worktreeOf(call: ClaudeCall): string {
   const i = call.argv.indexOf('-w')
   return i >= 0 ? call.argv[i + 1] : ''
@@ -635,9 +638,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test("BB-M04: the run's first message is the task text, and the run is not told to end its turns asking the owner", async ({
-    env
-  }) => {
+  test("BB-M04: the run's first message is the task text", async ({ env }) => {
     test.setTimeout(120_000)
     const TASK = '/daily-report please "quote" $HOME'
     gitInit(env.workspaces.a)
@@ -653,12 +654,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
       const call = await waitNewCall(env, 0)
       expect(call.firstPrompt).toBe(TASK)
-      const prompt = fs.readFileSync(
-        call.argv[call.argv.indexOf('--append-system-prompt-file') + 1],
-        'utf8'
-      )
-      expect(prompt).toContain('HELPERS')
-      expect(prompt).not.toContain('ENDING A TURN')
 
       // CC§2
       const jsonl = path.join(
@@ -853,6 +848,43 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         .toBe(' · folder removed')
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  // CC§36
+  test('a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+
+      const dlg = await openCron(page, 'ws-a')
+      await createJob(page, dlg, { name: 'Nightly report', task: '/daily-report' })
+      await clickRunNow(page, 'Nightly report')
+      const call = await waitNewCall(env, 0)
+      expect(promptOf(call)).toContain('HELPERS')
+      expect(promptOf(call)).not.toContain('ENDING A TURN')
+
+      const row = cronRows(page, 'ws-a')
+      await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Nightly report', row)
+      await closeCron(page)
+      await row.click()
+      await expect(row).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+
+      const before = readCalls(env).length
+      await row.click()
+      const resume = await waitNewCall(env, before)
+      expect(resumedId(resume)).toBe(call.sessionId)
+      expect(promptOf(resume)).not.toContain('ENDING A TURN')
+    } finally {
+      await app.close().catch(() => {})
     }
   })
 

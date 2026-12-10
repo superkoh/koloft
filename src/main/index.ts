@@ -854,6 +854,7 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
+    shownAskKindOf(tabId) === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -4500,8 +4501,7 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
       permission: req.permission,
       firstPrompt: req.firstPrompt,
       name: req.name,
-      scheduled: true,
-      quietTurnEnds: true
+      scheduled: true
     }
     const tabId = await launchQuietTab(options, req.name, { jobId: req.jobId })
     return tabId ? { ok: true, tabId, ...(note && { note }) } : { ok: false }

@@ -128,14 +128,14 @@ export function docsPluginFiles(agents: AgentsMain): Files {
   )
 }
 
-export const projectPrompt = (agent: BackendId, rules: string, quietTurnEnds = false): string =>
+export const projectPrompt = (agent: BackendId, rules: string, quietTurnEnds?: boolean): string =>
   `${koloftPrompt(agent, rules, quietTurnEnds)}\n`
 
 export function projectPromptFile(
   agent: BackendId,
   folder: string,
   rules: string,
-  quietTurnEnds = false
+  quietTurnEnds?: boolean
 ): string | undefined {
   const text = projectPrompt(agent, rules, quietTurnEnds)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)

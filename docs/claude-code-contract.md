@@ -6514,7 +6514,14 @@ or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
 
 - It asks as the last thing in the turn, after its reply; about half the replies written
   after a tool landed in a `thinking` block (§35).
-- Not run: a message from Koloft that tells it to ask (Koloft's nudge, or its "ask your
-  question again"), with the sentence in place.
+- A message from Koloft that tells it to ask wins over the sentence. 2026-12-10, CC
+  2.1.341, Sonnet 5.5, `npm run handtest` with Koloft's own prompt: 3 sessions each asked
+  their own question, slept with it, and were opened again; Koloft's "ask your question
+  again" arrived inside CC's `<cross-session-message>` envelope, and each wake showed the
+  question once (4 wakes seen on screen, 4 times asked, never twice). Answered, 2 of 2 replied with words
+  alone and asked nothing more.
+- The bench put the sentence last in the whole system prompt. A real session gets the
+  owner's instructions for the workspace after it (`--append-system-prompt`); that layout
+  was not run.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.

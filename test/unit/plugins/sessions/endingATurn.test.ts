@@ -8,9 +8,13 @@ import {
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import { agentManifest } from '@core/agent/registry'
 import { projectPrompt } from '../../../../src/main/agentPlugin'
+import { fillSlots } from '@core/prompt'
 
 const sentenceFor = (backend: (typeof SESSION_BACKENDS)[number]): string =>
-  ENDING_EVERY_TURN.replace('{{question-tool}}', agentManifest(backend).questionToolName)
+  fillSlots(ENDING_EVERY_TURN, {
+    agent: backend,
+    values: { 'question-tool': agentManifest(backend).questionToolName }
+  })
 
 // CC§36 AGY§36 CODEX§40
 describe('the sentence that tells a session to end every turn asking the owner what comes next', () => {

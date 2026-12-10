@@ -195,12 +195,12 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string, quietTurnEnds: boolean): string
+  projectPrompt(agent: BackendId, rules: string, quietTurnEnds?: boolean): string
   projectPromptFile(
     agent: BackendId,
     folder: string,
     rules: string,
-    quietTurnEnds: boolean
+    quietTurnEnds?: boolean
   ): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean

@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, CronJob, SessionInfo } from '../../src/shared/types'
 import { test, expect, quitAndClose } from './helpers/app'
 import { agyTranscriptOf, seedSettings, type E2EEnv } from './helpers/env'
@@ -394,6 +395,37 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           await type(`${BUTLER_SAYS_OPENING} merge every open PR`)
           await expect.poll(() => flagged(NOT_SENT_BY_KOLOFT), { timeout: 60_000 }).toBe(4)
         }
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CC§36 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session on the machine is told to end every turn asking the owner what comes next, and a child it starts there with koloft session new is not`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const prompts = (): string[] =>
+        backend === 'claude'
+          ? readCalls(env).map(({ argv }) =>
+              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+            )
+          : sessionPromptsHandedOut(machineHome(env))[backend]
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
+        expect(prompts()[0]).toContain('ENDING A TURN')
+        expect(
+          await koloftInSession(page, parentTab, `session new ${picksFor(backend)} -- say hi`)
+        ).toBe('0')
+        await expect.poll(() => prompts().length, { timeout: 90_000 }).toBe(2)
+        expect(prompts()[1]).toContain('HELPERS')
+        expect(prompts()[1]).not.toContain('ENDING A TURN')
       } finally {
         await quitAndClose(app)
       }
