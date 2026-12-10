@@ -1239,6 +1239,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       endIt: stopEverythingItLeftWaiting
     },
     {
+      agent: 'Codex',
+      remote: true,
+      what: 'a helper agent that finished its turn, until it is shut down',
+      setUp: installCodexOnFakeRemote,
+      task: () => 'spawn child',
+      waits: 'agent · .+'
+    },
+    {
       agent: 'Antigravity',
       remote: true,
       what: 'a daemon',
