@@ -391,16 +391,25 @@ const isInitialized = (line: string | Buffer): boolean =>
 
 const PROMPT_METHODS: unknown[] = ['turn/start', 'turn/steer']
 
-const typedPrompt = (line: string | Buffer): { id: unknown; clientId: string } | undefined => {
+interface TypedPrompt {
+  id: unknown
+  threadId: unknown
+  clientId: string
+  line: string | Buffer
+}
+
+const typedPrompt = (line: string | Buffer): TypedPrompt | undefined => {
   if (!line.includes('"clientUserMessageId"')) return undefined
   const frame = record(JSON.parse(line.toString()))
-  const clientId = record(frame.params).clientUserMessageId
-  return PROMPT_METHODS.includes(frame.method) && typeof clientId === 'string'
-    ? { id: frame.id, clientId }
+  const params = record(frame.params)
+  return PROMPT_METHODS.includes(frame.method) && typeof params.clientUserMessageId === 'string'
+    ? { id: frame.id, threadId: params.threadId, clientId: params.clientUserMessageId, line }
     : undefined
 }
 
-const userMessageClientIds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
+// CODEX§16
+const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
+  if (resumed?.error !== undefined) return new Set()
   const turns = record(record(resumed?.result).thread).turns
   if (!Array.isArray(turns)) return undefined
   return new Set(
@@ -427,7 +436,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private sentToken?: string
   private nextOwn = 0
   private own = new Map<string, (frame: CodexFrame | undefined) => void>()
-  private promptsNotAnswered = new Map<unknown, { line: string | Buffer; clientId: string }>()
+  private promptsNotAnswered = new Map<unknown, TypedPrompt>()
   private loginCompleted?: () => void
   private retryMs = RECONNECT_FIRST_MS
 
@@ -454,9 +463,9 @@ export class MachineCodexUpstream implements CodexUpstream {
   }
 
   private sendSigningInAfterInitialized(line: string | Buffer): boolean {
-    this.send(line)
     const prompt = typedPrompt(line)
-    if (prompt) this.promptsNotAnswered.set(prompt.id, { line, clientId: prompt.clientId })
+    this.send(line)
+    if (prompt) this.promptsNotAnswered.set(prompt.id, prompt)
     if (this.signedIn || !isInitialized(line)) return false
     this.tuiJoined = true
     this.queue ??= []
@@ -558,23 +567,26 @@ export class MachineCodexUpstream implements CodexUpstream {
   }
 
   private async rejoin(): Promise<void> {
+    const ws = this.ws
     await this.ownRequest('initialize', KOLOFT_INITIALIZE)
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
-    if (this.threadId)
-      this.sendAgainPromptsThatNeverArrived(
-        await this.ownRequest('thread/resume', { threadId: this.threadId })
-      )
-    if (!this.stopping && this.ws) this.release()
+    const resumed = this.threadId
+      ? await this.ownRequest('thread/resume', { threadId: this.threadId })
+      : undefined
+    if (this.stopping || this.ws !== ws) return
+    this.sendAgainPromptsThatNeverArrived(resumed)
+    this.release()
   }
 
   // CODEX§16
   private sendAgainPromptsThatNeverArrived(resumed: CodexFrame | undefined): void {
-    const arrived = userMessageClientIds(resumed)
-    if (!arrived) return
-    for (const [id, { line, clientId }] of this.promptsNotAnswered) {
-      if (arrived.has(clientId)) this.promptsNotAnswered.delete(id)
-      else this.send(line)
+    if (!this.promptsNotAnswered.size) return
+    const arrived = clientIdsTheThreadHolds(resumed)
+    for (const [id, prompt] of this.promptsNotAnswered) {
+      if (!arrived || prompt.threadId !== this.threadId || arrived.has(prompt.clientId))
+        this.promptsNotAnswered.delete(id)
+      else this.send(prompt.line)
     }
   }
 

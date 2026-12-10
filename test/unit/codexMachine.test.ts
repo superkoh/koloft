@@ -28,6 +28,8 @@ import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
 
 const FAKE_CODEX = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-codex.js')
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
+const A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS = 200
+const TYPED_AFTER_THE_NEW_LINE = { id: 99, method: 'thread/loaded/list', params: {} }
 
 type Frame = Record<string, unknown>
 
@@ -422,8 +424,14 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(errors).toEqual([])
   }, 30_000)
 
-  // CODEX§16
-  it('sends again, over the new line, a prompt the screen typed while the old ssh line was dying, and not one the resumed thread already holds', async () => {
+  async function typeWhileTheLineDies(
+    reached: string[],
+    typed: string[]
+  ): Promise<{
+    answerResumeThenType(reply: Frame): void
+    afterTheDrop(): Frame[]
+    prompt(clientId: string): Frame
+  }> {
     const machine = await machineServer()
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
     let line: ChildProcessWithoutNullStreams | undefined
@@ -433,10 +441,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
           (line = spawn(
             process.execPath,
             [FAKE_CODEX, 'app-server', 'proxy', '--sock', machine.sock],
-            {
-              stdio: 'pipe',
-              env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
-            }
+            { stdio: 'pipe', env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home } }
           )),
         login: { params: async () => undefined, refreshed: async () => ({}) },
         macCwd: '/Users/someone',
@@ -455,71 +460,70 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       machine.close,
       () => void line?.kill('SIGKILL')
     )
-    const typed = (id: number, method: string, clientUserMessageId: string): string =>
-      JSON.stringify({
-        id,
-        method,
-        params: {
-          threadId: 'thread-1',
-          clientUserMessageId,
-          input: [{ type: 'text', text: clientUserMessageId, text_elements: [] }],
-          ...(method === 'turn/steer' ? { expectedTurnId: 'turn-1' } : {})
-        }
-      })
+    const prompts = new Map<string, Frame>()
+    const write = (clientId: string): void => {
+      const frame = {
+        id: prompts.size + 2,
+        method: prompts.size ? 'turn/steer' : 'turn/start',
+        params: { threadId: 'thread-1', clientUserMessageId: clientId, input: [] }
+      }
+      prompts.set(clientId, frame)
+      upstream.write(JSON.stringify(frame))
+    }
     const lastGot = (): Frame | undefined => machine.got.at(-1)
 
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
     await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'))
     upstream.write(JSON.stringify({ method: 'initialized' }))
-    upstream.write(JSON.stringify({ id: 2, method: 'thread/start', params: {} }))
-    await vi.waitFor(() => expect(lastGot()?.method).toBe('thread/start'))
     machine.send({ method: 'thread/started', params: { thread: { id: 'thread-1' } } })
-    upstream.write(typed(3, 'turn/start', 'reached-the-machine'))
-    await vi.waitFor(() => expect(lastGot()?.id).toBe(3))
+    reached.forEach(write)
+    await vi.waitFor(() => expect(machine.got).toHaveLength(2 + reached.length))
 
     process.kill(line!.pid!, 'SIGSTOP')
-    upstream.write(typed(4, 'turn/steer', 'typed-into-the-dying-line'))
-    await new Promise((r) => setTimeout(r, 200))
+    typed.forEach(write)
+    await new Promise((r) => setTimeout(r, A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS))
     const sentBeforeTheDrop = machine.got.length
     process.kill(line!.pid!, 'SIGKILL')
 
     await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'), { timeout: 5000 })
     machine.send({ id: lastGot()!.id, result: {} })
     await vi.waitFor(() => expect(lastGot()?.method).toBe('thread/resume'))
-    machine.send({
-      id: lastGot()!.id,
-      result: {
-        thread: {
-          id: 'thread-1',
-          status: { type: 'active', activeFlags: [] },
-          turns: [
-            {
-              id: 'turn-1',
-              status: 'inProgress',
-              items: [
-                {
-                  type: 'userMessage',
-                  id: 'item-1',
-                  clientId: 'reached-the-machine',
-                  content: [{ type: 'text', text: 'reached-the-machine', text_elements: [] }]
-                }
-              ]
-            }
-          ]
-        }
-      }
+    const resumeId = lastGot()!.id
+    return {
+      answerResumeThenType: (reply) => {
+        machine.send({ id: resumeId, ...reply })
+        upstream.write(JSON.stringify(TYPED_AFTER_THE_NEW_LINE))
+      },
+      afterTheDrop: () => machine.got.slice(sentBeforeTheDrop),
+      prompt: (clientId) => prompts.get(clientId)!
+    }
+  }
+
+  const rejoinedThen = (...frames: Frame[]): unknown[] => [
+    expect.objectContaining({ method: 'initialize' }),
+    { method: 'initialized' },
+    expect.objectContaining({ method: 'thread/resume', params: { threadId: 'thread-1' } }),
+    ...frames,
+    TYPED_AFTER_THE_NEW_LINE
+  ]
+
+  // CODEX§16
+  it('sends again, over the new line and before what the screen typed after it, a prompt typed while the old ssh line was dying, and not one the resumed thread already holds', async () => {
+    const drop = await typeWhileTheLineDies(['reached-the-machine'], ['typed-into-the-dying-line'])
+    drop.answerResumeThenType({
+      result: { thread: { turns: [{ items: [{ clientId: 'reached-the-machine' }] }] } }
     })
-    upstream.write(JSON.stringify({ id: 5, method: 'thread/loaded/list', params: {} }))
-    await vi.waitFor(() => expect(lastGot()?.id).toBe(5))
-    expect(machine.got.slice(sentBeforeTheDrop).map((f) => f.method ?? f.id)).toEqual([
-      'initialize',
-      'initialized',
-      'thread/resume',
-      'turn/steer',
-      'thread/loaded/list'
-    ])
-    expect(machine.got.at(-2)).toEqual(
-      JSON.parse(typed(4, 'turn/steer', 'typed-into-the-dying-line'))
-    )
+    await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(5))
+    expect(drop.afterTheDrop()).toEqual(rejoinedThen(drop.prompt('typed-into-the-dying-line')))
+  }, 15_000)
+
+  // CODEX§16
+  it('sends again a prompt typed into a dying line on a thread with no turn yet, whose resume the machine refuses for having no rollout', async () => {
+    const drop = await typeWhileTheLineDies([], ['first-prompt'])
+    drop.answerResumeThenType({
+      error: { code: -32600, message: 'no rollout found for thread id thread-1' }
+    })
+    await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(5))
+    expect(drop.afterTheDrop()).toEqual(rejoinedThen(drop.prompt('first-prompt')))
   }, 15_000)
 })

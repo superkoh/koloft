@@ -3043,6 +3043,23 @@ account); one run each.
   answered `{turnId}` but not yet read by the model, was in no item. After
   `turn/interrupt`, a `turn/steer` was answered `-32600 "no active turn to steer"`, and
   `thread/read` showed only the first `userMessage`: steers the model never read are gone.
+- The real TUI behind a relay that, at a set moment, stopped passing frames both ways
+  (holding the TUI's `turn/start` and `turn/steer`), then opened a second connection,
+  sent `initialize`, `initialized` and `thread/resume` itself, sent the held frames again
+  unchanged and passed frames again:
+  - A `turn/start` typed 3 s after the stop on a thread with no turn yet, sent again
+    50 s later (and 10 s later in a second run): the TUI took the late answer and the
+    turn ran. That `thread/resume` was answered `-32600 "no rollout found for thread id
+    <id>"`; the `turn/start` sent after it on the same connection was answered and its
+    frames came.
+  - A `turn/steer` typed while a turn ran; while frames were stopped the relay sent
+    `turn/interrupt` on the old connection, so the turn ended unseen by the TUI. The
+    `thread/resume` reply held the turn `interrupted`, `initialTurnsPage` and the
+    cursors, and was followed by `deprecationNotice` "Full-history hydration is
+    deprecated for paginated threads; use `excludeTurns: true`, then page with
+    `thread/turns/list` and `thread/items/list`." The steer sent again was answered
+    `-32600 "no active turn to steer"`, and the TUI at once sent a `turn/start` with the
+    same text, which ran; its next Enter went out as `turn/steer` of that new turn.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 

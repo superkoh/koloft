@@ -181,14 +181,8 @@ function proxyLines(env: E2EEnv): number[] {
 }
 
 function turnStartsTheMachineGot(env: E2EEnv, text: string): number {
-  return machineCodexLog<{ direction: string; frame: { method?: string; params?: unknown } }>(
-    env,
-    'fake-codex-wire.jsonl'
-  ).filter(
-    ({ direction, frame }) =>
-      direction === 'client' &&
-      frame.method === 'turn/start' &&
-      (frame.params as { input?: { text?: string }[] }).input?.[0]?.text === text
+  return codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
+    (sent) => sent === text
   ).length
 }
 
