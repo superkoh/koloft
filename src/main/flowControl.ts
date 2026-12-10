@@ -9,6 +9,7 @@ export const PTY_OUTPUT_COALESCE_OFF_SCREEN_MS = 200
 
 import type { FlowStats } from '@shared/types'
 import { endsMidPair } from '@shared/utf16'
+import { TerminalModes } from './terminalModes'
 
 export interface FlowGateCallbacks {
   onPause(): void
@@ -118,16 +119,13 @@ const EVERY_WHOLE_SETTINGS_QUESTION = /\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
 export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 256 * 1024
 const KEPT_PIECES_JOINED_BELOW = 16 * 1024
 
-const MODE_SWITCH = /\x1b\[\?([\d;]+)([hl])/g
-const LONGEST_MODE_SWITCH = 32
 const A_LINE_OR_SEQUENCE_START = /\n|\x1b/
 
 class KeptText {
   private pieces: string[] = []
   private units = 0
   private cutAtTheFront = false
-  private readonly modesWhereCut = new Map<string, string>()
-  private droppedTail = ''
+  private readonly modesWhereCut = new TerminalModes()
 
   add(data: string): void {
     const last = this.pieces.length - 1
@@ -144,18 +142,14 @@ class KeptText {
   private drop(piece: string): void {
     this.units -= piece.length
     this.cutAtTheFront = true
-    for (const [, modes, onOrOff] of (this.droppedTail + piece).matchAll(MODE_SWITCH))
-      for (const mode of modes.split(';')) this.modesWhereCut.set(mode, onOrOff)
-    this.droppedTail = piece.slice(-LONGEST_MODE_SWITCH)
+    this.modesWhereCut.read(piece)
   }
 
   forANewScreen(): string {
     let all = this.pieces.join('')
     if (this.cutAtTheFront) {
       const at = all.search(A_LINE_OR_SEQUENCE_START)
-      all = at < 0 ? all : all.slice(all[at] === '\n' ? at + 1 : at)
-      const modes = [...this.modesWhereCut].map(([mode, onOrOff]) => `\x1b[?${mode}${onOrOff}`)
-      all = modes.join('') + all
+      all = this.modesWhereCut.replay() + (at < 0 ? all : all.slice(all[at] === '\n' ? at + 1 : at))
     }
     return all
       .replace(EVERY_WHOLE_SETTINGS_QUESTION, '')
@@ -201,6 +195,7 @@ export class TerminalOutput {
   private readonly offScreen = new Set<string>()
   private readonly kept = new Map<string, KeptText>()
   private readonly shownOnALostScreen = new Set<string>()
+  private readonly modesOfOutputThatLeft = new Map<string, TerminalModes>()
 
   constructor(private readonly d: TerminalOutputDeps) {}
 
@@ -211,12 +206,16 @@ export class TerminalOutput {
 
   attach(id: string): void {
     const kept = this.kept.get(id)
-    if (kept && this.d.rendererUp() && this.shownOnALostScreen.delete(id)) {
+    const givenItsText = !!kept && this.d.rendererUp() && this.shownOnALostScreen.delete(id)
+    if (givenItsText) {
       const text = kept.forANewScreen()
       this.drop(id, false)
       if (text) this.queue(id, text)
     }
-    this.gate(id).attach()
+    const gate = this.gate(id)
+    gate.attach()
+    const modes = givenItsText ? undefined : this.modesOfOutputThatLeft.get(id)?.replay()
+    if (modes && this.d.send(id, modes)) gate.onForwarded(modes.length)
     this.wake(id)
   }
 
@@ -235,7 +234,7 @@ export class TerminalOutput {
 
   push(id: string, data: string): void {
     this.kept.get(id)?.add(data)
-    if (!this.d.rendererUp()) return
+    if (!this.d.rendererUp()) return this.outputLeft(id, data)
     const tab = this.queue(id, data)
     const offScreen = this.offScreen.has(id)
     if (offScreen) {
@@ -270,11 +269,15 @@ export class TerminalOutput {
     this.gates.delete(id)
     this.kept.delete(id)
     this.shownOnALostScreen.delete(id)
+    this.modesOfOutputThatLeft.delete(id)
   }
 
   clear(): void {
     for (const id of this.kept.keys()) this.shownOnALostScreen.add(id)
-    for (const tab of this.tabs.values()) if (tab.timer) clearTimeout(tab.timer)
+    for (const [id, tab] of this.tabs) {
+      if (tab.timer) clearTimeout(tab.timer)
+      for (const chunk of tab.chunks) this.outputLeft(id, chunk)
+    }
     this.tabs.clear()
     for (const gate of this.gates.values()) gate.reset()
     this.gates.clear()
@@ -290,6 +293,12 @@ export class TerminalOutput {
     tab.chunks.push(data)
     tab.units += data.length
     return tab
+  }
+
+  private outputLeft(id: string, data: string): void {
+    let modes = this.modesOfOutputThatLeft.get(id)
+    if (!modes) this.modesOfOutputThatLeft.set(id, (modes = new TerminalModes()))
+    modes.read(data)
   }
 
   private gate(id: string): FlowGate {
@@ -320,6 +329,7 @@ export class TerminalOutput {
     if (tab.timer) clearTimeout(tab.timer)
     this.tabs.delete(id)
     while (showTheRest && tab.units) this.d.send(id, takeSlice(tab))
+    for (const chunk of tab.chunks) this.outputLeft(id, chunk)
   }
 
   private schedule(id: string, tab: TabOutput, ms: number): void {
@@ -333,10 +343,16 @@ export class TerminalOutput {
     const gate = this.gate(id)
     if (!gate.maySend()) {
       if (gate.isAttached()) gate.onBacklog(tab.units)
-      else while (tab.units > HELD_FOR_AN_UNSEEN_TAB_MAX) tab.units -= tab.chunks.shift()!.length
+      else
+        while (tab.units > HELD_FOR_AN_UNSEEN_TAB_MAX) {
+          const oldest = tab.chunks.shift()!
+          tab.units -= oldest.length
+          this.outputLeft(id, oldest)
+        }
       return
     }
     const slice = takeSlice(tab)
+    this.outputLeft(id, slice)
     if (!this.d.send(id, slice)) {
       gate.reset()
       this.drop(id, false)
