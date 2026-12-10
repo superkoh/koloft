@@ -989,7 +989,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.jobs[0].history[0].state).toBe('finished')
   })
 
-  it('with "Close it" on, a finished run whose check of its folder or of the sessions it started fails stays open without a word, and closes at a later check once the check works', async () => {
+  it('with "Close it" on, a finished run whose check of its folder or of the sessions it started fails stays open without a word and reads as before, and closes at a later check once the check works', async () => {
     for (const failing of ['whatIsLeft', 'sessionsItStartedOpen'] as const) {
       let fails = true
       const h = makeHarness([makeJob({ autoClose: true })], {
@@ -1005,7 +1005,9 @@ describe('CronRunner — a live run growing up', () => {
       await h.fireTimers(T0 + 1 * MIN)
 
       expect(h.closeForGood, failing).not.toHaveBeenCalled()
-      expect(h.runner.state().live[0], failing).toMatchObject({ state: 'done' })
+      expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words, failing).toBe(
+        'done — closing'
+      )
       expect(h.notify, failing).not.toHaveBeenCalled()
 
       fails = false
@@ -1013,6 +1015,32 @@ describe('CronRunner — a live run growing up', () => {
       expect(h.closeForGood, failing).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history[0].state, failing).toBe('finished')
     }
+  })
+
+  it('with "Close it" on, a run held by sessions it started still reads how many hold it while a later check of them fails, and closes once the check works and none is left', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    fails = true
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+
+    fails = false
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
   })
 
   it('with "Close it" on, a finished run that would lose work stays open, says what is left once, and closes at a later check once nothing is left', async () => {
