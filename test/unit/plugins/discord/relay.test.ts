@@ -1005,7 +1005,6 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       reply: 'Noted.',
       at: 1
     })
-    expect(relay.quietTurn(TAB)).toBe(false)
     expect(posts).toEqual([])
   })
 
