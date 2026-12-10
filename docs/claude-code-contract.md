@@ -6791,9 +6791,8 @@ the whole screen and sends `?1000h ?1002h ?1003h ?1006h` again, but not `?1049h`
 after a scroll). In the default `tui` it sends neither `?2031h` nor `?1004h` again.
 
 So a terminal that starts empty after a window reload draws CC's full screen on the main
-screen, takes a multi-line paste unbracketed (seen 2026-12-10 with the e2e fake, which
-also sets `?2004h` only once: the paste's first line went in as a prompt of its own), and
-reports neither focus nor a colour-scheme change.
+screen, takes a multi-line paste unbracketed, and reports neither focus nor a
+colour-scheme change.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), kept per tab by
 `TerminalOutput` (`src/main/flowControl.ts`), which hands a new view the modes it would

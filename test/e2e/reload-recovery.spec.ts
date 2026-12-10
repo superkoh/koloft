@@ -48,6 +48,22 @@ const IDLE_TO_SLEEP_MS = 3000
 const ROOM_FOR_A_WRONG_RESTART_MS = 2000
 const ON_THE_MACHINE_WITHIN_MS = 60_000
 
+async function screenModesOnceSettled(page: Page, tabId: string): Promise<Record<string, unknown>> {
+  let last = JSON.stringify(await screenModes(page, tabId))
+  await expect
+    .poll(
+      async () => {
+        const now = JSON.stringify(await screenModes(page, tabId))
+        const same = now === last
+        last = now
+        return same
+      },
+      { intervals: [500] }
+    )
+    .toBe(true)
+  return JSON.parse(last)
+}
+
 function screenModes(page: Page, tabId: string): Promise<Record<string, unknown>> {
   return page.evaluate((id) => {
     const term = (
@@ -567,7 +583,7 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
         expect(links).toBe(kind.remote ? 1 : 0)
         const holders = tab.holders()
         expect(holders.every((pid) => stillThisTestsProcess(env, pid))).toBe(true)
-        const modesBefore = await screenModes(page, tab.tabId)
+        const modesBefore = await screenModesOnceSettled(page, tab.tabId)
 
         await page.reload()
         await waitBooted(page)
