@@ -1,22 +1,9 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, trustInAgy, type E2EEnv } from './helpers/env'
-import { startLocalSession } from './helpers/codex'
-import {
-  agentShell,
-  agyConversationOnceFirstTurnEnded,
-  centerTerm,
-  newSessionInWith,
-  openSessionTerminal,
-  panelTerm,
-  runIn,
-  waitBooted,
-  wsRows
-} from './helpers/p1'
-import { agyReady } from './helpers/remote'
+import { agentShell, openSessionTerminal, panelTerm, runIn, waitBooted } from './helpers/p1'
+import { LOCAL_AGENTS_RUNNING_A_SHELL_LINE } from './helpers/localAgents'
 
 const A_SHELL_STEP_FINISHES_WITHIN_MS = 30_000
 const SHIPPED_GIT_PROGRAM = path.join(
@@ -29,43 +16,9 @@ const SHIPPED_GIT_PROGRAM = path.join(
   'git-core',
   'git'
 )
-const PRINTS_SH_EXIT_THOUGH_THE_TYPED_LINE_DOES_NOT_READ_SO = 'echo "sh exit"=$?'
-
-type Backend = {
-  id: 'claude' | 'codex' | 'agy'
-  install: (env: E2EEnv) => void
-  start: (page: Page, env: E2EEnv) => Promise<string>
-  typed?: (command: string) => string
-}
-
-const startedThroughTheMenu =
-  (backend: 'claude' | 'codex') =>
-  async (page: Page, env: E2EEnv): Promise<string> => {
-    await startLocalSession(page, env, backend)
-    return (await wsRows(page, 'ws-a').getAttribute('data-tab-id'))!
-  }
-
-const BACKENDS: Backend[] = [
-  { id: 'claude', install: () => {}, start: startedThroughTheMenu('claude') },
-  { id: 'codex', install: (env) => installCodex(env), start: startedThroughTheMenu('codex') },
-  {
-    id: 'agy',
-    install: (env) => {
-      installAgy(env)
-      trustInAgy(env, env.workspaces.a)
-    },
-    start: async (page) => {
-      await newSessionInWith(page, 'ws-a', 'Antigravity')
-      await agyReady(page)
-      await runIn(page, centerTerm(page), 'warm up')
-      return (await agyConversationOnceFirstTurnEnded(page)).tabId
-    },
-    typed: (command) => `/bash ${command}; ${PRINTS_SH_EXIT_THOUGH_THE_TYPED_LINE_DOES_NOT_READ_SO}`
-  }
-]
 
 test.describe('the git and gh Koloft ships, as a Claude Code, Codex or Antigravity session on this computer and its terminal find them', () => {
-  for (const backend of BACKENDS) {
+  for (const backend of LOCAL_AGENTS_RUNNING_A_SHELL_LINE) {
     test(`${backend.id}: on a Mac with no git of its own the agent and the terminal run the git Koloft ships, and the gh Koloft ships sits in the last folder on the PATH, behind any gh of the user’s`, async ({
       env
     }) => {
@@ -118,7 +71,7 @@ test.describe('the git and gh Koloft ships, as a Claude Code, Codex or Antigravi
         const run = agentShell(page, tabId, A_SHELL_STEP_FINISHES_WITHIN_MS, backend.typed)
 
         await expect
-          .poll(() => run('git --exec-path'), { timeout: 30_000 })
+          .poll(() => run('git --exec-path'), { timeout: 2 * A_SHELL_STEP_FINISHES_WITHIN_MS })
           .toContain(theirExecPath)
 
         await openSessionTerminal(app, page)
@@ -147,7 +100,9 @@ test.describe('the git and gh Koloft ships, as a Claude Code, Codex or Antigravi
         const gh = await run('gh --version')
         expect(gh).toMatch(/the user's own gh|gh version \d/)
         expect(gh).not.toContain('gh version 2.102.0')
-        expect(await run('git --version')).not.toContain('git version 2.53.0')
+        const git = await run('git --version')
+        expect(git).toMatch(/git version \d/)
+        expect(git).not.toContain('git version 2.53.0')
       } finally {
         await quitAndClose(app)
       }
