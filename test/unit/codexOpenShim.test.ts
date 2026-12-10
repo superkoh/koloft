@@ -250,15 +250,12 @@ describe('Codex open shim dotfile folder', () => {
         ['zsh', fromZsh],
         ['bash', fromBash]
       ]) {
-        expect(handedOn.split(':')[0], shell).toBe(outer.shimDir)
+        const [first, ...rest] = handedOn.split(':')
+        expect(first, shell).toBe(outer.shimDir)
+        expect(rest, shell).toEqual(expect.arrayContaining([userBin, '/usr/bin', '/bin']))
         const env: NodeJS.ProcessEnv = { PATH: handedOn }
         forgetAnOuterKoloftsShell(env)
-        expect(env.PATH, shell).toBe(
-          handedOn
-            .split(':')
-            .filter((dir) => dir !== outer.shimDir)
-            .join(':')
-        )
+        expect(env.PATH?.split(':'), shell).toEqual(rest)
       }
     } finally {
       removeOpenShim(outer)
