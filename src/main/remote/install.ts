@@ -305,8 +305,14 @@ export function heartbeatCmd(
   extraDirs: string[] = [],
   shellTabs: string[] = []
 ): string {
+  const each = (half: (piece: HeartbeatPiece) => string): string =>
+    pieces
+      .map(half)
+      .filter(Boolean)
+      .map((shell) => `${shell}; `)
+      .join('')
   return remoteAnswerCommand(
-    pieces.map((piece) => `${piece.shell}; `).join('') +
+    each((piece) => piece.shell) +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
@@ -320,7 +326,7 @@ export function heartbeatCmd(
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
       `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
       `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
-      pieces.map((piece) => `${piece.shellAfterTheShellTabs}; `).join('') +
+      each((piece) => piece.shellAfterTheShellTabs) +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +

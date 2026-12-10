@@ -65,8 +65,7 @@ export const start: StartAgent = (koloft) => {
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: agyConversationNamesHeartbeat,
         settleMs: AGY_HISTORY_STORE.settleMs,
-        relistsOnItsFirstAnswer: true,
-        relist: () => void sessions?.refreshHistoryStartedNow().catch(() => undefined)
+        relist: async (host) => (await sessions?.relistMachine(host)) ?? false
       })
     },
     appReady: () => endAgyOneShots(oneShotsDir),

@@ -189,7 +189,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected binaryVersion?: string
   protected processEnv?: NodeJS.ProcessEnv
   private warnedVersion?: string
-  private refreshing?: Promise<void>
+  protected refreshing?: Promise<void>
   private historyError?: Error
   private launchingKeys = new Set<string>()
   private relaunchingKeys = new Set<string>()

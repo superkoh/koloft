@@ -877,6 +877,26 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
+  // AGY§8
+  async relistMachine(host: string): Promise<boolean> {
+    await this.refreshing
+    const { remote } = this.deps
+    if (this.shuttingDown || !remote.connected(host)) return false
+    const startedAt = Date.now()
+    const rows = await agyConversations(remote.machine(host)).catch(() => undefined)
+    if (!rows || this.shuttingDown) return false
+    const entries = historyEntries(rows).map((e) => ({ ...e, cwd: remote.keyed(host, e.cwd) }))
+    this.remoteHistory.set(host, entries)
+    this.history = new Map([
+      ...[...this.history].filter(([key]) => hostOfKey(key) !== host),
+      ...entries.map((entry): [string, HistoryEntry] => [agySessionKey(entry.id, host), entry])
+    ])
+    this.listedAt.set(host, startedAt)
+    this.rememberListedTitles(startedAt, host)
+    this.changed()
+    return true
+  }
+
   async transcriptExists(key: string): Promise<boolean> {
     if (!this.history.has(key)) await this.refreshHistory()
     return this.history.has(key)

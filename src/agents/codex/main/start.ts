@@ -2,11 +2,8 @@ import path from 'path'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
-import {
-  codexMachineInstance,
-  codexMachinePackage,
-  codexThreadNamesHeartbeat
-} from './codexMachine'
+import { codexMachineInstance, codexMachinePackage } from './codexMachine'
+import { codexThreadNamesHeartbeat } from './codexMirror'
 import { codexConfigFile } from './codexTrust'
 import { codexHomeAccounts, codexHomeOf, codexHomes, prepareCodexHome } from './codexAccounts'
 import { codexCatalog } from './codexCatalog'
@@ -56,12 +53,10 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      // ADR-0039
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: codexThreadNamesHeartbeat,
         settleMs: CODEX_HISTORY_STORE.settleMs,
-        relistsOnItsFirstAnswer: false,
-        relist: (host) => void sessions?.relistMachineAfterAnyReadingNow(host)
+        relist: async (host) => (await sessions?.relistMachine(host)) ?? false
       })
     },
     appReady: ({ hookDir }) => {

@@ -8,7 +8,7 @@ const LINE = 'names '
 const SETTLE_MS = 1000
 const heartbeat = sessionNamesHeartbeat(LINE, 'true')
 
-function watching(relistsOnItsFirstAnswer: boolean): {
+function watching(listing: () => boolean = () => true): {
   answer: (host: string, sum: string | null) => void
   relisted: string[]
 } {
@@ -16,8 +16,10 @@ function watching(relistsOnItsFirstAnswer: boolean): {
   const answered = relistWhenSessionNamesChange({
     heartbeat,
     settleMs: SETTLE_MS,
-    relistsOnItsFirstAnswer,
-    relist: (host) => relisted.push(host)
+    relist: async (host) => {
+      relisted.push(host)
+      return listing()
+    }
   })
   return {
     answer: (host, sum) => answered(host, sum === null ? null : ['other line', LINE + sum]),
@@ -29,33 +31,53 @@ describe('relisting a machine when the session names in its store change', () =>
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('relists that machine once the store has had time to list the new session, and only when its names changed', () => {
-    const { answer, relisted } = watching(false)
+  it('lists each machine once on its first answer, and again only once its names change, after the store has had time to list the new session', async () => {
+    const { answer, relisted } = watching()
     answer('a', '1 0')
     answer('b', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(relisted).toEqual(['a', 'b'])
     answer('a', '1 0')
-    vi.advanceTimersByTime(SETTLE_MS)
-    expect(relisted).toEqual([])
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(relisted).toEqual(['a', 'b'])
     answer('a', '2 10')
-    vi.advanceTimersByTime(SETTLE_MS - 1)
-    expect(relisted).toEqual([])
-    vi.advanceTimersByTime(1)
+    await vi.advanceTimersByTimeAsync(SETTLE_MS - 1)
+    expect(relisted).toEqual(['a', 'b'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(relisted).toEqual(['a', 'b', 'a'])
+  })
+
+  it('lists a machine once for changes that come before the last one has settled', async () => {
+    const { answer, relisted } = watching()
+    answer('a', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS / 2)
+    answer('a', '2 10')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS / 2)
+    answer('a', '3 20')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
     expect(relisted).toEqual(['a'])
   })
 
-  it('relists on the first answer from a machine only when asked to', () => {
-    const asked = watching(true)
-    asked.answer('a', '1 0')
-    vi.advanceTimersByTime(SETTLE_MS)
-    expect(asked.relisted).toEqual(['a'])
+  it('lists a machine again on its next answer when the last listing failed, though its names did not change', async () => {
+    let lists = false
+    const { answer, relisted } = watching(() => lists)
+    answer('a', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    lists = true
+    answer('a', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    answer('a', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(relisted).toEqual(['a', 'a'])
   })
 
-  it('keeps what it last saw through a heartbeat that failed, so a change made while the machine was out of reach still relists it', () => {
-    const { answer, relisted } = watching(false)
+  it('keeps what it last listed through a heartbeat that failed, so a change made while the machine was out of reach still lists it', async () => {
+    const { answer, relisted } = watching()
     answer('a', '1 0')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
     answer('a', null)
     answer('a', '2 10')
-    vi.advanceTimersByTime(SETTLE_MS)
-    expect(relisted).toEqual(['a'])
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(relisted).toEqual(['a', 'a'])
   })
 })

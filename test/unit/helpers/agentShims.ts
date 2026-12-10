@@ -11,10 +11,8 @@ import { CODEX_SANDBOX_IS_READ_ONLY, codexTools } from '../../../src/agents/code
 import { COULD_NOT_REACH_KOLOFT } from '../../../src/core/command'
 import { agyTools } from '../../../src/agents/agy/main/agyShim'
 import { claudeMachinePackage } from '../../../src/agents/claude/main/claudeMachinePackage'
-import {
-  codexMachinePackage,
-  codexThreadNamesHeartbeat
-} from '../../../src/agents/codex/main/codexMachine'
+import { codexMachinePackage } from '../../../src/agents/codex/main/codexMachine'
+import { codexThreadNamesHeartbeat } from '../../../src/agents/codex/main/codexMirror'
 import { agyConversationNamesHeartbeat } from '../../../src/agents/agy/main/agyMirror'
 import { agyMachinePackage } from '../../../src/agents/agy/main/agyMachinePackage'
 import { claudeHeartbeat } from '../../../src/agents/claude/main/machineTmp'
