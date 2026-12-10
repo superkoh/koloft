@@ -29,7 +29,7 @@ export interface ImageBlock {
   type: 'image'
 }
 
-// CC§35
+// CC§36
 export interface ThinkingBlock {
   type: 'thinking'
   thinking: string
@@ -61,7 +61,7 @@ export interface TranscriptRecord {
   isMeta?: boolean
   isApiErrorMessage?: boolean
   isCompactSummary?: boolean
-  // CC§35
+  // CC§36
   thinkingDisplay?: string
   origin?: Origin
   message?: {

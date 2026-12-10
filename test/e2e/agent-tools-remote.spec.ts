@@ -400,7 +400,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       }
     })
 
-  // CC§36 AGY§36
+  // CC§37 AGY§36
   for (const backend of SESSION_BACKENDS.filter(
     (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
   ))

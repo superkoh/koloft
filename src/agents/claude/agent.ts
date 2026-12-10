@@ -138,10 +138,11 @@ export const agent = {
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
     aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
-    // CC§36
+    // CC§37
     endsEachTurnAskingWhenTold: true
   },
   pureFunctions: {

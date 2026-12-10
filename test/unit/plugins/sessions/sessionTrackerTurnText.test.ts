@@ -127,7 +127,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
-  // CC§35
+  // CC§36
   it('the words Claude writes into a thinking block shown as updates are its reply; an empty one, or one holding a summary of its reasoning, says nothing', async () => {
     const cwd = makeWorkspace({})
     const ask = { type: 'tool_use', id: 'toolu_2', name: 'AskUserQuestion', input: {} }
@@ -323,7 +323,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
-  // CC§35
+  // CC§36
   it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()

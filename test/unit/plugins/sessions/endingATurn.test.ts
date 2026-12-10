@@ -16,7 +16,7 @@ const sentenceFor = (backend: (typeof SESSION_BACKENDS)[number]): string =>
     values: { 'question-tool': agentManifest(backend).questionToolName }
   })
 
-// CC§36 AGY§36 CODEX§40
+// CC§37 AGY§36 CODEX§40
 describe('the sentence that tells a session to end every turn asking the owner what comes next', () => {
   it.each(SESSION_BACKENDS)(
     'a %s session is told it last, with its own question tool, only when its agent was measured to follow it',

@@ -682,7 +682,7 @@ export class CronRunner {
 
   private closeAtTheNextCheck(run: LiveRun, job: CronJob): void {
     if (job.autoClose) run.closing ??= 'soon'
-    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
   }
 
   private tellToCarryOn(run: LiveRun): void {
@@ -768,8 +768,10 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const { busy, left, open } = await this.whatHoldsItOpen(run, job)
+    const held = await this.whatHoldsItOpen(run, job).catch(() => null)
     if (!this.isStillDone(run)) return
+    if (!held) return this.checkAgainLater(run)
+    const { busy, left, open } = held
     if (open > 0) return this.waitForSessionsItStarted(run, job, open)
     if (!busy && left.length === 0) {
       this.dropRun(run)
@@ -793,7 +795,11 @@ export class CronRunner {
       this.push()
     }
     if (left.length > 0) this.keepOpen(run, job, left)
-    this.armTimer(tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
+  }
+
+  private checkAgainLater(run: LiveRun): void {
+    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
 
   private async whatHoldsItOpen(
@@ -835,7 +841,7 @@ export class CronRunner {
       this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
       this.d.notify(job.name, `Finished, but not closed — ${why}`)
     }
-    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
   }
 
   private isStillDone(run: LiveRun): boolean {

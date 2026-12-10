@@ -1306,7 +1306,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     expect(fs.readFileSync(prompt, 'utf8')).toContain('koloft session new -w')
   })
 
-  // CC§36 AGY§36
+  // CC§37 AGY§36
   for (const backend of SESSION_BACKENDS.filter(
     (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
   ))

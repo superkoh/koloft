@@ -37,7 +37,7 @@ describe('searchTranscript', () => {
     })
   })
 
-  // CC§35
+  // CC§36
   it('finds words in any text block of a reply, the second one included, and in a thinking block shown as updates, never in one holding a summary of its reasoning', async () => {
     const file = transcript('a', [
       assistant(

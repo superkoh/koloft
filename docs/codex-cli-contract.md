@@ -5774,7 +5774,7 @@ say `willRetry: true`.
 
 ## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
 
-2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §36 (the
+2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §37 (the
 sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
 it asked after a small task 0/5 and after only talking 0/6 (0/5 and 0/6 without it); a
 harder wording asked 4/5 and 4/6. The final sentence was not measured: on 2026-12-10,

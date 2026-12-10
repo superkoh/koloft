@@ -1,11 +1,11 @@
-// CC§35
+// CC§36
 const THINKING_SHOWN_AS_UPDATES_TO_THE_OWNER = 'updates'
 
 export function thinkingIsWrittenToTheOwner(thinkingDisplay: unknown): boolean {
   return thinkingDisplay === THINKING_SHOWN_AS_UPDATES_TO_THE_OWNER
 }
 
-// CC§2 CC§35
+// CC§2 CC§36
 export function messageText(content: unknown, thinkingDisplay?: unknown): string | null {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return null

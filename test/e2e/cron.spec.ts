@@ -851,7 +851,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  // CC§36
+  // CC§37
   test('a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar', async ({
     env
   }) => {
