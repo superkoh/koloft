@@ -1201,6 +1201,20 @@ no file renamed or added, SessionStart `"source":"resume"`. On 2.1.330 that Sess
 lacks `seconds_since_last_response` and `context_tokens`, which the resume of the same
 file with the field kept carries on both builds.
 
+**Since 2.1.341 a resumed session judges "changed since read" by a file's content, not its
+time.** 2026-12-10, darwin-arm64, beside 2.1.340, a scratch `HOME`, a stand-in Messages
+API: a first `-p` turn reads `f.txt`, the file is touched between turns, then `-p --resume`
+changes it. With only its time changed, an Edit went through on both (2.1.340 adds "(note:
+the file had been modified on disk since you last read it …)", 2.1.341 "(file state is
+current in your context …)", 3 of 3 each) and a Write was refused on 2.1.340 (`File has
+been modified since read, either by the user or by a linter. Read it again before
+attempting to write it.`) but went through on 2.1.341 (2 of 2 each). With its content
+changed both builds act alike (Edit goes through with the note, Write is refused). The
+changelog's "resumed sessions sometimes missing earlier messages in `claude -p`" did not
+show on 2.1.340: a `-p --resume` after one and after three turns carried every earlier
+message on both. A reply killed half way is still not saved, and the next `-p --resume`
+still adds `No response requested.`, on both (§2).
+
 ## §4 Worktree session exit
 
 - **`/exit` from an UNCHANGED worktree removes it silently — no Keep/Remove page**: dir
@@ -1478,6 +1492,16 @@ file with the field kept carries on both builds.
   worktree list` and the branches matched each case. The 2.1.340 changelog's "Fixed
   Claude Code hanging when git doesn't respond, such as when you quit, resume a session
   or use a worktree" was not probed (git always answered).
+  Rechecked 2026-12-10 on CC 2.1.341 beside 2.1.340, the same way: the question, `git
+  worktree list`, the branches, `SessionEnd` `prompt_input_exit` and the text after
+  leaving the alternate screen (`ESC ] 0 ; BEL`, the resume line, `Removing worktree…`,
+  the result line) matched in all three cases; only the footer is lower case on 2.1.341
+  (`enter to confirm · esc to cancel`). The resets around it changed: 2.1.340 wrote them
+  twice (two `state=clear`) and ended with one more `ESC[?25h`; 2.1.341 writes them once,
+  adds `ESC[0m`, and turns the mouse modes off before `ESC[?1049l` (374 → 224 bytes after
+  it on a clean exit). Each build's bytes replayed through `WorktreeRemovalWatch`, whole
+  and in 1-, 7- and 64-character pieces, saw the removal on the clean exit and the dirty
+  one answered `2`, and none on the one answered `1`, on both builds. Linux not run.
 
 Evidence: experiments E2/E8, 2026-08-10, claude 2.1.227; four live worktree exits on
 2026-09-03, claude 2.1.259 (`-w n5/n6/n7/n8/n9` in a throwaway repo, driven in a pty,
@@ -1745,6 +1769,14 @@ the removal if Koloft quits first.
   to true and the server flag `tengu_federated_ullman` is on (default off) — the
   changelog's "fork subagents … on by default in `claude -p`". Koloft's `-p` calls pass
   `--tools ''`, so no Agent tool exists there to fork.
+- **A `/fork` copy looks the same from outside on 2.1.341.** 2026-12-10, darwin-arm64,
+  beside 2.1.340, a scratch `HOME`, a stand-in Messages API, a python pty, one run each:
+  `session waiting for a prompt · <8 characters>`, `kind: "bg"` in its registry file,
+  SessionStart `source=fork`, the same `claude agents --json` fields, and
+  `jobs/<id>/` holding `parent-transcript.jsonl`, `state.json` and `tmp`, beside a
+  `jobs/pins.json` on both builds. `claude daemon stop --any` ended the copy with no
+  SessionEnd on both. The changelog's "background sessions sometimes repeating their first
+  prompt or a tool call after a restart" was not probed (no daemon restart was made).
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
@@ -1851,6 +1883,14 @@ ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
   runs, prints `used_percentage` as given, so it rendered the two as `10.0%` and
   `25.0%`: on 2.1.336 the status line says how near the next auto-compaction is, as
   `/context` does (issue #2932). Other models and Linux not run.
+- **Since 2.1.341 a top-level `"defaultMode": "default"` in user settings starts the
+  session in manual mode.** 2026-12-10, darwin-arm64, beside 2.1.340, a scratch `HOME`, a
+  stand-in Messages API, a TUI turn that runs `mv`, 2 runs each: with nothing set both
+  builds start in auto mode; with `"defaultMode": "default"` at the top of
+  `~/.claude/settings.json`, 2.1.340 still started in auto mode ("Auto mode can't check…")
+  and 2.1.341 in manual mode (the `1. Yes … 4. No` box, `PermissionRequest` fired); under
+  `permissions.defaultMode` both builds start in manual mode. Koloft writes neither key.
+  Managed settings and `-p` were not run.
 
 Evidence: binary reading, the CLI reference and two local experiments, 2026-08-07, CC
 2.1.224; render latency measured in live testing (date and CC version not recorded).
@@ -3237,6 +3277,27 @@ other bullets of §9 were not re-measured on this build.
   on the read-only folder. Koloft's one-shot answer is read from stdout
   (`answerFrom(stdout)`); the warning text does not match `saysItHasNoSuchModel`
   (`/issue with the selected model/`), read from the code, not run.
+- **Auto mode behind a gateway shows a billing notice that waits for Enter, once per
+  config folder.** 2026-12-10, CC 2.1.340 and 2.1.341 darwin-arm64, the same on both: a
+  scratch `HOME`, `ANTHROPIC_AUTH_TOKEN` and an `ANTHROPIC_BASE_URL` that is not
+  Anthropic's (the shape of a Koloft custom-endpoint account), a stand-in Messages API that
+  gives no safety-check verdict, no permission flag (the session starts in auto mode), one
+  prompt in a python pty. The TUI drew "We're changing auto mode to no longer charge for
+  classifier requests … These classifier requests will end by January 15, 2027 … enter to
+  continue · esc to cancel" and waited 60 s without moving. OSC 7501 sent
+  `state=blocked` with `msg=dialog open` and no `kind`, so Koloft's `statusEvent` reads it
+  as a need for input; only the `Notification` hook fired ("Auto mode has a classifier
+  billing notice to ackno…"), not `PermissionRequest`. Enter went on and wrote
+  `autoModeClassifierBillingNoticeAcknowledgedAt` into `.claude.json`; Esc cancelled the
+  turn and wrote nothing; `1` did nothing. With that key already in `.claude.json` the
+  notice did not show. Under `-p` it did not wait: the notice went to stderr and the debug
+  log said "no dialog surface to warn on, continuing in auto mode". With
+  `DISABLE_TELEMETRY` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set the notice did not
+  show and "Auto mode can't check actions…" did instead. A Koloft tab uses the person's own
+  config folder, so the notice is met once per machine (read from the code: no
+  `CLAUDE_CONFIG_DIR` is set). A subscription account against Anthropic's own server was
+  not run. The changelog's "its notice about billed safety checks now waits for your
+  answer" did not show as a change: 2.1.340 waited the same way.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
 branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
@@ -4079,6 +4140,34 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   box did nothing on both. The 2.1.340 changelog's "Fixed Ctrl+C and Ctrl+D doing nothing
   at some prompts, such as the ones about Chrome and Remote Control" was not probed:
   neither prompt draws on an API-key session.
+- **2.1.341 resets the terminal once at exit, not twice, and turns mouse modes off
+  first.** 2026-12-10, darwin-arm64, beside 2.1.340, the same setup as the bullet above,
+  one run each of `/exit`, Ctrl+C twice, Ctrl+C or Ctrl+D twice at an empty box, an exit
+  after a Bash call and one after the external editor: 2.1.340 wrote its whole set of
+  resets twice, so `ESC]7501;state=clear` came twice; 2.1.341 writes it once and sends
+  `ESC[?1006l ESC[?1003l ESC[?1002l ESC[?1000l` before `ESC[?1049l`. Both end with the
+  same modes off (`?2004l`, `?2031l`, `>4m`, `?1004l`, `?1016l`), `?7h`, `?25h` and the
+  title, and print the same `Resume this session with:` lines. The start sequences are the
+  same (26 against 26). Koloft's `statusEvent` ignores `clear`, so one fewer changes
+  nothing. Exits still give code 0 and `SessionEnd` `prompt_input_exit`; Ctrl+D with text
+  in the box still does nothing. Back from the external editor (Ctrl+G, a stand-in editor
+  that turns some modes off) both builds send the same modes again and the edited text
+  goes as before; two Enters at an empty box after a turn send nothing new on either.
+- **Typed key names stay text in 2.1.341 and 2.1.340.** The changelog's "Fixed words like
+  "down" or "escape" acting as keys in menus and questions" did not show on 2.1.340: the
+  whole words `down`, `escape`, `enter`, `up` written in one go went into a question's
+  "Type something else" box (the pick did not move, the box stayed open), and did
+  nothing in a permission box or the `/model` menu, on both builds. Koloft's way of
+  answering (`4`, then the text, then CR, 300 ms apart) gave the tool result
+  `"Which colour do you prefer?"="down"` on both; a bracketed paste of `down` is text on
+  both (2026-12-10, one run each). The timing rules above are unchanged on 2.1.341 (3 of
+  3 each): Esc and CR in one write after `/context`, or CR 20 ms later, lose the CR; CR
+  300 ms later runs it; 31 bytes plus CR in one write sends, 80 bytes plus CR stays.
+- **2.1.341 writes a dialog's key hints in lower case.** `Enter to select · Esc to cancel`
+  is now `enter to select · esc to cancel` in a question, the `/model` menu and a
+  permission box (`tab to amend · esc to cancel`) (2026-12-10, one run each). The hints
+  quoted elsewhere in this ledger are from older builds. No Koloft code or test matches
+  them.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
 
@@ -5417,7 +5506,11 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   darwin-arm64 in a throwaway `HOME`, `--version` and `-v` printed `2.1.340 (Claude
   Code)` and exited 0 with stderr empty; on linux-arm64 in the e2e SSH lab image
   `--version` printed `2.1.340 (Claude Code)` (`-v` and the exit code not captured
-  there). The stack-limit line was not rechecked.
+  there). The stack-limit line was not rechecked. Rechecked 2026-12-10 on CC 2.1.341:
+  darwin-arm64 (beside 2.1.340) and linux-arm64 (the e2e SSH lab image, `--network none`,
+  user `node`) both printed `2.1.341 (Claude Code)` for `--version` and `-v` and exited 0;
+  the Mac's stderr was empty. `update` and `doctor` were not run (the changelog's hang
+  fix needs an npm or git that does not answer).
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -5899,6 +5992,16 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
 - **2.1.340's `-p` transcript-save warning (§9) goes to stderr only**; stdout and the
   exit code are unchanged, so a script that reads `-p` stdout sees no new line
   (2026-12-09, darwin-arm64; `/code-review` itself not run).
+- **A failed `/code-review` call reads the same on 2.1.341; a failed `/compact` now says
+  why.** 2026-12-10, darwin-arm64, beside 2.1.340, the script's argv (`--model
+  claude-opus-5-5 --allowedTools 'Bash(git:*)' Read Grep Glob Agent`), a scratch `HOME`
+  and repo, `medium` and `high`, text and `json` output, `ANTHROPIC_BASE_URL` at a closed
+  port or at a local server answering 400, one run each: every run on both builds exited
+  0 with `is_error: false`, `num_turns: 0`, `local_command: "code_review"` and `result`
+  `API Error: Connection refused — …` or `API Error: 400 …` (text output prints that line).
+  A closed-port run took about 3 minutes of retries. The changelog's "blank line, instead
+  of the error" showed on `-p /compact` in a new session: 2.1.340 printed `\n` (`result:
+  ""`), 2.1.341 `Error: No messages to compact`, both exit 0 and `is_error: false`.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
