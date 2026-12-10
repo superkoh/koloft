@@ -87,6 +87,9 @@ export function restoreNodeVariables(launchd: (name: string) => string = fromLau
 export function lockThePackagedApp(): boolean {
   // PLATFORM§84
   if (process.env.ELECTRON_RUN_AS_NODE) {
+    console.error(
+      'Koloft does not run as Node, and ELECTRON_RUN_AS_NODE is set: if Koloft was just updated, restart it.'
+    )
     app.exit(1)
     return false
   }

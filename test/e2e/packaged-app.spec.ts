@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import net from 'net'
 import os from 'os'
@@ -106,6 +106,13 @@ function playwrightCliWritten(env: E2EEnv): boolean {
       .readdirSync(commands)
       .some((entry) => fs.existsSync(path.join(commands, entry, 'bin', 'playwright-cli')))
   )
+}
+
+function itsWindowIsDrawn(run: Run): boolean {
+  const children = spawnSync('/usr/bin/pgrep', ['-P', String(run.child.pid), '-f', 'Renderer'], {
+    encoding: 'utf8'
+  })
+  return children.stdout.trim() !== ''
 }
 
 async function until(test: () => boolean, deadlineMs: number): Promise<boolean> {
@@ -219,7 +226,7 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
       args: SWITCHES_THAT_WOULD_RUN_ANOTHER_PROGRAM.map((name) => `--${name}=${program}`)
     })
     try {
-      expect(await until(() => playwrightCliWritten(env), BOOTS_WITHIN_MS)).toBe(true)
+      expect(await until(() => itsWindowIsDrawn(run), BOOTS_WITHIN_MS)).toBe(true)
       expect(fs.existsSync(marker)).toBe(false)
     } finally {
       await stop(run)

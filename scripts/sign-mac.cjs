@@ -1,4 +1,5 @@
 const { execFile } = require('node:child_process')
+const path = require('node:path')
 const { promisify } = require('node:util')
 const { nativeFilesIn, sealNativeDigests } = require('./native-digests.cjs')
 
@@ -6,6 +7,8 @@ const { signAsync } = require('@electron/osx-sign')
 
 const SIGN_TRIES = 3
 const TIMESTAMP_SERVER_RECOVERS_WITHIN_MS = 5000
+const SHIPPED_NODE = path.join('Contents', 'Resources', 'node', 'bin', 'node')
+const NODE_ENTITLEMENTS = path.join(__dirname, '..', 'build', 'entitlements.node.plist')
 
 async function retried(sign) {
   for (let tried = 1; ; tried++) {
@@ -18,25 +21,44 @@ async function retried(sign) {
   }
 }
 
+// ADR-0057
+function withNodeEntitlements(optionsForFile) {
+  return (file) => {
+    const own = optionsForFile?.(file)
+    return file.endsWith(SHIPPED_NODE) ? { ...own, entitlements: NODE_ENTITLEMENTS } : own
+  }
+}
+
 function codesignArgs(opts, file) {
   const own = opts.optionsForFile?.(file) ?? {}
+  const flags = [own.signatureFlags ?? []]
+    .flat()
+    .flatMap((f) => f.split(','))
+    .map((f) => f.trim())
+    .filter(Boolean)
+  if (own.hardenedRuntime !== false) flags.push('runtime')
+  const requirements = !own.requirements
+    ? []
+    : own.requirements.startsWith('=')
+      ? [`-r${own.requirements}`]
+      : ['--requirements', own.requirements]
   return [
     '--sign',
     opts.identity,
     '--force',
     ...(opts.keychain ? ['--keychain', opts.keychain] : []),
-    ...(own.requirements ? ['--requirements', own.requirements] : []),
+    ...requirements,
     own.timestamp ? `--timestamp=${own.timestamp}` : '--timestamp',
-    ...(own.hardenedRuntime === false ? [] : ['--options', 'runtime']),
+    ...(flags.length ? ['--options', [...new Set(flags)].join(',')] : []),
     ...(own.additionalArguments ?? []),
-    '--entitlements',
-    own.entitlements,
+    ...(own.entitlements ? ['--entitlements', own.entitlements] : []),
     file
   ]
 }
 
 // ADR-0058
-exports.default = async function signNativeFilesFirst(opts) {
+exports.default = async function signNativeFilesFirst(given) {
+  const opts = { ...given, optionsForFile: withNodeEntitlements(given.optionsForFile) }
   const natives = nativeFilesIn(opts.app)
   for (const file of natives)
     await retried(() => promisify(execFile)('codesign', codesignArgs(opts, file)))

@@ -41,11 +41,12 @@ export async function ensureDeps(dir, { run = exec, log = console.log } = {}) {
   const wanted = lockHash(dir)
   const had = fs.existsSync(installedFor) ? fs.readFileSync(installedFor, 'utf8') : null
   const upToDate = had === wanted && fs.existsSync(path.join(dir, 'node_modules'))
-  if (!upToDate)
+  if (!upToDate) {
     log(
       `Installing node_modules in ${dir} (package-lock.json ${had ? 'changed' : 'never installed'}) …`
     )
-  fs.rmSync(installedFor, { force: true })
+    fs.rmSync(installedFor, { force: true })
+  }
   const logFile = path.join(gitDir, 'local-verify-deps.log')
   fs.writeFileSync(logFile, '')
   for (const [cmd, args] of upToDate ? [FETCH_VENDOR] : SETUP_STEPS) {
@@ -53,7 +54,7 @@ export async function ensureDeps(dir, { run = exec, log = console.log } = {}) {
     fs.appendFileSync(logFile, `$ ${cmd} ${args.join(' ')}\n${r.stdout ?? ''}${r.stderr ?? ''}\n`)
     if (r.status !== 0)
       throw new Error(
-        `installing node_modules failed at ${cmd} ${args.join(' ')} (log: ${logFile})`
+        `${upToDate ? 'fetching vendor/' : 'installing node_modules'} failed at ${cmd} ${args.join(' ')} (log: ${logFile})`
       )
   }
   fs.writeFileSync(installedFor, wanted)

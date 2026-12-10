@@ -11,7 +11,9 @@ Koloft writes for another program runs that Node. It makes the zipped app 36 MB 
 (168 → 204 MB; 401 → 513 MB installed). It is not stripped: stripping breaks Node's own
 signature, and the build signs it again anyway. It runs as its own program, not as
 Koloft: in the identity probes (round 3) a script it ran was asked before it could read a
-Koloft keychain item.
+Koloft keychain item. Any program can run it, so it is signed with only the two JIT
+entitlements V8 needs (`build/entitlements.node.plist`), not the app's camera,
+microphone and library-validation ones; nothing it runs loads a native module.
 **Rejected**: `utilityProcess.fork` — its Chromium sandbox cannot be turned off, it killed
 ccstatusline's custom commands (`SIGTRAP`) and `playwright-cli`'s background daemon
 (measured in a VM, round 3 of the identity probes). Running the status line in Koloft's
