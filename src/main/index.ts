@@ -3279,8 +3279,9 @@ app.whenReady().then(() => {
     stillWorking: (tabId) => runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
       const parked = runtime.parkedWork(tabId)
-      const sessionId = parked.length ? sessionOfTab(tabId)?.sessionId : undefined
-      if (sessionId && leftBehind(sessionId)) return []
+      if (!parked.length) return []
+      const sessionId = sessionOfTab(tabId)?.sessionId
+      if (!sessionId || leftBehind(sessionId)) return []
       return parked.map(parkedItemName)
     },
     whatIsLeft: whatClosingTheRunWouldLose,

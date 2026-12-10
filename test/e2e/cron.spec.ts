@@ -1179,6 +1179,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  const closeTheHelperAgent: EndWhatItLeft = async (page, _env, tabs) => {
+    for (const tab of tabs)
+      await page.evaluate((id) => window.api.terminal.write(id, 'close child\r'), tab)
+  }
   const stopTheDaemon: EndWhatItLeft = async (_page, env) =>
     fs.writeFileSync(path.join(env.home, 'stop-daemon'), '')
   const LEFT_WAITING: {
@@ -1206,13 +1210,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     },
     {
       agent: 'Codex',
-      what: 'a helper agent that finished its turn, until it is shut down',
+      what: 'a helper agent that finished its turn',
       setUp: (env) => {
         installCodex(env)
         gitInit(env.workspaces.a)
       },
       task: () => 'spawn child',
-      waits: 'agent · .+'
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
     },
     {
       agent: 'Antigravity',
@@ -1241,10 +1246,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     {
       agent: 'Codex',
       remote: true,
-      what: 'a helper agent that finished its turn, until it is shut down',
+      what: 'a helper agent that finished its turn',
       setUp: installCodexOnFakeRemote,
       task: () => 'spawn child',
-      waits: 'agent · .+'
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
     },
     {
       agent: 'Antigravity',
