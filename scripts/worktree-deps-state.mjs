@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 
 export const REINSTALL = 'node scripts/worktree-deps.mjs --here'
 export const LOCK_HEARTBEAT_MS = 60_000
@@ -93,6 +94,11 @@ export function nodeModulesMatchLock(dir) {
 
 export const needsInstall = (w, state = depsState(w)) =>
   w.linked && state !== 'installing' && (state === 'failed' || !fs.existsSync(w.nodeModules))
+
+export const vendorBehind = (w, state = depsState(w)) =>
+  !needsInstall(w, state) &&
+  state === 'ready' &&
+  createRequire(import.meta.url)('./fetch-vendor.cjs').outOfDate().length > 0
 
 export function failureNote(w) {
   const said = fs.existsSync(w.failed)

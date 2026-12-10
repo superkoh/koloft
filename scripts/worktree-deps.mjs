@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import {
   FETCH_VENDOR,
   LOCK_HEARTBEAT_MS,
@@ -9,10 +8,9 @@ import {
   depsState,
   needsInstall,
   readLock,
+  vendorBehind,
   worktreeOf
 } from './worktree-deps-state.mjs'
-
-const { outOfDate } = createRequire(import.meta.url)('./fetch-vendor.cjs')
 
 function claimInstall(w) {
   const mine = `${w.lock}.${process.pid}`
@@ -49,7 +47,7 @@ const cwd = process.argv.includes('--here')
 const w = worktreeOf(cwd)
 const deadLock = readLock(w)?.text
 const state = depsState(w)
-const vendorOnly = !needsInstall(w, state) && state === 'ready' && outOfDate().length > 0
+const vendorOnly = vendorBehind(w, state)
 if (!needsInstall(w, state) && !vendorOnly) process.exit(0)
 if (state === 'failed') removeLockIfStill(w, deadLock)
 if (!claimInstall(w)) process.exit(0)

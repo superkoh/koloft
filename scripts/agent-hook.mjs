@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { needsInstall, worktreeOf } from './worktree-deps-state.mjs'
+import { needsInstall, vendorBehind, worktreeOf } from './worktree-deps-state.mjs'
 
 // ADR-0053 CODEX§27 AGY§12
 
@@ -35,12 +35,14 @@ function systemMessageIn(stdout) {
 
 function sessionStart() {
   const worktree = worktreeOf(cwd)
-  if (!needsInstall(worktree)) return
+  const install = needsInstall(worktree)
+  if (!install && !vendorBehind(worktree)) return
   spawn(process.execPath, [path.join(ROOT, 'scripts', 'worktree-deps.mjs'), '--here'], {
     cwd: worktree.root,
     detached: true,
     stdio: 'ignore'
   }).unref()
+  if (!install) return
   const said = `This worktree's node_modules started installing in the background as this session began (log: ${worktree.log}). Until it finishes, Node resolves packages from the parent checkout: before building or testing here, check that the log has ended. A push waits for it on its own.`
   if (agent === 'codex') tellCodex('SessionStart', said)
   else console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: said } }] }))
