@@ -159,6 +159,16 @@ export class SessionAsks {
     return !!this.agentOf(tab)?.takesAReplyNow(tab, this.services(tab))
   }
 
+  // CC§14 CODEX§20 AGY§14
+  async closeQuestionsForAMessage(tab: string): Promise<boolean> {
+    const agent = this.agentOf(tab)
+    if (!agent || !(await agent.closeItsQuestionsForAMessage(tab, this.services(tab)))) return false
+    const giveUpAt = Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    while (this.d.status(tab) === 'approval' && Date.now() < giveUpAt)
+      await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
+    return true
+  }
+
   answerSession(
     tab: string,
     reply: string,

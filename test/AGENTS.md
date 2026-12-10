@@ -124,7 +124,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     per read: Down and Up move its highlight over the options, the own-words row and
     the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
     empties it, Shift+Tab on an option row or the review page goes back a question,
-    CC§14) and `/bash <command>`
+    and a lone Esc ends the turn as on `/bash`'s, CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
     on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
@@ -187,7 +187,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript as a `hook_additional_context` record; reply `Peer said: <content>`, then
     Stop; during a `/hold` turn it is taken into that turn instead, as CC's is: the hook
     fires and a `queued_command` attachment lands, with no reply and no Stop; while
-    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends), except one
+    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while an
+    `/ask` question is open it waits, and is taken once that question is answered or
+    closed, CC§14), except one
     asking it to approve the same plan again, which asks its transcript's last plan once
     more, as `/plan` does. A `--name` shows as its registry name.
   - its canned startup turn writes NOTES.md into its cwd, so a git fixture it runs in

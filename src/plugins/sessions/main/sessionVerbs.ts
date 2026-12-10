@@ -380,6 +380,8 @@ export interface SessionVerbDeps extends Pick<
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
   asking(tabId: string): boolean
+  closeTheQuestionOfANudge(tabId: string): Promise<boolean>
+  nothingCameAfterItsQuestionClosed(tabId: string): void
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -985,6 +987,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   verb: AgentVerb
   turnEnded(tabId: string, turn: Turn): boolean
   owesItsReply(tabId: string): boolean
+  aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
@@ -1009,6 +1012,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
+  const onItsWay = new Map<string, number>()
   const messagedBy = new Map<string, Set<string>>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
@@ -1072,18 +1076,37 @@ export function sessionVerb(d: SessionVerbDeps): {
   ): Promise<string> => {
     const tab = t.tabId ?? (await openReady(t, until))
     if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
-    const senderPermission = modeFor(tab)
-    const owed = assist
-      ? {
-          owner: assist,
-          asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
-        }
-      : undefined
-    const sent = await repliesOwed.owing(tab, owed, () =>
-      sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
-    )
-    messaged(tab, from)
-    return sent
+    return onItsWayTo(tab, async () => {
+      const closed = await d.closeTheQuestionOfANudge(tab)
+      const senderPermission = modeFor(tab)
+      const owed = assist
+        ? {
+            owner: assist,
+            asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
+          }
+        : undefined
+      const sent = await repliesOwed
+        .owing(tab, owed, () =>
+          sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
+        )
+        .catch((error: unknown) => {
+          if (closed) d.nothingCameAfterItsQuestionClosed(tab)
+          throw error
+        })
+      messaged(tab, from)
+      return sent
+    })
+  }
+
+  const onItsWayTo = async <T>(tab: string, send: () => Promise<T>): Promise<T> => {
+    onItsWay.set(tab, (onItsWay.get(tab) ?? 0) + 1)
+    try {
+      return await send()
+    } finally {
+      const left = (onItsWay.get(tab) ?? 1) - 1
+      if (left) onItsWay.set(tab, left)
+      else onItsWay.delete(tab)
+    }
   }
 
   const sendInto = async (
@@ -1131,8 +1154,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const busy = t.tabId !== undefined && (await mightNotTakeItNow(t.backend, t.tabId))
     const assist = fromAssist ? caller.session.sessionId : undefined
     if (t.tabId && !busy) {
-      // CC§14
-      const asking = fromAssist && d.asking(t.tabId)
+      const tab = t.tabId
       const sent = await sendNow(
         t,
         text,
@@ -1144,6 +1166,8 @@ export function sessionVerb(d: SessionVerbDeps): {
         assist
       )
       onceItIsThere()
+      // CC§14
+      const asking = fromAssist && d.asking(tab)
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
     void sendNow(
@@ -1615,6 +1639,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     verb,
     turnEnded,
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
+    aMessageIsOnItsWay: (tabId) => onItsWay.has(tabId),
     waitsOnAnother,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,

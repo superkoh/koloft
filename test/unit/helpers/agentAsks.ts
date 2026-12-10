@@ -92,6 +92,7 @@ export function agentsAsking(
         const sent = await side.answerInPlace(t, reply)
         return sent && takenInPlace(sent)
       },
+      closeQuestionsInPlace: async () => false,
       askWentUnanswered: () => false
     })
   const byAgent: Record<BackendId, AgentWithAsks> = {

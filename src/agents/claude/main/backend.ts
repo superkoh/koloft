@@ -337,6 +337,10 @@ export class ClaudeBackend implements SessionBackend {
     return this.asks.takesAReplyNow(tabId, s)
   }
 
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices): Promise<boolean> {
+    return this.asks.closeItsQuestionsForAMessage(tabId, s)
+  }
+
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean {
     return this.asks.waitsOnAnAnswerItsHookHolds(tabId)
   }

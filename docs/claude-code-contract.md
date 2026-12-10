@@ -4801,6 +4801,16 @@ below was one run.
   run: a `bypass` envelope (§13) written to the session's socket 90 s into the dialog
   drew no reply for the next 240 s; the moment `1` answered the dialog, a
   `UserPromptSubmit` fired and the reply to the message appeared on screen.
+- **A lone Esc on that question lets the waiting peer message in at once.** 2026-12-10, CC
+  2.1.341, darwin-arm64, python pty, scratch `HOME`, a stand-in Messages API whose first
+  answer was an `AskUserQuestion`, `--dangerously-skip-permissions`: a `bypass` envelope
+  (§13) written to the socket 1.5 s into the dialog showed "Message from @peer: …" above
+  it and no turn; 4 s later a lone Esc showed "Declined to answer Claude's questions", and
+  the very next request held, in one `user` message, the `is_error` tool_result ("… STOP
+  what you are doing and wait for the user …"), `[Request interrupted by user for tool
+  use]` and then the peer message's text; the stand-in's reply to it showed and the turn
+  ended. With the receiver in `default` mode the same envelope was held instead ("Held peer
+  message … permission mode class doesn't match", §13). 1 run each.
 - **Koloft's own hook script and answer builder, run by a real claude** (2026-10-03, CC
   2.1.288, scratch `HOME`, haiku, the `PermissionRequest` entry exactly as
   `hookSettings()` writes it, the answer file written by `hookAnswer()`): with

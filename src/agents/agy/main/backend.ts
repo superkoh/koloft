@@ -53,6 +53,7 @@ export function agyBackend(
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: AGY_ANSWER_KEYS,
         answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+        closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
         askWentUnanswered: () => false,
         watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
         asksStill: () => false

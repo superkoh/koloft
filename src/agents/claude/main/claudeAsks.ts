@@ -101,6 +101,9 @@ function decision(d: Record<string, unknown>): Record<string, unknown> {
 
 type Refusal = Extract<AnswerOutcome, { refused: string }>
 
+const CLOSED_FOR_A_MESSAGE =
+  'The owner did not answer: Koloft closed this question because a message from another session came in for you. Read that message next and carry on with it.'
+
 // CC§14
 export function hookAnswer(
   p: AskPayload,
@@ -482,6 +485,36 @@ export class ClaudeAsks implements AgentAsks {
     return ask.payload.tool_name === 'AskUserQuestion'
       ? { taken: 'watch' }
       : takenAfterTheNoKey(reply)
+  }
+
+  // CC§14
+  async closeItsQuestionsForAMessage(tab: string, s: AskServices): Promise<boolean> {
+    const ask = this.openAsk(tab)
+    const untouched =
+      ask?.payload.tool_name === 'AskUserQuestion' &&
+      !ask.typing &&
+      ask.typedAt === undefined &&
+      !s.ownerTouchedSince(ask.at)
+    if (!ask || !untouched) return false
+    if (ask.hook) {
+      this.answerHook(tab, decision({ behavior: 'deny', message: CLOSED_FOR_A_MESSAGE }))
+      return true
+    }
+    if (s.turnOver() && !s.awaitsInput()) return false
+    const startedAt = Date.now()
+    ask.keysSent = true
+    ask.typedAt = startedAt
+    ask.typing = true
+    try {
+      const pressed = await s.type(
+        [ESC],
+        () => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
+      )
+      if (!pressed) ask.typedAt = undefined
+      return pressed
+    } finally {
+      ask.typing = false
+    }
   }
 
   askGone(tab: string, closed: boolean): void {

@@ -1393,6 +1393,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
       askWentUnanswered: () => false,
       watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
       asksStill: () => false

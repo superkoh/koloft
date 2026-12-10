@@ -21,6 +21,7 @@ function world() {
     promptSentAt: undefined as number | undefined,
     koloftSpokeAt: undefined as number | undefined,
     waitsOnAnother: false,
+    messageOnItsWay: false,
     stopped: {
       koloftsOwn: false,
       closesItselfWhenDone: false,
@@ -39,6 +40,7 @@ function world() {
     ownerHasUnsentWords: () => state.unsentWords,
     ownerSentAPromptAt: () => state.promptSentAt,
     koloftSpokeToItAt: () => state.koloftSpokeAt,
+    aMessageIsOnItsWay: () => state.messageOnItsWay,
     waitsOnAnother: () => state.waitsOnAnother,
     stopped: () => state.stopped,
     tell: async (tabId, n) => {
@@ -88,11 +90,15 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('the wait is counted from zero again after the owner had unsent words in its box, it waited on other work, it was asking, or it was working', () => {
+  it('the wait is counted from zero again after the owner had unsent words in its box, a message from another session was on its way to it, it waited on other work, it was asking, or it was working', () => {
     for (const hold of [
       (s: ReturnType<typeof world>['state']) => {
         s.unsentWords = true
         return () => (s.unsentWords = false)
+      },
+      (s: ReturnType<typeof world>['state']) => {
+        s.messageOnItsWay = true
+        return () => (s.messageOnItsWay = false)
       },
       (s: ReturnType<typeof world>['state']) => {
         s.waitsOnAnother = true
@@ -342,6 +348,35 @@ describe('StoppedNudge — the turn a nudge starts', () => {
 
     nudge.turnStarted('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told).toHaveLength(2)
+  })
+
+  it('a session whose nudge’s question Koloft closed for a message that then never came is told to ask again after a wait, whether or not Koloft heard its turn end', () => {
+    for (const closing of [
+      () => {},
+      (n: StoppedNudge) => n.turnEnded('t1', { cutShort: 'interrupted' })
+    ]) {
+      const { told, nudge, after } = nudged()
+      nudge.asked('t1')
+      nudge.questionClosedForAMessage('t1')
+      closing(nudge)
+      nudge.leftWithoutItsQuestion('t1')
+      after(QUIET - 1)
+      expect(told).toHaveLength(1)
+      after(1)
+      expect(told).toEqual([
+        ['t1', ASK_THE_OWNER],
+        ['t1', ASK_THE_OWNER]
+      ])
+    }
+  })
+
+  it('a nudged turn whose question Koloft closed for a message, and that then goes on with that message and only talks, is no longer the nudge’s: left alone it is told again', () => {
+    const { told, nudge, after } = nudged()
+    nudge.asked('t1')
+    nudge.questionClosedForAMessage('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     after(QUIET)
     expect(told).toHaveLength(2)
   })

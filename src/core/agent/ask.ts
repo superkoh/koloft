@@ -88,6 +88,7 @@ export interface AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices): Promise<boolean>
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void
   toolRan(tabId: string, call: ToolCall): boolean
