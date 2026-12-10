@@ -2,6 +2,7 @@ const { execFileSync, spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { giveAppItsOwnUuid, assertAppIdentity } = require('./app-identity.cjs')
 
 const MACH_O_64_LITTLE_ENDIAN_MAGIC = 0xfeedfacf
 
@@ -32,4 +33,6 @@ exports.default = function stripNativeBuildPaths(context) {
   if (leaks.stdout.trim()) {
     throw new Error(`the app still contains ${os.homedir()}:\n${leaks.stdout}`)
   }
+  giveAppItsOwnUuid(app)
+  assertAppIdentity(app)
 }

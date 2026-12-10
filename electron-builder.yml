@@ -98,6 +98,10 @@ mac:
   # signs node-pty's two native files first, so the digests in Info.plist are of the
   # signed bytes, then signs the rest (docs/adr/0058)
   sign: scripts/sign-mac.cjs
+  # The sentence macOS shows when it asks to allow Koloft on the local network
+  # (docs/platform-contract.md §85).
+  extendInfo:
+    NSLocalNetworkUsageDescription: Tools in your sessions, and remote workspaces you open over SSH, connect to computers on your local network.
   artifactName: ${productName}-${version}-${arch}.${ext}
 
 dmg:
