@@ -675,7 +675,7 @@ export class CronRunner {
 
   private closeAtTheNextCheck(run: LiveRun, job: CronJob): void {
     if (job.autoClose) run.closing ??= 'soon'
-    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
   }
 
   private tellToCarryOn(run: LiveRun): void {
