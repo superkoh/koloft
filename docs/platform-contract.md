@@ -4818,7 +4818,9 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
   an app that had answered keeps its answer with no prompt; one that had never connected,
   or had been refused silently because another app with the shared UUID answered first,
   gets its own prompt once on its first LAN connection (seven fresh VMs, one per case,
-  same date). Two certificates signing one bundle id share the answer.
+  same date; rechecked 2026-12-10 with Koloft 0.80.0 packed with and without its own UUID,
+  one fresh VM each for Allow, Don't Allow, and another Electron app allowed first).
+  Two certificates signing one bundle id share the answer.
 - **The prompt shows `NSLocalNetworkUsageDescription`** from the app's Info.plist under the
   title `Allow "<app file name>" to find devices on local networks?`; without the key it
   shows Apple's own sentence. After Allow the same process's next connection goes
@@ -4826,6 +4828,15 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
   connections and Bonjour from the app and every process it starts (a terminal's `ssh`
   counts as the app); accepting an incoming connection needs no permission. (Same VMs
   and date.)
+- **A page's request, made by Electron's helper process, is judged as the app's** even
+  though the helper executables keep Electron's own UUIDs: a renderer `fetch` to a LAN
+  address from a Koloft whose main executable alone had its own UUID raised the prompt
+  titled `Koloft` with Koloft's description, failed with `net::ERR_ADDRESS_UNREACHABLE`
+  until Allow and reached the peer after it; after an earlier Allow or Don't Allow it
+  raised no prompt and got that answer. Chromium also reports
+  `net::ERR_INTERNET_DISCONNECTED`, and sends nothing, while the Mac has no default
+  route. (2026-12-10, macOS 27.2 tart VMs on a private link, Koloft 0.80.0 packed
+  unsigned with Electron 43.9.1, `fetch` run over `--remote-debugging-port`.)
 - **Changing a byte of Electron's linker-signed main executable stops it starting**:
   macOS kills it (exit 137) until it is signed again; `codesign -s - -f` on that one file
   is enough for it to run. (2026-12-10, Electron 43.9.1, macOS 27.2, `--version`.)
