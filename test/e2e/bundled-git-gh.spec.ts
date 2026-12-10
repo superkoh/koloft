@@ -100,7 +100,7 @@ test.describe('the git and gh Koloft ships, as a Claude Code, Codex or Antigravi
         const gh = await run('gh --version')
         expect(gh).toMatch(/the user's own gh|gh version \d/)
         expect(gh).not.toContain('gh version 2.102.0')
-        const git = await run('git --version')
+        const git = (await run('git --version')).slice(gh.length)
         expect(git).toMatch(/git version \d/)
         expect(git).not.toContain('git version 2.53.0')
       } finally {
