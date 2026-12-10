@@ -10,7 +10,8 @@ export const UNIT_RAN_IN_FULL = 'all'
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
-const FAILURE_MESSAGE_LINES_PER_TEST = 4
+const FAILED_TESTS_SHOWN_WITH_THEIR_ERROR = 3
+const ERROR_LINES_PER_TEST = 3
 const NOT_RUN_AFTER_A_FAILED_CHECK = 'not run: a check failed'
 
 function tail(text) {
@@ -23,6 +24,18 @@ function whyFailed(r, timeoutMs) {
   return `exit ${r.status}\n${tail(r.output)}`
 }
 
+function errorLines(message, dir) {
+  const lines = (message ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const stackStarts = lines.findIndex((l) => l.startsWith('at '))
+  return lines
+    .slice(0, stackStarts === -1 ? lines.length : stackStarts)
+    .slice(0, ERROR_LINES_PER_TEST)
+    .map((l) => `  ${l.replaceAll(dir, '.').replaceAll('```', "'''")}`)
+}
+
 function failedUnitTests(reportFile, dir) {
   let report
   try {
@@ -31,13 +44,14 @@ function failedUnitTests(reportFile, dir) {
     return null
   }
   const lines = []
+  let withTheirError = 0
   for (const file of report.testResults ?? []) {
     const name = path.relative(dir, file.name)
     const failed = (file.assertionResults ?? []).filter((a) => a.status === 'failed')
     for (const a of failed) {
       lines.push(`${name} › ${a.fullName}`)
-      const message = (a.failureMessages?.[0] ?? '').split('\n').filter((l) => l.trim())
-      lines.push(...message.slice(0, FAILURE_MESSAGE_LINES_PER_TEST).map((l) => `  ${l.trim()}`))
+      if (withTheirError++ < FAILED_TESTS_SHOWN_WITH_THEIR_ERROR)
+        lines.push(...errorLines(a.failureMessages?.[0], dir))
     }
     if (failed.length === 0 && file.status === 'failed')
       lines.push(`${name}: ${(file.message ?? '').trim().split('\n')[0]}`)
