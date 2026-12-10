@@ -227,8 +227,8 @@ export const start: StartAgent = (koloft) => {
       return {
         backend: built,
         registered: () => {
-          tracker.on('turn-ended', ({ tabId, turn }) =>
-            k.stored.events(tabId, { type: 'turn-ended', turn })
+          tracker.on('turn-ended', ({ tabId, ...ended }) =>
+            k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
           tracker.on('update', () => k.stored.changed())
           tracker.on('relocated', (moved) => k.relocated(moved))
