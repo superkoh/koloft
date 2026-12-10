@@ -796,8 +796,9 @@ export class SessionTracker extends EventEmitter<{
 
   private closeTheTurnItsStopEnded(t: Tracked): void {
     const open = t.turns.open()
-    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
-    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
+    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn, true)
+    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open))
+      this.finishTurn(t, open, true)
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
@@ -815,7 +816,11 @@ export class SessionTracker extends EventEmitter<{
     )
   }
 
-  private finishTurn(t: Tracked, turn: TalkTurn): void {
+  private finishTurn(
+    t: Tracked,
+    turn: TalkTurn,
+    endedAfterTheNextBegan = turn !== t.turns.open()
+  ): void {
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
@@ -824,7 +829,7 @@ export class SessionTracker extends EventEmitter<{
       this.emit('turn-ended', {
         tabId: t.info.tabId,
         turn: { ...turn, said: [...turn.said] },
-        ...(t.promptSinceLastStop && { endedAfterTheNextBegan: true })
+        ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
       })
   }
 

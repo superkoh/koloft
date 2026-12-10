@@ -132,12 +132,12 @@ export class StoppedNudge {
     turn: Pick<Turn, 'cutShort'>,
     endedAfterTheNextBegan = false
   ): { onlyAnsweredANudge: boolean } {
-    if (endedAfterTheNextBegan) return { onlyAnsweredANudge: false }
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
     const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
-    if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) this.quietSince.delete(tabId)
+    if (turn.cutShort || endedAfterTheNextBegan || onlyAnsweredANudge || reportedForANudge)
+      this.quietSince.delete(tabId)
     else this.quietSince.set(tabId, this.d.now())
     return { onlyAnsweredANudge }
   }

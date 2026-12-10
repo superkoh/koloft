@@ -297,7 +297,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
-  it('a turn whose end is known only after the next prompt was sent says it ended after the next began; a turn that ends at its own Stop does not', async () => {
+  it('a turn that waited for its last words until the next prompt opened a turn says it ended after the next began; a turn that ends at its own Stop does not', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
     const ended: { said: string[]; endedAfterTheNextBegan?: boolean }[] = []
@@ -318,7 +318,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
     tracker.receive('tabLate', { type: 'stop' })
     await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
-    tracker.receive('tabLate', { type: 'prompt' })
     append(human('hold on', 33))
     await expect.poll(() => ended.length).toBe(1)
     append(said(text('Holding.'), 34))
@@ -347,11 +346,15 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ]
   ]
   promptsThatOpenNoLine.forEach(([name, prompt], p) =>
-    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
+    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, saying it ended after the next began, so the next turn’s reply is a turn of its own`, async () => {
       const cwd = makeWorkspace({})
       const tracker = newTracker()
       const replies: string[] = []
-      tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+      const endedLate: boolean[] = []
+      tracker.on('turn-ended', (e) => {
+        replies.push(e.turn.reply)
+        endedLate.push(!!e.endedAfterTheNextBegan)
+      })
       tracker.track('tabGlue', cwd)
       const sid = `68200000-000${p}-4000-8222-222222222222`
       const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
@@ -367,12 +370,16 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       tracker.receive('tabGlue', { type: 'stop' })
       await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
       expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
+      expect(endedLate).toEqual([true, false])
     })
   )
 
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
-    const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
+    const ended: {
+      turn: { said: { text: string }[]; reply: string }
+      endedAfterTheNextBegan?: boolean
+    }[] = []
     let file = ''
 
     async function remoteTurnTab(sid: string): Promise<SessionTracker> {
@@ -520,7 +527,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(replies()).toEqual(['Picked: Green'])
     })
 
-    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one', async () => {
+    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one, and the first says it ended after the next began', async () => {
       const tracker = await remoteTurnTab('99999999-9999-4999-8999-999999999999')
       await stopBeforeAnyLine(tracker)
       append(human('pick a colour', 30), said(text('Picked: Green'), 31), human('pick a size', 40))
@@ -534,6 +541,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small'])
       expect(ended[1].turn.said.map((l) => l.text)).toEqual(['pick a size'])
+      expect(ended.map((e) => !!e.endedAfterTheNextBegan)).toEqual([true, false])
     })
 
     it('two turns whose Stops both come before any of their lines each end on their own, in order', async () => {

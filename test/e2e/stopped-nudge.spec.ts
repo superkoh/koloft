@@ -56,6 +56,8 @@ const A_NUDGE_ARRIVES_WITHIN_MS = 60_000
 const A_LOCAL_CASE_TAKES_MS = 150_000
 const A_REMOTE_CASE_TAKES_MS = 240_000
 const A_SHORT_TURN_MS = '500'
+const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
+const A_REPLY_THAT_ENDS_IN_A_TOOL_CALL = 'notes-before.md'
 
 const AGENT_NAME: Record<BackendId, AgentName> = {
   claude: 'Claude',
@@ -275,7 +277,7 @@ test.describe(() => {
       lengthFile: string
       line: string
       endKey?: string
-      typedAsATurnEndsAsUsual?: boolean
+      typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
       ended: string
     }[]
   > = {
@@ -288,11 +290,18 @@ test.describe(() => {
         ended: 'API Error: Request rejected (429)'
       },
       {
-        how: 'the owner interrupts with Esc, typed as the turn before it ends as usual,',
+        how: 'the owner interrupts with Esc',
         lengthFile: 'fake-claude-busy-ms',
         line: '/hold',
         endKey: '\x1b',
-        typedAsATurnEndsAsUsual: true,
+        ended: 'What should Claude do instead?'
+      },
+      {
+        how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
+        lengthFile: 'fake-claude-busy-ms',
+        line: '/hold',
+        endKey: '\x1b',
+        typedWhileTheTurnBeforeWaitsForItsLastWords: true,
         ended: 'What should Claude do instead?'
       }
     ],
@@ -322,6 +331,8 @@ test.describe(() => {
         env
       }) => {
         nudgesAfter(env)
+        if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords)
+          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS)
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
@@ -332,11 +343,11 @@ test.describe(() => {
           const told = (): number => timesToldToAsk(backend, env.home)
           fs.writeFileSync(path.join(env.home, cut.lengthFile), A_SHORT_TURN_MS)
 
-          if (cut.typedAsATurnEndsAsUsual) {
-            await doesATurnThatEndsAsUsual(page, tabId)
+          if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
+            await typeInto(page, tabId, `/write ${A_REPLY_THAT_ENDS_IN_A_TOOL_CALL}\r`)
             await expect
               .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-              .toContain('handled: say hello')
+              .toContain(`wrote ${A_REPLY_THAT_ENDS_IN_A_TOOL_CALL}`)
           }
           await typeInto(page, tabId, `${cut.line}\r`)
           if (cut.endKey) {
