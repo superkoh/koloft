@@ -143,6 +143,7 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // AGY§21
     aOneShotRunSometimesAnswersLate: false,
     // AGY§30
     aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
