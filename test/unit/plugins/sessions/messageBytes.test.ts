@@ -558,8 +558,9 @@ async function stage(kind: Kind): Promise<Stage> {
         liveClaudeRegistryOn: async () =>
           JSON.stringify({
             sessionId: TARGET_SESSION,
+            procStart: '54022809',
             messagingSocketPath: SOCKET_ON_THE_MACHINE
-          }) + '\0',
+          }) + '\x0054022809\0',
         whenMessagingSocket: (sessionId, ms) => whenMessagingSocket(sessionId, ms, registry),
         whenMessagingSocketOnMachine: async (sessionId, ms, readLiveRegistry) => {
           const { whenMessagingSocketOnMachine } =

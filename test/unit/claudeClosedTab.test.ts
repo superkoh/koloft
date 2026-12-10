@@ -40,7 +40,7 @@ afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-function oldClaudeHolding(sessionId: string): ChildProcess {
+function oldClaudeHolding(sessionId: string, kind = 'interactive'): ChildProcess {
   const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' })
   children.push(child)
   const pid = child.pid!
@@ -50,7 +50,10 @@ function oldClaudeHolding(sessionId: string): ChildProcess {
   }).trim()
   const dir = path.join(home, '.claude', 'sessions')
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId, procStart }))
+  fs.writeFileSync(
+    path.join(dir, `${pid}.json`),
+    JSON.stringify({ pid, sessionId, procStart, kind })
+  )
   return child
 }
 
@@ -98,5 +101,13 @@ describe('a Claude session whose tab Koloft has just closed', () => {
     const { value, ms } = await timed(backend.runningElsewhere(SID))
     expect(value).toBe(true)
     expect(ms).toBeLessThan(OLD_CLAUDE_GOES_WITHIN_MS / 2)
+  })
+})
+
+// CC§5
+describe('a Claude session on this Mac whose live copy is a /fork or /background one', () => {
+  it('is not running elsewhere, as claude --resume joins that copy', async () => {
+    oldClaudeHolding(SID, 'bg')
+    expect(await backendWithTab().runningElsewhere(SID)).toBe(false)
   })
 })

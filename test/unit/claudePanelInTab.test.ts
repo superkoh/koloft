@@ -10,8 +10,15 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-ccpanel-'))
 const realHome = process.env.HOME
 let inTab: typeof import('../../src/agents/claude/main/claudeSessionRegistry').claudeShowsAPanelInTab
 
+const STARTED_ON_MACHINE = '54022809'
 const onMachine = (status: string): string =>
-  JSON.stringify({ pid: 1, sessionId: SID, kind: 'interactive', status }) + '\0'
+  JSON.stringify({
+    pid: 1,
+    sessionId: SID,
+    kind: 'interactive',
+    procStart: STARTED_ON_MACHINE,
+    status
+  }) + `\0${STARTED_ON_MACHINE}\0`
 
 function liveEntryHere(status: string): void {
   const sessions = path.join(home, '.claude', 'sessions')
