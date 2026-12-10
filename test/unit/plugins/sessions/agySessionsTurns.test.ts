@@ -244,6 +244,34 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     expect(sessions.list()[0].title).toBe('Docs pass')
   })
 
+  it('a launch given a name keeps it when agy first tells its title script the title it made up on the input that ends its first turn', async () => {
+    fake.apiAnswers = true
+    const { id } = await launch({ name: 'Docs pass' })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    say(id, state('working'))
+    title(id, { conversation_id: A, agent_state: 'working' })
+    title(id, { conversation_id: A, conversation_title: 'Tidy the readme' })
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'Tidy the readme',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    say(id, state('done'))
+    await vi.waitFor(
+      () =>
+        expect(sent('UpdateConversationAnnotations')).toContainEqual({
+          cascadeId: A,
+          annotations: { title: 'Docs pass' },
+          mergeAnnotations: true
+        }),
+      { timeout: 3000 }
+    )
+    expect(sessions.list()[0].title).toBe('Docs pass')
+  })
+
   it("the owner's own /rename in agy before Koloft has renamed the conversation wins over the name given at launch", async () => {
     fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })

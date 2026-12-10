@@ -707,6 +707,11 @@ function listFromStrings(value: unknown): string[] {
     : []
 }
 
+// AGY§11
+function midTurn(agentState: string | undefined): boolean {
+  return agentState === 'working' || agentState === 'tool_use'
+}
+
 // AGY§11 AGY§12 AGY§29
 function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined {
   if ('hook' in read) {
@@ -716,9 +721,7 @@ function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined 
     return undefined
   }
   const { agentState, confirmationPending } = read.title
-  const interruptedMidTurn =
-    run.shown === 'working' &&
-    (run.lastTitleState === 'working' || run.lastTitleState === 'tool_use')
+  const interruptedMidTurn = run.shown === 'working' && midTurn(run.lastTitleState)
   const exitedReview = run.lastTitleState === 'reviewing' && run.shown !== 'done'
   run.lastTitleState = agentState
   if (
@@ -1992,12 +1995,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (state.subagents !== undefined) this.reconcileTitleSubagents(run, state.subagents)
     this.settleCommands(run, state, false, wasConfirming)
     if (state.title && state.title !== before?.title) {
-      const theTitleAgyMadeUpMidTurn =
+      const theTitleAgyMadeUpInItsTurn =
         !!run.givenTitle &&
         !before?.title &&
-        state.agentState === 'working' &&
+        (midTurn(state.agentState) || midTurn(before?.agentState)) &&
         state.title !== run.givenTitle
-      if (!theTitleAgyMadeUpMidTurn) {
+      if (!theTitleAgyMadeUpInItsTurn) {
         run.givenTitle = undefined
         this.stopTitleChase(run)
         this.retitle(run.info, state.title)
