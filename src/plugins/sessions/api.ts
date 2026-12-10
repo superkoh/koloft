@@ -3,6 +3,7 @@ import { composePrompt } from '@core/prompt'
 import { agentManifest } from '@core/agent/registry'
 import { tiersOf } from '@shared/sessionPicks'
 import {
+  ENDING_A_TURN_SLOT,
   PICKED_FLAGS,
   PICK_FOR_THE_TASK,
   WAITING_QUESTION_TOOL,
@@ -57,12 +58,15 @@ export {
   changeSummary
 } from './shared/instructionAsks'
 
-export const koloftPrompt = (backend: BackendId, rules?: string): string =>
-  composePrompt('session', {
+export function koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds = false): string {
+  const context = {
     agent: backend,
     values: {
       'project-rules': withProjectRules(rules, ''),
       'question-tool': agentManifest(backend).questionToolName,
       'session-model-tiers': tiersOf(backend)
     }
-  })
+  }
+  const session = composePrompt('session', context)
+  return quietTurnEnds ? session : session + composePrompt(ENDING_A_TURN_SLOT, context)
+}

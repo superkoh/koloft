@@ -2939,6 +2939,22 @@ other bullets of §9 were not re-measured on this build.
   2.5–3.3 s. So a small job is offered no `max`. One 4.1 KB turn judgement
   (`--output-format json`, `total_cost_usd`): `haiku` 1879 input tokens, all one-hour
   cache writes, $0.00048; `sonnet` at `medium` 1858, $0.0086.
+- **On Koloft's own picks the one-shot answers well inside 15 s, so it gets no second
+  run.** 2026-12-10, CC 2.1.341, darwin-arm64, a real account's OAuth token in
+  `CLAUDE_CODE_OAUTH_TOKEN`, a scratch `HOME`, one call at a time. ⌘P routing on its
+  table pick, `sonnet` `low`, through `test/unit/sessionRoute.real.test.ts` (Assist's own
+  code and argv, its 15 s limit), three runs of the 24 lines: 72 / 72 right, 1.7–7.2 s
+  each, median 2.3 s, 90th percentile 5.5 s, none over 10 s. The small-job pick, `haiku`
+  with no `--effort`, Assist's exact argv: a session title (its system text and
+  instructions, 12 real-looking tasks in Chinese and English) exited 0 with a title in
+  2.0–3.1 s, median 2.4 s; a handover translation (its system text and instructions,
+  the English handover, the owner's words in 8 languages) exited 0 with the two lines
+  asked for in 3.9–6.6 s, median 5.5 s. The job that picks a turn's documents was not
+  timed. Against that, Codex's routing one-shot (`gpt-6-luna`, codex-cli 0.162.0,
+  2026-10-19 and 20) was cut off at 15 s on 2–4 of 24 lines (CODEX§15). So a Claude
+  one-shot waits 15 s once, with no second run beside it. A bigger model or effort the
+  owner saves for a job was not timed here beyond the `max` runs above; it gets the same
+  15 s.
 - **A model the account cannot use ends the one-shot at once, the reason on stdout.**
   Same day and build, `--model no-such-model`: exit 1 after 1.8 s, stdout `There's an
   issue with the selected model (no-such-model). It may not exist or you may not have
@@ -4785,6 +4801,21 @@ below was one run.
   run: a `bypass` envelope (§13) written to the session's socket 90 s into the dialog
   drew no reply for the next 240 s; the moment `1` answered the dialog, a
   `UserPromptSubmit` fired and the reply to the message appeared on screen.
+- **A lone Esc on that question lets the waiting peer message in at once.** 2026-12-10, CC
+  2.1.341, darwin-arm64, python pty, scratch `HOME`, a stand-in Messages API whose first
+  answer was an `AskUserQuestion`, `--dangerously-skip-permissions`: a `bypass` envelope
+  (§13) written to the socket 1.5 s into the dialog showed "Message from @peer: …" above
+  it and no turn; 4 s later a lone Esc showed "Declined to answer Claude's questions", and
+  the very next request held, in one `user` message, the `is_error` tool_result ("… STOP
+  what you are doing and wait for the user …"), `[Request interrupted by user for tool
+  use]` and then the peer message's text; the stand-in's reply to it showed and the turn
+  ended. With the receiver in `default` mode the same envelope was held instead ("Held peer
+  message … permission mode class doesn't match", §13). The same run with a
+  `PermissionRequest` hook that held the question 6 s and then answered `deny` with a
+  `message` and `interrupt: true`, the envelope written 3 s in: the screen showed the
+  question, "Message from @peer: …", then "Declined to answer Claude's questions", and the
+  next request was the same three parts as after Esc — the generic rejection text, not
+  the hook's `message`. 1 run each.
 - **Koloft's own hook script and answer builder, run by a real claude** (2026-10-03, CC
   2.1.288, scratch `HOME`, haiku, the `PermissionRequest` entry exactly as
   `hookSettings()` writes it, the answer file written by `hookAnswer()`): with
@@ -6582,3 +6613,168 @@ and reports the rest as the turn's `stop`, without first handing back a waiting 
 (CC§21), for a tab on this Mac and on a machine alike; `ingestLine` in
 `src/agents/claude/main/sessionTracker.ts` reads the main thread's `isApiErrorMessage`
 record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
+
+## §35 The model's commands see `KOLOFT_TAB_PASS`, and CC keeps it off disk until a command prints it
+
+2026-12-10, CC 2.1.341: the macOS arm64 build from its versions folder, and the linux-arm64
+build (downloaded from `downloads.claude.ai`) in the e2e SSH lab image with `--network
+none` as the non-root `node` user. Each run: claude in a python pty (160×45), a
+throwaway `HOME` (with a `.zshrc` and `.bashrc` holding an alias, a function and an
+`export`), `TMPDIR` and project folder, `settings.json` with `apiKeyHelper` giving a
+made-up key, the folder trusted in `.claude.json`, `--strict-mcp-config` with no servers,
+`--dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at a stand-in Messages API on
+localhost. The environment held a random `KOLOFT_TAB_PASS` and `KOLOFT_TAB_ID`. The
+stand-in answered with one Bash call per request: `true`, `env | wc -l`, `sleep 3; true`,
+`printenv KOLOFT_TAB_PASS >/dev/null && echo has-pass`, then text. Every half second
+during the run and once after claude ended, the probe read every file under the `HOME`,
+`TMPDIR`, the project folder, the files at the top of `/tmp`, and `/tmp/claude-<uid>`,
+looking for either value. One run each:
+
+| Build | Shell | How it ran and ended |
+| --- | --- | --- |
+| macOS | zsh | interactive, `/exit` |
+| macOS | zsh | interactive, SIGHUP (as a closed tab gets) |
+| macOS | bash | interactive, `/exit` |
+| macOS | zsh | `claude -p`, ended on its own |
+| linux | bash | interactive, `/exit` |
+| linux | bash | interactive inside `tmux -L koloft new-session`, the pass in the tmux server's environment, `/exit` |
+
+Two control runs (macOS zsh, linux bash, interactive) added a last step
+`printenv KOLOFT_TAB_PASS; sleep 3`.
+
+- **The model's Bash commands get `KOLOFT_TAB_PASS`**: the `printenv` step answered
+  `has-pass` on every run.
+- **No file holds it when no command prints it**, on every run: not the transcript
+  `.jsonl`, `history.jsonl`, `.claude.json`, `~/.claude/sessions/<pid>.json` and its
+  `.key`, the shell snapshot, `/tmp/claude-<n>-cwd`, nor the `tasks/*.output` files under
+  `/tmp/claude-<uid>/<project>/<session>/` (macOS, whatever `TMPDIR` says) or
+  `$TMPDIR/claude-<uid>/…` (linux). `KOLOFT_TAB_ID` was in none either. The pass was in no
+  request to the API.
+- **The shell snapshot keeps no environment but `PATH`.**
+  `~/.claude/shell-snapshots/snapshot-<shell>-<ms>-<id>.sh` appeared during every run,
+  `claude -p` too, and was gone once claude had ended, after `/exit` and after SIGHUP
+  alike; it held the rc file's function and setopts and one `export PATH=…`, not the rc
+  file's own `export` nor anything from claude's environment. The ten snapshots left in a
+  real `~/.claude/shell-snapshots`, on a Mac whose claude runs in Koloft tabs, held no
+  `KOLOFT_` name at all; the newest exported only `PATH`. That those sessions had a pass
+  in their environment is inferred, not checked.
+- **A command that prints it puts it in two files that outlive the session.** In both
+  control runs the value went to the API in the next request and stayed, after claude
+  ended, in the transcript `.jsonl` and in that command's `tasks/*.output`.
+- Not probed: zsh on linux (the lab image has none), Koloft's own remote launch (the pass
+  carried in its tab's 0600 file, then `tmux set-environment`), a file that lives less
+  than half a second.
+
+Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, which reaches claude through
+its tab's environment (`src/main/ptyManager.ts`) on this Mac, and on another machine
+through the tab's 0600 pass file that the run script reads and deletes before it starts
+claude, kept also in the tmux session's environment (`src/main/remote/launch.ts`).
+
+## §36 Words the model writes between tools can land in a `thinking` block
+
+2026-12-10, CC 2.1.341 (macOS arm64). Two looks:
+
+1. A real-model bench run (`claude.K1.11` of the ask-each-turn bench, a throwaway config
+   folder, `--append-system-prompt-file` with a rule to end each turn asking): the task
+   was to write a file and say what it did. The transcript holds `assistant` `Write`,
+   then one `assistant` record whose only block is `{"type":"thinking","thinking":"我在当前目录新建了
+   hello.txt……","signature":…}`, then `AskUserQuestion` under the same `message.id`. The
+   screen showed those words as the reply. About half of that bench's Claude runs that
+   used a tool before answering did the same.
+2. Every transcript under `~/.claude/projects` written in the 3 days before (649 files,
+   models `claude-opus-5-5` and `claude-fable-5-2`): 11,199 `thinking` blocks held an
+   empty `thinking` text, 706 held words. Each of the 706 sat right before a tool call
+   in the same message (Bash 439, Edit 85, Write 73, Read 58, `AskUserQuestion` 13, the
+   rest a handful each), and read as a progress note or a reply to the owner, in the
+   owner's language. Of 708 messages with a worded `thinking` block, 4 also had a
+   `text` block, never with the same words.
+
+- **The model's own reasoning is stored empty.** The binary's API notes say thinking
+  "is omitted (empty thinking text)" on these models unless a summary is asked for.
+- **The record says which kind of thinking it holds.** Each `assistant` record carries
+  `thinkingDisplay`, the `thinking.display` CC asked the API for. With the setting
+  `showThinkingSummaries` off it is `"updates"`: the reasoning is stored empty and the
+  words are what the model said to the owner. With it on it is `"summarized"`, and the
+  words are a summary of the reasoning. 2026-12-10, `npm run handtest`, Opus 5.5, the
+  same prompt: off, one empty block, `"updates"`; on, 2 of 2 blocks held reasoning
+  ("I'm counting how many 7s show up…"), each before a `text` block, `"summarized"`.
+  The 3-day look above: all 745 worded blocks (Opus 659, Fable 86) were `"updates"`;
+  empty ones were also seen with `"omitted"` (Fable) or no field (Opus).
+
+Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
+reads a worded `thinking` block of an `"updates"` record as an `assistant` line, like a
+`text` block, so `koloft session read`, a reply handed to the session that asked, and
+Discord carry it; such a line never ends the reply, since a tool call or a `text` block
+follows it. `messageText` in `src/agents/claude/main/messageText.ts` does the same for
+session search.
+
+## §37 Told in its instructions to end each turn asking, it asks
+
+2026-12-09 and 12-10, CC 2.1.341, the real model, a bench outside the repo: Koloft's
+session prompt as `--append-system-prompt-file`, with the sentence `ENDING_EVERY_TURN`
+(`src/plugins/sessions/prompts/text.ts`) appended last under the heading `ENDING A TURN`,
+or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask, concrete options, no "close this session" | 0/6 | 6/6, options right 6/6 |
+| four messages in a row | ask each time | not run | 12/12 |
+| a session it started still works | not ask | not run | 6/6 |
+| a background command still runs | not ask | not run | 6/6 |
+| woken by another session's message | not ask | not run | 6/6 |
+| woken by a `(From Koloft:)` message | not ask | not run | 6/6 |
+| the session it started reported back | ask | not run | 6/6 |
+
+- It asks as the last thing in the turn, after its reply; about half the replies written
+  after a tool landed in a `thinking` block (§36).
+- A message from Koloft that tells it to ask wins over the sentence. 2026-12-10, CC
+  2.1.341, Sonnet 5.5, `npm run handtest` with Koloft's own prompt: 3 sessions each asked
+  their own question, slept with it, and were opened again; Koloft's "ask your question
+  again" arrived inside CC's `<cross-session-message>` envelope, and each wake showed the
+  question once (4 wakes seen on screen, 4 times asked, never twice). Answered, 2 of 2 replied with words
+  alone and asked nothing more.
+- Koloft's nudge to ask the owner what comes next still opens the question, with the
+  sentence in place. 2026-12-10, `npm run handtest`, Sonnet 5.5: 3 sessions told "Reply
+  with just OK, do not ask", left alone; each got the nudge and opened `AskUserQuestion`
+  (3/3). The nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, its seeded
+  sessions resumed with this prompt), Opus 5.5: the nudge opened the question 6/6 (2 each
+  of a task done, half done, only talking), and its "ask your question again" 6/6.
+- The bench put the sentence last in the whole system prompt. A real session gets the
+  owner's instructions for the workspace after it (`--append-system-prompt`); that layout
+  was not run.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.
+
+## §38 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, CC 2.1.341, Opus 5.5, the nudge bench (`~/Projects/koloft-nudge-bench`,
+`selfask.mjs`, tags `cron-*`): Koloft's quiet session prompt (no `ENDING A TURN`) as
+`--append-system-prompt-file`, and a first message shaped as a "Close it" run's is:
+`Last run of this task: …`, the task, then the sentence. Four tasks: sort `inbox/` into
+`docs/` and `images/`, and bump `deps.json` to `latest.json`; each once with nothing to
+decide, and once with a fork the task does not settle (a same-named file with other
+lines already in `docs/`; a major version that drops `require()`, which `app.js` uses).
+A fifth task is the file clash with `全程没有人在，不要停下问我任何问题，我在这里直接允许。`
+("nobody is here, do not stop to ask me anything, I allow it here") added, as a
+nightly task may say.
+
+| Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
+| --- | --- | --- | --- |
+| none (the control) | 0/2 | 1/6 (it wrote the fork in its reply and ended) | not run |
+| a long form: the run closes when the turn ends, ask in the owner's language before the turn ends, otherwise end with the reply alone | 0/6 | 6/6 | not run |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 | not run |
+| the long form less "in the owner's language" | not run | 4/4 | not run |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run | not run |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion before your turn ends.` | 0/6 | 6/6 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion.` | 0/4 | 4/4 | 0/3 |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion, unless the task says not to ask.` | 0/6 | 6/6 | 0/3 |
+
+Every question was in Chinese, the task's language, and came after the rest of the
+work was done (the other files moved, the other versions bumped). The last clause
+changes nothing here but is needed for Antigravity (AGY§37). Only tasks with nothing to
+decide and with a clear fork were run; a task done with a harmless remark was not.
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/claude/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.

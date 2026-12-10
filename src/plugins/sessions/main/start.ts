@@ -27,6 +27,7 @@ type BackendHooks = Partial<
   Pick<
     SessionBackends,
     | 'isKoloftsOwnSession'
+    | 'endsItsTurnsQuietly'
     | 'turnOver'
     | 'askingOf'
     | 'verdictsOnFilesOf'

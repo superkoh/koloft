@@ -15,6 +15,7 @@ import {
   worktreeHomeOf
 } from '@shared/cronNames'
 import { BACKEND_LABEL, SKILL_PREFIX } from '@shared/sessionBackend'
+import { agentManifest } from '@core/agent/registry'
 import {
   isStepKind,
   isValidSchedule,
@@ -24,6 +25,7 @@ import {
   sameOnce
 } from '@shared/schedule'
 import {
+  askOnlyWhatTheOwnerMustDecide,
   holdsTheNextRun,
   lastRunLine,
   oncePassed,
@@ -70,8 +72,17 @@ const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
 
 function firstPromptOf(job: CronJob, backend: BackendId): string {
   const opensWithACommand = ['/', SKILL_PREFIX[backend]].some((p) => job.task.startsWith(p))
-  const last = opensWithACommand ? null : lastRunLine(job.history, backend)
-  return last ? `${last}\n\n${job.task}` : job.task
+  if (opensWithACommand) return job.task
+  const agent = agentManifest(backend)
+  return [
+    lastRunLine(job.history, backend),
+    job.task,
+    job.autoClose &&
+      agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo &&
+      askOnlyWhatTheOwnerMustDecide(agent.questionToolName)
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 function withSuffix(base: string, suffix: string): string {
@@ -637,6 +648,13 @@ export class CronRunner {
     this.push()
   }
 
+  ranTheSession(sessionId: string): boolean {
+    return (
+      [...this.live.values()].some((run) => run.sessionId === sessionId) ||
+      this.jobs.some((job) => job.history.some((h) => h.sessionId === sessionId))
+    )
+  }
+
   expectReopened(sessionIds: string[]): void {
     const ids = new Set(sessionIds)
     for (const job of this.jobs)
@@ -675,7 +693,7 @@ export class CronRunner {
 
   private closeAtTheNextCheck(run: LiveRun, job: CronJob): void {
     if (job.autoClose) run.closing ??= 'soon'
-    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
   }
 
   private tellToCarryOn(run: LiveRun): void {
@@ -761,8 +779,10 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const { busy, left, open } = await this.whatHoldsItOpen(run, job)
+    const held = await this.whatHoldsItOpen(run, job).catch(() => null)
     if (!this.isStillDone(run)) return
+    if (!held) return this.checkAgainLater(run)
+    const { busy, left, open } = held
     if (open > 0) return this.waitForSessionsItStarted(run, job, open)
     if (!busy && left.length === 0) {
       this.dropRun(run)
@@ -786,7 +806,11 @@ export class CronRunner {
       this.push()
     }
     if (left.length > 0) this.keepOpen(run, job, left)
-    this.armTimer(tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
+  }
+
+  private checkAgainLater(run: LiveRun): void {
+    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
 
   private async whatHoldsItOpen(
@@ -828,7 +852,7 @@ export class CronRunner {
       this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
       this.d.notify(job.name, `Finished, but not closed — ${why}`)
     }
-    this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
+    this.checkAgainLater(run)
   }
 
   private isStillDone(run: LiveRun): boolean {

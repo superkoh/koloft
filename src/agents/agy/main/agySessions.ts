@@ -993,7 +993,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
@@ -1177,7 +1177,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
     const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, rules),
+      agentTools && this.deps.koloftPrompt(this.id, rules, ctx.opts.quietTurnEnds),
       opts.role,
       ownerTextFor(ctx, false)
     ).join('\n\n')
@@ -3335,36 +3335,57 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
-  // AGY§14 AGY§16 AGY§19
-  async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
+  private async waitingOnceItsQuestionIsRead(tabId: string): Promise<AgyRun | undefined> {
     const run = this.runs.get(tabId)
     const shown = run?.waiting
     if (run && shown?.question && !shown.pending) {
       await this.questionReadSettled(run)
       if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
-        return false
+        return undefined
     }
+    return run
+  }
+
+  // AGY§14 AGY§16
+  private async questionsAnswered(
+    run: AgyRun,
+    send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
+  ): Promise<boolean> {
+    const pending = run.waiting?.pending
+    const sent = pending && run.api ? send(run.api, pending) : undefined
+    const viaApi = sent
+      ? await sent.then(
+          () => true,
+          () => false
+        )
+      : false
+    if (viaApi) run.waiting = undefined
+    return viaApi
+  }
+
+  // AGY§14 AGY§16
+  async closeQuestions(tabId: string): Promise<boolean> {
+    const run = await this.waitingOnceItsQuestionIsRead(tabId)
+    const id = run?.info?.nativeSessionId
+    if (!run?.waiting?.question || !id) return false
+    return this.questionsAnswered(run, (api, pending) => api.refuse(id, pending))
+  }
+
+  // AGY§14 AGY§16 AGY§19
+  async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
+    const run = await this.waitingOnceItsQuestionIsRead(tabId)
     const ask = run?.waiting
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
       const { questions } = ask.question
-      const pending = ask.pending
       const answers = questionAnswers(questions, reply)
-      const sent = !pending
-        ? undefined
-        : refusesTheQuestions(questions, reply)
-          ? run.api?.refuse(id, pending)
-          : answers && run.api?.answer(id, pending, answers)
-      const viaApi = sent
-        ? await sent.then(
-            () => true,
-            () => false
-          )
-        : false
-      if (!viaApi) return false
-      run.waiting = undefined
-      return { taken: 'now' }
+      const answered = await this.questionsAnswered(run, (api, pending) =>
+        refusesTheQuestions(questions, reply)
+          ? api.refuse(id, pending)
+          : answers && api.answer(id, pending, answers)
+      )
+      return answered && { taken: 'now' }
     }
     if (!ask.approval) return false
     const said = yesOrNo(reply)

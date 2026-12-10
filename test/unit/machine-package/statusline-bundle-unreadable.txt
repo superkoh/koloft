@@ -1,4 +1,5 @@
 agent-plugin/.claude-plugin/plugin.json
+agent-plugin/koloft-prompt-quiet-turn-ends.md
 agent-plugin/koloft-prompt.md
 agent-plugin/skills/koloft/SKILL.md
 agy-hook.sh

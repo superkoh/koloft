@@ -20,7 +20,7 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import type { MachineReach } from '@core/agent/sessionBackends'
+import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import { AGENT_STARTS } from '@agents/starts'
@@ -499,6 +499,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
 }
 const backendHooks: PluginStartDeps['sessions']['backendHooks'] = {}
 backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
+backendHooks.endsItsTurnsQuietly = (sessionId) =>
+  startedSessions.parentOfRow(sessionId) !== undefined || !!cronRunner?.ranTheSession(sessionId)
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
@@ -515,19 +517,43 @@ function allSessions(): SessionInfo[] {
 }
 
 const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
+let nudgeLog: ((line: string) => void) | undefined
+let turnTakenOtherThanByAHandOver: (tabId: string) => boolean = () => false
+function whereItsReplyWent(tabId: string): {
+  replyWentElsewhere: boolean
+  replyWentToItsOpenStarter: boolean
+} {
+  const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
+  if (!starterTab)
+    return {
+      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
+    }
+  return {
+    replyWentElsewhere: turnTakenOtherThanByAHandOver(tabId),
+    replyWentToItsOpenStarter: !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
+  }
+}
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
-  watching: watchedTab,
-  ownerHasUnsentWords: (tabId) => slashDeps.ownerHasUnsentWords(tabId),
+  ownerHasUnsentWords: (tabId) =>
+    slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
+  ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
+  koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
+  aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
     closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId),
+    ...whereItsReplyWent(tabId),
     openStarter: sessionCommand.openStarterOf(tabId)
   }),
+  note: (tabId, what) => {
+    nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
+    nudgeLog(`${sessionOfTab(tabId)?.sessionId || tabId} ${what}`)
+  },
   tell: (tabId, told) => {
     const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
     if (!backend) return Promise.resolve(false)
@@ -849,9 +875,20 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (!shown) return undefined
   return shown === 'questions' ? nudge.asksForANudge(tabId) : false
 }
+async function closeTheQuestionOfANudge(
+  tabId: string,
+  until: number,
+  from: ModeClass
+): Promise<boolean> {
+  if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
+  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until, from))) return false
+  nudge.questionClosedForAMessage(tabId)
+  return true
+}
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
-    attention.asksOnlyTheQuestionOfANudge(tabId) &&
+    attention.asksOnlyAQuestion(tabId) &&
+    shownAskKindOf(tabId) === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -1785,6 +1822,8 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
+  closeTheQuestionOfANudge,
+  nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
   answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
     answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
@@ -2849,10 +2888,10 @@ app.whenReady().then(() => {
     isButlerTab: (tabId) => !!butler?.isButlerTab(tabId)
   })
   discordBinding = bindingNow
+  turnTakenOtherThanByAHandOver = (tabId) =>
+    turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) ||
-    sessionCommand.owesItsReply(tabId) ||
-    startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -4056,6 +4095,7 @@ const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
+  nudgeDeps.note(tabId, 'not told: closed itself once done')
   const session = sessionOfTab(tabId)
   if (session) await closeSessionFully(session, cronRunTree(root, worktree))
 }
@@ -5349,6 +5389,7 @@ const {
   setUpBrowserPartition,
   setUpExtensions,
   compositionDone,
+  userIsComposing,
   fileNotFoundHtml,
   HTML_HEADERS
 } = startedPlugins.workbench

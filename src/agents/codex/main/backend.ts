@@ -36,6 +36,7 @@ export function codexBackend(
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: CODEX_ANSWER_KEYS,
         answerInPlace: async () => false,
+        closeQuestionsInPlace: async () => false,
         // CODEX§20
         askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId),
         watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
