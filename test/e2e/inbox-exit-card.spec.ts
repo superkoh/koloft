@@ -19,6 +19,7 @@ import {
   readCalls,
   runIn,
   startSessionIn,
+  termIds,
   waitBooted,
   wsRows
 } from './helpers/p1'
@@ -159,6 +160,20 @@ const KINDS: TabKind[] = [
   }
 ]
 
+const LOCAL_CLAUDE: TabKind = {
+  name: 'local Claude Code',
+  backend: 'claude',
+  remote: false,
+  install: () => {},
+  start: async (page) => {
+    await startSessionIn(page, 'ws-a')
+    await expect(wsRows(page, 'ws-a').first()).toHaveClass(/st-waiting/, { timeout: 30_000 })
+  },
+  launches: readCalls,
+  heard: (env) =>
+    fileText(path.join(env.home, 'fake-claude-peer.jsonl')) + JSON.stringify(readCalls(env))
+}
+
 async function aliveSessions(page: Page) {
   return (await page.evaluate(() => window.api.sessions.list())).filter((s) => s.alive)
 }
@@ -225,6 +240,59 @@ test.describe(() => {
         if (kind.remote)
           expect(started.remote?.host ?? identityOf(started.sessionId)?.sourceId).toBe(REMOTE_HOST)
         else expect(kind.launches(env)[2].cwd).toBe(env.workspaces.a)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const kind of [LOCAL_CLAUDE, ...KINDS])
+    test(`Close it for good on the card of a ${kind.name} session that stopped unexpectedly asks first, then starts it again in its one row and tells it to wrap up and close itself while the card waits In progress, and once the session runs koloft session close its tab and row are gone and the card is Done`, async ({
+      env
+    }) => {
+      kind.install(env)
+      if (kind.remote) installFakeRemote(env)
+      const ws = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        if (kind.remote) await addRemoteWorkspace(page, env)
+        await kind.start(page, env)
+        await expect.poll(() => kind.launches(env).length).toBe(1)
+        killSession(kind.launches(env)[0].pid, env)
+
+        await openInbox(page)
+        const card = inboxCard(page, 'stopped unexpectedly')
+        await expect(card).toContainText(kind.remote ? `on ${REMOTE_HOST}` : 'on this Mac', {
+          timeout: AN_EXIT_REACHES_THE_INBOX_MS
+        })
+        await card.locator('.ibx-btn', { hasText: 'More ▾' }).click()
+        await card.locator('.ibx-mi', { hasText: 'Close it for good' }).click()
+        const confirm = card.locator('.ibx-confirm')
+        await expect(confirm).toContainText('deletes its worktree and branch')
+        expect(kind.launches(env)).toHaveLength(1)
+        await confirm.locator('.ibx-btn', { hasText: 'Close it for good' }).click()
+
+        await expect
+          .poll(() => squeezed(kind.heard(env)), { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
+          .toContain(squeezed('then run koloft session close as your very last step'))
+        expect(kind.launches(env)).toHaveLength(2)
+        await expect(wsRows(page, ws)).toHaveCount(1)
+        await page.locator('.ibx-seg button[data-tab="in-progress"]').click()
+        await expect(inboxCard(page, 'stopped unexpectedly')).toBeVisible()
+
+        const tabId = (await wsRows(page, ws).getAttribute('data-tab-id')) as string
+        await page.evaluate(
+          ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+          [tabId, '/koloft session close']
+        )
+        await expect(
+          await doneWith(page, 'stopped unexpectedly', 'Its session was deleted')
+        ).toHaveCount(1, { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
+        await expect(wsRows(page, ws)).toHaveCount(0)
+        expect(await aliveSessions(page)).toHaveLength(0)
+        expect(await termIds(page)).not.toContain(tabId)
+        expect(kind.launches(env)).toHaveLength(2)
       } finally {
         await quitAndClose(app)
       }
