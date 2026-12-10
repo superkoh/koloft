@@ -4140,7 +4140,14 @@ async function launchQuietTab(
 ): Promise<string | null> {
   const r = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   if (!r.ok) return null
-  const spawned: SpawnedTab = { id: r.id, kind: options.kind, cwd: r.cwd, title, ...more }
+  const spawned: SpawnedTab = {
+    id: r.id,
+    kind: options.kind,
+    cwd: r.cwd,
+    title,
+    ...more,
+    ...(more.launch && r.worktree && { launch: { ...more.launch, worktree: r.worktree } })
+  }
   sendToRenderer(CH.terminal.spawned, spawned)
   return r.id
 }

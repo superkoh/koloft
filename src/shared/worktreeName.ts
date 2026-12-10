@@ -1,4 +1,5 @@
 const WORKTREE_NAME_MAX_CHARS = 64
+const FREE_NAME_TRIES = 100
 
 export function isValidWorktreeName(name: string): boolean {
   if (!new RegExp(`^[A-Za-z0-9._-]{1,${WORKTREE_NAME_MAX_CHARS}}$`).test(name)) return false
@@ -18,7 +19,7 @@ export async function firstFreeName(
   const numbered = (n: number): string =>
     `${name.slice(0, WORKTREE_NAME_MAX_CHARS - `-${n}`.length).replace(/\.+$/, '')}-${n}`
   let n = 2
-  while (await taken(numbered(n))) n++
+  while (n < FREE_NAME_TRIES && (await taken(numbered(n)))) n++
   return numbered(n)
 }
 

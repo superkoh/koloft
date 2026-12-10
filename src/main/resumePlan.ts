@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isPlaceholderSessionTitle } from '@shared/types'
-import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
@@ -76,22 +76,19 @@ export function worktreeNameAround(dir: string): string | undefined {
   return tree && path.basename(tree)
 }
 
-const RENAME_SUFFIX_CAP = 100
-
 // CC§3
-async function freeWorktreeName(
+function freeWorktreeName(
   base: string,
   repo: string,
   home: string,
   probes: ResumeProbes
 ): Promise<string> {
   const taken = async (name: string): Promise<boolean> =>
+    name === base ||
     !!probes.recorded?.(`${home}/${name}`) ||
     (await probes.dirExists(`${home}/${name}`)) ||
     (await probes.branchExists(repo, `worktree-${name}`))
-  let n = 2
-  while (n < RENAME_SUFFIX_CAP && (await taken(`${base}-${n}`))) n++
-  return `${base}-${n}`
+  return firstFreeName(base, taken)
 }
 
 // CC§3

@@ -702,6 +702,7 @@ async function launchSibling(
       cwd: workspace,
       name,
       worktree,
+      anyFreeWorktreeName: !!tree,
       model: args.model,
       effort: args.effort,
       // ADR-0028
@@ -1600,6 +1601,7 @@ export function sessionVerb(d: SessionVerbDeps): {
           cwd: workspace,
           name: held?.name,
           worktree,
+          anyFreeWorktreeName: !!tree,
           model: spec.model,
           permission,
           // ADR-0026
