@@ -519,18 +519,17 @@ let nudgeLog: ((line: string) => void) | undefined
 let turnTakenOtherThanByAHandOver: (tabId: string) => boolean = () => false
 function whereItsReplyWent(tabId: string): {
   replyWentElsewhere: boolean
-  starterItsReplyWentTo: 'open' | 'gone' | undefined
+  replyWentToItsOpenStarter: boolean
 } {
   const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
   if (!starterTab)
     return {
       replyWentElsewhere: attention.turnTakenElsewhere(tabId),
-      starterItsReplyWentTo: attention.turnIsItsStarters(tabId) ? 'open' : undefined
+      replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
     }
-  const itsTabIsOpen = !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
   return {
     replyWentElsewhere: turnTakenOtherThanByAHandOver(tabId),
-    starterItsReplyWentTo: itsTabIsOpen ? 'open' : 'gone'
+    replyWentToItsOpenStarter: !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
   }
 }
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {

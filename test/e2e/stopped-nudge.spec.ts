@@ -281,6 +281,36 @@ test.describe(() => {
     }
   })
 
+  test('a session the owner is looking at is not told to ask while the owner has a word open in an input method, and is told once the word is picked', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await ownerWatchesTheWindow(app, env)
+      const tabId = await startLocalTab(page, 'claude')
+      const theInputMethodSays = (type: string): Promise<void> =>
+        page.evaluate(
+          (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
+          type
+        )
+      await theInputMethodSays('compositionstart')
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await theInputMethodSays('compositionupdate')
+      await new Promise((r) => setTimeout(r, 2 * LEFT_ALONE_FOR_MS))
+      expect(timesToldToAsk('claude', env.home)).toBe(0)
+      await theInputMethodSays('compositionend')
+      await expect
+        .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        .toBe(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   const CUT_SHORT: Record<
     BackendId,
     { how: string; lengthFile: string; line: string; endKey?: string; ended: string }[]

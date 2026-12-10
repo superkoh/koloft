@@ -18,30 +18,27 @@ export interface StoppedSession {
   koloftsOwn: boolean
   closesItselfWhenDone: boolean
   replyWentElsewhere: boolean
-  starterItsReplyWentTo: 'open' | 'gone' | undefined
+  replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
 }
 
-const ITS_REPLY_WENT_TO_ITS_OPEN_STARTER = 'its-reply-went-to-its-open-starter'
-
-export type WhyNotNudged =
+type WhyNotNudged =
   | 'koloft-own-session'
   | 'closes-itself-when-done'
   | 'its-reply-went-to-another-session'
-  | typeof ITS_REPLY_WENT_TO_ITS_OPEN_STARTER
+  | 'its-reply-went-to-its-open-starter'
 
-export type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-work'
+type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-work'
 
-export function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
+function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.koloftsOwn) return 'koloft-own-session'
   if (s.closesItselfWhenDone) return 'closes-itself-when-done'
   if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
-  if (s.starterItsReplyWentTo === 'open') return ITS_REPLY_WENT_TO_ITS_OPEN_STARTER
+  if (s.replyWentToItsOpenStarter) return 'its-reply-went-to-its-open-starter'
   return null
 }
 
-export function nudgeFor(s: StoppedSession): Nudge | null {
-  if (whyNotNudged(s)) return null
+function nudgeFor(s: StoppedSession): Nudge {
   return s.openStarter
     ? { report: 'to-its-starter', starterSessionId: s.openStarter }
     : { ask: 'the-owner' }
@@ -201,8 +198,7 @@ export class StoppedNudge {
     this.toldToAskItsOwnAgain.delete(tabId)
   }
 
-  private whyHeld(tabId: string): WhyHeld | null {
-    const status = this.d.statusOf(tabId)
+  private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
     if (status !== 'waiting' && status !== 'idle') return 'working-or-asking'
     if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
     if (this.d.waitsOnAnother(tabId)) return 'waits-on-other-work'
@@ -214,11 +210,12 @@ export class StoppedNudge {
     for (const [tabId, since] of this.quietSince) {
       const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)
       if (itsStarterIsLookedAtOncePerWait && now - since < this.d.quietMs) continue
-      if (this.d.statusOf(tabId) === undefined) {
+      const status = this.d.statusOf(tabId)
+      if (status === undefined) {
         this.noLongerOnTheList(tabId)
         continue
       }
-      const held = this.whyHeld(tabId)
+      const held = this.whyHeld(tabId, status)
       if (held) {
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `held: ${held}`)
@@ -232,18 +229,18 @@ export class StoppedNudge {
       if (now - leftAloneSince < this.d.quietMs) continue
       const stopped = this.d.stopped(tabId)
       const why = this.whyNotNudgedNow(tabId, stopped)
-      if (why === ITS_REPLY_WENT_TO_ITS_OPEN_STARTER) {
+      if (why === 'its-reply-went-to-its-open-starter') {
         this.waitsForItsStarterToGo.add(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `not told: ${why}`)
         continue
       }
-      const nudge = why ? null : nudgeFor(stopped)
       this.noLongerOnTheList(tabId)
-      if (!nudge) {
+      if (why) {
         this.d.note(tabId, `not told: ${why}`)
         continue
       }
+      const nudge = nudgeFor(stopped)
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')

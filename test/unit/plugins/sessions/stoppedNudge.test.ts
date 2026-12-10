@@ -25,7 +25,7 @@ function world() {
       koloftsOwn: false,
       closesItselfWhenDone: false,
       replyWentElsewhere: false,
-      starterItsReplyWentTo: undefined,
+      replyWentToItsOpenStarter: false,
       openStarter: undefined
     } as StoppedSession,
     takesWhatItIsTold: true
@@ -159,11 +159,11 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
 
   it('a session whose reply went to the session that started it is not told while that session is open, and asks the owner itself within one wait of that session being gone', () => {
     const { state, told, after, stoppedQuietly } = world()
-    state.stopped.starterItsReplyWentTo = 'open'
+    state.stopped.replyWentToItsOpenStarter = true
     stoppedQuietly()
     after(10 * QUIET)
     expect(told).toEqual([])
-    state.stopped.starterItsReplyWentTo = 'gone'
+    state.stopped.replyWentToItsOpenStarter = false
     after(QUIET)
     expect(told).toEqual([['t1', ASK_THE_OWNER]])
   })
@@ -202,10 +202,10 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     after(QUIET)
     after(QUIET)
     state.unsentWords = false
-    state.stopped.starterItsReplyWentTo = 'open'
+    state.stopped.replyWentToItsOpenStarter = true
     after(QUIET)
     after(QUIET)
-    state.stopped.starterItsReplyWentTo = 'gone'
+    state.stopped.replyWentToItsOpenStarter = false
     after(QUIET)
     await theTellAnswered()
     expect(noted).toEqual([
