@@ -876,6 +876,7 @@ let turnHeld = false
 let questionOnScreen = false
 const waitedOnTheQuestion = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
+const backgroundStillRunning = new Map()
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
 // CC§13 CC§14
@@ -934,7 +935,13 @@ function peerTurn(content) {
       cwd
     }
   ])
-  fireHook('stop', { hook_event_name: 'Stop' })
+  // CC§8
+  fireHook('stop', {
+    hook_event_name: 'Stop',
+    ...(backgroundStillRunning.size
+      ? { background_tasks: [...backgroundStillRunning.values()] }
+      : {})
+  })
   process.stdout.write('[fake-claude] took a peer message\r\n> ')
 }
 fs.rmSync(peerSocket, { force: true })
@@ -1691,14 +1698,12 @@ function handleLine(line) {
       { stdio: ['ignore', outputFd, 'ignore'] }
     )
     fs.closeSync(outputFd)
-    fireHook('stop', {
-      hook_event_name: 'Stop',
-      background_tasks: [
-        { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
-      ]
-    })
+    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    backgroundStillRunning.set(listed.id, listed)
+    fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
     toolShell.on('exit', () => {
+      backgroundStillRunning.delete(listed.id)
       const done = usageMeta()
       append([
         {

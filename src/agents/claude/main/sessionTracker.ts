@@ -62,6 +62,7 @@ const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 // CC§8
 const SERVER_QUIET_WINDOW_MS = envMs('KOLOFT_SERVER_QUIET_MS', 2 * 60_000)
 const IDLE_SERVER_CPU_MS_PER_MINUTE = 3000
+const ONLY_WAITS_AFTER_QUIET_MS = envMs('KOLOFT_ONLY_WAITS_MS', 30 * 60_000)
 // CC§8
 const LONGEST_PAUSE_INSIDE_A_JOB_MS = envMs('KOLOFT_JOB_PAUSE_MS', 5 * 60_000)
 const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
@@ -459,6 +460,7 @@ interface ShellActivity {
   printed: boolean
   at: number
   quiet: boolean
+  quietSince?: number
   listened: boolean
   programStartsSeenAt: number[]
   broughtBackByProgramStarts: boolean
@@ -466,6 +468,14 @@ interface ShellActivity {
 
 const startsProgramsLikeAJob = (activity: ShellActivity): boolean =>
   activity.programStartsSeenAt.length >= PROGRAM_STARTS_SEEN_BY_A_JOB
+
+const wholeMinutes = (ms: number): number => Math.floor(ms / 60_000) * 60_000
+
+const quietFor = (activity: ShellActivity | undefined): number =>
+  activity?.quietSince === undefined ? 0 : activity.at - activity.quietSince
+
+const onlyWaits = (activity: ShellActivity | undefined): boolean =>
+  quietFor(activity) >= ONLY_WAITS_AFTER_QUIET_MS
 
 interface Tracked {
   info: SessionInfo
@@ -499,6 +509,7 @@ interface Tracked {
   openTools: Map<string, ToolCall & { main: boolean }>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
+  waiters: Set<string>
   procsAt: number
   procsPromise?: Promise<void>
   toolShellsOnMachine?: string[]
@@ -623,6 +634,7 @@ export class SessionTracker extends EventEmitter<{
       openTools: new Map(),
       procs: null,
       shellActivity: new Map(),
+      waiters: new Set(),
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
@@ -834,9 +846,15 @@ export class SessionTracker extends EventEmitter<{
     const procs = t.procs
     const parked: BackgroundItem[] = []
     const running: BackgroundItem[] = []
-    const run = (task: ReportedTask, kind: BackgroundItem['kind'], label: string): void => {
-      running.push({ id: task.id, kind, label, state: 'working' })
+    const run = (
+      task: ReportedTask,
+      kind: BackgroundItem['kind'],
+      label: string,
+      extra: Pick<BackgroundItem, 'quietMs'> = {}
+    ): void => {
+      running.push({ id: task.id, kind, label, state: 'working', ...extra })
     }
+    t.waiters.clear()
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
@@ -878,11 +896,23 @@ export class SessionTracker extends EventEmitter<{
               kind: 'server',
               label,
               state: 'waiting',
-              ageMs: Math.floor(sh.ageMs / 60_000) * 60_000
+              ageMs: wholeMinutes(sh.ageMs)
+            })
+          } else if (!onlyWaits(activity)) {
+            observed = true
+            run(task, 'command', label)
+          } else if (this.runtime.wasToldToCheck(t.info.tabId, task.id)) {
+            t.waiters.add(task.id)
+            parked.push({
+              id: task.id,
+              kind: 'waiter',
+              label,
+              state: 'waiting',
+              quietMs: wholeMinutes(quietFor(activity))
             })
           } else {
             observed = true
-            run(task, 'command', label)
+            run(task, 'command', label, { quietMs: wholeMinutes(quietFor(activity)) })
           }
         }
       } else if (AGENT_TYPES.has(task.type)) {
@@ -921,6 +951,13 @@ export class SessionTracker extends EventEmitter<{
         startsProgramsLikeAJob(activity)
         ? [activity]
         : []
+    })
+  }
+
+  private aWaiterWorksAgain(t: Tracked): boolean {
+    return [...t.waiters].some((id) => {
+      const activity = t.shellActivity.get(id)
+      return !!activity && !!t.procs?.shells.has(id) && !onlyWaits(activity)
     })
   }
 
@@ -994,6 +1031,7 @@ export class SessionTracker extends EventEmitter<{
       if (now - prev.at < SERVER_QUIET_WINDOW_MS) continue
       prev.quiet =
         !prev.printed && (prev.spentMs * 60_000) / (now - prev.at) < IDLE_SERVER_CPU_MS_PER_MINUTE
+      prev.quietSince = prev.quiet ? (prev.quietSince ?? prev.at) : undefined
       prev.spentMs = 0
       prev.printed = false
       prev.at = now
@@ -1474,7 +1512,8 @@ export class SessionTracker extends EventEmitter<{
     if (!this.runtime.isHeldByBackground(t.info.tabId)) {
       if (s === 'working' || s === 'approval') return
       const startingProgramsAgain = t.caughtUp ? this.reportedShellsRunningAJob(t) : []
-      const comesBack = startingProgramsAgain.length > 0
+      const comesBack =
+        startingProgramsAgain.length > 0 || (t.caughtUp && this.aWaiterWorksAgain(t))
       if (this.judgeReported(t, comesBack) && comesBack) {
         for (const activity of startingProgramsAgain) activity.broughtBackByProgramStarts = true
         this.applyStatus(t, 'ended', true)

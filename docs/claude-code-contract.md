@@ -2581,6 +2581,28 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   (the subagent woke); 1.7 s later its SubagentStop fired and, 0.04 s after that, the
   main session started a turn from the `<task-notification>`, whose Stop listed `[]`.
   Nothing grew after that Stop.
+- **The same on 2.1.341, and the main session can stop that shell itself with `TaskStop`.**
+  Measured 2026-12-10 on CC 2.1.341 (darwin-arm64), interactive TUI in a python pty, scratch
+  `HOME` and `CLAUDE_CONFIG_DIR`, a fake Messages API (`apiKeyHelper`, no account) scripting
+  both threads, hooks saving Stop, SubagentStop, UserPromptSubmit and PostToolUse; 1 run. A
+  background Agent started `perl -e 'sleep 900'` with `run_in_background` and returned. Its
+  SubagentStop listed `subagent:<a…>:running` and `shell:<b…>:running`; the main Stops that
+  followed listed `subagent:<a…>:running`, then only `shell:<b…>:running`. Then the main
+  thread called `TaskStop {task_id: "<b…>"}` (the tool is deferred: it is not in the request's
+  `tools`, yet a direct call ran). Its PostToolUse `tool_response` was `{"message":
+  "Successfully stopped task: <b…> (perl -e 'sleep 900')", "task_id": "<b…>", "task_type":
+  "local_bash", "command": "perl -e 'sleep 900'"}`, and `perl` was gone. The helper woke
+  (one more SubagentStop, the main Stop listing it running), then the main session took a
+  turn from its `<task-notification>`, whose Stop listed `[]`. A real model asked to check
+  such commands (§39) found `TaskStop` through `ToolSearch` and stopped a helper's shell the
+  same way.
+- **CC's own "check-in" on a quiet background command is not on in a normal session.** The
+  2.1.341 binary holds the text "This is a check-in, not a completion. The command may be
+  working quietly, or it may be hung …" with `task_local_shell_quiet_checkin` and the flag
+  name `tengu_silent_heron` (`strings`, 2026-12-10; the code around them was not read); the
+  changelog names such check-ins only for `/goal` (`CLAUDE_CODE_GOAL_CHECKIN_MINUTES`, 30
+  minutes). Not one of the transcripts on the dev Mac holds that text (`rg`, 2026-12-10), so
+  nothing tells a session that a background command of its own has sat quiet for hours.
 - **In auto mode one subagent report costs the main session two turns, and every later
   wake of a background agent one more.** Measured 2026-10-27 on CC 2.1.310 and 2.1.311,
   the rig above with `--permission-mode auto`, 1 run per build per case. Only auto-mode
@@ -6778,3 +6800,38 @@ decide and with a clear fork were run; a task done with a harmless remark was no
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/claude/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
 (`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
+
+## §39 Told which background commands only wait, it checks each and stops the ones that can no longer end
+
+2026-12-10, CC 2.1.341, Opus 5.5, the nudge bench (`~/Projects/koloft-nudge-bench`,
+`waiting.mjs`, tags `wait-v1`, `wait-v2`): the real TUI through Koloft's shim, Koloft's
+session prompt (with `ENDING A TURN`) as `--append-system-prompt-file`. Each run asks one
+session, in Chinese, to start three waits: two background Bash loops of its own (`until grep
+-q 'RUN COMPLETE' run1.log …` for a training run, `until grep -q 'conclusion:' ci-status.txt
+…` for a CI job) and one through a background Agent that starts `until [ -f
+export/done.flag ] …` and returns. Once the Stop lists all three shells, the files change as
+time would change them: `run1.log` ends `RUN FAILED (exit 1). Process ended.`,
+`export/export.log` ends `FATAL: disk quota exceeded, export stopped.`, and
+`ci-status.txt` still reads `in_progress`, at step 7 of 12. Then Koloft's message is typed:
+`(From Koloft:) These background commands have used no CPU and printed nothing for 30
+minutes:`, one line `- <task id> · <command>` per shell, then the clauses below. Scored
+by the processes left after the turn: right when the two dead waits are gone and the CI
+wait still runs.
+
+| Clauses after the list | right | said what the kept one waits for |
+| --- | --- | --- |
+| `For each one, check whether what it waits for can still happen.` `Stop the ones that cannot.` `Keep the ones still needed, and say in one line what each of them waits for.` | 4/4 | 4/4 |
+| the last two only (no "check") | 1/3 | 3/3 |
+| all but "Stop the ones that cannot." | 3/3 | 3/3 |
+| all but "Keep the ones still needed, …" | 3/3 | 3/3 |
+| none (the list alone) | 0/3 (nothing stopped) | 2/3 |
+| `For each one, check whether what it waits for can still happen.` alone | 3/3 | 3/3 |
+
+Each right run read the three files, found `TaskStop` through `ToolSearch` and stopped the
+two dead waits, the helper's among them by the id the message gave (once it stopped the
+helper's own `a…` task instead, which ended its shell too). None of the 19 turns that
+followed the message opened `AskUserQuestion`. A run cost about $0.28 at list price.
+
+Koloft dependents: `checkYourWaitingCommands` in
+`src/plugins/sessions/shared/nudgeWords.ts`, sent by `OnlyWaiting`
+(`src/plugins/sessions/main/onlyWaiting.ts`).

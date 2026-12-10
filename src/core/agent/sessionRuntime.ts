@@ -63,6 +63,7 @@ interface RuntimeEntry extends StatusSignals {
   status?: SessionStatus
   since: number
   wakeupPending: boolean
+  toldToCheck: Set<string>
   compactingFrom?: { turn: Turn; heldByBackground: boolean }
   idleTimer?: ReturnType<typeof setTimeout>
   closeTimer?: ReturnType<typeof setTimeout>
@@ -154,6 +155,15 @@ export class SessionRuntime extends EventEmitter<{
     this.evaluate(tabId, e, Date.now())
   }
 
+  toldToCheck(tabId: string, ids: readonly string[]): void {
+    const told = this.entry(tabId).toldToCheck
+    for (const id of ids) told.add(id)
+  }
+
+  wasToldToCheck(tabId: string, id: string): boolean {
+    return !!this.entries.get(tabId)?.toldToCheck.has(id)
+  }
+
   setWakeupPending(tabId: string, pending: boolean): void {
     this.entry(tabId).wakeupPending = pending
   }
@@ -185,7 +195,13 @@ export class SessionRuntime extends EventEmitter<{
   private entry(tabId: string): RuntimeEntry {
     let e = this.entries.get(tabId)
     if (!e) {
-      e = { heldByBackground: false, background: [], since: 0, wakeupPending: false }
+      e = {
+        heldByBackground: false,
+        background: [],
+        since: 0,
+        wakeupPending: false,
+        toldToCheck: new Set()
+      }
       this.entries.set(tabId, e)
     }
     return e
