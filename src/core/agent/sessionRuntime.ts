@@ -180,8 +180,8 @@ export class SessionRuntime extends EventEmitter<{
 
   parkedWork(tabId: string): BackgroundItem[] {
     const e = this.entries.get(tabId)
-    const resting = e?.status === 'waiting' || e?.status === 'idle'
-    if (!e || !resting || e.background.some((item) => item.state !== 'waiting')) return []
+    if (!e || e.restingSince === undefined || e.background.some((item) => item.state !== 'waiting'))
+      return []
     return e.background
   }
 

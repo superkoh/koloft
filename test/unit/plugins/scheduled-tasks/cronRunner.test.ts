@@ -1157,7 +1157,7 @@ describe('CronRunner — a live run growing up', () => {
     await h.fireTimers(T0 + 2 * MIN)
     expect(h.runner.state().live.find((l) => l.tabId === 'tab-1')).toMatchObject({
       closing: 'after-parked-work',
-      waitsOn: 'monitor · tail -f bot.log, server · npm run dev'
+      waitsOn: 'monitor · tail -f bot.log and 1 more'
     })
     expect(h.notify).toHaveBeenCalledTimes(1)
 
@@ -1166,6 +1166,26 @@ describe('CronRunner — a live run growing up', () => {
     await h.fireTimers(T0 + 3 * MIN)
     expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-1'])
     expect(h.jobs[0].history[0]).toMatchObject({ state: 'finished', sessionId: 'sess-1' })
+  })
+
+  it('with "Close it" on, a finished run that left work waiting and a session it started still open names the open session first, as the one the owner may have to close', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    h.flags.startedOpen = 1
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — 1 session it started is still open']
+    ])
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still waiting on monitor · tail -f bot.log'
+    )
+    expect(h.notify).toHaveBeenCalledTimes(1)
   })
 
   it('a run still working stays the last run when a later tick was skipped, missed or could not start, as those ticks never ran', () => {

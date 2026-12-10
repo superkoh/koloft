@@ -833,12 +833,15 @@ export class CronRunner {
     job: CronJob
   ): Promise<{ busy: boolean; left: string[]; open: number; waitsOn?: string }> {
     const nothing = { busy: false, left: [], open: 0 }
-    if (run.letTheNextRunGo) {
+    const parked = this.d.parkedWork(run.tabId)
+    if (run.letTheNextRunGo || parked.length > 0) {
       const open = await this.d.sessionsItStartedOpen(run.tabId)
       if (open > 0) return { ...nothing, open }
     }
-    const parked = this.d.parkedWork(run.tabId)
-    if (parked.length > 0) return { ...nothing, waitsOn: parked.join(', ') }
+    if (parked.length > 0) {
+      const more = parked.length - 1
+      return { ...nothing, waitsOn: more ? `${parked[0]} and ${more} more` : parked[0] }
+    }
     if (await this.d.stillWorking(run.tabId)) return { ...nothing, busy: true }
     const left = await this.d.whatIsLeft(run.tabId, job.workspacePath, run.worktree)
     if (left.length > 0 || run.letTheNextRunGo) return { ...nothing, left }

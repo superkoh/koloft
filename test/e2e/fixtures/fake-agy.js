@@ -1622,26 +1622,17 @@ function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
     }
   }
 }
-async function backgroundScenario(turn, command) {
-  const c = turn.conv
-  const cmd = command || 'sleep 2'
-  const result = await useTool(
-    turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
-  )
-  if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
-  return finishTurn(turn, 'Started in the background', { fullyIdle: false })
-}
 // AGY§13
-async function daemonScenario(turn, command) {
+async function backgroundScenario(turn, command, daemon = false) {
   const c = turn.conv
   const cmd = command || 'sleep 2'
   const result = await useTool(
     turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), true)
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
   )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
-  return finishTurn(turn, 'Started a daemon in the background')
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
+  return finishTurn(turn, 'Started in the background', { fullyIdle: false })
 }
 const CARRY_ON_GATE = 'fake-agy-carry-on-go'
 // AGY§10 AGY§16
@@ -1819,7 +1810,7 @@ const SCENARIOS = {
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
-  '/bg-daemon': daemonScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,

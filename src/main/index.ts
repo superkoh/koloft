@@ -609,6 +609,7 @@ runtimeDeps.heldTabs = () => {
 }
 runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
+const leftBehind = (sessionId: string): boolean => !!leftovers[sessionId]?.length
 const LEFTOVER_SCAN_MS = 30_000
 const LEFTOVERS_OF_A_CLOSED_SESSION_STOPPED_FOR_MS = 2 * LEFTOVER_SCAN_MS
 const closedSessionsStoppedUntil = new Map<string, number>()
@@ -2794,7 +2795,7 @@ app.whenReady().then(() => {
     projectPrompt,
     projectPromptFile,
     pastedPicturesDir,
-    leftBehind: (sessionId) => !!leftovers[sessionId]?.length,
+    leftBehind,
     sessionOfTab,
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
@@ -3272,7 +3273,12 @@ app.whenReady().then(() => {
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: (tabId) => runtime.stillWorking(tabId),
-    parkedWork: (tabId) => runtime.parkedWork(tabId).map(parkedItemName),
+    parkedWork: (tabId) => {
+      const parked = runtime.parkedWork(tabId)
+      const sessionId = parked.length ? sessionOfTab(tabId)?.sessionId : undefined
+      if (sessionId && leftBehind(sessionId)) return []
+      return parked.map(parkedItemName)
+    },
     whatIsLeft: whatClosingTheRunWouldLose,
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
     closeForGood: closeTheRunFully,
