@@ -13,16 +13,14 @@ koloft: → acct1
 every account is at its limit
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-claude-oauth -a acct1 -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 --- the real claude got these arguments ---
 --dangerously-skip-permissions
 --session-id
 <uuid>
 --- its environment, where it differs from what the shim was given ---
 ANT_ACCOUNT=acct1
-CLAUDE_CODE_OAUTH_TOKEN=secret-from-the-fake-keychain
+CLAUDE_CODE_OAUTH_TOKEN=secret-koloft-hands-over
 ANTHROPIC_API_KEY (taken away)
 ANTHROPIC_AUTH_TOKEN (taken away)
 
@@ -33,14 +31,12 @@ ANTHROPIC_AUTH_TOKEN (taken away)
 koloft: → acct1
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-anthropic-api -a acct1 -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 --- the real claude got these arguments ---
 -p
 say hi
 --- its environment, where it differs from what the shim was given ---
-ANTHROPIC_API_KEY=secret-from-the-fake-keychain
+ANTHROPIC_API_KEY=secret-koloft-hands-over
 ANT_ACCOUNT=acct1
 ANTHROPIC_AUTH_TOKEN (taken away)
 CLAUDE_CODE_OAUTH_TOKEN (taken away)
@@ -49,14 +45,12 @@ CLAUDE_CODE_OAUTH_TOKEN (taken away)
 --- exit code ---
 0
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-custom-endpoint -a acct1 -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 --- the real claude got these arguments ---
 --session-id
 <uuid>
 --- its environment, where it differs from what the shim was given ---
-ANTHROPIC_AUTH_TOKEN=secret-from-the-fake-keychain
+ANTHROPIC_AUTH_TOKEN=secret-koloft-hands-over
 ANTHROPIC_BASE_URL=https://endpoint.example/v1
 ANTHROPIC_DEFAULT_FABLE_MODEL=their-model
 ANTHROPIC_DEFAULT_HAIKU_MODEL=their-model
@@ -84,7 +78,7 @@ CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
 koloft: No Claude account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 
 ##### Koloft never answers the pick
 --- exit code ---
@@ -93,7 +87,7 @@ koloft: No Claude account in Koloft can be used. Add one, or fix the one you hav
 koloft: picking an account took too long. Try again.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 
 ##### outside a Koloft tab
 --- exit code ---
@@ -106,12 +100,10 @@ koloft: claude runs here only inside a Koloft tab, on an account from Settings �
 --- exit code ---
 78
 --- stderr ---
-koloft: could not read the sign-in of ghost from the Keychain. Try again, or sign it in again in Settings ▸ Accounts.
+koloft: Koloft could not open the sign-in of ghost. Try again, or sign it in again in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"claude"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-claude-oauth -a ghost -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"claude"}
 
 ##### older than the minimum, and the update lifts it
 --- exit code ---

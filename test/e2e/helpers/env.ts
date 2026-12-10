@@ -108,21 +108,13 @@ export function setupE2EEnv(): E2EEnv {
     })
   )
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
-  const fakeSecuritySrc =
-    `#!/usr/bin/env bash\n` +
-    `acct=""; svc=""; prev=""\n` +
-    `for a in "$@"; do\n` +
-    `  [ "$prev" = "-a" ] && acct="$a"\n` +
-    `  [ "$prev" = "-s" ] && svc="$a"\n` +
-    `  prev="$a"\n` +
-    `done\n` +
-    `node -e 'const fs=require("fs");try{const d=JSON.parse(fs.readFileSync(process.env.KOLOFT_KEYCHAIN_FILE,"utf8"));const t=(d[process.argv[1]]||{})[process.argv[2]];if(t){process.stdout.write(t);process.exit(0)}}catch(e){};process.exit(44)' "$svc" "$acct"\n`
+  const securityThatFindsNothing = `#!/bin/sh\nexit 44\n`
   fs.mkdirSync(shimDir, { recursive: true })
   // PLATFORM§2
   const dirsAheadOfRealSecurityInEitherPathShape = [fakeBin, shimDir]
   for (const dir of dirsAheadOfRealSecurityInEitherPathShape) {
     const f = path.join(dir, 'security')
-    fs.writeFileSync(f, fakeSecuritySrc, { mode: 0o755 })
+    fs.writeFileSync(f, securityThatFindsNothing, { mode: 0o755 })
     fs.chmodSync(f, 0o755)
   }
 

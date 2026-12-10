@@ -57,7 +57,7 @@ import {
 function claudeTokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',
@@ -697,7 +697,7 @@ test.describe('KOLOFT_PORT_OFFSET reaches the REAL agent’s own shell in a work
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await theAgentsOwnShellSeesItsWorktreesPortOffset(
       env,
@@ -858,7 +858,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await closesTheSessionItStarted(env, 'default', useRealClaude)
   })
@@ -875,7 +875,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await refusedThenClosedForGood(env, 'default', useRealClaude)
   })
@@ -894,7 +894,7 @@ test.describe('✎ comment on a Changes hunk with the REAL claude and codex: opt
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await aHunkCommentWaitsForEnterThenGoesAsOneMessage(
       env,
@@ -923,7 +923,7 @@ test.describe('two ✎ comments on a rendered Markdown file with the REAL claude
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     await twoPassageCommentsWaitForOneEnter(env, 'default', useRealClaude, CLAUDE_TRANSCRIPT)
   })
@@ -995,7 +995,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksWaitForEnterThenGoWithTheTypedQuestion(
@@ -1477,7 +1477,7 @@ test.describe('a REAL Claude Code session opened by /goal: an opt-in case; it sp
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
     await inARealWorktreeSession(env, 'default', useRealClaude, [], async ({ page, rows }) => {
@@ -1539,7 +1539,7 @@ test.describe('/exit from a REAL Claude Code worktree session: an opt-in case; i
   }) => {
     test.skip(
       !HAVE_REAL_CLAUDE,
-      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
+      'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth)'
     )
     test.setTimeout(300_000)
     await inARealWorktreeSession(

@@ -88,8 +88,15 @@ export interface StartAsk {
   resumeSessionId?: string
 }
 
+export interface StartPick {
+  answer: object
+  secret?: string
+}
+
+export const NO_START_PICK: StartPick = { answer: {} }
+
 export interface AgentAccounts {
-  pickForThisStart(ask: StartAsk): Promise<object>
+  pickForThisStart(ask: StartAsk): Promise<StartPick>
   probeAll(): Promise<void>
   addSecret(
     kind: AccountKindId,
@@ -230,9 +237,9 @@ export class AgentsMain {
     return id && this.built.get(id)
   }
 
-  async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<object> {
+  async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<StartPick> {
     const agent = id && this.built.get(id)
-    return agent ? agent.accounts.pickForThisStart(ask) : {}
+    return agent ? agent.accounts.pickForThisStart(ask) : NO_START_PICK
   }
 
   standInForTheStrongestModel(id: AgentId): ModelPick | null {

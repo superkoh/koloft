@@ -177,12 +177,8 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   pbase="$(pick_field baseUrl)"
   pmodel="$(pick_field model)"
   pflag="$(printf '%s\\n' "$pjson" | sed -n 's/.*"skipFlag":true.*/1/p')"
-  psvc="__KOLOFT_KEYCHAIN_NS__-claude-oauth"
-  [ "$pkind" = "apikey" ] && psvc="__KOLOFT_KEYCHAIN_NS__-anthropic-api"
-  [ "$pkind" = "custom" ] && psvc="__KOLOFT_KEYCHAIN_NS__-custom-endpoint"
-  read_keychain "$psvc" "$pacct"
   [ -n "$ptok" ] ||
-    refuse "could not read the sign-in of $pacct from the Keychain. Try again, or sign it in again in Settings ▸ Accounts."
+    refuse "Koloft could not open the sign-in of $pacct. Try again, or sign it in again in Settings ▸ Accounts."
   if [ "$pkind" = "apikey" ]; then
     export ANTHROPIC_API_KEY="$ptok"
   elif [ "$pkind" = "custom" ]; then

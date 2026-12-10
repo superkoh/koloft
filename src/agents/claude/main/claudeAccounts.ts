@@ -10,7 +10,12 @@ import {
 } from '@shared/types'
 import { ACCOUNT_KINDS_OF, noAccountLine } from '@shared/accountUsage'
 import { stripTerminalCodes } from '@core/terminalCodes'
-import { NO_SUCH_ACTION, type AgentAccounts, type StartAsk } from '@core/agent/agentsMain'
+import {
+  NO_SUCH_ACTION,
+  type AgentAccounts,
+  type StartAsk,
+  type StartPick
+} from '@core/agent/agentsMain'
 import {
   findAccount,
   keychainRead,
@@ -202,7 +207,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
 
   const shimAccountRefusals = new Map<string, string>()
 
-  async function pickForThisStart(obj: StartAsk): Promise<object> {
+  async function pickForThisStart(obj: StartAsk): Promise<StartPick> {
     const { res, endpoint } = await pickForLaunch(obj.tabId, obj.resumeSessionId)
     const accountIssue = res.account === null && noAccountLine(listAccounts(), 'claude')
     if (accountIssue) shimAccountRefusals.set(obj.tabId, accountIssue)
@@ -215,7 +220,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       payload.model = endpoint.model
       if (claudeCodeGuessesWindowOf(endpoint.model)) payload.disable1mContext = true
     }
-    return payload
+    const secret = res.account ? await keychainRead(res.kind, res.account) : null
+    return { answer: payload, secret: secret ?? undefined }
   }
 
   async function probeAll(): Promise<void> {
