@@ -360,8 +360,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
   while the file is not there the owner counts as away, so Discord posts and no finished
   turn counts as seen). And `KOLOFT_NUDGE_AFTER_MS`, set to a day: how long a stopped
-  session is left alone before Koloft tells it to ask. The owner of a test run is away,
-  so at the product's one minute every slow spec's sessions would be told; a spec about
+  session is left alone before Koloft tells it to ask. At the product's five
+  seconds every spec's sessions would be told, watched or not; a spec about
   the nudge sets it short in `env.launchEnv` before it launches (stopped-nudge).
 - Per spec, read once at startup, so set in `env.launchEnv` before launching by hand:
   `KOLOFT_BROWSER_TAB_CAP`, `KOLOFT_BROWSER_GUEST_LIMIT`, `KOLOFT_GITHUB_FIXTURE`,

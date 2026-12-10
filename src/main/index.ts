@@ -515,19 +515,42 @@ function allSessions(): SessionInfo[] {
 }
 
 const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
+let nudgeLog: ((line: string) => void) | undefined
+let turnTakenOtherThanByAHandOver: (tabId: string) => boolean = () => false
+function whereItsReplyWent(tabId: string): {
+  replyWentElsewhere: boolean
+  replyWentToItsOpenStarter: boolean
+} {
+  const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
+  if (!starterTab)
+    return {
+      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
+    }
+  return {
+    replyWentElsewhere: turnTakenOtherThanByAHandOver(tabId),
+    replyWentToItsOpenStarter: !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
+  }
+}
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
-  watching: watchedTab,
-  ownerHasUnsentWords: (tabId) => slashDeps.ownerHasUnsentWords(tabId),
+  ownerHasUnsentWords: (tabId) =>
+    slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
+  ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
+  koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
     closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId),
+    ...whereItsReplyWent(tabId),
     openStarter: sessionCommand.openStarterOf(tabId)
   }),
+  note: (tabId, what) => {
+    nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
+    nudgeLog(`${sessionOfTab(tabId)?.sessionId || tabId} ${what}`)
+  },
   tell: (tabId, told) => {
     const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
     if (!backend) return Promise.resolve(false)
@@ -2849,10 +2872,10 @@ app.whenReady().then(() => {
     isButlerTab: (tabId) => !!butler?.isButlerTab(tabId)
   })
   discordBinding = bindingNow
+  turnTakenOtherThanByAHandOver = (tabId) =>
+    turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) ||
-    sessionCommand.owesItsReply(tabId) ||
-    startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -5349,6 +5372,7 @@ const {
   setUpBrowserPartition,
   setUpExtensions,
   compositionDone,
+  userIsComposing,
   fileNotFoundHtml,
   HTML_HEADERS
 } = startedPlugins.workbench

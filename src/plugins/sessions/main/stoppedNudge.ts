@@ -6,7 +6,7 @@ import {
   reportToYourStarter
 } from '../shared/nudgeWords'
 
-export const NUDGED_AFTER_QUIET_MS = 60_000
+export const NUDGED_AFTER_QUIET_MS = 5_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 
 export type Nudge =
@@ -18,15 +18,34 @@ export interface StoppedSession {
   koloftsOwn: boolean
   closesItselfWhenDone: boolean
   replyWentElsewhere: boolean
+  replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
 }
 
-export function nudgeFor(s: StoppedSession): Nudge | null {
-  if (s.koloftsOwn || s.closesItselfWhenDone || s.replyWentElsewhere) return null
+type WhyNotNudged =
+  | 'koloft-own-session'
+  | 'closes-itself-when-done'
+  | 'its-reply-went-to-another-session'
+  | 'its-reply-went-to-its-open-starter'
+
+type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-work'
+
+function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
+  if (s.koloftsOwn) return 'koloft-own-session'
+  if (s.closesItselfWhenDone) return 'closes-itself-when-done'
+  if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
+  if (s.replyWentToItsOpenStarter) return 'its-reply-went-to-its-open-starter'
+  return null
+}
+
+function nudgeFor(s: StoppedSession): Nudge {
   return s.openStarter
     ? { report: 'to-its-starter', starterSessionId: s.openStarter }
     : { ask: 'the-owner' }
 }
+
+const whatWasTold = (nudge: Nudge): string =>
+  'ask' in nudge ? 'told to ask the owner' : 'told to report to its starter'
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
@@ -39,11 +58,13 @@ export interface StoppedNudgeDeps {
   now(): number
   quietMs: number
   statusOf(tabId: string): SessionStatus | undefined
-  watching(): string | null
   ownerHasUnsentWords(tabId: string): boolean
+  ownerSentAPromptAt(tabId: string): number | undefined
+  koloftSpokeToItAt(tabId: string): number | undefined
   waitsOnAnother(tabId: string): boolean
   stopped(tabId: string): StoppedSession
   tell(tabId: string, nudge: Nudge): Promise<boolean>
+  note(tabId: string, what: string): void
 }
 
 export class StoppedNudge {
@@ -56,11 +77,13 @@ export class StoppedNudge {
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
+  private lastNoted = new Map<string, string>()
+  private waitsForItsStarterToGo = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
   turnStarted(tabId: string): void {
-    this.quietSince.delete(tabId)
+    this.noLongerOnTheList(tabId)
     this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
     const itsNudgeStartedIt = this.toldJustNow(tabId)
@@ -79,7 +102,21 @@ export class StoppedNudge {
 
   private toldJustNow(tabId: string): boolean {
     const at = this.toldAt.get(tabId)
-    return at !== undefined && this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS
+    return (
+      at !== undefined &&
+      this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS &&
+      this.ownerSentAPromptAt(tabId) < at
+    )
+  }
+
+  private ownerSentAPromptAt(tabId: string): number {
+    return this.d.ownerSentAPromptAt(tabId) ?? Number.NEGATIVE_INFINITY
+  }
+
+  private noLongerOnTheList(tabId: string): void {
+    this.quietSince.delete(tabId)
+    this.waitsForItsStarterToGo.delete(tabId)
+    this.lastNoted.delete(tabId)
   }
 
   asked(tabId: string): void {
@@ -132,18 +169,25 @@ export class StoppedNudge {
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
     const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
-    if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) this.quietSince.delete(tabId)
-    else this.quietSince.set(tabId, this.d.now())
+    this.noLongerOnTheList(tabId)
+    if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) {
+      const why = turn.cutShort
+        ? `its-turn-was-${turn.cutShort}`
+        : onlyAnsweredANudge
+          ? 'it-answered-a-nudge-without-asking'
+          : 'it-reported-to-its-starter'
+      this.d.note(tabId, `not told: ${why}`)
+    } else this.quietSince.set(tabId, this.d.now())
     return { onlyAnsweredANudge }
   }
 
   willNudge(tabId: string): boolean {
     if (this.toldJustNow(tabId)) return true
-    return this.quietSince.has(tabId) && !this.held(tabId) && !!this.nudgeOf(tabId)
+    return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
   }
 
   forget(tabId: string): void {
-    this.quietSince.delete(tabId)
+    this.noLongerOnTheList(tabId)
     this.toldAt.delete(tabId)
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
@@ -154,37 +198,73 @@ export class StoppedNudge {
     this.toldToAskItsOwnAgain.delete(tabId)
   }
 
-  private held(tabId: string): boolean {
-    const status = this.d.statusOf(tabId)
-    return (
-      (status !== 'waiting' && status !== 'idle') ||
-      this.d.watching() === tabId ||
-      this.d.ownerHasUnsentWords(tabId) ||
-      this.d.waitsOnAnother(tabId)
-    )
+  private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
+    if (status !== 'waiting' && status !== 'idle') return 'working-or-asking'
+    if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
+    if (this.d.waitsOnAnother(tabId)) return 'waits-on-other-work'
+    return null
   }
 
   check(): void {
     const now = this.d.now()
     for (const [tabId, since] of this.quietSince) {
-      if (this.d.statusOf(tabId) === undefined) {
-        this.quietSince.delete(tabId)
+      const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)
+      if (itsStarterIsLookedAtOncePerWait && now - since < this.d.quietMs) continue
+      const status = this.d.statusOf(tabId)
+      if (status === undefined) {
+        this.noLongerOnTheList(tabId)
         continue
       }
-      if (this.held(tabId)) {
+      const held = this.whyHeld(tabId, status)
+      if (held) {
         this.quietSince.set(tabId, now)
+        this.noteOnce(tabId, `held: ${held}`)
         continue
       }
-      if (now - since < this.d.quietMs) continue
-      this.quietSince.delete(tabId)
-      const nudge = this.nudgeOf(tabId)
-      if (nudge) void this.tell(tabId, nudge)
+      const leftAloneSince = Math.max(
+        since,
+        this.ownerSentAPromptAt(tabId),
+        this.d.koloftSpokeToItAt(tabId) ?? since
+      )
+      if (now - leftAloneSince < this.d.quietMs) continue
+      const stopped = this.d.stopped(tabId)
+      const why = this.whyNotNudgedNow(tabId, stopped)
+      if (why === 'its-reply-went-to-its-open-starter') {
+        this.waitsForItsStarterToGo.add(tabId)
+        this.quietSince.set(tabId, now)
+        this.noteOnce(tabId, `not told: ${why}`)
+        continue
+      }
+      this.noLongerOnTheList(tabId)
+      if (why) {
+        this.d.note(tabId, `not told: ${why}`)
+        continue
+      }
+      const nudge = nudgeFor(stopped)
+      this.d.note(tabId, whatWasTold(nudge))
+      void this.tell(tabId, nudge).then((arrived) => {
+        if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
+      })
     }
   }
 
+  private noteOnce(tabId: string, what: string): void {
+    if (this.lastNoted.get(tabId) === what) return
+    this.lastNoted.set(tabId, what)
+    this.d.note(tabId, what)
+  }
+
+  private whyNotNudgedNow(
+    tabId: string,
+    stopped: StoppedSession
+  ): WhyNotNudged | 'it-asked-and-the-owner-only-talked' | null {
+    if (this.askedForANudgeAndThenOnlyTalked(tabId)) return 'it-asked-and-the-owner-only-talked'
+    return whyNotNudged(stopped)
+  }
+
   private nudgeOf(tabId: string): Nudge | null {
-    if (this.askedForANudgeAndThenOnlyTalked(tabId)) return null
-    return nudgeFor(this.d.stopped(tabId))
+    const stopped = this.d.stopped(tabId)
+    return this.whyNotNudgedNow(tabId, stopped) ? null : nudgeFor(stopped)
   }
 
   private tell(tabId: string, nudge: Nudge): Promise<boolean> {
