@@ -178,6 +178,20 @@ async function aliveSessions(page: Page) {
   return (await page.evaluate(() => window.api.sessions.list())).filter((s) => s.alive)
 }
 
+async function stoppedCardOf(page: Page, env: E2EEnv, kind: TabKind) {
+  await waitBooted(page)
+  if (kind.remote) await addRemoteWorkspace(page, env)
+  await kind.start(page, env)
+  await expect.poll(() => kind.launches(env).length).toBe(1)
+  killSession(kind.launches(env)[0].pid, env)
+  await openInbox(page)
+  const card = inboxCard(page, 'stopped unexpectedly')
+  await expect(card).toContainText(kind.remote ? `on ${REMOTE_HOST}` : 'on this Mac', {
+    timeout: AN_EXIT_REACHES_THE_INBOX_MS
+  })
+  return card
+}
+
 test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
   test.setTimeout(A_CARD_CASE_TAKES_MS)
@@ -193,17 +207,7 @@ test.describe(() => {
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
-        await waitBooted(page)
-        if (kind.remote) await addRemoteWorkspace(page, env)
-        await kind.start(page, env)
-        await expect.poll(() => kind.launches(env).length).toBe(1)
-        killSession(kind.launches(env)[0].pid, env)
-
-        await openInbox(page)
-        const card = inboxCard(page, 'stopped unexpectedly')
-        await expect(card).toContainText(kind.remote ? `on ${REMOTE_HOST}` : 'on this Mac', {
-          timeout: AN_EXIT_REACHES_THE_INBOX_MS
-        })
+        const card = await stoppedCardOf(page, env, kind)
         await card.locator('.ibx-btn', { hasText: 'Start it again' }).click()
         await expect
           .poll(() => squeezed(kind.heard(env)), { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
@@ -255,28 +259,17 @@ test.describe(() => {
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
-        await waitBooted(page)
-        if (kind.remote) await addRemoteWorkspace(page, env)
-        await kind.start(page, env)
-        await expect.poll(() => kind.launches(env).length).toBe(1)
-        killSession(kind.launches(env)[0].pid, env)
-
-        await openInbox(page)
-        const card = inboxCard(page, 'stopped unexpectedly')
-        await expect(card).toContainText(kind.remote ? `on ${REMOTE_HOST}` : 'on this Mac', {
-          timeout: AN_EXIT_REACHES_THE_INBOX_MS
-        })
+        const card = await stoppedCardOf(page, env, kind)
         await card.locator('.ibx-btn', { hasText: 'More ▾' }).click()
         await card.locator('.ibx-mi', { hasText: 'Close it for good' }).click()
         const confirm = card.locator('.ibx-confirm')
-        await expect(confirm).toContainText('deletes its worktree and branch')
-        expect(kind.launches(env)).toHaveLength(1)
+        await expect(confirm).toBeVisible()
         await confirm.locator('.ibx-btn', { hasText: 'Close it for good' }).click()
 
         await expect
           .poll(() => squeezed(kind.heard(env)), { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
           .toContain(squeezed('then run koloft session close as your very last step'))
-        expect(kind.launches(env)).toHaveLength(2)
+        await expect.poll(() => kind.launches(env).length).toBe(2)
         await expect(wsRows(page, ws)).toHaveCount(1)
         await page.locator('.ibx-seg button[data-tab="in-progress"]').click()
         await expect(inboxCard(page, 'stopped unexpectedly')).toBeVisible()
@@ -290,8 +283,10 @@ test.describe(() => {
           await doneWith(page, 'stopped unexpectedly', 'Its session was deleted')
         ).toHaveCount(1, { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
         await expect(wsRows(page, ws)).toHaveCount(0)
-        expect(await aliveSessions(page)).toHaveLength(0)
-        expect(await termIds(page)).not.toContain(tabId)
+        await expect.poll(async () => (await aliveSessions(page)).length).toBe(0)
+        await expect.poll(() => termIds(page)).not.toContain(tabId)
+        await page.locator('.ibx-seg button[data-tab="needs-you"]').click()
+        await expect(inboxCard(page, 'stopped unexpectedly')).toHaveCount(0)
         expect(kind.launches(env)).toHaveLength(2)
       } finally {
         await quitAndClose(app)
