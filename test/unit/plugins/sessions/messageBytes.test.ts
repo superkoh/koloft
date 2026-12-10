@@ -664,7 +664,7 @@ async function stage(kind: Kind): Promise<Stage> {
       }
     ],
     worktrees: async () => [],
-    worktreeNameTaken: async () => false,
+    worktreeNamesTakenIn: async () => async () => false,
     readTurns: async () => [],
     transcriptPlaces: () => undefined,
     ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),

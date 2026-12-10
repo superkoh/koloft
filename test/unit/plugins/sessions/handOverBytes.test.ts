@@ -315,7 +315,7 @@ async function bench(scene: Scene): Promise<Bench> {
       }
     ],
     worktrees: async () => [],
-    worktreeNameTaken: async () => false,
+    worktreeNamesTakenIn: async () => async () => false,
     readTurns: async (key, n) => {
       read.push(WHO[key] ?? key)
       return (turnsOf.get(key) ?? []).slice(-n)

@@ -157,8 +157,9 @@ export class SessionBackends {
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
-  worktreeNameTaken: (workspace: string, name: string) => Promise<boolean> = async () => false
-  private worktreesStarting = new Set<{ workspace: string; name: string; tabId?: string }>()
+  worktreeRootOf: (workspace: string) => Promise<string> = async (workspace) => workspace
+  worktreeNameTakenAt: (root: string, name: string) => Promise<boolean> = async () => false
+  private worktreesStarting = new Set<{ root: string; name: string; tabId?: string }>()
   readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
     this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
   )
@@ -526,29 +527,37 @@ export class SessionBackends {
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
     const backend = this.get(options.kind)
-    if (!options.anyFreeWorktreeName || !options.worktree || options.resumeSessionId)
-      return backend.create(options)
-    return this.createInAFreeWorktree(backend, options, options.worktree)
+    if (!options.worktree || options.resumeSessionId) return backend.create(options)
+    return this.createInWorktree(backend, options, options.worktree)
   }
 
-  private async createInAFreeWorktree(
+  async worktreeNamesTakenIn(workspace: string): Promise<(name: string) => Promise<boolean>> {
+    const root = await this.worktreeRootOf(workspace)
+    return async (name) => this.startingIn(root, name) || this.worktreeNameTakenAt(root, name)
+  }
+
+  private startingIn(root: string, name: string): boolean {
+    for (const s of this.worktreesStarting) {
+      if (s.tabId !== undefined && !this.ownerOfTab(s.tabId)) this.worktreesStarting.delete(s)
+      else if (s.root === root && s.name.toLowerCase() === name.toLowerCase()) return true
+    }
+    return false
+  }
+
+  private async createInWorktree(
     backend: SessionBackend,
     options: CreateTabOptions,
     wished: string
   ): Promise<CreateTabResult> {
-    const workspace = options.cwd ?? ''
-    const startingHere = (name: string): boolean =>
-      [...this.worktreesStarting].some(
-        (s) => s.workspace === workspace && s.name.toLowerCase() === name.toLowerCase()
-      )
-    let name: string
-    do {
-      name = await firstFreeName(
-        wished,
-        (n) => startingHere(n) || this.worktreeNameTaken(workspace, n)
-      )
-    } while (startingHere(name))
-    const starting: { workspace: string; name: string; tabId?: string } = { workspace, name }
+    const root = await this.worktreeRootOf(options.cwd ?? '')
+    let name = wished
+    if (options.anyFreeWorktreeName) {
+      const taken = async (n: string): Promise<boolean> =>
+        this.startingIn(root, n) || this.worktreeNameTakenAt(root, n)
+      do name = await firstFreeName(wished, taken)
+      while (this.startingIn(root, name))
+    }
+    const starting: { root: string; name: string; tabId?: string } = { root, name }
     this.worktreesStarting.add(starting)
     try {
       const made = await backend.create({ ...options, worktree: name })

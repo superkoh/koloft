@@ -514,17 +514,14 @@ backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
 const noAccountNow = (backend: BackendId): string => noAccountMessage(listAccounts(), backend)
 backendHooks.noAccountMessage = noAccountNow
 backendHooks.turnedOff = turnedOffNow
-backendHooks.worktreeNameTaken = worktreeNameTakenIn
-
-async function mainCheckoutOf(workspace: string): Promise<string> {
+backendHooks.worktreeRootOf = async (workspace) => {
   if (!isRemoteKey(workspace)) return projectInfoFor(workspace).root
   const host = hosts.of(workspace)
   const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
   return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
 }
-
-async function worktreeNameTakenIn(workspace: string, name: string): Promise<boolean> {
-  return worktreeNameTaken(
+backendHooks.worktreeNameTakenAt = (root, name) =>
+  worktreeNameTaken(
     {
       git: hostGitOut,
       held: (tree) =>
@@ -532,10 +529,9 @@ async function worktreeNameTakenIn(workspace: string, name: string): Promise<boo
         worktreesBeingPrepared.has(preparedKeyOf(tree)),
       dirExists: (dir) => hosts.of(dir).dirExists(dir)
     },
-    await mainCheckoutOf(workspace),
+    root,
     name
   )
-}
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }
@@ -1800,7 +1796,7 @@ const sessionDeps: SessionVerbDeps = {
   speaksForTheOwner: butlerSide,
   sidebar: () => workspaceMgr?.rows() ?? [],
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
-  worktreeNameTaken: worktreeNameTakenIn,
+  worktreeNamesTakenIn: (wsPath) => sessionBackends.worktreeNamesTakenIn(wsPath),
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
   ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
@@ -3243,7 +3239,8 @@ app.whenReady().then(() => {
     isPinned: (p) => workspaceMgr?.isPinned(p) ?? false,
     dirExists: (p) => hosts.of(p).dirExists(p),
     gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
-    worktreeNameTaken: worktreeNameTakenIn,
+    worktreeNameTaken: async (root, name) =>
+      (await sessionBackends.worktreeNamesTakenIn(root))(name),
     listRunFolders,
     runLeftovers,
     tidyRun,

@@ -221,31 +221,41 @@ describe('session backend boundary', () => {
   })
 
   // CC§3
-  it('a worktree name Koloft picked takes the next free -N when it is taken on the machine or another launch is starting in it until that tab ends; a name typed by hand and a replayed launch keep their name', async () => {
+  it('a worktree name Koloft picked takes the next free -N when the machine has it taken or another launch into the same repo is starting in it, whichever path that launch came by, until that tab ends; a name typed by hand keeps its name and holds it', async () => {
     const registry = new SessionBackends(lifecycle())
     let tabs = 0
+    const open = new Set<string>()
     const asked: (string | undefined)[] = []
     for (const id of SESSION_BACKENDS)
       registry.register({
         ...stubBackend(id),
+        hasTab: (tabId) => open.has(tabId),
         create: async (o) => {
           asked.push(o.worktree)
-          return { ok: true as const, id: `tab-${++tabs}`, cwd: '/repo' }
+          const tab = `tab-${++tabs}`
+          open.add(tab)
+          return { ok: true as const, id: tab, cwd: '/repo' }
         }
       })
-    registry.worktreeNameTaken = async (_workspace, name) => name === 'issue-7'
-    const picked = (kind: BackendId) =>
-      registry.create({ kind, cwd: '/repo', worktree: 'issue-7', anyFreeWorktreeName: true })
-    const [first, second] = await Promise.all([picked('claude'), picked('codex')])
-    const third = await picked('agy')
-    await registry.create({ kind: 'claude', cwd: '/repo', worktree: 'issue-7' })
+    registry.worktreeRootOf = async (workspace) => workspace.replace(/\/app$/, '')
+    registry.worktreeNameTakenAt = async (_root, name) => name === 'issue-7'
+    const picked = (kind: BackendId, cwd = '/repo') =>
+      registry.create({ kind, cwd, worktree: 'issue-7', anyFreeWorktreeName: true })
+    const [first, second] = await Promise.all([picked('claude'), picked('codex', '/repo/app')])
+    await registry.create({ kind: 'agy', cwd: '/repo', worktree: 'issue-7' })
+    await registry.create({ kind: 'claude', cwd: '/repo/app', worktree: 'typed' })
+    const takenNow = await registry.worktreeNamesTakenIn('/repo')
+    expect(await takenNow('typed')).toBe(true)
+    expect(await takenNow('issue-7-3')).toBe(true)
+    expect(await takenNow('issue-7-4')).toBe(false)
+    open.delete('tab-1')
     registry.tabExited({ tabId: 'tab-1', exitCode: 0, crashed: false }, () => undefined)
-    const fourth = await picked('claude')
-    expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7-4', 'issue-7', 'issue-7-2'])
-    expect([first, second, third, fourth].map((r) => r.ok && r.worktree)).toEqual([
+    open.delete('tab-2')
+    const third = await picked('claude')
+    expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7', 'typed', 'issue-7-2'])
+    expect([first, second, third].map((r) => r.ok && r.worktree)).toEqual([
       'issue-7-2',
       'issue-7-3',
-      'issue-7-4',
       'issue-7-2'
     ])
   })

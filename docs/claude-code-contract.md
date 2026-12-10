@@ -1177,8 +1177,9 @@ Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claud
 `--resume`/`-w`; `copyWorktreeIncludes` in `src/main/sessionWorktrees.ts`, which copies
 the same files into a worktree Koloft makes or rebuilds itself; `worktreeNameTaken` in
 `src/core/worktree.ts`, which counts a left `worktree-<n>` branch as a taken name, so a
-scheduled run, `koloft session new -w`, the renamed resume and a name Koloft picked at
-launch (`SessionBackends.create`) never hand `-w` such a name.
+scheduled run, `koloft session new -w` and a name Koloft picked at launch
+(`SessionBackends.create`) never hand `-w` such a name; `freeWorktreeName` in
+`src/main/resumePlan.ts`, which skips such a name for the renamed resume.
 
 **A resumed conversation keeps the model it last ran on.** 2026-11-11, CC 2.1.322,
 `claude -p --output-format json` through Koloft's shim on an account whose own model is

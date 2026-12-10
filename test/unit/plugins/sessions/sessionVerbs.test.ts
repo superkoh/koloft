@@ -238,7 +238,7 @@ function harness(
       sessions.find((s) => s.tabId === tabId)?.cwd === BUTLER_FOLDER,
     sidebar: () => conducting.sidebar ?? [],
     worktrees: async () => (conducting.worktrees ?? []).map((name) => ({ name, dir: name })),
-    worktreeNameTaken: async (_workspace, name) =>
+    worktreeNamesTakenIn: async () => async (name) =>
       !!conducting.namesTakenOffTheList?.includes(name),
     readTurns: async (key, n) => {
       reads.push({ key, n })

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { worktreeNameTaken, type GitOut } from '@core/worktree'
+import { firstFreeName, isValidWorktreeName } from '@shared/worktreeName'
 
 const git: GitOut = async (dir, args) => {
   try {
@@ -36,9 +37,24 @@ describe('worktreeNameTaken (the one check every launch path asks before it pick
       dirExists: (dir: string) => fs.existsSync(dir)
     }
     const taken = async (name: string) => worktreeNameTaken(probes, root, name)
-    expect(await taken('left')).toBe(true)
-    expect(await taken('plain-folder')).toBe(true)
-    expect(await taken('recorded')).toBe(true)
-    expect(await taken('fresh')).toBe(false)
+    try {
+      expect(await taken('left')).toBe(true)
+      expect(await taken('plain-folder')).toBe(true)
+      expect(await taken('recorded')).toBe(true)
+      expect(await taken('fresh')).toBe(false)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('firstFreeName', () => {
+  it('numbers a taken name -2, -3 … and shortens a long one so the numbered name stays a valid worktree name', async () => {
+    const taken = new Set(['a', 'a-2'])
+    expect(await firstFreeName('a', (n) => taken.has(n))).toBe('a-3')
+    const long = 'x'.repeat(63)
+    const next = await firstFreeName(long, (n) => n === long)
+    expect(next).toBe(`${'x'.repeat(62)}-2`)
+    expect(isValidWorktreeName(next)).toBe(true)
   })
 })
