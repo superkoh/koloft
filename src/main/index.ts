@@ -20,7 +20,7 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import type { MachineReach } from '@core/agent/sessionBackends'
+import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import { AGENT_STARTS } from '@agents/starts'
@@ -542,6 +542,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
   ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
+  aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
@@ -873,6 +874,16 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   const shown = shownAskKindOf(tabId)
   if (!shown) return undefined
   return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+}
+async function closeTheQuestionOfANudge(
+  tabId: string,
+  until: number,
+  from: ModeClass
+): Promise<boolean> {
+  if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
+  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until, from))) return false
+  nudge.questionClosedForAMessage(tabId)
+  return true
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
@@ -1811,6 +1822,8 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
+  closeTheQuestionOfANudge,
+  nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
   answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
     answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
