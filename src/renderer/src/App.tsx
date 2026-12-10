@@ -1079,7 +1079,8 @@ export default function App(): JSX.Element {
           if (t.resumeSessionId && !t.sessionId) rearmResume(t.resumeSessionId)
         }
         if (tabs.length) useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
-        for (const shell of inv.shells) useStore.getState().adoptTerminalTab(shell)
+        for (const shell of inv.shells)
+          if (!preAdoptExits.has(shell.id)) useStore.getState().adoptTerminalTab(shell)
         if (!tabs.length) return
         const live = await window.api.sessions.list()
         useStore.getState().setSessions(live)

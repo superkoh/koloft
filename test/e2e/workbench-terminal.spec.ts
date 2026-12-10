@@ -35,6 +35,7 @@ import {
   seedJsonl,
   sendShortcut,
   startSessionIn,
+  switchToRow,
   terminalText,
   waitBooted,
   waitForCalls,
@@ -621,12 +622,14 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
   })
 
   test.describe('a reload keeps every shell; a restart brings none back', () => {
-    test('T-WT-20: a reload brings back each terminal tab on the same shell, with the text it showed before, more than a screen of it, and typing still reaches it; closing its tab or its session afterwards ends it', async ({
+    test('T-WT-20: a reload brings back each session’s terminal tabs on the same shells, the selected session’s and the others’, with the text each showed before, more than a screen of it, and typing still reaches them; closing a tab or its session afterwards ends it', async ({
       app,
       page,
       env
     }) => {
       test.setTimeout(300_000)
+      const shellNamed = (id: string): ReturnType<Page['locator']> =>
+        page.locator(`${WORKBENCH.panel} .wb-term[data-pty="${id}"]`)
       await sessionWithShell(app, page, 'ws-a')
       const kept = (await termBodies(page).first().getAttribute('data-pty'))!
       await runIn(page, panelTerm(page), 'for i in $(seq 1 300); do echo WT20_LINE_$i; done')
@@ -637,15 +640,28 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       const closed = (await termBodies(page).nth(1).getAttribute('data-pty'))!
       const closedPid = await panelShellPid(page, 'WT20CLOSED')
       const [session] = await waitForCalls(env, 1)
+      await sessionWithShell(app, page, 'ws-b')
+      const selected = (await page
+        .locator(`${WORKBENCH.panel} .wb-term:visible`)
+        .getAttribute('data-pty'))!
+      const selectedPid = await panelShellPid(page, 'WT20SELECTED')
 
       await page.reload()
       await waitBooted(page)
 
+      await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/, { timeout: 40_000 })
+      await expect
+        .poll(() => terminalText(page, selected), { timeout: 40_000 })
+        .toContain(`WT20SELECTED_${selectedPid}`)
+      await page.locator(`${WORKBENCH.panel} .wb-tab`, { hasText: SHELL_TITLE }).click()
+      await runIn(page, panelTerm(page), 'echo WT20_B_$$')
+      await expect(panelTerm(page)).toContainText(`WT20_B_${selectedPid}`, { timeout: 25_000 })
+
+      await switchToRow(page, wsRows(page, 'ws-a').first())
       const shellTabs = page.locator(`${WORKBENCH.panel} .wb-tab`, { hasText: SHELL_TITLE })
       await expect(shellTabs).toHaveCount(2, { timeout: 40_000 })
-      await expect
-        .poll(() => termBodies(page).evaluateAll((els) => els.map((el) => el.dataset.pty)))
-        .toEqual([kept, closed])
+      await expect(shellNamed(kept)).toHaveCount(1)
+      await expect(shellNamed(closed)).toHaveCount(1)
       expect(processAlive(keptPid)).toBe(true)
       expect(processAlive(closedPid)).toBe(true)
       await expect
@@ -658,7 +674,7 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await panelTerm(page).click()
       await closeTabKey(app)
       await expect.poll(() => processAlive(closedPid), { timeout: 30_000 }).toBe(false)
-      await expect(termBodies(page)).toHaveCount(1, { timeout: 20_000 })
+      await expect(shellNamed(closed)).toHaveCount(0, { timeout: 20_000 })
 
       await shellTabs.first().click()
       await runIn(page, panelTerm(page), 'echo WT20_AFTER_$$')

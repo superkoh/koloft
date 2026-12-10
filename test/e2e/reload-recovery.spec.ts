@@ -120,7 +120,7 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
     await expect.poll(() => pendingAttention(page), { timeout: 15_000 }).toHaveLength(2)
   })
 
-  test('T-REL-03: a crashed renderer auto-recovers and re-adopts (the production path)', async ({
+  test('T-REL-03: a crashed renderer auto-recovers and re-adopts (the production path), its Workbench shell with the text it showed too', async ({
     app,
     page,
     env
@@ -129,7 +129,10 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     const [launch] = await waitForCalls(env, 1)
+    await openSessionTerminal(app, page)
+    const shellPid = await panelShellPid(page, 'REL03')
     const idsBefore = await termIds(page)
+    expect(idsBefore).toHaveLength(2)
 
     const crashed = page.waitForEvent('crash')
     await app.evaluate(({ BrowserWindow }) => {
@@ -157,22 +160,22 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
       app,
       `window.api.terminal.write(${JSON.stringify(idsBefore[0])}, 'after-crash-marker\\r')`
     )
-    await expect
-      .poll(
-        () =>
-          inRenderer<string>(
-            app,
-            `(() => { const t = (window.__koloftTerms ?? {})[${JSON.stringify(idsBefore[0])}];
-             if (!t) return '';
-             const b = t.buffer.active; const out = [];
-             for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
-             return out.join('\\n') })()`
-          ),
-        { timeout: 30_000 }
+    const textOf = (id: string) => (): Promise<string> =>
+      inRenderer<string>(
+        app,
+        `(() => { const t = (window.__koloftTerms ?? {})[${JSON.stringify(id)}];
+         if (!t) return '';
+         const b = t.buffer.active; const out = [];
+         for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
+         return out.join('\\n') })()`
       )
+    await expect
+      .poll(textOf(idsBefore[0]), { timeout: 30_000 })
       .toContain('handled: after-crash-marker')
     expect(readCalls(env)).toHaveLength(1)
     expect(processAlive(launch.pid)).toBe(true)
+    expect(processAlive(shellPid)).toBe(true)
+    await expect.poll(textOf(idsBefore[1]), { timeout: 30_000 }).toContain(`REL03_${shellPid}`)
   })
 
   test('T-REL-05: a renderer that crashed past its reload limit is closed for real by the red button, and the Dock opens a new window that brings back the tab the user was on, though that path runs the renderer teardown twice', async ({
