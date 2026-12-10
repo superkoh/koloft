@@ -516,11 +516,22 @@ function allSessions(): SessionInfo[] {
 
 const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
 let nudgeLog: ((line: string) => void) | undefined
-function itsReplyWentToAStarterWhoseTabIsGone(tabId: string): boolean {
-  const starter = sessionCommand.starterItsReplyWentTo(tabId)
-  if (!starter) return false
-  const running = allSessions().some((s) => s.sessionId === starter && s.alive)
-  return !running && !sleepers.tabOf(starter)
+let turnTakenOtherThanByAHandOver: (tabId: string) => boolean = () => false
+function whereItsReplyWent(tabId: string): {
+  replyWentElsewhere: boolean
+  starterItsReplyWentTo: 'open' | 'gone' | undefined
+} {
+  const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
+  if (!starterTab)
+    return {
+      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      starterItsReplyWentTo: attention.turnIsItsStarters(tabId) ? 'open' : undefined
+    }
+  const itsTabIsOpen = !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
+  return {
+    replyWentElsewhere: turnTakenOtherThanByAHandOver(tabId),
+    starterItsReplyWentTo: itsTabIsOpen ? 'open' : 'gone'
+  }
 }
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
@@ -528,15 +539,13 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
-  ownerPressedEnterAt: (tabId) => enterPressedAt.get(tabId),
+  ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
     closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    replyWentElsewhere:
-      (attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId)) &&
-      !itsReplyWentToAStarterWhoseTabIsGone(tabId),
+    ...whereItsReplyWent(tabId),
     openStarter: sessionCommand.openStarterOf(tabId)
   }),
   note: (tabId, what) => {
@@ -2864,10 +2873,10 @@ app.whenReady().then(() => {
     isButlerTab: (tabId) => !!butler?.isButlerTab(tabId)
   })
   discordBinding = bindingNow
+  turnTakenOtherThanByAHandOver = (tabId) =>
+    turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOnDiscord(tabId) ||
-    sessionCommand.owesItsReply(tabId) ||
-    startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,

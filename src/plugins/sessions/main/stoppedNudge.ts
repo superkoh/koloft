@@ -18,14 +18,17 @@ export interface StoppedSession {
   koloftsOwn: boolean
   closesItselfWhenDone: boolean
   replyWentElsewhere: boolean
+  starterItsReplyWentTo: 'open' | 'gone' | undefined
   openStarter: string | undefined
 }
+
+const ITS_REPLY_WENT_TO_ITS_OPEN_STARTER = 'its-reply-went-to-its-open-starter'
 
 export type WhyNotNudged =
   | 'koloft-own-session'
   | 'closes-itself-when-done'
   | 'its-reply-went-to-another-session'
-  | 'it-asked-and-the-owner-only-talked'
+  | typeof ITS_REPLY_WENT_TO_ITS_OPEN_STARTER
 
 export type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-work'
 
@@ -33,6 +36,7 @@ export function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.koloftsOwn) return 'koloft-own-session'
   if (s.closesItselfWhenDone) return 'closes-itself-when-done'
   if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
+  if (s.starterItsReplyWentTo === 'open') return ITS_REPLY_WENT_TO_ITS_OPEN_STARTER
   return null
 }
 
@@ -58,7 +62,7 @@ export interface StoppedNudgeDeps {
   quietMs: number
   statusOf(tabId: string): SessionStatus | undefined
   ownerHasUnsentWords(tabId: string): boolean
-  ownerPressedEnterAt(tabId: string): number | undefined
+  ownerSentAPromptAt(tabId: string): number | undefined
   koloftSpokeToItAt(tabId: string): number | undefined
   waitsOnAnother(tabId: string): boolean
   stopped(tabId: string): StoppedSession
@@ -77,12 +81,12 @@ export class StoppedNudge {
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
   private lastNoted = new Map<string, string>()
+  private waitsForItsStarterToGo = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
   turnStarted(tabId: string): void {
-    this.quietSince.delete(tabId)
-    this.lastNoted.delete(tabId)
+    this.noLongerOnTheList(tabId)
     this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
     const itsNudgeStartedIt = this.toldJustNow(tabId)
@@ -104,12 +108,18 @@ export class StoppedNudge {
     return (
       at !== undefined &&
       this.d.now() - at <= A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS &&
-      this.ownerPressedEnterAt(tabId) < at
+      this.ownerSentAPromptAt(tabId) < at
     )
   }
 
-  private ownerPressedEnterAt(tabId: string): number {
-    return this.d.ownerPressedEnterAt(tabId) ?? Number.NEGATIVE_INFINITY
+  private ownerSentAPromptAt(tabId: string): number {
+    return this.d.ownerSentAPromptAt(tabId) ?? Number.NEGATIVE_INFINITY
+  }
+
+  private noLongerOnTheList(tabId: string): void {
+    this.quietSince.delete(tabId)
+    this.waitsForItsStarterToGo.delete(tabId)
+    this.lastNoted.delete(tabId)
   }
 
   asked(tabId: string): void {
@@ -162,9 +172,8 @@ export class StoppedNudge {
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
     const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
-    this.lastNoted.delete(tabId)
+    this.noLongerOnTheList(tabId)
     if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) {
-      this.quietSince.delete(tabId)
       const why = turn.cutShort
         ? `its-turn-was-${turn.cutShort}`
         : onlyAnsweredANudge
@@ -181,7 +190,7 @@ export class StoppedNudge {
   }
 
   forget(tabId: string): void {
-    this.quietSince.delete(tabId)
+    this.noLongerOnTheList(tabId)
     this.toldAt.delete(tabId)
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
@@ -190,7 +199,6 @@ export class StoppedNudge {
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
-    this.lastNoted.delete(tabId)
   }
 
   private whyHeld(tabId: string): WhyHeld | null {
@@ -204,28 +212,38 @@ export class StoppedNudge {
   check(): void {
     const now = this.d.now()
     for (const [tabId, since] of this.quietSince) {
-      const leftAloneSince = Math.max(
-        since,
-        this.ownerPressedEnterAt(tabId),
-        this.d.koloftSpokeToItAt(tabId) ?? since
-      )
-      if (now - leftAloneSince < this.d.quietMs) continue
+      const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)
+      if (itsStarterIsLookedAtOncePerWait && now - since < this.d.quietMs) continue
       if (this.d.statusOf(tabId) === undefined) {
-        this.quietSince.delete(tabId)
-        this.lastNoted.delete(tabId)
+        this.noLongerOnTheList(tabId)
         continue
       }
       const held = this.whyHeld(tabId)
-      const stopped = held ? undefined : this.d.stopped(tabId)
-      const why = stopped && this.whyNotNudgedNow(tabId, stopped)
-      const nudge = stopped && !why ? nudgeFor(stopped) : null
-      if (!nudge) {
+      if (held) {
         this.quietSince.set(tabId, now)
-        this.noteOnce(tabId, held ? `held: ${held}` : `not told: ${why}`)
+        this.noteOnce(tabId, `held: ${held}`)
         continue
       }
-      this.quietSince.delete(tabId)
-      this.lastNoted.delete(tabId)
+      const leftAloneSince = Math.max(
+        since,
+        this.ownerSentAPromptAt(tabId),
+        this.d.koloftSpokeToItAt(tabId) ?? since
+      )
+      if (now - leftAloneSince < this.d.quietMs) continue
+      const stopped = this.d.stopped(tabId)
+      const why = this.whyNotNudgedNow(tabId, stopped)
+      if (why === ITS_REPLY_WENT_TO_ITS_OPEN_STARTER) {
+        this.waitsForItsStarterToGo.add(tabId)
+        this.quietSince.set(tabId, now)
+        this.noteOnce(tabId, `not told: ${why}`)
+        continue
+      }
+      const nudge = why ? null : nudgeFor(stopped)
+      this.noLongerOnTheList(tabId)
+      if (!nudge) {
+        this.d.note(tabId, `not told: ${why}`)
+        continue
+      }
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
@@ -239,7 +257,10 @@ export class StoppedNudge {
     this.d.note(tabId, what)
   }
 
-  private whyNotNudgedNow(tabId: string, stopped: StoppedSession): WhyNotNudged | null {
+  private whyNotNudgedNow(
+    tabId: string,
+    stopped: StoppedSession
+  ): WhyNotNudged | 'it-asked-and-the-owner-only-talked' | null {
     if (this.askedForANudgeAndThenOnlyTalked(tabId)) return 'it-asked-and-the-owner-only-talked'
     return whyNotNudged(stopped)
   }

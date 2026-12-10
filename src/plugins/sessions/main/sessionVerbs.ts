@@ -987,7 +987,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
-  starterItsReplyWentTo(tabId: string): string | undefined
+  tabOfTheStarterItsReplyWentTo(tabId: string): string | undefined
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
@@ -1183,7 +1183,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       const session = d.allSessions().find((s) => s.tabId === tabId)
       if (!session) return false
       deliverOrReport({ tabId, session }, to, sessionSays(session, reply))
-      if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, owner)
+      if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, starter.tabId)
       return true
     }
     if (repliesOwed.turnEnded(tabId, turn, handTo)) return true
@@ -1501,10 +1501,13 @@ export function sessionVerb(d: SessionVerbDeps): {
     names.moved(oldTabId, newTabId)
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
-    const handedTo = replyHandedToItsStarter.get(oldTabId)
-    if (handedTo) {
-      replyHandedToItsStarter.delete(oldTabId)
-      replyHandedToItsStarter.set(newTabId, handedTo)
+    for (const [helperTab, starterTab] of [...replyHandedToItsStarter]) {
+      if (helperTab !== oldTabId && starterTab !== oldTabId) continue
+      replyHandedToItsStarter.delete(helperTab)
+      replyHandedToItsStarter.set(
+        helperTab === oldTabId ? newTabId : helperTab,
+        starterTab === oldTabId ? newTabId : starterTab
+      )
     }
     const senders = messagedBy.get(oldTabId)
     if (senders) {
@@ -1614,7 +1617,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     waitsOnAnother,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
-    starterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
+    tabOfTheStarterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
     messaged,
     sentItself,

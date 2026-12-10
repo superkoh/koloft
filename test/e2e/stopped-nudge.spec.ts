@@ -496,7 +496,7 @@ test.describe(() => {
         const notedOfTheHelper = notedOf(env, helperSessionId)
         const noted = (what: string) => (): boolean => notedOfTheHelper(what)
         await expect
-          .poll(noted('not told: its-reply-went-to-another-session'), {
+          .poll(noted('not told: its-reply-went-to-its-open-starter'), {
             timeout: A_NUDGE_ARRIVES_WITHIN_MS
           })
           .toBe(true)
