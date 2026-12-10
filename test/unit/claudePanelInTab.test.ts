@@ -24,7 +24,7 @@ function liveEntryHere(status: string): void {
   const sessions = path.join(home, '.claude', 'sessions')
   fs.mkdirSync(sessions, { recursive: true })
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
-    env: { ...process.env, TZ: 'UTC' }
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
   })
     .toString()
     .trim()

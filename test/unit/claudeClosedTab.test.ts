@@ -45,7 +45,7 @@ function oldClaudeHolding(sessionId: string, kind = 'interactive'): ChildProcess
   children.push(child)
   const pid = child.pid!
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, TZ: 'UTC' },
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
     encoding: 'utf8'
   }).trim()
   const dir = path.join(home, '.claude', 'sessions')

@@ -111,7 +111,6 @@ import {
 import { publicClaudeSession } from './publicClaudeSession'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import {
-  A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS,
   OLD_CLAUDE_GOES_WITHIN_MS,
   claudePeerNames,
   claudePidsHolding,
@@ -213,6 +212,7 @@ const SESSION_END_SETTLE_MS = 800
 const EVICTING_END_REASONS = new Set(['prompt_input_exit', 'logout'])
 const REMOTE_EXIT_SLACK_MS = 30_000
 const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
+const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 

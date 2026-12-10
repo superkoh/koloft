@@ -3575,7 +3575,7 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
   - claude runs that `ps` as `LC_ALL=C TZ=UTC ps -olstart=`, so `procStart` is the C
     form whatever its own locale, while a `ps` run without `LC_ALL=C` prints the
     locale's date (platform ledger §3). 2026-12-10, `rg -a` over the darwin-arm64
-    2.1.341 binary, read, not run.
+    2.1.293, 2.1.337 and 2.1.341 binaries, read, not run.
 
 Koloft dependents: `src/agents/claude/main/claudeSessionRegistry.ts`, read before resuming a
 session; `restoreOpenTabs` in `src/main/index.ts`, which starts the Keep running

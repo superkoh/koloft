@@ -307,7 +307,7 @@ async function writeLineAndSeeItTaken(
 
 const procStart = (): string =>
   execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
-    env: { ...process.env, TZ: 'UTC' },
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
     encoding: 'utf8'
   }).trim()
 

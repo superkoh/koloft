@@ -4,16 +4,17 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { setTimeout as sleep } from 'timers/promises'
 import { tmuxSessionName } from '../../../main/remote/launch'
+import { psEnvironment } from '../../../main/processTable'
 
 const REGISTRY_DIR = path.join(os.homedir(), '.claude', 'sessions')
 const REGISTRY_IS_READ_AGAIN_AFTER_MS = 500
-// CC§11
+// CC§11 PLATFORM§3
 function processStartUtc(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       'ps',
       ['-o', 'lstart=', '-p', String(pid)],
-      { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: 3000 },
+      { env: psEnvironment(), timeout: 3000 },
       (err, stdout) => resolve(err ? null : stdout.trim() || null)
     )
   })
@@ -200,9 +201,7 @@ export function whenMessagingSocket(
   )
 }
 
-export const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
-
-// CC§11
+// CC§11 PLATFORM§3
 export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; kill -0 "$p" 2>/dev/null || continue; if [ -r "/proc/$p/stat" ]; then read -r s < "/proc/$p/stat" || continue; s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; cat "$f" 2>/dev/null; printf '\\0%s\\0' "$t"; done; :`
 
 const inKoloftsTmuxForTheSession = (pane: unknown, sessionId: string): boolean =>

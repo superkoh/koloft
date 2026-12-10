@@ -21,7 +21,6 @@ import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
-  A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS,
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
@@ -165,9 +164,7 @@ export const start: StartAgent = (koloft) => {
       const liveRegistryOn = async (host: string): Promise<string> => {
         const r = await k.machines
           .machine(host)
-          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
-            timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
-          })
+          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
