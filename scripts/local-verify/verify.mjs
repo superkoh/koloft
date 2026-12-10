@@ -10,6 +10,7 @@ export const UNIT_RAN_IN_FULL = 'all'
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
+const FAILURE_MESSAGE_LINES_PER_TEST = 4
 const NOT_RUN_AFTER_A_FAILED_CHECK = 'not run: a check failed'
 
 function tail(text) {
@@ -33,7 +34,11 @@ function failedUnitTests(reportFile, dir) {
   for (const file of report.testResults ?? []) {
     const name = path.relative(dir, file.name)
     const failed = (file.assertionResults ?? []).filter((a) => a.status === 'failed')
-    for (const a of failed) lines.push(`${name} › ${a.fullName}`)
+    for (const a of failed) {
+      lines.push(`${name} › ${a.fullName}`)
+      const message = (a.failureMessages?.[0] ?? '').split('\n').filter((l) => l.trim())
+      lines.push(...message.slice(0, FAILURE_MESSAGE_LINES_PER_TEST).map((l) => `  ${l.trim()}`))
+    }
     if (failed.length === 0 && file.status === 'failed')
       lines.push(`${name}: ${(file.message ?? '').trim().split('\n')[0]}`)
   }

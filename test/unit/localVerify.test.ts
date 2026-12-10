@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -67,6 +67,9 @@ const lv = untyped as {
     cwd: string
   }) => Promise<{ holds: boolean; why?: string }>
 }
+
+const ROOM_FOR_MANY_GIT_CALLS_WHILE_THE_WHOLE_SUITE_RUNS_MS = 30_000
+vi.setConfig({ testTimeout: ROOM_FOR_MANY_GIT_CALLS_WHILE_THE_WHOLE_SUITE_RUNS_MS })
 
 const cli = path.resolve(__dirname, '../../scripts/local-verify.mjs')
 const GIT_ENV = {
@@ -139,7 +142,7 @@ describe('verify', () => {
     })
   })
 
-  it('runs every CI check, plugin imports included, then names each unit test that failed', async () => {
+  it('runs every CI check, plugin imports included, then names each unit test that failed with the first lines of its error', async () => {
     const { dir } = checkout()
     const result = await lv.verify(dir, {
       runScript: async (script, _d, _t, args = []) => {
@@ -154,7 +157,14 @@ describe('verify', () => {
                 status: 'failed',
                 assertionResults: [
                   { status: 'passed', fullName: 'a works' },
-                  { status: 'failed', fullName: 'a breaks' }
+                  {
+                    status: 'failed',
+                    fullName: 'a breaks',
+                    failureMessages: [
+                      'Error: Test timed out in 5000ms.\n\n    at one\n    at two\n    at three\n    at four'
+                    ]
+                  },
+                  { status: 'failed', fullName: 'a breaks with no message' }
                 ]
               }
             ]
@@ -166,7 +176,14 @@ describe('verify', () => {
     expect(result.steps.map((s) => s.name)).toContain('check:plugin-imports')
     expect(result.ok).toBe(false)
     expect(result.steps.find((s) => s.name === 'test:unit')!.failure).toBe(
-      'test/unit/a.test.ts › a breaks'
+      [
+        'test/unit/a.test.ts › a breaks',
+        '  Error: Test timed out in 5000ms.',
+        '  at one',
+        '  at two',
+        '  at three',
+        'test/unit/a.test.ts › a breaks with no message'
+      ].join('\n')
     )
   })
 
