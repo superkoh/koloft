@@ -234,6 +234,10 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         })
       )
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
+      const answersWhenListed = heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 30_000 })
+        .toBeGreaterThan(answersWhenListed + 1)
       fs.unlinkSync(thread)
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
     } finally {

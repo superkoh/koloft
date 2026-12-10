@@ -56,7 +56,8 @@ export const start: StartAgent = (koloft) => {
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: codexThreadNamesHeartbeat,
         settleMs: CODEX_HISTORY_STORE.settleMs,
-        relist: async (host) => (await sessions?.relistMachine(host)) ?? false
+        relist: async (host, firstAnswer) =>
+          (await sessions?.relistMachine(host, firstAnswer)) ?? true
       })
     },
     appReady: ({ hookDir }) => {

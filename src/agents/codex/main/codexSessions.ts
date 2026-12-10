@@ -767,14 +767,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return state.reading
   }
 
-  async relistMachine(machine: string): Promise<boolean> {
+  async relistMachine(machine: string, onlyIfReadBefore = false): Promise<boolean> {
+    if (onlyIfReadBefore && !this.machineHistory.has(machine)) return true
     await this.machineHistory.get(machine)?.reading?.catch(() => undefined)
-    if (this.shuttingDown) return false
+    if (this.shuttingDown) return true
     return this.refreshMachineHistory(machine, true).then(
       () => true,
       (error) => {
-        if (!(error instanceof MachineOutOfReach)) this.deps.error(String(error))
-        return false
+        if (error instanceof MachineOutOfReach) return false
+        this.deps.error(String(error))
+        return true
       }
     )
   }

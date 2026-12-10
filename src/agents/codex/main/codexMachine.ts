@@ -331,6 +331,7 @@ export function sweepCodexServersCmd(instance: string): string {
 }
 
 export const HAS_CODEX_HOME_CMD = remoteShCommand(`test -d "${REMOTE_CODEX_HOME}"`)
+
 // CODEX§11
 export function realDirAndConfigCmd(dir: string): string {
   return remoteAnswerCommand(

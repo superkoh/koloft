@@ -11,7 +11,7 @@ export function sessionNamesHeartbeat(line: string, listNames: string): AgentHea
 interface RelistWhenNamesChange {
   heartbeat: AgentHeartbeat
   settleMs: number
-  relist(host: string): Promise<boolean>
+  relist(host: string, firstAnswer: boolean): Promise<boolean>
 }
 
 export function relistWhenSessionNamesChange(
@@ -23,6 +23,7 @@ export function relistWhenSessionNamesChange(
   return (host, said) => {
     const sum = said?.find((l) => l.startsWith(line))?.slice(line.length)
     if (sum === undefined || listedWith.get(host) === sum) return
+    const firstAnswer = !listedWith.has(host)
     listedWith.set(host, sum)
     clearTimeout(settling.get(host))
     settling.set(
@@ -30,7 +31,7 @@ export function relistWhenSessionNamesChange(
       setTimeout(() => {
         settling.delete(host)
         void watch
-          .relist(host)
+          .relist(host, firstAnswer)
           .catch(() => false)
           .then((listed) => {
             if (!listed && listedWith.get(host) === sum) listedWith.delete(host)
