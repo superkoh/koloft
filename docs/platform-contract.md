@@ -4778,3 +4778,38 @@ waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder 
 
 Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
 `<repo>/.local-verify/batch`, beside the git folder, not inside it.
+
+## §83 macOS login Keychain: who reads an item without a prompt, and across an upgrade
+
+All on a throwaway macOS 27.2 VM (tart, `macos-golden-gate-vanilla`), with random
+31-byte fake values compared in place, never printed; each prompt was screenshotted, then
+refused or its reader killed. Measured 2026-12-10.
+
+- **An item an app writes itself, with no access object, trusts that app's designated
+  requirement, and its partition is `teamid:<team>` when the app is signed with a team
+  ID, `cdhash:<hash>` when it is not.** `security dump-keychain -a`: Git Credential
+  Manager 3.0.1 (Developer ID, hardened runtime) storing a credential got one application
+  (its own path, requirement `identifier … and anchor apple generic and … leaf[subject.OU]
+  = <team>`) and `partition_id` `teamid:<team>`; an ad hoc signed Electron 43.9.1 app's
+  `safeStorage` key got requirement `cdhash H"…"` and partition `cdhash:…`.
+- **A newer build with the same identifier and team reads the older build's item with no
+  prompt.** GCM 3.0.2 (same team, other code, so another cdhash) put in the same path read
+  3.0.1's item in 1 s with the right bytes. The same 3.0.2 re-signed ad hoc waited on a
+  "wants to use your confidential information" prompt, and so did `security
+  find-generic-password -w` on that item. An ad hoc Electron app changed by one byte and
+  re-signed was prompted for its own earlier `safeStorage` key.
+- **Electron `safeStorage` (43.9.1): the async calls use the same Keychain item as the
+  sync ones, named after the app name at the time.** `encryptStringAsync` made one
+  `<name> Safe Storage` item (account `<name> Key`) whose `<name>` followed an
+  `app.setName()` made before `ready`; the bytes it made (prefix `v10`) read back through
+  both `decryptStringAsync` and `decryptString`. Run without that `setName`, the same app
+  failed with `Error while decrypting the ciphertext provided to
+  safeStorage.decryptStringAsync.`
+- **A refused prompt makes `safeStorage` throw; it does not make a new key.** With the
+  prompt refused, `decryptStringAsync` rejected after ~9 s with `safeStorage.
+  decryptStringAsync is temporarily unavailable. Please try again.`, and
+  `encryptStringAsync` with `Error while encrypting the text provided to
+  safeStorage.encryptStringAsync.`; the main thread was not held while the prompt was up.
+
+Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items in
+`src/main/accounts.ts` (ADR-0001).

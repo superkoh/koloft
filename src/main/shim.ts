@@ -1,7 +1,6 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { keychainNamespace } from '@shared/types'
 import type { AgentShimScript } from '@core/agent/agentsMain'
 import { OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
 import { SHARED_FOLDER_AGENT_SHIM } from './agentShim'
@@ -75,12 +74,9 @@ export function setupShim(
   pruneStale(pickDir, STALE_PICK_AGE_MS)
   pruneStale(agentDir, STALE_PICK_AGE_MS)
 
-  const ns = keychainNamespace(app.getName())
-  if (!/^[a-z0-9-]+$/.test(ns)) throw new Error(`unsafe keychain namespace: ${ns}`)
-
   for (const { command, script } of agentShims) {
     const shimPath = path.join(shimDir, command)
-    fs.writeFileSync(shimPath, script.replaceAll('__KOLOFT_KEYCHAIN_NS__', ns), { mode: 0o755 })
+    fs.writeFileSync(shimPath, script, { mode: 0o755 })
     fs.chmodSync(shimPath, 0o755)
   }
 

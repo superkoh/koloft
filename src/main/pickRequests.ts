@@ -1,0 +1,48 @@
+import crypto from 'crypto'
+import fs from 'fs'
+import path from 'path'
+import type { StartAsk, StartPick } from '@core/agent/agentsMain'
+import { writeWholeBeforeVisible } from './jsonDrops'
+import { holdsPass } from './tabPass'
+
+export const PICKED_SECRET_FILE_PREFIX = 'tok-'
+
+const A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS = 10_000
+
+export interface PickRequestDeps {
+  resumeSessionIdOf(tabId: string): { resumeSessionId?: string } | undefined
+  pick(backend: string | undefined, ask: StartAsk): Promise<StartPick>
+}
+
+function handPickedSecret(pickDir: string, pickId: string, secret: string): void {
+  const file = path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}${pickId}`)
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`
+  fs.writeFileSync(tmp, secret, { mode: 0o600 })
+  fs.renameSync(tmp, file)
+  setTimeout(
+    () => fs.rmSync(file, { force: true }),
+    A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS
+  ).unref()
+}
+
+export async function answerPickRequest(
+  pickDir: string,
+  reqName: string,
+  raw: unknown,
+  deps: PickRequestDeps
+): Promise<void> {
+  const obj = raw as { tabId?: string; pass?: unknown; backend?: string }
+  const tab = obj.tabId ? deps.resumeSessionIdOf(obj.tabId) : undefined
+  if (!obj.tabId || !tab) return
+  const id = reqName.slice('req-'.length).replace(/\.json$/, '')
+  if (!/^[A-Za-z0-9-]+$/.test(id)) return
+  const resPath = path.join(pickDir, `res-${id}.json`)
+  // ADR-0052
+  const { answer, secret } = holdsPass(obj.tabId, obj.pass)
+    ? await deps.pick(obj.backend, { tabId: obj.tabId, resumeSessionId: tab.resumeSessionId })
+    : { answer: {}, secret: undefined }
+  try {
+    if (secret) handPickedSecret(pickDir, id, secret)
+    writeWholeBeforeVisible(resPath, JSON.stringify(answer))
+  } catch {}
+}

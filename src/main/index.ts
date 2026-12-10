@@ -114,6 +114,7 @@ import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { answerPickRequest } from './pickRequests'
 import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
 import {
@@ -146,6 +147,7 @@ import {
   keychainDelete,
   keychainRead,
   keychainWrite,
+  moveLegacySecrets,
   removeAccountMeta,
   setAccountEnabled,
   listAccounts,
@@ -343,7 +345,7 @@ import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
-import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
+import { AgentsMain, NO_START_PICK, NO_SUCH_ACTION } from '@core/agent/agentsMain'
 import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
@@ -2064,26 +2066,14 @@ const agentRequests = new AgentRequests({
 })
 
 async function handlePickRequest(pickDir: string, reqName: string, raw: unknown): Promise<void> {
-  const obj = raw as { tabId?: string; ts?: number; backend?: string }
-  const tab = obj.tabId ? ptyMgr.get(obj.tabId) : undefined
-  if (!obj.tabId || !tab) return
-  const id = reqName.slice('req-'.length).replace(/\.json$/, '')
-  if (!/^[A-Za-z0-9-]+$/.test(id)) return
-  const resPath = path.join(pickDir, `res-${id}.json`)
-  const backend = backendIdOf(obj.backend)
-  if (obj.backend !== undefined && !backend) {
-    try {
-      writeWholeBeforeVisible(resPath, '{}')
-    } catch {}
-    return
-  }
-  const picked = await agentsMain.pickForThisStart(backend ?? AGENT_OF_UNNAMED_OLD_DATA, {
-    tabId: obj.tabId,
-    resumeSessionId: tab.resumeSessionId
+  await answerPickRequest(pickDir, reqName, raw, {
+    resumeSessionIdOf: (tabId) => ptyMgr.get(tabId),
+    pick: (named, ask) => {
+      const backend = backendIdOf(named)
+      if (named !== undefined && !backend) return Promise.resolve(NO_START_PICK)
+      return agentsMain.pickForThisStart(backend ?? AGENT_OF_UNNAMED_OLD_DATA, ask)
+    }
   })
-  try {
-    writeWholeBeforeVisible(resPath, JSON.stringify(picked))
-  } catch {}
   pushAccounts()
 }
 
@@ -2586,6 +2576,7 @@ app.whenReady().then(() => {
   // ADR-0033
   Object.assign(process.env, gitAccounts.configEnv(process.env))
   gitAccounts.start()
+  void moveLegacySecrets(loadSettings().gitAccounts.filter((a) => !a.gcmNamespace))
   hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
     koloftPid: process.pid,

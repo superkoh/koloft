@@ -36,7 +36,7 @@ const toolsOf = (id: AgentId): AgentTools => ({
 })
 
 const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts => ({
-  pickForThisStart: async (ask) => ({ account: `${id}'s`, tabId: ask.tabId }),
+  pickForThisStart: async (ask) => ({ answer: { account: `${id}'s`, tabId: ask.tabId } }),
   probeAll: async () => {
     asked.push(`${id} probes`)
   },
@@ -189,11 +189,10 @@ describe('the agents registered with their main-process side', () => {
     const agents = agentsWithAccounts([AGENT_IDS[0]])
 
     expect(await agents.pickForThisStart(AGENT_IDS[0], { tabId: 't1' })).toEqual({
-      account: `${AGENT_IDS[0]}'s`,
-      tabId: 't1'
+      answer: { account: `${AGENT_IDS[0]}'s`, tabId: 't1' }
     })
-    expect(await agents.pickForThisStart(AGENT_IDS[1], { tabId: 't1' })).toEqual({})
-    expect(await agents.pickForThisStart(undefined, { tabId: 't1' })).toEqual({})
+    expect(await agents.pickForThisStart(AGENT_IDS[1], { tabId: 't1' })).toEqual({ answer: {} })
+    expect(await agents.pickForThisStart(undefined, { tabId: 't1' })).toEqual({ answer: {} })
   })
 
   it('probes the accounts of every agent that was built', async () => {

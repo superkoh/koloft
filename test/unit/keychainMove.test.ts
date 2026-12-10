@@ -1,0 +1,212 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-keychain-move-'))
+  return {
+    app: { getPath: () => base, getName: () => 'koloft', isPackaged: false },
+    safeStorage: {
+      encryptStringAsync: async (text: string) => {
+        if (store.lock.encrypt) throw new Error('Error while encrypting')
+        return Buffer.from(text, 'utf8').reverse()
+      },
+      decryptStringAsync: async (sealed: Buffer) => {
+        if (store.lock.decrypt) throw new Error('temporarily unavailable')
+        const result = Buffer.from(sealed).reverse().toString('utf8')
+        return { result: store.lock.decryptGarbles ? `${result}?` : result, shouldReEncrypt: false }
+      }
+    }
+  }
+})
+
+const store = vi.hoisted(() => ({
+  legacy: new Map<string, string>(),
+  calls: [] as string[],
+  lock: { encrypt: false, decrypt: false, decryptGarbles: false, legacyDelete: false }
+}))
+
+vi.mock('child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('child_process')>()),
+  execFile: (
+    _cmd: string,
+    args: string[],
+    _opts: unknown,
+    done: (err: Error | null, stdout: string) => void
+  ) => {
+    store.calls.push(args[0])
+    const at = (flag: string): string => args[args.indexOf(flag) + 1]
+    const key = `${at('-s')}|${at('-a')}`
+    const fail = (code: number): void => done(Object.assign(new Error('security'), { code }), '')
+    if (args[0] === 'find-generic-password') {
+      const value = store.legacy.get(key)
+      return value === undefined ? fail(44) : done(null, `${value}\n`)
+    }
+    if (args[0] === 'delete-generic-password') {
+      if (store.lock.legacyDelete) return fail(51)
+      return store.legacy.delete(key) ? done(null, '') : fail(44)
+    }
+    fail(99)
+  }
+}))
+
+import { app } from 'electron'
+import { BackgroundFile } from '../../src/main/backgroundFile'
+import { rereadSettingsOnNextLoad } from '../../src/main/settings'
+import {
+  discordTokenRead,
+  gitTokenRead,
+  keychainDelete,
+  keychainRead,
+  keychainWrite,
+  moveLegacySecrets,
+  upsertAccountMeta
+} from '../../src/main/accounts'
+import { gitKeychainService, keychainService } from '../../src/shared/types'
+
+const userData = app.getPath('userData')
+const sealedFolder = path.join(userData, 'sealed-secrets')
+const OAUTH = keychainService('koloft', 'oauth')
+const olderEntry = (name: string): string | undefined => store.legacy.get(`${OAUTH}|${name}`)
+const sealedFiles = (): string[] =>
+  fs.existsSync(sealedFolder) ? fs.readdirSync(sealedFolder) : []
+
+beforeEach(async () => {
+  delete process.env.KOLOFT_TEST_BACKGROUND
+  delete process.env.KOLOFT_KEYCHAIN_FILE
+  await BackgroundFile.whenAllWritten()
+  fs.rmSync(path.join(userData, 'settings.json'), { force: true })
+  rereadSettingsOnNextLoad()
+  fs.rmSync(sealedFolder, { recursive: true, force: true })
+  store.legacy.clear()
+  store.calls.length = 0
+  Object.assign(store.lock, {
+    encrypt: false,
+    decrypt: false,
+    decryptGarbles: false,
+    legacyDelete: false
+  })
+})
+
+describe('a secret Koloft stores is sealed by Koloft itself, never written through the security tool', () => {
+  it('is read back from the sealed store, never runs add-generic-password, and its file holds no plain text and only its owner can read it', async () => {
+    expect(await keychainWrite('oauth', 'bravo', 'sk-ant-oat01-plain')).toBe(true)
+    expect(await keychainRead('oauth', 'bravo')).toBe('sk-ant-oat01-plain')
+    expect(store.calls).not.toContain('add-generic-password')
+    const [file] = sealedFiles()
+    const full = path.join(sealedFolder, file)
+    expect(fs.readFileSync(full, 'utf8')).not.toContain('sk-ant-oat01-plain')
+    expect(fs.statSync(full).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(sealedFolder).mode & 0o777).toBe(0o700)
+  })
+
+  it('a write over an entry an older Koloft left removes that entry', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'old')
+    expect(await keychainWrite('oauth', 'bravo', 'new')).toBe(true)
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBe('new')
+  })
+
+  it('a write the Keychain refuses reports failure and leaves an older entry as it was', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'old')
+    store.lock.encrypt = true
+    expect(await keychainWrite('oauth', 'bravo', 'new')).toBe(false)
+    expect(olderEntry('bravo')).toBe('old')
+    expect(sealedFiles()).toEqual([])
+  })
+
+  it('a sealed secret the Keychain will not open now reads as none, and nothing is overwritten or removed', async () => {
+    await keychainWrite('oauth', 'bravo', 'sealed-one')
+    store.legacy.set(`${OAUTH}|bravo`, 'older')
+    store.lock.decrypt = true
+    expect(await keychainRead('oauth', 'bravo')).toBeNull()
+    expect(sealedFiles()).toHaveLength(1)
+    expect(olderEntry('bravo')).toBe('older')
+    store.lock.decrypt = false
+    expect(await keychainRead('oauth', 'bravo')).toBe('sealed-one')
+  })
+
+  it('a delete removes the sealed copy and an entry an older Koloft left', async () => {
+    await keychainWrite('oauth', 'bravo', 'sealed-one')
+    store.legacy.set(`${OAUTH}|bravo`, 'older')
+    expect(await keychainDelete('oauth', 'bravo')).toBe(true)
+    expect(sealedFiles()).toEqual([])
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBeNull()
+  })
+})
+
+describe('an entry an older Koloft wrote through the security tool moves to the sealed store, so an upgrade signs nobody out', () => {
+  it('is read, sealed, read back, and only then removed', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+  })
+
+  for (const [step, lock] of [
+    ['sealing it fails', 'encrypt'],
+    ['reading it back fails', 'decrypt'],
+    ['what reads back differs', 'decryptGarbles']
+  ] as const) {
+    it(`when ${step}, the older entry stays, still reads, and no sealed copy is left`, async () => {
+      store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+      store.lock[lock] = true
+      expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+      expect(olderEntry('bravo')).toBe('from-before')
+      expect(sealedFiles()).toEqual([])
+      store.lock[lock] = false
+      expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+      expect(olderEntry('bravo')).toBeUndefined()
+    })
+  }
+
+  it('when removing the older entry fails, the sealed copy is used and the next start removes it', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+    upsertAccountMeta({
+      name: 'bravo',
+      kind: 'oauth',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 1
+    })
+    store.lock.legacyDelete = true
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    expect(olderEntry('bravo')).toBe('from-before')
+    store.lock.legacyDelete = false
+    await moveLegacySecrets([])
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+  })
+
+  it('at start, every account, git account and bot token an older Koloft left moves, read or not', async () => {
+    for (const [name, enabled] of [
+      ['on', true],
+      ['off', false]
+    ] as const)
+      upsertAccountMeta({
+        name,
+        kind: 'oauth',
+        enabled,
+        fable: 'unknown',
+        status: 'ok',
+        addedAt: 1
+      })
+    store.legacy.set(`${OAUTH}|on`, 'tok-on')
+    store.legacy.set(`${OAUTH}|off`, 'tok-off')
+    store.legacy.set(`${gitKeychainService('koloft', 'github.com')}|carol`, 'gho-carol')
+    store.legacy.set('koloft-discord-bot|bot', 'bot-token')
+    await moveLegacySecrets([{ host: 'github.com', login: 'carol' }])
+    expect(store.legacy.size).toBe(0)
+    store.calls.length = 0
+    expect(await keychainRead('oauth', 'on')).toBe('tok-on')
+    expect(await keychainRead('oauth', 'off')).toBe('tok-off')
+    expect(await gitTokenRead('github.com', 'carol')).toBe('gho-carol')
+    expect(await discordTokenRead()).toBe('bot-token')
+    expect(store.calls).toEqual([])
+  })
+})

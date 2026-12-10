@@ -13,7 +13,7 @@ koloft: → cx1
 every account is at its limit
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"codex"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"codex"}
 --- the real codex got these arguments ---
 exec
 say hi
@@ -29,7 +29,7 @@ OPENAI_API_KEY (taken away)
 koloft: No Codex account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"codex"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"codex"}
 
 ##### Koloft never answers the pick
 --- exit code ---
@@ -38,7 +38,7 @@ koloft: No Codex account in Koloft can be used. Add one, or fix the one you have
 koloft: picking an account took too long. Try again.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"codex"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"codex"}
 
 ##### outside a Koloft tab
 --- exit code ---

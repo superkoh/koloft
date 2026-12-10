@@ -5,6 +5,7 @@ import path from 'path'
 import {
   ACCOUNT_NAME_RE,
   gitKeychainService,
+  keepsSecretInKeychain,
   keychainNamespace,
   keychainService,
   type AccountKind,
@@ -12,6 +13,7 @@ import {
   type AccountStatus
 } from '@shared/types'
 import { loadSettings, saveSettings } from './settings'
+import { sealedDelete, sealedRead, sealedWrite } from './sealedSecrets'
 
 function serviceForAppNameAtCall(kind: AccountKind): string {
   return keychainService(app.getName(), kind)
@@ -34,11 +36,12 @@ function readFixture(file: string): FixtureShape {
 }
 
 const SECURITY_ITEM_NOT_FOUND = 44
+const SECURITY_TOOL = '/usr/bin/security'
 
 // ADR-0001
 function execSecurity(args: string[]): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
-    execFile('security', args, { timeout: 10_000 }, (err, stdout) => {
+    execFile(SECURITY_TOOL, args, { timeout: 10_000 }, (err, stdout) => {
       let code = 0
       if (err) {
         const raw = (err as { code?: unknown }).code
@@ -74,6 +77,51 @@ export function discordTokenWrite(token: string): Promise<boolean> {
 async function readSecret(service: string, name: string): Promise<string | null> {
   const fixture = testKeychainFile()
   if (fixture) return readFixture(fixture)[service]?.[name] ?? null
+  const sealed = await sealedRead(service, name)
+  if (sealed === 'unreadable') return null
+  if (sealed !== 'none') return sealed.found
+  const legacy = await legacyRead(service, name)
+  if (legacy !== null) await moveIntoSealedStore(service, name, legacy)
+  return legacy
+}
+
+async function moveIntoSealedStore(service: string, name: string, secret: string): Promise<void> {
+  if (!(await sealedWrite(service, name, secret))) return
+  const back = await sealedRead(service, name)
+  if (back === 'none' || back === 'unreadable' || back.found !== secret) {
+    await sealedDelete(service, name)
+    return
+  }
+  await legacyDelete(service, name)
+}
+
+async function moveLegacySecret(service: string, name: string): Promise<void> {
+  const legacy = await legacyRead(service, name)
+  if (legacy === null) return
+  const sealed = await sealedRead(service, name)
+  if (sealed === 'none') await moveIntoSealedStore(service, name, legacy)
+  else if (sealed !== 'unreadable' && sealed.found === legacy) await legacyDelete(service, name)
+}
+
+// ADR-0001
+export async function moveLegacySecrets(
+  gitAccounts: { host: string; login: string }[]
+): Promise<void> {
+  if (testKeychainFile()) return
+  const entries: [string, string][] = [
+    ...listAccounts()
+      .filter((a) => keepsSecretInKeychain(a.kind))
+      .map((a): [string, string] => [serviceForAppNameAtCall(a.kind), a.name]),
+    ...gitAccounts.map((a): [string, string] => [
+      gitKeychainService(app.getName(), a.host),
+      a.login
+    ]),
+    [discordBotService(), DISCORD_BOT_ACCOUNT]
+  ]
+  for (const [service, name] of entries) await moveLegacySecret(service, name)
+}
+
+async function legacyRead(service: string, name: string): Promise<string | null> {
   const { code, stdout } = await execSecurity([
     'find-generic-password',
     '-s',
@@ -99,17 +147,9 @@ async function writeSecret(service: string, name: string, secret: string): Promi
       return false
     }
   }
-  const { code } = await execSecurity([
-    'add-generic-password',
-    '-s',
-    service,
-    '-a',
-    name,
-    '-w',
-    secret,
-    '-U'
-  ])
-  return code === 0
+  if (!(await sealedWrite(service, name, secret))) return false
+  await legacyDelete(service, name)
+  return true
 }
 
 async function deleteSecret(service: string, name: string): Promise<boolean> {
@@ -125,6 +165,11 @@ async function deleteSecret(service: string, name: string): Promise<boolean> {
       return false
     }
   }
+  const sealedGone = await sealedDelete(service, name)
+  return (await legacyDelete(service, name)) && sealedGone
+}
+
+async function legacyDelete(service: string, name: string): Promise<boolean> {
   const { code } = await execSecurity(['delete-generic-password', '-s', service, '-a', name])
   // PLATFORM§3
   return code === 0 || code === SECURITY_ITEM_NOT_FOUND
