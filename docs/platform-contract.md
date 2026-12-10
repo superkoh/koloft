@@ -4793,3 +4793,43 @@ Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch chec
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
 `ESC >`, which are not `?N` modes.
+
+## §84 macOS Local Network permission: which app it asks for, and what it remembers
+
+- **While apps run, macOS tells them apart by the main executable's Mach-O `LC_UUID`.**
+  Every app built from one Electron release ships the same main executable, so they share
+  one UUID (Electron 43.9.1: `4C4C44EB-5555-3144-A17E-AE16F0BCFCE2`; Koloft 0.79.0's
+  `Contents/MacOS/Koloft` carried it unchanged, signing does not touch it — `dwarfdump
+  --uuid`, 2026-12-10). Apps sharing a UUID get one prompt between them; its title and
+  text can be another app's, the answer can be stored under another app's bundle id, and
+  an app whose own entry was never answered is then refused without a prompt:
+  `connect()` to a LAN address fails with `EHOSTUNREACH`, again on every try. An app with
+  the same bundle and only its UUID changed got its own prompt at once. Apple's TN3179
+  warns of this. (2026-12-09, two macOS 27.2 (26B123) tart VMs joined by a private
+  ethernet link no other machine was on, Electron 43.9.1 apps with hardened runtime,
+  ad-hoc and self-made-certificate signed; read back from
+  `/Library/Preferences/com.apple.networkextension.plist`.)
+- **The stored answer is keyed by bundle id alone.** Each `NEPathRule` holds
+  `SigningIdentifier` (the bundle id), whether it was answered and whether it was denied,
+  with `DesignatedRequirement` empty — no UUID and no certificate. So an app replaced in
+  place by a build with another UUID, same bundle id, is not asked again and keeps its
+  Allow or Don't Allow, whether the UUID changes every build or stays fixed (24 runs, ad-hoc
+  and self-made certificate). Upgrading from Electron's shared UUID to an app-own one:
+  an app that had answered keeps its answer with no prompt; one that had never connected,
+  or had been refused silently because another app with the shared UUID answered first,
+  gets its own prompt once on its first LAN connection (seven fresh VMs, one per case,
+  same date). Two certificates signing one bundle id share the answer.
+- **The prompt shows `NSLocalNetworkUsageDescription`** from the app's Info.plist under the
+  title `Allow "<app file name>" to find devices on local networks?`; without the key it
+  shows Apple's own sentence. After Allow the same process's next connection goes
+  through; the answer survives a relaunch and a reboot. The permission covers outgoing
+  connections and Bonjour from the app and every process it starts (a terminal's `ssh`
+  counts as the app); accepting an incoming connection needs no permission. (Same VMs
+  and date.)
+- **Changing a byte of Electron's linker-signed main executable stops it starting**:
+  macOS kills it (exit 137) until it is signed again; `codesign -s - -f` on that one file
+  is enough for it to run. (2026-12-10, Electron 43.9.1, macOS 27.2, `--version`.)
+
+Koloft dependents: `scripts/app-identity.cjs` gives the packed main executable a UUID of
+its own, derived from Electron's UUID and the bundle id, before electron-builder signs it,
+and the release build checks it and the description are there.
