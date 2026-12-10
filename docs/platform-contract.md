@@ -1156,8 +1156,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     (one run each way); Playwright sends it on the root session only.
   - A cross-origin iframe with a 7 px border and 23 px padding made Playwright's own
     hit check before the click report "`<html>` intercepts pointer events" and retry
-    until its timeout; with no border or padding it went on. Whether the relay or
-    Playwright gets that offset wrong was not separated.
+    until its timeout; with no border or padding it went on. The offset is
+    Playwright's own: its out-of-process frame's `_framePosition`
+    (`playwright-core/lib/coreBundle.js` in the version this repo pins) answers the
+    `<iframe>`'s `boundingBox()`, its border box, with neither border nor padding
+    added (read in the source, not traced on the wire).
 - **Real input into an iframe of a guest, and a picture of it.** Measured 2026-11-11,
   Electron 43.8.6 / macOS 27.0, by a scratch main script: a host page with two
   `<webview>`s (one with a visible box, one `visibility:hidden`), each showing a page

@@ -390,7 +390,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
     }
   })
 
-  test('BB-69: an agent clicks and types inside a cross-origin iframe, a same-origin one and one nested in that, and the parent page under them gets none of it, not even in the field it had focused before', async ({
+  test('BB-69: an agent clicks and types inside a cross-origin iframe, a same-origin one and one nested in that, and the parent page under them gets none of it, not even in the field it had focused before; a wheel over an iframe that cannot scroll still scrolls the page', async ({
     page,
     env
   }) => {
@@ -432,6 +432,14 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         }
         expect(await p.title()).not.toBe('parent got a click')
         expect(await p.inputValue('#outer')).toBe('')
+
+        const crossFrame = p.locator(`iframe[src="${crossOrigin}"]`)
+        await crossFrame.scrollIntoViewIfNeeded()
+        const box = (await crossFrame.boundingBox())!
+        const scrolledBefore = await p.evaluate(() => window.scrollY)
+        await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await p.mouse.wheel(0, -200)
+        await expect.poll(() => p.evaluate(() => window.scrollY)).toBeLessThan(scrolledBefore)
       } finally {
         await browser.close().catch(() => {})
       }

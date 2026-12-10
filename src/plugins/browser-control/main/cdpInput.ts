@@ -51,7 +51,7 @@ function (ev) {
   if (ev.kind === 'mouse') {
     var x = ev.x || 0, y = ev.y || 0
     var el = doc.elementFromPoint(x, y) || doc.documentElement
-    var into = frameOwner(el)
+    var into = frameOwner(el) && ev.type !== 'mouseWheel'
     var btn = ev.button === 'right' ? 2 : ev.button === 'middle' ? 1 : ev.button === 'back' ? 3 : ev.button === 'forward' ? 4 : 0
     var base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -260,11 +260,15 @@ async function evaluateAt(routes: FrameRoutes, place: Place, expression: string)
       routes.inputWorlds.delete(place.frameId)
     }
   }
-  const { executionContextId } = (await routes.send(
-    'Page.createIsolatedWorld',
-    { frameId: place.frameId, worldName: INPUT_WORLD },
-    place.sessionId
-  )) as { executionContextId: number }
+  const world = (await routes
+    .send(
+      'Page.createIsolatedWorld',
+      { frameId: place.frameId, worldName: INPUT_WORLD },
+      place.sessionId
+    )
+    .catch(() => null)) as { executionContextId: number } | null
+  if (!world) return null
+  const { executionContextId } = world
   routes.inputWorlds.set(place.frameId, executionContextId)
   return await run(executionContextId)
 }
