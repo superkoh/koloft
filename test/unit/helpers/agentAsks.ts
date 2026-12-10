@@ -67,6 +67,7 @@ export function agentsAsking(
   }
   const claude = new ClaudeAsks({
     regDir: () => regDir,
+    permissionClass: () => 'prompting',
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
     onThisMac: () => true,
     onScreenNoSoonerThan: () => Date.now()

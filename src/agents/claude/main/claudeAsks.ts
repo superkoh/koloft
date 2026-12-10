@@ -3,6 +3,7 @@ import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { str } from '@core/whatItDid'
@@ -100,9 +101,6 @@ function decision(d: Record<string, unknown>): Record<string, unknown> {
 }
 
 type Refusal = Extract<AnswerOutcome, { refused: string }>
-
-const CLOSED_FOR_A_MESSAGE =
-  'The owner did not answer: Koloft closed this question because a message came in for you.'
 
 // CC§14
 export function hookAnswer(
@@ -263,6 +261,7 @@ interface OpenClaudeAsk {
 
 export interface ClaudeAskDeps {
   regDir(): string
+  permissionClass(tabId: string): ModeClass
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
@@ -487,8 +486,13 @@ export class ClaudeAsks implements AgentAsks {
       : takenAfterTheNoKey(reply)
   }
 
-  // CC§14
-  async closeItsQuestionsForAMessage(tab: string, s: AskServices): Promise<boolean> {
+  // CC§13 CC§14
+  async closeItsQuestionsForAMessage(
+    tab: string,
+    s: AskServices,
+    from: ModeClass
+  ): Promise<boolean> {
+    if (from !== this.d.permissionClass(tab)) return false
     const ask = this.openAsk(tab)
     const untouched =
       ask?.payload.tool_name === 'AskUserQuestion' &&
@@ -497,10 +501,7 @@ export class ClaudeAsks implements AgentAsks {
       !s.ownerTouchedSince(ask.at)
     if (!ask || !untouched) return false
     if (ask.hook) {
-      this.answerHook(
-        tab,
-        decision({ behavior: 'deny', message: CLOSED_FOR_A_MESSAGE, interrupt: true })
-      )
+      this.answerHook(tab, decision({ behavior: 'deny', interrupt: true }))
       return true
     }
     if (s.turnOver() && !s.awaitsInput()) return false

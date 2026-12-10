@@ -302,6 +302,7 @@ export class ClaudeBackend implements SessionBackend {
   constructor(private d: ClaudeBackendDeps) {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
+      permissionClass: (tabId) => this.permissionClass(tabId),
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
       onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
       onScreenNoSoonerThan: (tabId) => {
@@ -337,8 +338,8 @@ export class ClaudeBackend implements SessionBackend {
     return this.asks.takesAReplyNow(tabId, s)
   }
 
-  closeItsQuestionsForAMessage(tabId: string, s: AskServices): Promise<boolean> {
-    return this.asks.closeItsQuestionsForAMessage(tabId, s)
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean> {
+    return this.asks.closeItsQuestionsForAMessage(tabId, s, from)
   }
 
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean {

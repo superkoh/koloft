@@ -155,15 +155,24 @@ export class KeyAnswers {
   // CODEX§20 AGY§14
   async closeQuestions(
     tab: string,
-    ask: StoredAsk | undefined,
+    openAsk: () => StoredAsk | undefined,
     s: AskServices,
     inPlace: () => Promise<boolean>
   ): Promise<boolean> {
-    if (!ask || !('questions' in ask) || s.ownerTouchedSince(ask.shownBy) || this.onItsWay(tab))
-      return false
-    if (await inPlace()) return true
+    const ask = openAsk()
+    const stillTheSame = (): boolean => {
+      const now = openAsk()
+      return !!now && 'questions' in now && now.id === ask?.id && !s.ownerTouchedSince(now.shownBy)
+    }
+    if (!stillTheSame() || this.onItsWay(tab)) return false
+    if (await inPlace()) {
+      s.goingIn()
+      return true
+    }
+    if (!stillTheSame() || this.onItsWay(tab) || !ask || !('questions' in ask)) return false
+    const keys = this.keys.refuse(ask.questions)
     const stillWanted = (): boolean => !s.ownerTouchedSince(ask.shownBy)
-    return this.pressOnce(tab, () => this.press(s, this.keys.refuse(ask.questions), stillWanted))
+    return this.pressOnce(tab, () => this.press(s, keys, stillWanted))
   }
 
   gone(tab: string): void {
@@ -254,7 +263,12 @@ export function storedAgentAsks(d: StoredAskDeps): AgentAsks {
       ),
     takesAReplyNow: (tabId) => !!d.openAsk(tabId),
     closeItsQuestionsForAMessage: (tabId, s) =>
-      keys.closeQuestions(tabId, d.openAsk(tabId), s, () => d.closeQuestionsInPlace(tabId)),
+      keys.closeQuestions(
+        tabId,
+        () => d.openAsk(tabId),
+        s,
+        () => d.closeQuestionsInPlace(tabId)
+      ),
     waitsOnAnAnswerItsHookHolds: () => false,
     askGone: (tabId) => keys.gone(tabId),
     toolRan: () => false,

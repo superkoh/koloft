@@ -3,6 +3,7 @@ import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
 import { sleep } from '@core/sleep'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
@@ -160,16 +161,18 @@ export class SessionAsks {
   }
 
   // CC§14 CODEX§20 AGY§14
-  async closeQuestionsForAMessage(tab: string, until: number): Promise<boolean> {
+  async closeQuestionsForAMessage(tab: string, until: number, from: ModeClass): Promise<boolean> {
     const agent = this.agentOf(tab)
-    const closed = await agent
-      ?.closeItsQuestionsForAMessage(tab, this.services(tab))
-      .catch(() => false)
-    if (!closed) return false
-    const giveUpAt = Math.min(until, Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+    const closing = agent?.closeItsQuestionsForAMessage(tab, this.services(tab), from)
+    if (!(await closing?.catch(() => false))) return false
+    const halfwayToTheSendersDeadline = Date.now() + (until - Date.now()) / 2
+    const giveUpAt = Math.min(
+      halfwayToTheSendersDeadline,
+      Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    )
     while (this.d.status(tab) === 'approval' && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
-    return true
+    return this.d.status(tab) !== 'approval'
   }
 
   answerSession(

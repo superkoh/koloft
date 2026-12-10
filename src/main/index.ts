@@ -20,7 +20,7 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import type { MachineReach } from '@core/agent/sessionBackends'
+import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
 import { AGENT_STARTS } from '@agents/starts'
@@ -875,9 +875,13 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (!shown) return undefined
   return shown === 'questions' ? nudge.asksForANudge(tabId) : false
 }
-async function closeTheQuestionOfANudge(tabId: string, until: number): Promise<boolean> {
+async function closeTheQuestionOfANudge(
+  tabId: string,
+  until: number,
+  from: ModeClass
+): Promise<boolean> {
   if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
-  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until))) return false
+  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until, from))) return false
   nudge.questionClosedForAMessage(tabId)
   return true
 }
