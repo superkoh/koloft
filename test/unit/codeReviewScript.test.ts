@@ -39,14 +39,25 @@ function runScript(bin: string): ReturnType<typeof spawnSync> {
 
 describe('scripts/code-review.mjs', () => {
   it.each([
-    ['a failed model call', 'API Error: Connection refused (ECONNREFUSED)', 0],
-    ['a sign-in that failed', "Failed to authenticate. API Error: 401 OAuth token isn't valid", 1]
+    [
+      'a failed model call',
+      'API Error: Connection refused (ECONNREFUSED)',
+      0,
+      'the model API call failed'
+    ],
+    [
+      'a sign-in that failed',
+      "Failed to authenticate. API Error: 401 OAuth token isn't valid",
+      1,
+      'exit 1'
+    ]
   ])(
-    'counts a run whose answer is %s as failed, though claude reports is_error false',
-    (_, answer, exitCode) => {
+    'counts a run whose answer is %s as failed, though claude reports is_error false, and names why',
+    (_, answer, exitCode, why) => {
       const r = runScript(fakeClaudeAnswering(answer, exitCode))
       expect(r.status).toBe(1)
       expect(r.stdout).toMatch(/\b0 of \d+ reviews finished\./)
+      expect(r.stdout).toContain(`failed (${why})`)
     }
   )
 
