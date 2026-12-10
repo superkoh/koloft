@@ -410,9 +410,14 @@ const typedPrompt = (line: string | Buffer): TypedPrompt | undefined => {
 const NO_TURN_YET = /^no rollout found for thread id /
 
 // CODEX§16
-const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
+const refusedForNoTurnYet = (resumed: CodexFrame | undefined): boolean => {
   const refused = record(resumed?.error)
-  if (refused.code === -32600 && NO_TURN_YET.test(String(refused.message))) return new Set()
+  return refused.code === -32600 && NO_TURN_YET.test(String(refused.message))
+}
+
+// CODEX§16
+const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
+  if (refusedForNoTurnYet(resumed)) return new Set()
   const turns = record(record(resumed?.result).thread).turns
   if (!Array.isArray(turns)) return undefined
   return new Set(
@@ -440,6 +445,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private nextOwn = 0
   private own = new Map<string, (frame: CodexFrame | undefined) => void>()
   private promptsNotAnswered = new Map<unknown, TypedPrompt>()
+  private resumeOnceItsFirstTurnStarts?: string
   private loginCompleted?: () => void
   private retryMs = RECONNECT_FIRST_MS
 
@@ -578,6 +584,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       ? await this.ownRequest('thread/resume', { threadId: this.threadId })
       : undefined
     if (this.stopping || this.ws !== ws) return
+    this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? this.threadId : undefined
     this.sendAgainPromptsThatNeverArrived(resumed)
     this.release()
   }
@@ -593,6 +600,16 @@ export class MachineCodexUpstream implements CodexUpstream {
     }
   }
 
+  // CODEX§16
+  private answered(replyTo: unknown, read: ReadFrame): void {
+    const prompt = this.promptsNotAnswered.get(replyTo)
+    this.promptsNotAnswered.delete(replyTo)
+    const threadId = this.resumeOnceItsFirstTurnStarts
+    if (!prompt || prompt.threadId !== threadId || read.parse().result === undefined) return
+    this.resumeOnceItsFirstTurnStarts = undefined
+    void this.ownRequest('thread/resume', { threadId })
+  }
+
   private received(raw: Buffer): void {
     try {
       const read = readFrame(raw)
@@ -604,7 +621,7 @@ export class MachineCodexUpstream implements CodexUpstream {
         if (typeof answer === 'function') answer(read.parse())
         return
       }
-      if (replyTo !== undefined) this.promptsNotAnswered.delete(replyTo)
+      if (replyTo !== undefined) this.answered(replyTo, read)
       // CODEX§16
       if (method === 'account/chatgptAuthTokens/refresh' && read.parse().id !== undefined) {
         void this.answerRefresh(read.parse().id)

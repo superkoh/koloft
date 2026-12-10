@@ -431,6 +431,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     answerResumeThenType(reply: Frame): void
     afterTheDrop(): Frame[]
     prompt(clientId: string): Frame
+    machineSends(frame: Frame): void
   }> {
     const machine = await machineServer()
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
@@ -499,7 +500,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         upstream.write(JSON.stringify(TYPED_AFTER_THE_NEW_LINE))
       },
       afterTheDrop: () => machine.got.slice(sentBeforeTheDrop),
-      prompt: (clientId) => prompts.get(clientId)!
+      prompt: (clientId) => prompts.get(clientId)!,
+      machineSends: (frame) => machine.send(frame)
     }
   }
 
@@ -522,13 +524,28 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }, 15_000)
 
   // CODEX§16
-  it('sends again a prompt typed into a dying line on a thread with no turn yet, whose resume the machine refuses for having no rollout', async () => {
+  it('sends again a prompt typed into a dying line on a thread with no turn yet, whose resume the machine refuses for having no rollout, and resumes the thread once that turn starts, so its frames reach the screen', async () => {
     const drop = await typeWhileTheLineDies([], ['first-prompt'])
     drop.answerResumeThenType({
       error: { code: -32600, message: 'no rollout found for thread id thread-1' }
     })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(5))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen(drop.prompt('first-prompt')))
+    drop.machineSends({ id: drop.prompt('first-prompt').id, result: { turn: {} } })
+    await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(6))
+    expect(drop.afterTheDrop()[5]).toMatchObject({
+      method: 'thread/resume',
+      params: { threadId: 'thread-1' }
+    })
+  }, 15_000)
+
+  // CODEX§16
+  it('does not send again a prompt the machine answered, though the resumed thread does not hold it', async () => {
+    const drop = await typeWhileTheLineDies(['answered-before-the-drop'], [])
+    drop.machineSends({ id: drop.prompt('answered-before-the-drop').id, result: { turn: {} } })
+    drop.answerResumeThenType({ result: { thread: { turns: [] } } })
+    await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
+    expect(drop.afterTheDrop()).toEqual(rejoinedThen())
   }, 15_000)
 
   // CODEX§16

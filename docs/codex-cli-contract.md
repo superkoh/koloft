@@ -3052,8 +3052,11 @@ account); one run of each case unless a bullet says more.
   - A `turn/start` typed 3 s after the stop on a thread with no turn yet, sent again
     50 s later (and 10 s later in a second run): the TUI took the late answer and the
     turn ran. That `thread/resume` was answered `-32600 "no rollout found for thread id
-    <id>"`; the `turn/start` sent after it on the same connection was answered and its
-    frames came.
+    <id>"`; the `turn/start` sent after it on the same connection was answered, and then
+    only `thread/status/changed` came: no `turn/started`, item or error frame. In a third
+    run the relay sent `thread/resume` again 1 s after that answer: it answered `active`
+    with the new turn `inProgress`, and the turn's later frames (`error`,
+    `turn/completed` `failed` once the stand-in model failed) came on that connection.
   - A `turn/steer` typed while a turn ran; while frames were stopped the relay sent
     `turn/interrupt` on the old connection, so the turn ended unseen by the TUI. The
     `thread/resume` reply held the turn `interrupted`, `initialTurnsPage` and the
