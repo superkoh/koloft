@@ -149,18 +149,15 @@ export class TerminalOutput {
   private readonly tabs = new Map<string, TabOutput>()
   private readonly gates = new Map<string, FlowGate>()
   private readonly offScreen = new Set<string>()
-  private readonly modesNoViewWillGet = new Map<string, TerminalModes>()
+  private readonly modesOfOutputThatLeft = new Map<string, TerminalModes>()
 
   constructor(private readonly d: TerminalOutputDeps) {}
 
   attach(id: string): void {
-    const modes = this.modesNoViewWillGet.get(id)?.replay()
-    if (modes) {
-      const tab = this.tab(id)
-      tab.chunks.unshift(modes)
-      tab.units += modes.length
-    }
-    this.gate(id).attach()
+    const gate = this.gate(id)
+    gate.attach()
+    const modes = this.modesOfOutputThatLeft.get(id)?.replay()
+    if (modes && this.d.send(id, modes)) gate.onForwarded(modes.length)
     this.wake(id)
   }
 
@@ -178,8 +175,12 @@ export class TerminalOutput {
   }
 
   push(id: string, data: string): void {
-    if (!this.d.rendererUp()) return this.gone(id, data)
-    const tab = this.tab(id)
+    if (!this.d.rendererUp()) return this.outputLeft(id, data)
+    let tab = this.tabs.get(id)
+    if (!tab) {
+      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
+      this.tabs.set(id, tab)
+    }
     tab.chunks.push(data)
     tab.units += data.length
     const offScreen = this.offScreen.has(id)
@@ -213,13 +214,13 @@ export class TerminalOutput {
     this.drop(id, showTheRest)
     this.gates.get(id)?.reset()
     this.gates.delete(id)
-    this.modesNoViewWillGet.delete(id)
+    this.modesOfOutputThatLeft.delete(id)
   }
 
   clear(): void {
     for (const [id, tab] of this.tabs) {
       if (tab.timer) clearTimeout(tab.timer)
-      for (const chunk of tab.chunks) this.gone(id, chunk)
+      for (const chunk of tab.chunks) this.outputLeft(id, chunk)
     }
     this.tabs.clear()
     for (const gate of this.gates.values()) gate.reset()
@@ -227,18 +228,9 @@ export class TerminalOutput {
     this.offScreen.clear()
   }
 
-  private tab(id: string): TabOutput {
-    let tab = this.tabs.get(id)
-    if (!tab) {
-      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
-      this.tabs.set(id, tab)
-    }
-    return tab
-  }
-
-  private gone(id: string, data: string): void {
-    let modes = this.modesNoViewWillGet.get(id)
-    if (!modes) this.modesNoViewWillGet.set(id, (modes = new TerminalModes()))
+  private outputLeft(id: string, data: string): void {
+    let modes = this.modesOfOutputThatLeft.get(id)
+    if (!modes) this.modesOfOutputThatLeft.set(id, (modes = new TerminalModes()))
     modes.read(data)
   }
 
@@ -270,7 +262,7 @@ export class TerminalOutput {
     if (tab.timer) clearTimeout(tab.timer)
     this.tabs.delete(id)
     while (showTheRest && tab.units) this.d.send(id, takeSlice(tab))
-    for (const chunk of tab.chunks) this.gone(id, chunk)
+    for (const chunk of tab.chunks) this.outputLeft(id, chunk)
   }
 
   private schedule(id: string, tab: TabOutput, ms: number): void {
@@ -288,12 +280,12 @@ export class TerminalOutput {
         while (tab.units > HELD_FOR_AN_UNSEEN_TAB_MAX) {
           const oldest = tab.chunks.shift()!
           tab.units -= oldest.length
-          this.gone(id, oldest)
+          this.outputLeft(id, oldest)
         }
       return
     }
     const slice = takeSlice(tab)
-    this.gone(id, slice)
+    this.outputLeft(id, slice)
     if (!this.d.send(id, slice)) {
       gate.reset()
       this.drop(id, false)

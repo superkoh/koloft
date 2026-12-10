@@ -58,7 +58,15 @@ function screenModes(page: Page, tabId: string): Promise<Record<string, unknown>
         >
       }
     ).__koloftTerms[id]
-    return { buffer: term.buffer.active.type, ...term.modes }
+    const m = term.modes
+    return {
+      buffer: term.buffer.active.type,
+      bracketedPasteMode: m.bracketedPasteMode,
+      sendFocusMode: m.sendFocusMode,
+      mouseTrackingMode: m.mouseTrackingMode,
+      applicationCursorKeysMode: m.applicationCursorKeysMode,
+      applicationKeypadMode: m.applicationKeypadMode
+    }
   }, tabId)
 }
 
