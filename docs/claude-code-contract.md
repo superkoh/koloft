@@ -2939,6 +2939,22 @@ other bullets of §9 were not re-measured on this build.
   2.5–3.3 s. So a small job is offered no `max`. One 4.1 KB turn judgement
   (`--output-format json`, `total_cost_usd`): `haiku` 1879 input tokens, all one-hour
   cache writes, $0.00048; `sonnet` at `medium` 1858, $0.0086.
+- **On Koloft's own picks the one-shot answers well inside 15 s, so it gets no second
+  run.** 2026-12-10, CC 2.1.341, darwin-arm64, a real account's OAuth token in
+  `CLAUDE_CODE_OAUTH_TOKEN`, a scratch `HOME`, one call at a time. ⌘P routing on its
+  table pick, `sonnet` `low`, through `test/unit/sessionRoute.real.test.ts` (Assist's own
+  code and argv, its 15 s limit), three runs of the 24 lines: 72 / 72 right, 1.7–7.2 s
+  each, median 2.3 s, 90th percentile 5.5 s, none over 10 s. The small-job pick, `haiku`
+  with no `--effort`, Assist's exact argv: a session title (its system text and
+  instructions, 12 real-looking tasks in Chinese and English) exited 0 with a title in
+  2.0–3.1 s, median 2.4 s; a handover translation (its system text and instructions,
+  the English handover, the owner's words in 8 languages) exited 0 with the two lines
+  asked for in 3.9–6.6 s, median 5.5 s. The job that picks a turn's documents was not
+  timed. Against that, Codex's routing one-shot (`gpt-6-luna`, codex-cli 0.162.0,
+  2026-10-19 and 20) was cut off at 15 s on 2–4 of 24 lines (CODEX§15). So a Claude
+  one-shot waits 15 s once, with no second run beside it. A bigger model or effort the
+  owner saves for a job was not timed here beyond the `max` runs above; it gets the same
+  15 s.
 - **A model the account cannot use ends the one-shot at once, the reason on stdout.**
   Same day and build, `--model no-such-model`: exit 1 after 1.8 s, stdout `There's an
   issue with the selected model (no-such-model). It may not exist or you may not have
