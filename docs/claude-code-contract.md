@@ -2939,6 +2939,16 @@ other bullets of §9 were not re-measured on this build.
   2.5–3.3 s. So a small job is offered no `max`. One 4.1 KB turn judgement
   (`--output-format json`, `total_cost_usd`): `haiku` 1879 input tokens, all one-hour
   cache writes, $0.00048; `sonnet` at `medium` 1858, $0.0086.
+- **The one-shot answers well inside 15 s on the models Assist picks, so it gets no
+  second run.** 2026-12-10, CC 2.1.341, darwin-arm64, a real account's OAuth token in
+  `CLAUDE_CODE_OAUTH_TOKEN`, a scratch `HOME`, one call at a time. ⌘P routing on its
+  table pick, `sonnet` `low`, through `test/unit/sessionRoute.real.test.ts` (Assist's own
+  code and argv, its 15 s limit), three runs of the 24 lines: 72 / 72 right, 1.7–7.2 s
+  each, median 2.3 s, 90th percentile 5.5 s, none over 10 s. A session title on the
+  small-job pick, `haiku` with no `--effort`, Assist's exact argv and title system text,
+  12 real-looking tasks in Chinese and English: all exit 0 with a title, 2.0–3.1 s,
+  median 2.4 s. Against that, Codex's one-shot was cut off at 15 s on 2–4 of the same 24
+  lines (CODEX§15). So a Claude one-shot waits 15 s once, with no second run beside it.
 - **A model the account cannot use ends the one-shot at once, the reason on stdout.**
   Same day and build, `--model no-such-model`: exit 1 after 1.8 s, stdout `There's an
   issue with the selected model (no-such-model). It may not exist or you may not have

@@ -1999,7 +1999,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
   and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left.
+  from the three that left. With none of Hydrogen `low`'s calls on either bench over
+  15 s, an agy one-shot waits 15 s once, with no second run beside it, unlike Codex's
+  (CODEX§15).
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
