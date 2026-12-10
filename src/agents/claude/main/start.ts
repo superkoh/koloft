@@ -177,7 +177,8 @@ export const start: StartAgent = (koloft) => {
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
-          projectPromptFile: (folder, rules) => k.projectPromptFile(agent.id, folder, rules),
+          projectPromptFile: (folder, rules, quietTurnEnds) =>
+            k.projectPromptFile(agent.id, folder, rules, quietTurnEnds),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
           pastedPicturesDir: k.pastedPicturesDir
@@ -189,7 +190,7 @@ export const start: StartAgent = (koloft) => {
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
-          projectPrompt: (rules) => k.projectPrompt(agent.id, rules),
+          projectPrompt: (rules, quietTurnEnds) => k.projectPrompt(agent.id, rules, quietTurnEnds),
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
             machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)

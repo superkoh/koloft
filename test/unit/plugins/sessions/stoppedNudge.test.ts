@@ -17,30 +17,37 @@ function world() {
   const state = {
     now: 1_000,
     status: new Map<string, SessionStatus | undefined>([['t1', 'waiting']]),
-    watching: null as string | null,
     unsentWords: false,
+    promptSentAt: undefined as number | undefined,
+    koloftSpokeAt: undefined as number | undefined,
     waitsOnAnother: false,
+    messageOnItsWay: false,
     stopped: {
       koloftsOwn: false,
       closesItselfWhenDone: false,
       replyWentElsewhere: false,
+      replyWentToItsOpenStarter: false,
       openStarter: undefined
     } as StoppedSession,
     takesWhatItIsTold: true
   }
   const told: [string, Nudge][] = []
+  const noted: string[] = []
   const nudge = new StoppedNudge({
     now: () => state.now,
     quietMs: QUIET,
     statusOf: (tabId) => state.status.get(tabId),
-    watching: () => state.watching,
     ownerHasUnsentWords: () => state.unsentWords,
+    ownerSentAPromptAt: () => state.promptSentAt,
+    koloftSpokeToItAt: () => state.koloftSpokeAt,
+    aMessageIsOnItsWay: () => state.messageOnItsWay,
     waitsOnAnother: () => state.waitsOnAnother,
     stopped: () => state.stopped,
     tell: async (tabId, n) => {
       told.push([tabId, n])
       return state.takesWhatItIsTold
-    }
+    },
+    note: (_tabId, what) => void noted.push(what)
   })
   const after = (ms: number): void => {
     state.now += ms
@@ -50,11 +57,15 @@ function world() {
     nudge.turnStarted(tabId)
     nudge.turnEnded(tabId, A_NORMAL_TURN)
   }
-  return { state, told, nudge, after, stoppedQuietly }
+  const theTellAnswered = async (): Promise<void> => {
+    await Promise.resolve()
+    await Promise.resolve()
+  }
+  return { state, told, noted, nudge, after, stoppedQuietly, theTellAnswered }
 }
 
 describe('StoppedNudge — a session that stopped and is left alone is told to ask', () => {
-  it('a session that finished a turn and is left alone for a minute is told to ask the owner, once, and not a moment sooner', () => {
+  it('a session that finished a turn and is left alone for a few seconds is told to ask the owner, once, and not a moment sooner, whether or not the owner is looking at it', () => {
     const { told, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET - 1)
@@ -79,15 +90,15 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('the minute is counted from zero again after the owner looked at it, had unsent words in its box, it waited on other work, it was asking, or it was working', () => {
+  it('the wait is counted from zero again after the owner had unsent words in its box, a message from another session was on its way to it, it waited on other work, it was asking, or it was working', () => {
     for (const hold of [
-      (s: ReturnType<typeof world>['state']) => {
-        s.watching = 't1'
-        return () => (s.watching = null)
-      },
       (s: ReturnType<typeof world>['state']) => {
         s.unsentWords = true
         return () => (s.unsentWords = false)
+      },
+      (s: ReturnType<typeof world>['state']) => {
+        s.messageOnItsWay = true
+        return () => (s.messageOnItsWay = false)
       },
       (s: ReturnType<typeof world>['state']) => {
         s.waitsOnAnother = true
@@ -144,7 +155,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('whether it is told is decided by what it is when the minute is up, not when it stopped: not Koloft’s own session, not a scheduled run that closes itself, not one whose reply went to someone else', () => {
+  it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not a scheduled run that closes itself, not one whose reply went to someone else', () => {
     for (const notTold of [
       { koloftsOwn: true },
       { closesItselfWhenDone: true },
@@ -155,9 +166,69 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
       after(QUIET - 1)
       Object.assign(state.stopped, notTold)
       after(1)
+      for (const key of Object.keys(notTold)) Object.assign(state.stopped, { [key]: false })
       after(10 * QUIET)
       expect(told).toEqual([])
     }
+  })
+
+  it('a session whose reply went to the session that started it is not told while that session is open, and asks the owner itself within one wait of that session being gone', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.replyWentToItsOpenStarter = true
+    stoppedQuietly()
+    after(10 * QUIET)
+    expect(told).toEqual([])
+    state.stopped.replyWentToItsOpenStarter = false
+    after(QUIET)
+    expect(told).toEqual([['t1', ASK_THE_OWNER]])
+  })
+
+  it('a hold that ends starts the whole wait over, however often the session is looked at', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    stoppedQuietly()
+    state.waitsOnAnother = true
+    const A_LOOK_MS = QUIET / 12
+    for (let looks = 0; looks < 30; looks++) after(A_LOOK_MS)
+    state.waitsOnAnother = false
+    for (let looks = 0; looks < 11; looks++) after(A_LOOK_MS)
+    expect(told).toEqual([])
+    after(A_LOOK_MS)
+    expect(told).toHaveLength(1)
+  })
+
+  it('the wait is counted from the last time the owner sent it a prompt or Koloft typed a message into it, so a message whose turn Koloft has not heard of yet is not run over', () => {
+    for (const messaged of ['promptSentAt', 'koloftSpokeAt'] as const) {
+      const { state, told, after, stoppedQuietly } = world()
+      stoppedQuietly()
+      after(QUIET - 1)
+      state[messaged] = state.now
+      after(QUIET - 1)
+      expect(told).toEqual([])
+      after(1)
+      expect(told).toHaveLength(1)
+    }
+  })
+
+  it('why a stopped session was told, held back or not told is noted once each time it changes, and so is a nudge that did not arrive', async () => {
+    const { state, noted, after, stoppedQuietly, theTellAnswered } = world()
+    state.takesWhatItIsTold = false
+    stoppedQuietly()
+    state.unsentWords = true
+    after(QUIET)
+    after(QUIET)
+    state.unsentWords = false
+    state.stopped.replyWentToItsOpenStarter = true
+    after(QUIET)
+    after(QUIET)
+    state.stopped.replyWentToItsOpenStarter = false
+    after(QUIET)
+    await theTellAnswered()
+    expect(noted).toEqual([
+      'held: owner-has-unsent-words',
+      'not told: its-reply-went-to-its-open-starter',
+      'told to ask the owner',
+      'the nudge did not arrive'
+    ])
   })
 
   it('a session another open session started is told to report to that session instead of asking the owner', () => {
@@ -220,7 +291,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toHaveLength(1)
   })
 
-  it('a tab that went away while its minute ran is dropped', () => {
+  it('a tab that went away while its wait ran is dropped', () => {
     const { state, told, after, stoppedQuietly } = world()
     stoppedQuietly()
     state.status.set('t1', undefined)
@@ -290,6 +361,35 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(told).toHaveLength(2)
   })
 
+  it('a session whose nudge’s question Koloft closed for a message that then never came is told to ask again after a wait, whether or not Koloft heard its turn end', () => {
+    for (const closing of [
+      () => {},
+      (n: StoppedNudge) => n.turnEnded('t1', { cutShort: 'interrupted' })
+    ]) {
+      const { told, nudge, after } = nudged()
+      nudge.asked('t1')
+      nudge.questionClosedForAMessage('t1')
+      closing(nudge)
+      nudge.leftWithoutItsQuestion('t1')
+      after(QUIET - 1)
+      expect(told).toHaveLength(1)
+      after(1)
+      expect(told).toEqual([
+        ['t1', ASK_THE_OWNER],
+        ['t1', ASK_THE_OWNER]
+      ])
+    }
+  })
+
+  it('a nudged turn whose question Koloft closed for a message, and that then goes on with that message and only talks, is no longer the nudge’s: left alone it is told again', () => {
+    const { told, nudge, after } = nudged()
+    nudge.asked('t1')
+    nudge.questionClosedForAMessage('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    after(QUIET)
+    expect(told).toHaveLength(2)
+  })
+
   it('what the session did before it asked is not work on the answer, and neither is what it did before a second question', () => {
     const first = nudged()
     first.nudge.didSomething('t1')
@@ -319,7 +419,7 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(told).toHaveLength(1)
   })
 
-  it('work that is only heard of after the turn ended, as from another machine, still counts when the minute is up', () => {
+  it('work that is only heard of after the turn ended, as from another machine, still counts when the wait is up', () => {
     const { told, nudge, after } = nudged()
     nudge.asked('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
@@ -373,6 +473,15 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(told).toHaveLength(1)
   })
 
+  it('a turn that starts after the owner sent a prompt of their own in the tab is the owner’s, however soon after the nudge', () => {
+    const w = world()
+    w.stoppedQuietly()
+    w.after(QUIET)
+    w.state.promptSentAt = w.state.now
+    w.nudge.turnStarted('t1')
+    expect(w.nudge.inANudgedTurn('t1')).toBe(false)
+  })
+
   it('a nudge the session did not take starts no nudged turn', async () => {
     const { state, nudge, after, stoppedQuietly } = world()
     state.takesWhatItIsTold = false
@@ -386,7 +495,7 @@ describe('StoppedNudge — the turn a nudge starts', () => {
 })
 
 describe('StoppedNudge — who else may hold back for it', () => {
-  it('a session is about to be asked while its minute runs toward a nudge and just after it was told, and not when it will not be told or was never counted', () => {
+  it('a session is about to be asked while its wait runs toward a nudge and just after it was told, and not when it will not be told or was never counted', () => {
     const { state, nudge, after, stoppedQuietly } = world()
     expect(nudge.willNudge('t1')).toBe(false)
     stoppedQuietly()
@@ -400,7 +509,7 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.willNudge('t1')).toBe(false)
   })
 
-  it('a session whose minute is held back, as by words the owner left unsent in its box, is not about to be asked', () => {
+  it('a session whose wait is held back, as by words the owner left unsent in its box, is not about to be asked', () => {
     const { state, nudge, stoppedQuietly } = world()
     stoppedQuietly()
     state.unsentWords = true

@@ -138,9 +138,14 @@ export const agent = {
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // CC§37
+    endsEachTurnAskingWhenTold: true,
+    // CC§38
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

@@ -11,6 +11,7 @@ export const ASKS_NOTHING: AgentAsks = {
   pendingAsk: async () => undefined,
   answer: async () => ({ refused: 'no-ask' }),
   takesAReplyNow: () => false,
+  closeItsQuestionsForAMessage: async () => false,
   waitsOnAnAnswerItsHookHolds: () => false,
   askGone: () => {},
   toolRan: () => false,

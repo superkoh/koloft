@@ -47,6 +47,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ...over
   })
   const text = (t: string): unknown => ({ type: 'text', text: t })
+  const UPDATES = { thinkingDisplay: 'updates' }
   const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
   const toolResult = (s: number): unknown => ({
     type: 'user',
@@ -124,6 +125,31 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect((await transcriptTurns(file, 1)).map((t) => t.said[0].text)).toEqual([
       'Run exactly this bash command: sleep 15; echo DONE2'
     ])
+  })
+
+  // CC§36
+  it('the words Claude writes into a thinking block shown as updates are its reply; an empty one, or one holding a summary of its reasoning, says nothing', async () => {
+    const cwd = makeWorkspace({})
+    const ask = { type: 'tool_use', id: 'toolu_2', name: 'AskUserQuestion', input: {} }
+    const file = writeJsonl(cwd, '35353535-3535-4353-8353-353535353535', [
+      human('Make hello.txt and tell me what you did.', 1),
+      said({ type: 'thinking', thinking: '', signature: 'sig' }, 2, UPDATES),
+      said({ type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }, 3),
+      toolResult(4),
+      said(
+        { type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' },
+        5,
+        UPDATES
+      ),
+      said(ask, 6),
+      human('Which is larger, 17^3 or 4^7?', 7),
+      said({ type: 'thinking', thinking: 'I am working out 17^3 = 4913.', signature: 'sig' }, 8, {
+        thinkingDisplay: 'summarized'
+      }),
+      said(text('4^7 is larger.'), 9)
+    ])
+    const turns = await transcriptTurns(file, 2)
+    expect(turns.map((t) => t.reply)).toEqual(['I made hello.txt with one line.', '4^7 is larger.'])
   })
 
   // CC§2
@@ -340,6 +366,32 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(ended.map(Boolean)).toEqual([late, false])
     })
   )
+
+  // CC§36
+  it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: string[] = []
+    tracker.on('turn-ended', (e) => ended.push(e.turn.reply))
+    tracker.track('tabThink', cwd)
+    const sid = '35353535-3535-4353-8353-000000000036'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabThink', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabThink' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+    append(human('fix the login', 30), said(bash, 31), toolResult(32))
+    tracker.receive('tabThink', { type: 'stop' })
+    setTimeout(
+      () =>
+        append(said({ type: 'thinking', thinking: 'Summing up.', signature: 's' }, 33, UPDATES)),
+      TURN_TEXT_WAIT_SHORTENED_MS / 4
+    )
+    setTimeout(() => append(said(text('Fixed.'), 34)), TURN_TEXT_WAIT_SHORTENED_MS / 2)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 3))
+    expect(ended).toEqual(['Summing up.\n\nFixed.'])
+  })
 
   const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
   const promptsThatOpenNoLine: [string, unknown][] = [

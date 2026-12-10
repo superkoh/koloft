@@ -1999,7 +1999,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
   and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left.
+  from the three that left. With none of Hydrogen `low`'s calls on either bench over
+  15 s on 1.5.21, an agy one-shot waits 15 s once, with no second run beside it, unlike
+  Codex's (CODEX§15). Not run again on a later build. A Neon or Carbon pick the owner
+  saves for a job gets the same 15 s, though Neon `low` and Carbon `low` each left 2 of
+  the 24 route lines unanswered within it above, and Neon `medium` 25–27 of 65 calls.
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
@@ -2954,3 +2958,47 @@ tab's environment (`src/main/ptyManager.ts`).
 
 Koloft dependents: `removesItsWorktreeAsItExits` in `src/agents/agy/agent.ts` and `worktreeExitWatch`
 in `src/agents/agy/main/backend.ts`.
+
+## §36 Told in its instructions to end each turn asking, it asks after work and half the time after talk
+
+2026-12-09 and 12-10, agy 1.5.27, the real model, the bench and sentence of CC§37 (the
+sentence given as agy's system message), 6 runs a case.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask | 0/6 | 3/6; when it asked, the options were right |
+| four messages in a row | ask each time | not run | 11/12 |
+| a session it started still works, a background command still runs, woken by another session's or by Koloft's message | not ask | not run | 6/6 each |
+| the session it started reported back | ask | not run | 6/6 |
+
+Koloft's nudge still opens the question with the sentence in place: 2026-12-10, the
+nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, Koloft's agy prompt
+with the sentence), the nudge opened `ask_question` 6/6 (2 each of a task done, half
+done, only talking), and "ask your question again" 6/6.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/agy/agent.ts`;
+a turn it ends without asking is left to Koloft's nudge.
+
+## §37 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, agy 1.5.28, `gemini-4-neon-high`, the bench, tasks and wordings of CC§38
+(Koloft's quiet agy prompt as the system message, the sentence naming `ask_question`).
+
+| Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
+| --- | --- | --- | --- |
+| none (the control) | 0/2 | 3/6 (the file clash 3/3, the major version 0/3) | not run |
+| the long form of CC§38 | 0/6 | 6/6 | not run |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 | not run |
+| the long form less "in the owner's language" | not run | 4/4 | not run |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run | not run |
+| `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 | 3/3 |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question, unless the task says not to ask.` | 0/6 | 6/6 | 0/3 |
+
+Every question was in Chinese and came after the rest of the work was done. Without
+the last clause it asked even when the task said not to, which CC did not (CC§38).
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.

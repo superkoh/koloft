@@ -151,6 +151,7 @@ export class SessionBackends {
   private questionsAsked = 0
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
+  endsItsTurnsQuietly: (sessionId: string) => boolean = () => false
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
@@ -244,8 +245,9 @@ export class SessionBackends {
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
+    const quietTurnEnds = request.quietTurnEnds || this.endsItsTurnsQuietly(request.sessionId)
     return (
-      this.ownerOfSession(request.sessionId)?.resume(request) ??
+      this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
     )
   }
@@ -520,7 +522,11 @@ export class SessionBackends {
       (!options.resumeSessionId && this.turnedOff(options.kind)) ||
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
-    return this.get(options.kind).create(options)
+    const quietTurnEnds =
+      options.quietTurnEnds ||
+      options.scheduled ||
+      (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
+    return this.get(options.kind).create({ ...options, quietTurnEnds })
   }
 
   // ADR-0030

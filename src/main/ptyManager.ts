@@ -205,6 +205,7 @@ export class PtyManager extends EventEmitter {
   private readyWaiters = new Map<string, Set<() => void>>()
   private typing = new Map<string, Promise<void>>()
   private timesReached = new WeakMap<PtyHandle, number>()
+  private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
   private instanceTag = `${process.pid.toString(36)}-${randomRunPart()}`
@@ -450,7 +451,14 @@ export class PtyManager extends EventEmitter {
 
   koloftReached(id: string): void {
     const handle = this.ptys.get(id)
-    if (handle) this.timesReached.set(handle, this.timesKoloftReached(id) + 1)
+    if (!handle) return
+    this.timesReached.set(handle, this.timesKoloftReached(id) + 1)
+    this.reachedAt.set(handle, Date.now())
+  }
+
+  koloftReachedAt(id: string): number | undefined {
+    const handle = this.ptys.get(id)
+    return handle && this.reachedAt.get(handle)
   }
 
   timesKoloftReached(id: string): number {
