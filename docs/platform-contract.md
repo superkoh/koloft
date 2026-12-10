@@ -4847,4 +4847,4 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
 Koloft dependents: `scripts/app-identity.cjs` gives the packed main executable a
 version-5 UUID of its own, derived from Electron's UUID and the bundle id, before
 electron-builder signs it; every pack and the release build refuse an app whose UUID is
-still version 3 or whose Info.plist lacks the description.
+not version 5 or whose Info.plist lacks the description.

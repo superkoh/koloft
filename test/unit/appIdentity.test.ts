@@ -3,12 +3,10 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync, spawnSync } from 'child_process'
-import { createRequire } from 'module'
+// @ts-expect-error
+import * as untypedAppIdentity from '../../scripts/app-identity.cjs'
 
-const repo = path.resolve(__dirname, '../..')
-const { giveAppItsOwnUuid, assertAppIdentity } = createRequire(__filename)(
-  path.join(repo, 'scripts/app-identity.cjs')
-) as {
+const { giveAppItsOwnUuid, assertAppIdentity } = untypedAppIdentity as {
   giveAppItsOwnUuid: (app: string) => void
   assertAppIdentity: (app: string) => void
 }

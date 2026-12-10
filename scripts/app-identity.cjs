@@ -12,18 +12,16 @@ const UUID_VARIANT_BYTE = 8
 const NAME_BASED_SHA1_VERSION = 5
 const RFC_4122_VARIANT = 0x80
 
-function plistValue(app, key) {
+function requiredPlistValue(app, key) {
   const read = spawnSync(
     'plutil',
     ['-extract', key, 'raw', '-o', '-', path.join(app, 'Contents', 'Info.plist')],
     { encoding: 'utf8' }
   )
-  return read.status === 0 ? read.stdout.trim() : ''
-}
-
-function requiredPlistValue(app, key) {
-  const value = plistValue(app, key)
-  if (!value) throw new Error(`${app}: Info.plist has no ${key}`)
+  const value = read.status === 0 ? read.stdout.trim() : ''
+  if (!value) {
+    throw new Error(`${app}: no ${key} in Info.plist: ${(read.stderr || read.stdout).trim()}`)
+  }
   return value
 }
 
@@ -31,14 +29,18 @@ function mainExecutable(app) {
   return path.join(app, 'Contents', 'MacOS', requiredPlistValue(app, 'CFBundleExecutable'))
 }
 
-function uuidOffset(binary, file) {
+function mainExecutableUuid(app) {
+  const file = mainExecutable(app)
+  const binary = fs.readFileSync(file)
   if (binary.readUInt32LE(0) !== MACH_O_64_LITTLE_ENDIAN_MAGIC) {
     throw new Error(`${file} is not a thin 64-bit Mach-O binary`)
   }
   const commands = binary.readUInt32LE(16)
   let offset = MACH_O_64_HEADER_SIZE
   for (let i = 0; i < commands; i++) {
-    if (binary.readUInt32LE(offset) === LC_UUID) return offset + 8
+    if (binary.readUInt32LE(offset) === LC_UUID) {
+      return { file, binary, uuid: binary.subarray(offset + 8, offset + 8 + UUID_BYTES) }
+    }
     offset += binary.readUInt32LE(offset + 4)
   }
   throw new Error(`${file} has no LC_UUID`)
@@ -57,20 +59,17 @@ function nameBasedSha1Uuid(namespace, name) {
 
 // PLATFORM§84
 function giveAppItsOwnUuid(app) {
-  const file = mainExecutable(app)
-  const binary = fs.readFileSync(file)
-  const uuid = binary.subarray(uuidOffset(binary, file)).subarray(0, UUID_BYTES)
-  if (isNameBasedSha1(uuid)) return
-  nameBasedSha1Uuid(uuid, requiredPlistValue(app, 'CFBundleIdentifier')).copy(uuid)
-  fs.writeFileSync(file, binary)
+  const { file, binary, uuid } = mainExecutableUuid(app)
+  if (!isNameBasedSha1(uuid)) {
+    nameBasedSha1Uuid(uuid, requiredPlistValue(app, 'CFBundleIdentifier')).copy(uuid)
+    fs.writeFileSync(file, binary)
+  }
   execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
 }
 
 // PLATFORM§84
 function assertAppIdentity(app) {
-  const file = mainExecutable(app)
-  const binary = fs.readFileSync(file)
-  const uuid = binary.subarray(uuidOffset(binary, file)).subarray(0, UUID_BYTES)
+  const { file, uuid } = mainExecutableUuid(app)
   if (!isNameBasedSha1(uuid)) {
     throw new Error(
       `${file}: LC_UUID ${uuid.toString('hex')} is still the linker's, which every app built from this Electron shares`
