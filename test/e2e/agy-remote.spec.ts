@@ -1353,6 +1353,15 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect.poll(beats, { timeout: 60_000 }).toBeGreaterThan(beatsWhenTheTabClosed)
       expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
 
+      const machineApp = path.join(machineHome(env), '.gemini', 'antigravity-cli')
+      const ownersSettings = path.join(machineApp, 'settings.json')
+      fs.writeFileSync(
+        ownersSettings,
+        JSON.stringify({
+          ...(JSON.parse(fs.readFileSync(ownersSettings, 'utf8')) as object),
+          modelProvider: 'gemini'
+        })
+      )
       const printed = execFileSync(
         process.execPath,
         [FAKE_AGY, '-p', 'started in a plain ssh terminal', '--output-format', 'json'],
@@ -1368,9 +1377,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       ).toString()
       const id = (JSON.parse(printed) as { conversation_id: string }).conversation_id
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
-      fs.unlinkSync(
-        path.join(machineHome(env), '.gemini', 'antigravity-cli', 'conversations', `${id}.db`)
-      )
+      fs.unlinkSync(path.join(machineApp, 'conversations', `${id}.db`))
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
     } finally {
       await quitAndClose(app)
