@@ -139,6 +139,24 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CC§14
+  it('a held question Koloft closes for a message is denied so that its turn stops, as Esc would, letting the message in; a held approval is never closed for one', async () => {
+    const { asks, asksChanged } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const ASKING = 'pty-q-3'
+    drop(hookFile(MANAGED, 'ask'), BASH)
+    drop(hookFile(ASKING, 'ask'), QUESTION)
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
+    await vi.waitFor(() => expect(dialogOf(asks, ASKING)).toBeDefined())
+    expect(await asks.closeQuestionsForAMessage(MANAGED, Date.now())).toBe(false)
+    expect(fs.existsSync(hookFile(MANAGED, 'answer'))).toBe(false)
+    expect(await asks.closeQuestionsForAMessage(ASKING, Date.now())).toBe(true)
+    expect(
+      JSON.parse(fs.readFileSync(hookFile(ASKING, 'answer'), 'utf8')).hookSpecificOutput.decision
+    ).toMatchObject({ behavior: 'deny', interrupt: true })
+    watcher()
+  })
+
+  // CC§14
   it('a held question of several parts takes one line per part; a reply of any other line count is refused, answers nothing and leaves the question open', async () => {
     const { asks, asksChanged, answered } = setup()
     const watcher = await watchAsksOnceArmed(asks, asksChanged)

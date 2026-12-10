@@ -102,7 +102,7 @@ function decision(d: Record<string, unknown>): Record<string, unknown> {
 type Refusal = Extract<AnswerOutcome, { refused: string }>
 
 const CLOSED_FOR_A_MESSAGE =
-  'The owner did not answer: Koloft closed this question because a message from another session came in for you. Read that message next and carry on with it.'
+  'The owner did not answer: Koloft closed this question because a message came in for you.'
 
 // CC§14
 export function hookAnswer(
@@ -497,12 +497,14 @@ export class ClaudeAsks implements AgentAsks {
       !s.ownerTouchedSince(ask.at)
     if (!ask || !untouched) return false
     if (ask.hook) {
-      this.answerHook(tab, decision({ behavior: 'deny', message: CLOSED_FOR_A_MESSAGE }))
+      this.answerHook(
+        tab,
+        decision({ behavior: 'deny', message: CLOSED_FOR_A_MESSAGE, interrupt: true })
+      )
       return true
     }
     if (s.turnOver() && !s.awaitsInput()) return false
     const startedAt = Date.now()
-    ask.keysSent = true
     ask.typedAt = startedAt
     ask.typing = true
     try {
@@ -510,8 +512,12 @@ export class ClaudeAsks implements AgentAsks {
         [ESC],
         () => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
       )
-      if (!pressed) ask.typedAt = undefined
+      if (pressed) ask.keysSent = true
+      else ask.typedAt = undefined
       return pressed
+    } catch {
+      ask.typedAt = undefined
+      return false
     } finally {
       ask.typing = false
     }

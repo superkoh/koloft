@@ -4810,7 +4810,12 @@ below was one run.
   what you are doing and wait for the user …"), `[Request interrupted by user for tool
   use]` and then the peer message's text; the stand-in's reply to it showed and the turn
   ended. With the receiver in `default` mode the same envelope was held instead ("Held peer
-  message … permission mode class doesn't match", §13). 1 run each.
+  message … permission mode class doesn't match", §13). The same run with a
+  `PermissionRequest` hook that held the question 6 s and then answered `deny` with a
+  `message` and `interrupt: true`, the envelope written 3 s in: the screen showed the
+  question, "Message from @peer: …", then "Declined to answer Claude's questions", and the
+  next request was the same three parts as after Esc — the generic rejection text, not
+  the hook's `message`. 1 run each.
 - **Koloft's own hook script and answer builder, run by a real claude** (2026-10-03, CC
   2.1.288, scratch `HOME`, haiku, the `PermissionRequest` entry exactly as
   `hookSettings()` writes it, the answer file written by `hookAnswer()`): with

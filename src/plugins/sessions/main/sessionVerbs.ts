@@ -380,7 +380,7 @@ export interface SessionVerbDeps extends Pick<
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
   asking(tabId: string): boolean
-  closeTheQuestionOfANudge(tabId: string): Promise<boolean>
+  closeTheQuestionOfANudge(tabId: string, until: number): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
@@ -1030,6 +1030,9 @@ export function sessionVerb(d: SessionVerbDeps): {
     const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
     if (sender && openStarterOf(sender.tabId)?.tabId === toTab)
       starterTurns.reportedToItsStarter(sender.tabId)
+    // CC§13 CC§14
+    if (sender && d.modeOf(sender.tabId) === d.modeOf(toTab))
+      void d.closeTheQuestionOfANudge(toTab, Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS)
   }
 
   // ADR-0031
@@ -1077,7 +1080,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     const tab = t.tabId ?? (await openReady(t, until))
     if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
     return onItsWayTo(tab, async () => {
-      const closed = await d.closeTheQuestionOfANudge(tab)
+      const closed = await d.closeTheQuestionOfANudge(tab, until)
       const senderPermission = modeFor(tab)
       const owed = assist
         ? {

@@ -2065,7 +2065,6 @@ function handleLine(line) {
     return
   }
   // CC§14
-  // CC§14
   const ask = async (name, ...asked) => {
     if (name !== 'AskUserQuestion') return askOnce(name, ...asked)
     questionOnScreen = true

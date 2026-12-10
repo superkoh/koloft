@@ -1935,6 +1935,18 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.leftWithoutItsQuestion).toEqual(['api'])
   })
 
+  it('a message one Claude session sent another itself closes the question a nudge had the receiver ask only when both share a permission class, since otherwise the receiver holds it back', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ bypass: ['butler'], asksANudgesQuestion: ['fix', 'api'] })
+    )
+    h.sentItself('fix', 'cond-id')
+    h.sentItself('api', 'fix-id')
+    await vi.waitFor(() => expect(h.questionsClosed).toEqual(['api']))
+  })
+
   it('send to a Claude session on another machine goes to its message socket like a local one, at once even while its turn runs, and types nothing into its terminal', async () => {
     const busy = harness(live, {}, [], conducting({ ready: (_tab, turnEnded) => !turnEnded }))
     expect(await busy.verb(['send', 'api-fix', 'hi'], from('butler'))).toMatchObject({

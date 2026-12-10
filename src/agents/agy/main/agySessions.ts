@@ -3339,7 +3339,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§14 AGY§16
   private async questionsAnswered(
     run: AgyRun,
-    id: string,
     send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
   ): Promise<boolean> {
     const pending = run.waiting?.pending
@@ -3359,7 +3358,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const run = await this.waitingOnceItsQuestionIsRead(tabId)
     const id = run?.info?.nativeSessionId
     if (!run?.waiting?.question || !id) return false
-    return this.questionsAnswered(run, id, (api, pending) => api.refuse(id, pending))
+    return this.questionsAnswered(run, (api, pending) => api.refuse(id, pending))
   }
 
   // AGY§14 AGY§16 AGY§19
@@ -3371,7 +3370,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (ask.question) {
       const { questions } = ask.question
       const answers = questionAnswers(questions, reply)
-      const answered = await this.questionsAnswered(run, id, (api, pending) =>
+      const answered = await this.questionsAnswered(run, (api, pending) =>
         refusesTheQuestions(questions, reply)
           ? api.refuse(id, pending)
           : answers && api.answer(id, pending, answers)

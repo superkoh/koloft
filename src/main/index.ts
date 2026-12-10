@@ -875,9 +875,9 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (!shown) return undefined
   return shown === 'questions' ? nudge.asksForANudge(tabId) : false
 }
-async function closeTheQuestionOfANudge(tabId: string): Promise<boolean> {
+async function closeTheQuestionOfANudge(tabId: string, until: number): Promise<boolean> {
   if (whetherItAsksTheQuestionOfANudge(tabId) !== true) return false
-  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId))) return false
+  if (!(await sessionAsks?.closeQuestionsForAMessage(tabId, until))) return false
   nudge.questionClosedForAMessage(tabId)
   return true
 }
@@ -2794,11 +2794,7 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) =>
       workspaceMgr?.onSessionRebind(prevId, nextId, source),
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
-    sentItself: (toTabId, fromSessionId) => {
-      sessionCommand.sentItself(toTabId, fromSessionId)
-      // CC§14
-      void closeTheQuestionOfANudge(toTabId)
-    },
+    sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
     ptysChanged: () => writeRelayEnv(ptyTabIds()),
     relocated: (moved) => pushToSessions.relocated(moved),
     toolDone: (tabId, call) => {
