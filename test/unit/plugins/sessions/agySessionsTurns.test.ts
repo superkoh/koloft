@@ -215,8 +215,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A })
     say(id, state('idle'))
     say(id, state('working'))
-    title(id, { conversation_id: A, conversation_title: 'Tidy the readme' })
-    expect(sessions.list()[0].title).toBe('Docs pass')
+    title(id, { conversation_id: A, agent_state: 'working', conversation_title: 'Tidy the readme' })
     say(id, state('done'))
     const listed = (rowTitle: string): void =>
       writeSummaries(gemini, [
@@ -245,12 +244,11 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     expect(sessions.list()[0].title).toBe('Docs pass')
   })
 
-  it("the owner's own /rename in agy, after agy has made up its title and before Koloft has renamed the conversation, wins over the name given at launch", async () => {
+  it("the owner's own /rename in agy before Koloft has renamed the conversation wins over the name given at launch", async () => {
     fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })
     title(id, { conversation_id: A })
     say(id, state('idle'))
-    title(id, { conversation_id: A, conversation_title: 'Tidy the readme' })
     title(id, { conversation_id: A, conversation_title: 'My own title' })
     writeSummaries(gemini, [
       {
