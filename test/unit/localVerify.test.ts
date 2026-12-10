@@ -158,7 +158,7 @@ describe('verify', () => {
                     status: 'failed',
                     fullName: 'a breaks',
                     failureMessages: [
-                      `Error: ENOENT: no such file ${dir}/x.txt\n    at ${dir}/test/unit/a.test.ts:3:1`
+                      `Error: ENOENT: no such file ${dir}/x.txt from ${os.homedir()}/.koloft\nat least one more line\n    at ${dir}/test/unit/a.test.ts:3:1`
                     ]
                   },
                   { status: 'failed', fullName: 'a breaks with no message' }
@@ -175,7 +175,8 @@ describe('verify', () => {
     expect(result.steps.find((s) => s.name === 'test:unit')!.failure).toBe(
       [
         'test/unit/a.test.ts › a breaks',
-        '  Error: ENOENT: no such file ./x.txt',
+        '  Error: ENOENT: no such file ./x.txt from ~/.koloft',
+        '  at least one more line',
         'test/unit/a.test.ts › a breaks with no message'
       ].join('\n')
     )
