@@ -312,32 +312,37 @@ describe('where a workspace’s session defaults are kept', () => {
     expect(lookups).toEqual(['kept /work/notes', 'fresh /work/notes'])
   })
 
-  it('moves what was set for a folder over to its GitHub repository once the folder gets one, unless the repository already has its own', async () => {
+  it('still finds what was set for a folder once it gets a GitHub repository with none of its own, and keeps it under the repository from the next save on', async () => {
     const forFolder: SessionDefaults = { picks: {}, rules: 'Use sonnet.' }
     const forRepo: SessionDefaults = { picks: { claude: { model: 'opus' } } }
-    for (const [before, after] of [
-      [{ '/work/app': forFolder }, { 'octo/app': forFolder }],
-      [
-        { '/work/app': forFolder, 'octo/app': forRepo },
-        { '/work/app': forFolder, 'octo/app': forRepo }
-      ]
-    ] as const) {
-      for (const look of ['of', 'read'] as const) {
-        let saved: Record<string, SessionDefaults> = { ...before }
-        const store = projectDefaults({
-          rootOf: (dir) => dir,
-          reachable: async () => {},
-          repoOf: async () => 'octo/app',
-          saved: () => saved,
-          save: (all) => {
-            saved = all
-          },
-          now: () => 0
-        })
-        expect(await store[look]('/work/app'), look).toEqual(after['octo/app'])
-        expect(saved, look).toEqual(after)
-      }
+    const keeperOf = (before: Record<string, SessionDefaults>) => {
+      let saved = before
+      const store = projectDefaults({
+        rootOf: (dir) => dir.replace(/\/\.claude\/worktrees\/.*$/, ''),
+        reachable: async () => {},
+        repoOf: async () => 'octo/app',
+        saved: () => saved,
+        save: (all) => {
+          saved = all
+        },
+        now: () => 0
+      })
+      return { store, saved: () => saved }
     }
+
+    const moved = keeperOf({ '/work/app': forFolder })
+    expect(await moved.store.of('/work/app/.claude/worktrees/fix')).toEqual(forFolder)
+    expect(await moved.store.read('/work/app')).toEqual(forFolder)
+    await moved.store.write('/work/app', (was) => was && { ...was, rules: 'Use opus.' })
+    expect(moved.saved()).toEqual({ 'octo/app': { picks: {}, rules: 'Use opus.' } })
+    await moved.store.write('/work/app', () => undefined)
+    expect(moved.saved()).toEqual({})
+
+    const both = keeperOf({ '/work/app': forFolder, 'octo/app': forRepo })
+    expect(await both.store.of('/work/app')).toEqual(forRepo)
+    expect(await both.store.read('/work/app')).toEqual(forRepo)
+    await both.store.write('/work/app', (was) => was)
+    expect(both.saved()).toEqual({ 'octo/app': forRepo })
   })
 
   it('asks nothing at all while no workspace has defaults', async () => {

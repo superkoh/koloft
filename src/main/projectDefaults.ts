@@ -39,40 +39,40 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       ? asked.repo
       : freshRepoOf(root)
   }
-  const keyOf = (root: string, repo: string | null): string => {
-    if (!repo) return root
-    const { [root]: forFolder, ...rest } = d.saved()
-    if (forFolder && !rest[repo]) d.save({ ...rest, [repo]: forFolder })
-    return repo
-  }
-  const checkedKeyOf = async (dir: string): Promise<string> => {
+  const savedFor = (
+    saved: Record<string, SessionDefaults>,
+    root: string,
+    repo: string | null
+  ): SessionDefaults | undefined => (repo && saved[repo]) || saved[root]
+  const checkedPlaceOf = async (dir: string): Promise<{ root: string; repo: string | null }> => {
     const root = d.rootOf(dir)
     await d.reachable(root).catch(() => {
       throw new Error(SET_ONCE_CONNECTED)
     })
-    return keyOf(root, await freshRepoOf(root))
+    return { root, repo: await freshRepoOf(root) }
   }
   return {
     of: async (dir) => {
-      if (Object.keys(d.saved()).length === 0) return undefined
+      const saved = d.saved()
+      if (Object.keys(saved).length === 0) return undefined
       try {
         const root = d.rootOf(dir)
-        const key = keyOf(root, await repoOf(root))
-        return d.saved()[key]
+        return savedFor(saved, root, await repoOf(root))
       } catch {
         return undefined
       }
     },
     read: async (dir) => {
-      const key = await checkedKeyOf(dir)
-      return d.saved()[key] ?? NO_DEFAULTS
+      const { root, repo } = await checkedPlaceOf(dir)
+      return savedFor(d.saved(), root, repo) ?? NO_DEFAULTS
     },
     write: async (dir, next) => {
-      const key = await checkedKeyOf(dir)
+      const { root, repo } = await checkedPlaceOf(dir)
       const all = { ...d.saved() }
-      const kept = next(all[key])
-      if (kept) all[key] = kept
-      else delete all[key]
+      const kept = next(savedFor(all, root, repo))
+      delete all[root]
+      if (kept) all[repo ?? root] = kept
+      else delete all[repo ?? root]
       d.save(all)
     }
   }
