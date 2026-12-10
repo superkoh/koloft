@@ -26,6 +26,7 @@ vi.mock('electron', async () => {
 const store = vi.hoisted(() => ({
   legacy: new Map<string, string>(),
   calls: [] as string[],
+  beforeFind: undefined as undefined | ((nth: number) => Promise<void>),
   lock: { encrypt: false, decrypt: false, decryptGarbles: false, legacyDelete: false }
 }))
 
@@ -42,8 +43,13 @@ vi.mock('child_process', async (importOriginal) => ({
     const key = `${at('-s')}|${at('-a')}`
     const fail = (code: number): void => done(Object.assign(new Error('security'), { code }), '')
     if (args[0] === 'find-generic-password') {
-      const value = store.legacy.get(key)
-      return value === undefined ? fail(44) : done(null, `${value}\n`)
+      const nth = store.calls.filter((c) => c === 'find-generic-password').length
+      void (store.beforeFind?.(nth) ?? Promise.resolve()).then(() => {
+        const value = store.legacy.get(key)
+        if (value === undefined) fail(44)
+        else done(null, `${value}\n`)
+      })
+      return
     }
     if (args[0] === 'delete-generic-password') {
       if (store.lock.legacyDelete) return fail(51)
@@ -65,6 +71,7 @@ import {
   moveLegacySecrets,
   upsertAccountMeta
 } from '../../src/main/accounts'
+import { sealedWrite } from '../../src/main/sealedSecrets'
 import { gitKeychainService, keychainService } from '../../src/shared/types'
 
 const userData = app.getPath('userData')
@@ -83,6 +90,7 @@ beforeEach(async () => {
   fs.rmSync(sealedFolder, { recursive: true, force: true })
   store.legacy.clear()
   store.calls.length = 0
+  store.beforeFind = undefined
   Object.assign(store.lock, {
     encrypt: false,
     decrypt: false,
@@ -150,6 +158,26 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
     expect(await writing).toBe(true)
     expect(olderEntry('bravo')).toBeUndefined()
     expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-again')
+  })
+
+  it('a move stands down when another Koloft run sharing the folder writes the entry meanwhile', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+    upsertAccountMeta({
+      name: 'bravo',
+      kind: 'oauth',
+      enabled: true,
+      fable: 'unknown',
+      status: 'ok',
+      addedAt: 1
+    })
+    store.beforeFind = async (nth) => {
+      if (nth !== 2) return
+      await sealedWrite(OAUTH, 'bravo', 'written-by-the-other-run')
+      store.legacy.delete(`${OAUTH}|bravo`)
+    }
+    await moveLegacySecrets([])
+    store.beforeFind = undefined
+    expect(await keychainRead('oauth', 'bravo')).toBe('written-by-the-other-run')
   })
 
   it('a delete removes the sealed copy and an entry an older Koloft left', async () => {

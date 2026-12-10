@@ -64,7 +64,7 @@ src/main/menu.ts, like command-palette), since the hidden window gets no real ‚å
 stop quits it and deletes the home.
   --account  the Claude account it runs on, its token from the test-only Keychain item
              ${TEST_ONLY_CLAUDE_KEYCHAIN} (no Koloft build reads or moves it)
-             (the installed Koloft's first enabled one when left out)
+             (the one that item holds when left out)
   --remote   also start the Docker SSH lab with the real claude on it, as a remote workspace
              (a Linux claude from KOLOFT_SMOKE_CLAUDE_LINUX, or downloaded to match the local one)
   --agy      also install the real agy with its official installer, into the sandbox home;
@@ -143,6 +143,22 @@ function commitAll(env: E2EEnv, dir: string): void {
     ['commit', '-q', '-m', 'start']
   ])
     execFileSync('git', args, { cwd: dir, env: env.launchEnv })
+}
+
+function testOnlyClaudeAccount(): string | undefined {
+  try {
+    const item = execFileSync(
+      'security',
+      ['find-generic-password', '-s', TEST_ONLY_CLAUDE_KEYCHAIN],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }
+    )
+    return /"acct"<blob>="([^"]+)"/.exec(item)?.[1]
+  } catch {
+    return undefined
+  }
 }
 
 async function useRealClaude(env: E2EEnv, account: string): Promise<string> {
@@ -322,9 +338,8 @@ async function start(opt: {
   for (const port of [Number(opt.port), mainInspectorPort(opt.port)])
     if (!(await portIsFree(port))) throw new Error(`port ${port} is taken`)
   const installed = installedSettings()
-  const account =
-    opt.account ?? installed.accounts?.find((a) => a.kind === 'oauth' && a.enabled)?.name
-  if (!account) throw new Error('the installed Koloft has no Claude account to lend')
+  const account = opt.account ?? testOnlyClaudeAccount()
+  if (!account) throw new Error(`no Claude token in the Keychain item ${TEST_ONLY_CLAUDE_KEYCHAIN}`)
   const env = setupE2EEnv()
   delete env.launchEnv.KOLOFT_TEST_MACHINE_FILE
   if (opt.nudgeAfterMs) env.launchEnv.KOLOFT_NUDGE_AFTER_MS = opt.nudgeAfterMs

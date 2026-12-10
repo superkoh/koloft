@@ -156,6 +156,8 @@ pick_account() {
   pacct="$(pick_field account)"
   if [ -z "$pacct" ]; then
     [ -z "$pjson" ] && refuse "picking an account took too long. Try again."
+    prefused="$(pick_field refused)"
+    [ -n "$prefused" ] && refuse "$prefused"
     refuse "$2"
   fi
 }

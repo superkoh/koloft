@@ -7,7 +7,7 @@ import {
   PICKED_SECRET_FILE_PREFIX,
   removeSecretsLeftInPicks
 } from '../../src/main/pickRequests'
-import { passOf } from '../../src/main/tabPass'
+import { passOf, TAB_PASS_ENV } from '../../src/main/tabPass'
 
 const TAB = 'tab-1'
 const SECRET = 'sk-handed-over'
@@ -29,6 +29,11 @@ const handed = (id: string): string | undefined => {
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : undefined
 }
 
+const asked = (id: string): string => {
+  fs.writeFileSync(path.join(pickDir, `req-${id}.json`), '{}')
+  return `req-${id}.json`
+}
+
 beforeEach(() => {
   pickDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-picks-'))
   picked = 0
@@ -38,7 +43,7 @@ afterEach(() => fs.rmSync(pickDir, { recursive: true, force: true }))
 
 describe('a request for the account of a start gets the sign-in only when it proves its tab', () => {
   it('with the tab’s pass: the answer, and the sign-in in a file only its owner can read', async () => {
-    await answerPickRequest(pickDir, 'req-a1.json', { tabId: TAB, pass: passOf(TAB) }, deps)
+    await answerPickRequest(pickDir, asked('a1'), { tabId: TAB, pass: passOf(TAB) }, deps)
     expect(reply('a1')).toEqual({ account: 'acct1', kind: 'oauth' })
     expect(handed('a1')).toBe(SECRET)
     expect(fs.statSync(path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}a1`)).mode & 0o777).toBe(
@@ -46,14 +51,21 @@ describe('a request for the account of a start gets the sign-in only when it pro
     )
   })
 
+  it('with the tab’s pass, but the shim already gave up and left: no sign-in is written', async () => {
+    const req = asked('a2')
+    fs.rmSync(path.join(pickDir, req))
+    await answerPickRequest(pickDir, req, { tabId: TAB, pass: passOf(TAB) }, deps)
+    expect(handed('a2')).toBeUndefined()
+  })
+
   for (const [why, pass] of [
     ['no pass', undefined],
     ['another tab’s pass', passOf('tab-2')],
     ['a made-up pass', 'f'.repeat(64)]
   ] as const) {
-    it(`with ${why}: an empty answer, no account picked and no sign-in handed out`, async () => {
-      await answerPickRequest(pickDir, 'req-b1.json', { tabId: TAB, pass }, deps)
-      expect(reply('b1')).toEqual({})
+    it(`with ${why}: a refusal naming the tab pass, no account picked and no sign-in handed out`, async () => {
+      await answerPickRequest(pickDir, asked('b1'), { tabId: TAB, pass }, deps)
+      expect(reply('b1')).toEqual({ refused: expect.stringContaining(TAB_PASS_ENV) })
       expect(handed('b1')).toBeUndefined()
       expect(picked).toBe(0)
     })

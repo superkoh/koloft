@@ -3,11 +3,13 @@ import fs from 'fs'
 import path from 'path'
 import type { StartAsk, StartPick } from '@core/agent/agentsMain'
 import { writeWholeBeforeVisible } from './jsonDrops'
-import { holdsPass } from './tabPass'
+import { holdsPass, TAB_PASS_ENV } from './tabPass'
 
 export const PICKED_SECRET_FILE_PREFIX = 'tok-'
 
 const A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS = 10_000
+
+const NOT_THIS_TABS_PASS = `Koloft could not tell this start comes from its tab: ${TAB_PASS_ENV} is missing here, or is not this tab's.`
 
 export interface PickRequestDeps {
   resumeSessionIdOf(tabId: string): { resumeSessionId?: string } | undefined
@@ -24,10 +26,11 @@ function handPickedSecret(pickDir: string, pickId: string, secret: string): void
     fs.rmSync(tmp, { force: true })
     return
   }
-  setTimeout(
-    () => fs.rmSync(file, { force: true }),
-    A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS
-  ).unref()
+  setTimeout(() => {
+    try {
+      fs.rmSync(file, { force: true })
+    } catch {}
+  }, A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS).unref()
 }
 
 export function removeSecretsLeftInPicks(pickDir: string): void {
@@ -64,8 +67,9 @@ export async function answerPickRequest(
   // ADR-0052
   const { answer, secret } = holdsPass(obj.tabId, obj.pass)
     ? await deps.pick(obj.backend, { tabId: obj.tabId, resumeSessionId: tab.resumeSessionId })
-    : { answer: {}, secret: undefined }
-  if (secret) handPickedSecret(pickDir, id, secret)
+    : { answer: { refused: NOT_THIS_TABS_PASS }, secret: undefined }
+  const shimStillWaits = fs.existsSync(path.join(pickDir, reqName))
+  if (secret && shimStillWaits) handPickedSecret(pickDir, id, secret)
   try {
     writeWholeBeforeVisible(resPath, JSON.stringify(answer))
   } catch {}

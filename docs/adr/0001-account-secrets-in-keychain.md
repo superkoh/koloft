@@ -32,4 +32,8 @@ in the agent's environment, which the same user reads anyway (PLATFORM§74).
 **Cost taken**: a build with no team ID (a dev or ad hoc build) is asked for the login
 Keychain password once its signature changes; Koloft downgraded to a version from before
 this finds no secret and signs every account out; protection is for the secret at rest,
-not once it is in a running agent's environment.
+not once it is in a running agent's environment — and a program that reads a tab's pass
+there (PLATFORM§74) can still ask Koloft for that tab's next picked sign-in, so it is not a
+line against a program already running as the owner. The names come from the app name
+lowercased, so the beta (`Koloft-Beta`) keeps names of its own and never moves the
+installed app's.

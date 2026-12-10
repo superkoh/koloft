@@ -59,7 +59,8 @@ export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
 // PLATFORM§3
 export function keychainNamespace(appName: string): string {
-  return /^koloft-[a-z0-9-]+$/.test(appName) ? appName : 'koloft'
+  const name = appName.toLowerCase()
+  return /^koloft-[a-z0-9-]+$/.test(name) ? name : 'koloft'
 }
 
 export function keychainService(appName: string, kind: AccountKind): string {

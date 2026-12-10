@@ -36,12 +36,11 @@ function readFixture(file: string): FixtureShape {
 }
 
 const SECURITY_ITEM_NOT_FOUND = 44
-const SECURITY_TOOL = '/usr/bin/security'
 
 // ADR-0001
 function execSecurity(args: string[]): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
-    execFile(SECURITY_TOOL, args, { timeout: 10_000 }, (err, stdout) => {
+    execFile('security', args, { timeout: 10_000 }, (err, stdout) => {
       let code = 0
       if (err) {
         const raw = (err as { code?: unknown }).code
@@ -99,6 +98,8 @@ async function readSecret(service: string, name: string): Promise<string | null>
 }
 
 async function moveIntoSealedStore(service: string, name: string, secret: string): Promise<void> {
+  // ADR-0004
+  if ((await legacyRead(service, name)) !== secret) return
   if (!(await sealedWrite(service, name, secret))) return
   const back = await sealedRead(service, name)
   if (back === 'none' || back === 'unreadable' || back.found !== secret) {

@@ -624,6 +624,15 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.stderr).toContain(NO_USABLE_ACCOUNT.claude)
   })
 
+  // ADR-0052
+  it('a start Koloft refuses for its tab pass says so, not that no account is usable', async () => {
+    const r = await runShimPick([], { refused: 'the tab pass is not this tab’s' })
+    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+    expect(startedClaude(r)).toBe(false)
+    expect(r.stderr).toContain('the tab pass is not this tab’s')
+    expect(r.stderr).not.toContain(NO_USABLE_ACCOUNT.claude)
+  })
+
   it('hostile account name in the res: quoted everywhere, no side effects, never starts', async () => {
     const pwned = path.join(base, 'pwned-marker')
     const r = await runShimPick([], {
