@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  A_NUDGE_THAT_DID_NOT_ARRIVE_IS_SENT_THIS_MANY_TIMES,
   A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS,
   NUDGED_AFTER_QUIET_MS,
   StoppedNudge,
@@ -20,13 +19,13 @@ function world() {
     status: new Map<string, SessionStatus | undefined>([['t1', 'waiting']]),
     unsentWords: false,
     enterPressedAt: undefined as number | undefined,
+    koloftSpokeAt: undefined as number | undefined,
     waitsOnAnother: false,
     stopped: {
       koloftsOwn: false,
       closesItselfWhenDone: false,
       replyWentElsewhere: false,
-      openStarter: undefined,
-      itsStarterIsGone: false
+      openStarter: undefined
     } as StoppedSession,
     takesWhatItIsTold: true
   }
@@ -38,6 +37,7 @@ function world() {
     statusOf: (tabId) => state.status.get(tabId),
     ownerHasUnsentWords: () => state.unsentWords,
     ownerPressedEnterAt: () => state.enterPressedAt,
+    koloftSpokeToItAt: () => state.koloftSpokeAt,
     waitsOnAnother: () => state.waitsOnAnother,
     stopped: () => state.stopped,
     tell: async (tabId, n) => {
@@ -153,64 +153,43 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
       after(10 * QUIET)
       expect(told).toEqual([])
       for (const key of Object.keys(notTold)) Object.assign(state.stopped, { [key]: false })
-      after(0)
+      after(QUIET)
       expect(told).toEqual([['t1', ASK_THE_OWNER]])
     }
   })
 
-  it('a session whose reply went to the session that started it asks the owner itself once that session is gone', () => {
-    const { state, told, after, stoppedQuietly } = world()
-    state.stopped.replyWentElsewhere = true
-    stoppedQuietly()
-    after(10 * QUIET)
-    expect(told).toEqual([])
-    state.stopped.itsStarterIsGone = true
-    after(0)
-    expect(told).toEqual([['t1', ASK_THE_OWNER]])
+  it('the wait is counted from the last time the owner pressed Enter in its tab or Koloft typed a message into it, so a message whose turn Koloft has not heard of yet is not run over', () => {
+    for (const messaged of ['enterPressedAt', 'koloftSpokeAt'] as const) {
+      const { state, told, after, stoppedQuietly } = world()
+      stoppedQuietly()
+      after(QUIET - 1)
+      state[messaged] = state.now
+      after(QUIET - 1)
+      expect(told).toEqual([])
+      after(1)
+      expect(told).toHaveLength(1)
+    }
   })
 
-  it('the wait is counted from the owner’s last Enter in its tab, so a message whose turn Koloft has not heard of yet is not run over', () => {
-    const { state, told, after, stoppedQuietly } = world()
-    stoppedQuietly()
-    after(QUIET - 1)
-    state.enterPressedAt = state.now
-    after(QUIET - 1)
-    expect(told).toEqual([])
-    after(1)
-    expect(told).toHaveLength(1)
-  })
-
-  it('a nudge that did not arrive is sent again after the same wait, three times at most', async () => {
-    const { state, told, after, stoppedQuietly, theTellAnswered } = world()
+  it('why a stopped session was told, held back or not told is noted once each time it changes, and so is a nudge that did not arrive', async () => {
+    const { state, noted, after, stoppedQuietly, theTellAnswered } = world()
     state.takesWhatItIsTold = false
     stoppedQuietly()
-    for (let sent = 1; sent <= A_NUDGE_THAT_DID_NOT_ARRIVE_IS_SENT_THIS_MANY_TIMES; sent++) {
-      after(QUIET - 1)
-      expect(told).toHaveLength(sent - 1)
-      after(1)
-      expect(told).toHaveLength(sent)
-      await theTellAnswered()
-    }
-    after(10 * QUIET)
-    expect(told).toHaveLength(A_NUDGE_THAT_DID_NOT_ARRIVE_IS_SENT_THIS_MANY_TIMES)
-  })
-
-  it('why a stopped session was told, held back or not told is noted once each time it changes', () => {
-    const { state, noted, after, stoppedQuietly } = world()
-    stoppedQuietly()
     state.unsentWords = true
-    after(1)
-    after(1)
+    after(QUIET)
+    after(QUIET)
     state.unsentWords = false
     state.stopped.koloftsOwn = true
     after(QUIET)
     after(QUIET)
     state.stopped.koloftsOwn = false
-    after(0)
+    after(QUIET)
+    await theTellAnswered()
     expect(noted).toEqual([
       'held: owner-has-unsent-words',
       'not told: koloft-own-session',
-      'told to ask the owner'
+      'told to ask the owner',
+      'the nudge did not arrive'
     ])
   })
 

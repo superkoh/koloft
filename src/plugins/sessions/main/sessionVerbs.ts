@@ -987,7 +987,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   waitsOnAnother(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
-  itsStarterIsGone(tabId: string): boolean
+  starterItsReplyWentTo(tabId: string): string | undefined
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
@@ -1010,16 +1010,12 @@ export function sessionVerb(d: SessionVerbDeps): {
   const repliesOwed = new RepliesOwed()
   const messagedBy = new Map<string, Set<string>>()
   const starterTurns = new StarterTurns()
-  const startersOf = (tab: string): { starters: string[]; open: SessionInfo | undefined } => {
-    const sessions = d.allSessions()
-    const me = sessions.find((s) => s.tabId === tab)
+  const replyHandedToItsStarter = new Map<string, string>()
+  const openStarterOf = (tab: string): SessionInfo | undefined => {
+    const open = d.allSessions()
+    const me = open.find((s) => s.tabId === tab)
     const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
-    return { starters, open: sessions.find((s) => s.alive && starters.includes(s.sessionId)) }
-  }
-  const openStarterOf = (tab: string): SessionInfo | undefined => startersOf(tab).open
-  const itsStarterIsGone = (tab: string): boolean => {
-    const { starters, open } = startersOf(tab)
-    return starters.length > 0 && !open
+    return open.find((s) => s.alive && starters.includes(s.sessionId))
   }
   const messaged = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
@@ -1178,6 +1174,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
     const starter = openStarterOf(tabId)
+    replyHandedToItsStarter.delete(tabId)
     if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
       repliesOwed.forgetSession(tabId)
     const handTo = (owner: string, reply = turn.reply): boolean => {
@@ -1186,6 +1183,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       const session = d.allSessions().find((s) => s.tabId === tabId)
       if (!session) return false
       deliverOrReport({ tabId, session }, to, sessionSays(session, reply))
+      if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, owner)
       return true
     }
     if (repliesOwed.turnEnded(tabId, turn, handTo)) return true
@@ -1503,6 +1501,11 @@ export function sessionVerb(d: SessionVerbDeps): {
     names.moved(oldTabId, newTabId)
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
+    const handedTo = replyHandedToItsStarter.get(oldTabId)
+    if (handedTo) {
+      replyHandedToItsStarter.delete(oldTabId)
+      replyHandedToItsStarter.set(newTabId, handedTo)
+    }
     const senders = messagedBy.get(oldTabId)
     if (senders) {
       messagedBy.delete(oldTabId)
@@ -1611,7 +1614,7 @@ export function sessionVerb(d: SessionVerbDeps): {
     waitsOnAnother,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
-    itsStarterIsGone,
+    starterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
     messaged,
     sentItself,
@@ -1621,6 +1624,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)
+      replyHandedToItsStarter.delete(tabId)
     },
     sendFrom,
     tellFromKoloft,

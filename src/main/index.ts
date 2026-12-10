@@ -516,19 +516,28 @@ function allSessions(): SessionInfo[] {
 
 const QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE = 12
 let nudgeLog: ((line: string) => void) | undefined
+function itsReplyWentToAStarterWhoseTabIsGone(tabId: string): boolean {
+  const starter = sessionCommand.starterItsReplyWentTo(tabId)
+  if (!starter) return false
+  const running = allSessions().some((s) => s.sessionId === starter && s.alive)
+  return !running && !sleepers.tabOf(starter)
+}
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
-  ownerHasUnsentWords: (tabId) => slashDeps.ownerHasUnsentWords(tabId),
+  ownerHasUnsentWords: (tabId) =>
+    slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
   ownerPressedEnterAt: (tabId) => enterPressedAt.get(tabId),
+  koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
   stopped: (tabId) => ({
     koloftsOwn: butlerSide(tabId),
     closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId),
-    openStarter: sessionCommand.openStarterOf(tabId),
-    itsStarterIsGone: sessionCommand.itsStarterIsGone(tabId)
+    replyWentElsewhere:
+      (attention.turnTakenElsewhere(tabId) || attention.turnIsItsStarters(tabId)) &&
+      !itsReplyWentToAStarterWhoseTabIsGone(tabId),
+    openStarter: sessionCommand.openStarterOf(tabId)
   }),
   note: (tabId, what) => {
     nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
@@ -5355,6 +5364,7 @@ const {
   setUpBrowserPartition,
   setUpExtensions,
   compositionDone,
+  userIsComposing,
   fileNotFoundHtml,
   HTML_HEADERS
 } = startedPlugins.workbench

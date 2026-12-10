@@ -84,6 +84,14 @@ function timesTold(backend: BackendId, home: string, nudge: Nudge): number {
 const timesToldToAsk = (backend: BackendId, home: string): number =>
   timesTold(backend, home, { ask: 'the-owner' })
 
+const notedOf =
+  (env: E2EEnv, sessionId: string) =>
+  (what: string): boolean => {
+    const log = path.join(env.userData, 'nudges.log')
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
+    return lines.some((l) => l.includes(sessionId) && l.endsWith(what))
+  }
+
 function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
   env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(ms)
 }
@@ -444,7 +452,10 @@ test.describe(() => {
           timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
         )
         await expect(starterRow).toHaveClass(/\bactive\b/)
-        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const noted = notedOf(env, helperSessionId)
+        expect(noted('told to report to its starter')).toBe(true)
+        expect(noted('told to ask the owner')).toBe(false)
         expect(await markOfTab(page, helperTab)).toMatchObject({ kind: 'turn-done' })
         await expect(
           page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
@@ -482,13 +493,8 @@ test.describe(() => {
         const helperRow = page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`)
         await expect(helperRow).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
         const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
-        const notedOfTheHelper = (): string[] => {
-          const log = path.join(env.userData, 'nudges.log')
-          const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
-          return lines.filter((l) => l.includes(helperSessionId))
-        }
-        const noted = (what: string) => (): boolean =>
-          notedOfTheHelper().some((l) => l.endsWith(what))
+        const notedOfTheHelper = notedOf(env, helperSessionId)
+        const noted = (what: string) => (): boolean => notedOfTheHelper(what)
         await expect
           .poll(noted('not told: its-reply-went-to-another-session'), {
             timeout: A_NUDGE_ARRIVES_WITHIN_MS
