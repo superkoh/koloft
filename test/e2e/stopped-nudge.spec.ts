@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
-import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
@@ -19,6 +19,7 @@ import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   newSessionInWith,
+  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -33,12 +34,21 @@ import {
 } from './helpers/p1'
 import {
   REMOTE_WS_NAME,
+  addRemoteWorkspace,
   agyReady,
   killFakeRemote,
   launchWithRemote,
-  machineHome
+  machineHome,
+  remoteKey
 } from './helpers/remote'
-import { installOnTheMachine, startRemoteTab } from './helpers/remoteTab'
+import {
+  EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
+  installOnTheMachine,
+  kindName,
+  koloftInSession,
+  startRemoteTab,
+  type TabKind
+} from './helpers/remoteTab'
 
 const LEFT_ALONE_FOR_MS = 3_000
 const LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS = 5 * LEFT_ALONE_FOR_MS
@@ -61,16 +71,17 @@ const WHAT_EACH_AGENT_WAS_TOLD: Record<BackendId, string> = {
 
 const A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS = '"'
 
-const toldToAskUpToItsFirstQuote = (backend: BackendId): string =>
-  nudgeWords({ ask: 'the-owner' }, agentManifest(backend).questionToolName).split(
-    A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS
-  )[0]
-
-function timesToldToAsk(backend: BackendId, home: string): number {
+function timesTold(backend: BackendId, home: string, nudge: Nudge): number {
   const file = path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend])
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-  return text.split(toldToAskUpToItsFirstQuote(backend)).length - 1
+  const upToItsFirstQuote = nudgeWords(nudge, agentManifest(backend).questionToolName).split(
+    A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS
+  )[0]
+  return text.split(upToItsFirstQuote).length - 1
 }
+
+const timesToldToAsk = (backend: BackendId, home: string): number =>
+  timesTold(backend, home, { ask: 'the-owner' })
 
 function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
   env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(ms)
@@ -134,8 +145,11 @@ function timesToldToAskAgain(backend: BackendId, home: string): number {
 const markOfSession = async (page: Page, sessionId: string) =>
   (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
 
+const markOfTab = async (page: Page, tabId: string) =>
+  (await pendingAttention(page)).find((e) => e.tabId === tabId)
+
 async function asksTheQuestionOfANudge(page: Page, tabId: string): Promise<string> {
-  const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
+  const mark = () => markOfTab(page, tabId)
   await expect
     .poll(async () => (await mark())?.questionOfANudge, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
     .toBe(true)
@@ -357,6 +371,85 @@ test.describe(() => {
     })
 })
 
+const stillRunsThereAfterKoloftQuits = (backend: BackendId): boolean =>
+  !agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+
+const EVERY_TAB_KIND: TabKind[] = [
+  { backend: 'claude', remote: false, install: () => {} },
+  ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE
+]
+
+const sessionAsMainSeesIt = async (page: Page, tabId: string) =>
+  (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+
+async function helperStartedBy(
+  page: Page,
+  starterTab: string,
+  backend: BackendId
+): Promise<string> {
+  const helper = async () =>
+    (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.alive && s.tabId !== starterTab && s.backendId === backend
+    )
+  await expect
+    .poll(() => terminalText(page, starterTab), { timeout: 90_000 })
+    .toContain('took a peer message')
+  await expect.poll(async () => (await helper())?.turnOver, { timeout: 60_000 }).toBe(true)
+  return (await helper())!.tabId
+}
+
+const A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS = 360_000
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session another session started, left alone after a turn the owner typed into it, is told to send its result to that session rather than to ask the owner, leaves the owner no red dot, and is not told a second time`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await ownerWatchesTheWindow(app, env)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        const home = kind.remote ? machineHome(env) : env.home
+
+        await doesATurnThatEndsAsUsual(page, helperTab)
+        await toldOnceAndNotAgain(() =>
+          timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
+        )
+        await expect(starterRow).toHaveClass(/\bactive\b/)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+        expect(await markOfTab(page, helperTab)).toMatchObject({ kind: 'turn-done' })
+        await expect(
+          page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
+        ).toHaveCount(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
 test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
@@ -532,7 +625,7 @@ test.describe(() => {
     })
 
   for (const backend of SESSION_BACKENDS) {
-    const keepsRunningThere = backend !== 'codex'
+    const keepsRunningThere = stillRunsThereAfterKoloftQuits(backend)
     test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
       env
     }) => {
@@ -586,37 +679,38 @@ test.describe(() => {
     })
   }
 
-  test('a session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it', async ({
-    env
-  }) => {
-    nudgesAfter(env)
-    installOnTheMachine(env, 'claude')
-    const told = (): number => timesToldToAskAgain('claude', machineHome(env))
-    let sessionId = ''
-    const first = await launchWithRemote(env)
-    try {
-      asksWhenKoloftSpeaks(machineHome(env), 'claude')
-      const tabId = await startRemoteTab(first.page, env, 'claude')
-      await doesATurnThatEndsAsUsual(first.page, tabId)
-      await startSessionIn(first.page, 'ws-a')
-      sessionId = await asksTheQuestionOfANudge(first.page, tabId)
-    } finally {
-      await quitAndClose(first.app)
-    }
+  for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
+    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      installOnTheMachine(env, backend)
+      const told = (): number => timesToldToAskAgain(backend, machineHome(env))
+      let sessionId = ''
+      const first = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(first.page, env, backend)
+        await doesATurnThatEndsAsUsual(first.page, tabId)
+        await startSessionIn(first.page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+        sessionId = await asksTheQuestionOfANudge(first.page, tabId)
+      } finally {
+        await quitAndClose(first.app)
+      }
 
-    const { app, page } = await launchWithRemote(env)
-    try {
-      const row = wsRows(page, REMOTE_WS_NAME).first()
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
-      await row.click()
-      await expect
-        .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
-        .toBe('approval')
-      await expect(row.locator(RED_DOT)).toHaveCount(1)
-      await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-      expect(told()).toBe(0)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const row = wsRows(page, REMOTE_WS_NAME).first()
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
+        await row.click()
+        await expect
+          .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
+          .toBe('approval')
+        await expect(row.locator(RED_DOT)).toHaveCount(1)
+        await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        expect(told()).toBe(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 })

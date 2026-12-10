@@ -1,10 +1,11 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
+  type AgentName,
   centerTerm,
   closeKeptTab,
   closeMenu,
@@ -16,6 +17,7 @@ import {
   landsOnTheButler,
   layoutOnDisk,
   menuItemTexts,
+  newSessionInWith,
   openMenu,
   openSessionTerminal,
   openWorktreeSession,
@@ -44,6 +46,10 @@ import {
   sessionWorkbenchOnDisk,
   wbTabs
 } from './helpers/workbench'
+import { agyReady, killFakeRemote, launchWithRemote, REMOTE_WS_NAME } from './helpers/remote'
+import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, startRemoteTab } from './helpers/remoteTab'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
+import type { BackendId } from '../../src/shared/types'
 
 const SILENCE_LONGER_THAN_TWO_LIVENESS_SWEEPS_OF_2500_MS = 8000
 const ROOM_FOR_A_WRONG_REMOVAL_OR_REBIND_MS = 5000
@@ -52,6 +58,7 @@ const ROOM_FOR_A_LATER_TRANSITION_MS = 3000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const NO_SLEEP_DURING_THE_CHECKS_MS = 600_000
+const ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS = 10_000
 const BIND_LATER_THAN_THE_QUIT_MS = 15_000
 const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
@@ -62,6 +69,34 @@ function openTabsOnDisk(env: E2EEnv): unknown {
   } catch {
     return null
   }
+}
+
+async function launchBooted(env: E2EEnv): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await launchApp(env)
+  const page = await app.firstWindow()
+  await waitBooted(page)
+  return { app, page }
+}
+
+async function startLocalTab(page: Page, backend: BackendId): Promise<void> {
+  const row = wsRows(page, 'ws-a').first()
+  await newSessionInWith(page, 'ws-a', BACKEND_LABEL[backend] as AgentName)
+  if (backend === 'agy') {
+    await agyReady(page)
+    await runIn(page, centerTerm(page), 'first words')
+    await expect(row.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 60_000 })
+  } else await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+async function liveSessionIn(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.tabId === tabId && s.alive && s.sessionId)?.sessionId
+}
+
+async function aliveTabs(page: Page): Promise<string[]> {
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.filter((s) => s.alive).map((s) => s.tabId)
 }
 
 async function startSession(
@@ -691,6 +726,81 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       }
     })
   }
+
+  test.describe('T-LIFE-09 on every other kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
+      for (const ending of ['quits', 'crashes'] as const) {
+        test(`T-LIFE-09: a ${kindName(kind)} tab asleep when Koloft ${ending} is still asleep when it opens again, with no agent started for it, and clicking it wakes the same session in that one row`, async ({
+          env
+        }) => {
+          test.setTimeout(300_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+          env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+          const launch = (): Promise<{ app: ElectronApplication; page: Page }> =>
+            kind.remote ? launchWithRemote(env) : launchBooted(env)
+          const sleeperWs = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+          const sleeper = (page: Page): Locator => wsRows(page, sleeperWs).first()
+          const other = (page: Page): Locator => wsRows(page, 'ws-b').first()
+          let sessionId: string | undefined
+
+          const first = await launch()
+          try {
+            const { page } = first
+            if (kind.remote) await startRemoteTab(page, env, kind.backend)
+            else await startLocalTab(page, kind.backend)
+            await expect.poll(() => liveSessionIn(page, sleeper(page))).toBeTruthy()
+            sessionId = await liveSessionIn(page, sleeper(page))
+            await startSessionIn(page, 'ws-b')
+            await expect(other(page)).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 30_000 })
+            await other(page).click()
+            await expect
+              .poll(() => openTabsOnDisk(env), { timeout: 60_000 })
+              .toMatchObject({
+                tabs: expect.arrayContaining([
+                  expect.objectContaining({ sessionId, kind: kind.backend, asleep: true })
+                ])
+              })
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/)
+            if (ending === 'crashes') process.kill(first.app.process().pid!, 'SIGKILL')
+            else await quitAndClose(first.app)
+          } finally {
+            await first.app.close().catch(() => {})
+          }
+
+          env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_DURING_THE_CHECKS_MS)
+          const second = await launch()
+          try {
+            const { page } = second
+            await expect(other(page)).toHaveClass(/\bactive\b/, { timeout: 30_000 })
+            await expect(other(page)).toHaveClass(/\bst-(working|waiting|idle)\b/, {
+              timeout: 30_000
+            })
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+            const otherTab = await other(page).getAttribute('data-tab-id')
+            await page.waitForTimeout(ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS)
+            await expect(sleeper(page)).toHaveClass(/\bst-idle\b/)
+            await expect(sleeper(page)).not.toHaveClass(/\b(active|cold)\b/)
+            expect(await aliveTabs(page)).toEqual([otherTab])
+
+            await sleeper(page).click()
+            await expect
+              .poll(() => liveSessionIn(page, sleeper(page)), { timeout: 90_000 })
+              .toBe(sessionId)
+            await expect(sleeper(page)).toHaveClass(/\bactive\b/)
+            await expect(sleeper(page)).toHaveClass(/\bst-(working|waiting|idle)\b/, {
+              timeout: 60_000
+            })
+            await expect(wsRows(page, sleeperWs)).toHaveCount(1)
+            expect(await aliveTabs(page)).toHaveLength(2)
+          } finally {
+            await quitAndClose(second.app)
+          }
+        })
+      }
+  })
 
   for (const ending of ['quits', 'crashes'] as const) {
     test(`a session still resuming when Koloft ${ending} — not yet bound — comes back running when Koloft opens again`, async ({
