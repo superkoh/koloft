@@ -273,7 +273,7 @@ function harness(
     },
     answer: async (tabId, reply, { byASession, sayAsItsOwnMessage }) => {
       answers.push({ tabId, reply, byASession })
-      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage!)
+      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
     },
     undelivered: (callerTab, target, why) => {
       undelivered.push({ callerTab, name: target.name, why })

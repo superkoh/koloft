@@ -384,7 +384,11 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
-  answer(tabId: string, reply: string, reader: AnswerReader): Promise<string | undefined>
+  answer(
+    tabId: string,
+    reply: string,
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>>
+  ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
     callerTab: string,
