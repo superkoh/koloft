@@ -407,9 +407,12 @@ const typedPrompt = (line: string | Buffer): TypedPrompt | undefined => {
     : undefined
 }
 
+const NO_TURN_YET = /^no rollout found for thread id /
+
 // CODEX§16
 const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
-  if (resumed?.error !== undefined) return new Set()
+  const refused = record(resumed?.error)
+  if (refused.code === -32600 && NO_TURN_YET.test(String(refused.message))) return new Set()
   const turns = record(record(resumed?.result).thread).turns
   if (!Array.isArray(turns)) return undefined
   return new Set(
@@ -586,7 +589,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     for (const [id, prompt] of this.promptsNotAnswered) {
       if (!arrived || prompt.threadId !== this.threadId || arrived.has(prompt.clientId))
         this.promptsNotAnswered.delete(id)
-      else this.send(prompt.line)
+      else if (this.ws?.readyState === WebSocket.OPEN) this.send(prompt.line)
     }
   }
 
@@ -608,9 +611,10 @@ export class MachineCodexUpstream implements CodexUpstream {
         return
       }
       if (method === 'account/login/completed') this.loginCompleted?.()
+      // CODEX§16
       if (method === 'thread/started') {
-        const id = record(record(read.parse().params).thread).id
-        if (typeof id === 'string') this.threadId = id
+        const thread = record(record(read.parse().params).thread)
+        if (typeof thread.id === 'string' && thread.ephemeral !== true) this.threadId = thread.id
       }
       this.frame(read)
     } catch (error) {

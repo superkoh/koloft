@@ -476,6 +476,10 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'))
     upstream.write(JSON.stringify({ method: 'initialized' }))
     machine.send({ method: 'thread/started', params: { thread: { id: 'thread-1' } } })
+    machine.send({
+      method: 'thread/started',
+      params: { thread: { id: 'title-thread', ephemeral: true } }
+    })
     reached.forEach(write)
     await vi.waitFor(() => expect(machine.got).toHaveLength(2 + reached.length))
 
@@ -508,7 +512,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   ]
 
   // CODEX§16
-  it('sends again, over the new line and before what the screen typed after it, a prompt typed while the old ssh line was dying, and not one the resumed thread already holds', async () => {
+  it("sends again, over the new line and before what the screen typed after it, a prompt typed while the old ssh line was dying, and not one the resumed thread already holds; the thread resumed is the person's, not the TUI's title thread", async () => {
     const drop = await typeWhileTheLineDies(['reached-the-machine'], ['typed-into-the-dying-line'])
     drop.answerResumeThenType({
       result: { thread: { turns: [{ items: [{ clientId: 'reached-the-machine' }] }] } }
@@ -525,5 +529,13 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(5))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen(drop.prompt('first-prompt')))
+  }, 15_000)
+
+  // CODEX§16
+  it('does not send a prompt again when the resume fails for any other reason, as the machine may already hold it', async () => {
+    const drop = await typeWhileTheLineDies([], ['maybe-arrived'])
+    drop.answerResumeThenType({ error: { code: -32603, message: 'internal error' } })
+    await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
+    expect(drop.afterTheDrop()).toEqual(rejoinedThen())
   }, 15_000)
 })

@@ -3031,12 +3031,14 @@ string, last in its item, 2 of 2 runs, each on a new tab.
 **What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
 codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
 `CODEX_HOME` whose model provider was a local HTTP server that never answered (no
-account); one run each.
+account); one run of each case unless a bullet says more.
 - A real TUI on `--remote` behind a logging relay: Enter on an idle thread sent
   `turn/start`, and Enter while that turn ran sent `turn/steer` with `expectedTurnId` set
   to it. Both carried a fresh `clientUserMessageId` (a UUID); the TUI's own title turn on
   a temporary thread sent `null`. The server's `userMessage` item for the `turn/start`
-  carried that id as `clientId`.
+  carried that id as `clientId`. The `thread/started` of that title thread, sent to the
+  same connection after the person's, had `ephemeral: true` and `threadSource:
+  "thread_title"`; the person's had `ephemeral: false` and `"user"` (2 runs).
 - A Node client sent `turn/start` and `turn/steer` (each with a `clientUserMessageId`),
   then `ws.terminate()`d. A second connection's `thread/resume` answered `active` with
   the running turn `inProgress` and its `userMessage` (`clientId` kept). The steer,
@@ -3060,6 +3062,10 @@ account); one run each.
     `thread/turns/list` and `thread/items/list`." The steer sent again was answered
     `-32600 "no active turn to steer"`, and the TUI at once sent a `turn/start` with the
     same text, which ran; its next Enter went out as `turn/steer` of that new turn.
+  - The same with nothing typed while frames were stopped: after the relay's own
+    `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
+    went out as `turn/steer` of it; refused the same way, the TUI sent the words as
+    `turn/start`.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
