@@ -160,10 +160,34 @@ async function unpackGcm(tmp, dir) {
   fs.writeFileSync(path.join(dir, 'LICENSE'), license)
 }
 
+// ADR-0057
+async function unpackNode(tmp, dir) {
+  const { version, macArm64Sha256 } = release.node
+  const name = `node-v${version}-darwin-arm64`
+  const tarball = await download(
+    `https://nodejs.org/dist/v${version}/${name}.tar.gz`,
+    macArm64Sha256
+  )
+  fs.writeFileSync(path.join(tmp, 'node.tar.gz'), tarball)
+  execFileSync('tar', [
+    '-xzf',
+    path.join(tmp, 'node.tar.gz'),
+    '-C',
+    tmp,
+    `${name}/bin/node`,
+    `${name}/LICENSE`
+  ])
+  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true })
+  fs.copyFileSync(path.join(tmp, name, 'bin', 'node'), path.join(dir, 'bin', 'node'))
+  fs.chmodSync(path.join(dir, 'bin', 'node'), 0o755)
+  fs.copyFileSync(path.join(tmp, name, 'LICENSE'), path.join(dir, 'LICENSE'))
+}
+
 async function fetchVendor() {
   await refresh('gh', release.gh.version, unpackGh)
   await refresh('git', release.git.dugiteTag, unpackGit)
   await refresh('gcm', release.gcm.version, unpackGcm)
+  await refresh('node', release.node.version, unpackNode)
 }
 
 exports.default = fetchVendor

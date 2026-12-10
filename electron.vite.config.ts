@@ -15,7 +15,15 @@ const license = { fileName: '.vite/license.json' }
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    build: { license },
+    build: {
+      license,
+      rollupOptions: {
+        input: {
+          boot: resolve(__dirname, 'src/main/boot.ts'),
+          index: resolve(__dirname, 'src/main/index.ts')
+        }
+      }
+    },
     resolve: {
       alias: {
         ...alias,

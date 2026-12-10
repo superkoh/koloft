@@ -5,11 +5,18 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
-import { bundlePath, compileCacheIn, EXEC_MARKER, type StatuslinePaths } from './statuslineParts'
+import {
+  bundlePath,
+  compileCacheIn,
+  EXEC_MARKER,
+  shippedNode,
+  type StatuslinePaths
+} from './statuslineParts'
 
 export {
   bundlePath,
   EXEC_MARKER,
+  shippedNode,
   statusLineSetting,
   unpackedModulePath,
   type StatusLineSetting,
@@ -129,8 +136,8 @@ exit $rc
 
 function localWrapperScript(config: string, cacheDir: string): string {
   return wrapperScript({
-    head: `${EXEC_MARKER}${process.execPath}\nexport ELECTRON_RUN_AS_NODE=1`,
-    node: shq(process.execPath),
+    head: `${EXEC_MARKER}${process.execPath}`,
+    node: shq(shippedNode()),
     bundle: shq(bundlePath()),
     config: shq(config),
     cacheDir: shq(cacheDir)

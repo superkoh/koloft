@@ -5,6 +5,7 @@ import {
   bundlePath,
   compileCacheIn,
   EXEC_MARKER,
+  shippedNode,
   type StatuslinePaths
 } from '../../../main/statuslineParts'
 import { AGY_COST_ENV } from './agyHooks'
@@ -59,12 +60,11 @@ export function setupAgyStatusline(paths: StatuslinePaths): string {
     wrapper,
     `#!/usr/bin/env bash
 ${EXEC_MARKER}${process.execPath}
-export ELECTRON_RUN_AS_NODE=1
 # PLATFORM§36
 export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
 [ -d "$(pwd -P 2>/dev/null)" ] || cd / 2>/dev/null
 [ -n "$COLUMNS" ] && export CCSTATUSLINE_WIDTH="$COLUMNS"
-exec ${shq(process.execPath)} ${shq(script)} ${shq(bundlePath())} ${shq(paths.config)}
+exec ${shq(shippedNode())} ${shq(script)} ${shq(bundlePath())} ${shq(paths.config)}
 `,
     { mode: 0o755 }
   )

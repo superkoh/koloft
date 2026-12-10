@@ -3438,6 +3438,9 @@ Gateway (the live connection that pushes events):
   headless Chrome's CDP endpoint, outside and inside `codex app-server`'s `command/exec`
   (Codex CLI 0.162.0).
 
+Koloft dependents: none since the packaged app's `RunAsNode` fuse went off (§83);
+playwright-cli runs on the Node Koloft ships (ADR-0057), where neither trap applies.
+
 ## §43 Node `fs.renameSync` onto a symbolic link
 
 - **A rename onto a path that is a symbolic link replaces the link, not the file it points
@@ -4778,3 +4781,31 @@ waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder 
 
 Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
 `<repo>/.local-verify/batch`, beside the git folder, not inside it.
+
+## §83 Electron fuses on a packaged app
+
+- **With `RunAsNode` off, `ELECTRON_RUN_AS_NODE=1` starts the app itself.** The binary
+  ignores the variable and boots as usual, with the script path as one more argument; it
+  does not fail. Anything that still execs the app binary expecting plain Node starts a
+  second copy of the app.
+- **With `EnableNodeOptionsEnvironmentVariable` off, `NODE_EXTRA_CA_CERTS` is taken out of
+  the process environment at startup**, not only ignored: `process.env` no longer has it,
+  and `/usr/bin/env` run from main does not see it either. A value main writes back into
+  `process.env` afterwards does reach the children it starts, and
+  `tls.setDefaultCACertificates` (Node 24) puts extra roots back for main's own `https`
+  and `fetch`. `/bin/launchctl getenv NAME` prints the value launchd hands to apps the
+  Finder or Dock opens.
+- **`app.commandLine.removeSwitch('remote-debugging-port')` in main's first lines keeps
+  the DevTools port shut** even when the switch is on the command line; no fuse covers it.
+- **`EnableEmbeddedAsarIntegrityValidation` checks the archive header** (and the blocks it
+  lists) against `ElectronAsarIntegrity` in `Info.plist`: bytes changed inside the header
+  stop the app at once, bytes appended after the last file do not.
+- **`OnlyLoadAppFromAsar`** makes the app refuse an `app` folder put where `app.asar`
+  was; without it Electron 43 ran that folder's `main.js`.
+- **`codesign` rewrites a Mach-O file's bytes**, so a digest taken before signing does
+  not match the signed file; `codesign --deep -s -` on the app (what `@electron/fuses`'
+  `resetAdHocDarwinSignature` runs) re-signs the frameworks and helper apps.
+- Measured 2026-12-10 on macOS 27.2 with Electron 43.9.1 (Node 24.23.0), the fuses set by
+  `@electron/fuses` 1.8.0 on a copy of `node_modules/electron` and on an
+  `electron-builder --dir` build; the round-3 identity probes (2026-12-09, a tart VM)
+  measured the same for the header and the debugging port.

@@ -27,6 +27,17 @@ export function unpackedModulePath(...parts: string[]): string {
     : raw
 }
 
+export function vendorPath(name: string): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, name)
+    : path.join(__dirname, '..', '..', 'vendor', name)
+}
+
+// ADR-0057
+export function shippedNode(): string {
+  return path.join(vendorPath('node'), 'bin', 'node')
+}
+
 export function bundlePath(): string {
   return unpackedModulePath('ccstatusline', 'dist', 'ccstatusline.js')
 }

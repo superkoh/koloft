@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
@@ -8,12 +7,7 @@ import {
   dirsAnotherGitMayBeIn
 } from './commandLineTools'
 import { writeExecutable } from './playwrightCli'
-
-function vendorPath(name: string): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, name)
-    : path.join(__dirname, '..', '..', 'vendor', name)
-}
+import { vendorPath } from './statuslineParts'
 
 // PLATFORM§44
 export function bundledGhDir(): string | undefined {

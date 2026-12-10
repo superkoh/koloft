@@ -7,11 +7,12 @@ import { exec, git } from './exec.mjs'
 const SCRIPT_COPIES_KEPT = 3
 export const BATCH_CHECKOUT_FOLDER = '.local-verify'
 
+const PINNED_DEPS = ['package-lock.json', path.join('scripts', 'vendor-release.json')]
+
 function lockHash(dir) {
-  return crypto
-    .createHash('sha256')
-    .update(fs.readFileSync(path.join(dir, 'package-lock.json')))
-    .digest('hex')
+  const hash = crypto.createHash('sha256')
+  for (const file of PINNED_DEPS) hash.update(fs.readFileSync(path.join(dir, file)))
+  return hash.digest('hex')
 }
 
 function keepOutOfStatus(commonDir) {
@@ -42,7 +43,7 @@ export async function ensureDeps(dir, { run = exec, log = console.log } = {}) {
   const had = fs.existsSync(installedFor) ? fs.readFileSync(installedFor, 'utf8') : null
   if (had === wanted && fs.existsSync(path.join(dir, 'node_modules'))) return
   log(
-    `Installing node_modules in ${dir} (package-lock.json ${had ? 'changed' : 'never installed'}) …`
+    `Installing node_modules in ${dir} (${PINNED_DEPS.join(' or ')} ${had ? 'changed' : 'never installed'}) …`
   )
   fs.rmSync(installedFor, { force: true })
   const logFile = path.join(gitDir, 'local-verify-deps.log')
