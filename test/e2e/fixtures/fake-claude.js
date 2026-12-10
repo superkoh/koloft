@@ -799,13 +799,21 @@ function openEnvRoutingPastShimToRecordingFakeOpen() {
 // CC§11
 const peerSocket = path.join(require('os').tmpdir(), `kfc-${process.pid}.sock`)
 const peerEntry = path.join(home, '.claude', 'sessions', `${process.pid}.json`)
-function registerPeer() {
-  const procStart = cp
+function startAsClaudeWritesIt() {
+  const stat = `/proc/${process.pid}/stat`
+  if (fs.existsSync(stat)) {
+    const text = fs.readFileSync(stat, 'utf8')
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19]
+  }
+  return cp
     .execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
       env: { ...process.env, TZ: 'UTC' }
     })
     .toString()
     .trim()
+}
+function registerPeer() {
+  const procStart = startAsClaudeWritesIt()
   const name = argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
