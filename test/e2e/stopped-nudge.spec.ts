@@ -890,3 +890,138 @@ test.describe(() => {
       }
     })
 })
+
+const A_MESSAGE = 'a message for you'
+const A_MESSAGE_GOES_IN_WITHIN_MS = 30_000
+
+async function tookTheMessage(
+  page: Page,
+  tabId: string,
+  home: string,
+  backend: BackendId
+): Promise<boolean> {
+  if (backend === 'codex') {
+    const wire = path.join(home, WHAT_EACH_AGENT_WAS_TOLD.codex)
+    const text = fs.existsSync(wire) ? fs.readFileSync(wire, 'utf8') : ''
+    return /Codex fixture answered: \(From the session [^\n]*a message for you/.test(text)
+  }
+  const shown = await terminalText(page, tabId)
+  return shown.includes(
+    backend === 'claude' ? 'took a peer message' : 'Answer to: (From the session'
+  )
+}
+
+function timesNoted(env: E2EEnv, sessionId: string, what: string): number {
+  const log = path.join(env.userData, 'nudges.log')
+  const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
+  return lines.filter((l) => l.includes(sessionId) && l.endsWith(what)).length
+}
+
+async function koloftSends(page: Page, from: string, sessionId: string): Promise<void> {
+  expect(await koloftInSession(page, from, `session send ${sessionId} ${A_MESSAGE}`)).toBe('0')
+}
+
+function messageSocketOf(home: string, sessionId: string): string {
+  const registry = path.join(home, '.claude', 'sessions')
+  const entry = fs
+    .readdirSync(registry)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(fs.readFileSync(path.join(registry, f), 'utf8')))
+    .find((e) => e.sessionId === sessionId)
+  return entry.messagingSocketPath
+}
+
+async function aMessageClosesTheNudgesQuestion(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  home: string,
+  tabId: string,
+  sends: (sessionId: string) => Promise<void>
+): Promise<void> {
+  const sessionId = await asksTheQuestionOfANudge(page, tabId)
+  fs.rmSync(path.join(home, `fake-${backend}-asks-when-koloft-speaks`), { force: true })
+  await sends(sessionId)
+  await expect
+    .poll(() => tookTheMessage(page, tabId, home, backend), {
+      timeout: A_MESSAGE_GOES_IN_WITHIN_MS
+    })
+    .toBe(true)
+  expect(timesNoted(env, sessionId, 'its question was closed for a message')).toBe(1)
+  await expect
+    .poll(() => timesNoted(env, sessionId, 'told to ask the owner'), {
+      timeout: A_NUDGE_ARRIVES_WITHIN_MS
+    })
+    .toBe(2)
+}
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session showing the question a nudge had it ask, sent a message by another session, has that question closed so the message goes in at once, and is told to ask again once that turn ends`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      seedSettings(env, { hintsOff: true })
+      asksWhenKoloftSpeaks(env.home, backend)
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await aMessageClosesTheNudgesQuestion(
+          page,
+          env,
+          backend,
+          env.home,
+          tabId,
+          async (sessionId) => {
+            await startSessionIn(page, 'ws-b')
+            const from = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+            if (backend !== 'claude') return koloftSends(page, from, sessionId)
+            const socket = messageSocketOf(env.home, sessionId)
+            await typeInto(page, from, `/send-message uds:${socket} ${A_MESSAGE}\r`)
+          }
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine showing the question a nudge had it ask, sent a message by another session, has that question closed so the message goes in at once, and is told to ask again once that turn ends`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(page, env, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await aMessageClosesTheNudgesQuestion(
+          page,
+          env,
+          backend,
+          machineHome(env),
+          tabId,
+          async (sessionId) => {
+            await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+            const from = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+            await koloftSends(page, from, sessionId)
+          }
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})

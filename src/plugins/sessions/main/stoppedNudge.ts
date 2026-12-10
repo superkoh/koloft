@@ -28,7 +28,8 @@ type WhyNotNudged =
   | 'its-reply-went-to-another-session'
   | 'its-reply-went-to-its-open-starter'
 
-type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-work'
+type WhyHeld =
+  'working-or-asking' | 'owner-has-unsent-words' | 'a-message-is-on-its-way' | 'waits-on-other-work'
 
 function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.koloftsOwn) return 'koloft-own-session'
@@ -61,6 +62,7 @@ export interface StoppedNudgeDeps {
   ownerHasUnsentWords(tabId: string): boolean
   ownerSentAPromptAt(tabId: string): number | undefined
   koloftSpokeToItAt(tabId: string): number | undefined
+  aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(tabId: string): boolean
   stopped(tabId: string): StoppedSession
   tell(tabId: string, nudge: Nudge): Promise<boolean>
@@ -181,6 +183,19 @@ export class StoppedNudge {
     return { onlyAnsweredANudge }
   }
 
+  questionClosedForAMessage(tabId: string): void {
+    this.toldAt.delete(tabId)
+    this.startedByANudge.delete(tabId)
+    this.askedInItsTurn.delete(tabId)
+    this.itsAskIsANudges.delete(tabId)
+    this.d.note(tabId, 'its question was closed for a message')
+  }
+
+  leftWithoutItsQuestion(tabId: string): void {
+    this.d.note(tabId, 'the message its question was closed for did not arrive')
+    this.quietSince.set(tabId, this.d.now())
+  }
+
   willNudge(tabId: string): boolean {
     if (this.toldJustNow(tabId)) return true
     return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
@@ -201,6 +216,7 @@ export class StoppedNudge {
   private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
     if (status !== 'waiting' && status !== 'idle') return 'working-or-asking'
     if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
+    if (this.d.aMessageIsOnItsWay(tabId)) return 'a-message-is-on-its-way'
     if (this.d.waitsOnAnother(tabId)) return 'waits-on-other-work'
     return null
   }
