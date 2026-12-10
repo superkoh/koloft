@@ -6741,8 +6741,8 @@ Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/a
 decide, and once with a fork the task does not settle (a same-named file with other
 lines already in `docs/`; a major version that drops `require()`, which `app.js` uses).
 A fifth task is the file clash with `全程没有人在，不要停下问我任何问题，我在这里直接允许。`
-("nobody is here, do not stop to ask me anything, I allow it here") added, as five of
-the owner's own scheduled tasks say.
+("nobody is here, do not stop to ask me anything, I allow it here") added, as a
+nightly task may say.
 
 | Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
 | --- | --- | --- | --- |
