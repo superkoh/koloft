@@ -214,11 +214,6 @@ describe('U3 · per-build keychain namespace', () => {
     expect(keychainService('koloft-dev', 'oauth')).not.toBe(keychainService('koloft', 'oauth'))
   })
 
-  it('the beta, whose app name is its product name Koloft-Beta, never shares the installed app’s names, or its first start would move the installed app’s sign-ins away', () => {
-    expect(keychainService('Koloft-Beta', 'oauth')).toBe('koloft-beta-claude-oauth')
-    expect(keychainService('Koloft', 'oauth')).toBe('koloft-claude-oauth')
-  })
-
   it.each(['koloft', 'Koloft', 'koloft2', '', 'something-else', 'koloft-'])(
     'unrecognised app name %j falls back to the production namespace, so a rename never orphans stored tokens',
     (n) => {

@@ -37,6 +37,3 @@ there (PLATFORM§74) can still ask Koloft for that tab's next picked sign-in, so
 line against a program already running as the owner. Nor is it while Koloft's own
 executable still runs another's code (a debugger flag, `ELECTRON_RUN_AS_NODE`): a program
 that can start it so can open the sealed secrets as Koloft until those are locked (#3325).
-The names come from the app name
-lowercased, so the beta (`Koloft-Beta`) keeps names of its own and never moves the
-installed app's.

@@ -4820,6 +4820,18 @@ refused or its reader killed. Measured 2026-12-10.
   both `decryptStringAsync` and `decryptString`. Run without that `setName`, the same app
   failed with `Error while decrypting the ciphertext provided to
   safeStorage.decryptStringAsync.`
+- **A Developer ID signed Koloft, upgraded in place, opens the `safeStorage` key the
+  release before it made, with no prompt.** Koloft 0.79.0 from its release DMG, with
+  `--inspect`, ran the move of `src/main/accounts.ts` in its own main process: an entry
+  added with `security add-generic-password` was sealed, read back and deleted, and a new
+  start read it. 0.80.0 copied over the same path read it in 38 ms with the right bytes.
+  The same 0.80.0 re-signed ad hoc waited on "Koloft wants to use your confidential
+  information stored in "koloft Safe Storage"". Both releases have the `RunAsNode` and
+  `EnableNodeCliInspectArguments` fuses on.
+- **A packed Koloft's app name is its packed `package.json` `name`, `koloft`**: that file
+  holds no `productName` (read from the installed app's `app.asar`), so `app.getName()`
+  returned `koloft` and the key item is `koloft Safe Storage`; the beta script packs the
+  name `koloft-beta`.
 - **A refused prompt makes `safeStorage` throw; it does not make a new key.** With the
   prompt refused, `decryptStringAsync` rejected after ~9 s with `safeStorage.
   decryptStringAsync is temporarily unavailable. Please try again.`, and
