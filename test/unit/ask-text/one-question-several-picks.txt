@@ -64,24 +64,24 @@ this ask's id: Claude Code's hook reported an ask (id 1)
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "\u001b[A" "1" "3" "\t" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "\u001b[A" "1" "3" "\t" "\r"
 --- answered "1, 3" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "\u001b[A" "1" "3" "\t" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "\u001b[A" "1" "3" "\t" "\r"
 --- replied "Cheese" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "\u001b[A" "1" "\t" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "\u001b[A" "1" "\t" "\r"
 --- answered "Cheese" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "\u001b[A" "1" "\t" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "\u001b[A" "1" "\t" "\r"
 --- replied "Anchovies" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "Anchovies" "\t" "\r" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "Anchovies" "\u001b[A" "\t" "\r"
 --- answered "Anchovies" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "\u0015" "Anchovies" "\t" "\r" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u001b[A" "x" "\u0015" "Anchovies" "\u001b[A" "\t" "\r"
 --- replied "no" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)

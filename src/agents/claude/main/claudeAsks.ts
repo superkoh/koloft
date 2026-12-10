@@ -124,13 +124,14 @@ export function hookAnswer(
 }
 
 // CC§14
-function drawsTabs(qs: Question[]): boolean {
+function endsWithASubmit(qs: Question[]): boolean {
   return qs.length !== 1 || qs[0]!.picksSeveral
 }
 
 // CC§14
 const NEXT_QUESTION_AFTER_TICKS = '\t'
 const SUBMIT_ON_THE_REVIEW_PAGE = '1'
+const SUBMIT_A_LONE_MANY_PICK_QUESTION = '\r'
 const SHIFT_TAB = 'Shift-Tab'
 const PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK = 2
 
@@ -146,20 +147,24 @@ function takesSeveralPicks(p: AskPayload): boolean {
 // CC§14
 function backToTheFirstQuestion(qs: Question[]): string[] {
   const toTheBottomRow = Math.max(...qs.map((q) => q.options.length + rowsUnderTheOptions(q)))
-  const ontoAnOption = Math.max(...qs.map(rowsUnderTheOptions))
-  const pass = [
+  const ontoAnOptionOfEachKindOfQuestion = [...new Set(qs.map(rowsUnderTheOptions))]
+  const pass = ontoAnOptionOfEachKindOfQuestion.flatMap((ups) => [
     ...presses('Down', toTheBottomRow),
-    ...presses('Up', ontoAnOption),
+    ...presses('Up', ups),
     ...presses(SHIFT_TAB, qs.length)
-  ]
+  ])
   return Array<string[]>(PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK).fill(pass).flat()
 }
+
+// CC§14
+const A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD = 'x'
 
 // CC§14
 function emptyTheOwnWordsField(q: Question): string[] {
   return [
     ...presses('Down', q.options.length + rowsUnderTheOptions(q)),
     ...presses('Up', rowsUnderTheOptions(q) - 1),
+    A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD,
     CLEAR_TO_LINE_START
   ]
 }
@@ -172,13 +177,14 @@ function intoTheFieldOfAFreshQuestion(q: Question): string[] {
 // CC§14
 function questionKeys(q: Question, line: string, emptyItFirst: boolean): string[] {
   const picks = picksFor(q, line)
-  const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
   if (picks) {
     const ontoAnOption = emptyItFirst ? [...emptyTheOwnWordsField(q), ...presses('Up', 1)] : []
+    const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
     return [...ontoAnOption, ...picks.map(String), ...moveOn]
   }
   const intoTheField = emptyItFirst ? emptyTheOwnWordsField(q) : intoTheFieldOfAFreshQuestion(q)
-  return [...intoTheField, ...typedPieces(line), ...moveOn, '\r']
+  const moveOn = q.picksSeveral ? [...presses('Up', 1), NEXT_QUESTION_AFTER_TICKS] : ['\r']
+  return [...intoTheField, ...typedPieces(line), ...moveOn]
 }
 
 // CC§14
@@ -212,9 +218,10 @@ export function claudeKeysFor(
     const answers = qs.flatMap((q, i) =>
       questionKeys(q, lines[i]!, keysPressedSinceAsked || i === 0)
     )
-    if (!drawsTabs(qs)) return { keys: answers }
+    if (!endsWithASubmit(qs)) return { keys: answers }
     const wayBack = keysPressedSinceAsked ? backToTheFirstQuestion(qs) : []
-    return { keys: [...wayBack, ...answers, SUBMIT_ON_THE_REVIEW_PAGE] }
+    const submit = qs.length === 1 ? SUBMIT_A_LONE_MANY_PICK_QUESTION : SUBMIT_ON_THE_REVIEW_PAGE
+    return { keys: [...wayBack, ...answers, submit] }
   }
   if (p.tool_name === 'ExitPlanMode' && YES.test(text))
     return { keys: [...emptyThePlanFeedbackRowFromAnyRow(), ...keysFor([SHIFT_TAB])] }

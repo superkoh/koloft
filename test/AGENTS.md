@@ -122,9 +122,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     reply of `line 1` … `line <n>`), `/ask <question>|<option>|…` (more questions after
     `||`; a question starting `+` takes several picks; the dialog takes CC's keys, one
     per read: Down and Up move its highlight over the options, the own-words row and
-    the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
+    the chat row as 2.1.337's do, a digit on the own-words row is typed there and Ctrl+U
     empties it, Shift+Tab on an option row or the review page goes back a question,
-    CC§14) and `/bash <command>`
+    `1` or Enter on the review page sends, CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
     on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
