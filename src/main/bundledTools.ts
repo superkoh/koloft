@@ -7,7 +7,7 @@ import {
   dirsAnotherGitMayBeIn
 } from './commandLineTools'
 import { writeExecutable } from './playwrightCli'
-import { vendorPath } from './statuslineParts'
+import { vendorPath } from './shippedFiles'
 
 // PLATFORM§44
 export function bundledGhDir(): string | undefined {

@@ -5,20 +5,13 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
-import {
-  bundlePath,
-  compileCacheIn,
-  EXEC_MARKER,
-  shippedNode,
-  type StatuslinePaths
-} from './statuslineParts'
+import { shippedNode } from './shippedFiles'
+import { bundlePath, compileCacheIn, EXEC_MARKER, type StatuslinePaths } from './statuslineParts'
 
 export {
   bundlePath,
   EXEC_MARKER,
-  shippedNode,
   statusLineSetting,
-  unpackedModulePath,
   type StatusLineSetting,
   type StatuslinePaths
 } from './statuslineParts'

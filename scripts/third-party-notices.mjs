@@ -67,7 +67,7 @@ for (const pkg of [...shippedPackages(), ...bundledPackages()]) {
 
 const notices = [
   'Koloft includes the third-party software, artwork and fonts below, each with its license.',
-  'The git, gh and Git Credential Manager it ships carry their own license files in the git, gh and gcm folders next to this file.\n',
+  'The git, gh, Git Credential Manager and Node it ships carry their own license files in the git, gh, gcm and node folders next to this file.\n',
   ...[...byKey].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
   ...EXTRA_LICENSES.map(([title, file]) => section(title, read(path.join(ROOT, file))))
 ].join('\n')

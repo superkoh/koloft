@@ -1,18 +1,17 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { SETUP_STEPS } from '../worktree-deps-state.mjs'
+import { FETCH_VENDOR, SETUP_STEPS } from '../worktree-deps-state.mjs'
 import { exec, git } from './exec.mjs'
 
 const SCRIPT_COPIES_KEPT = 3
 export const BATCH_CHECKOUT_FOLDER = '.local-verify'
 
-const PINNED_DEPS = ['package-lock.json', path.join('scripts', 'vendor-release.json')]
-
 function lockHash(dir) {
-  const hash = crypto.createHash('sha256')
-  for (const file of PINNED_DEPS) hash.update(fs.readFileSync(path.join(dir, file)))
-  return hash.digest('hex')
+  return crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(path.join(dir, 'package-lock.json')))
+    .digest('hex')
 }
 
 function keepOutOfStatus(commonDir) {
@@ -41,14 +40,15 @@ export async function ensureDeps(dir, { run = exec, log = console.log } = {}) {
   const installedFor = path.join(gitDir, 'local-verify-deps')
   const wanted = lockHash(dir)
   const had = fs.existsSync(installedFor) ? fs.readFileSync(installedFor, 'utf8') : null
-  if (had === wanted && fs.existsSync(path.join(dir, 'node_modules'))) return
-  log(
-    `Installing node_modules in ${dir} (${PINNED_DEPS.join(' or ')} ${had ? 'changed' : 'never installed'}) …`
-  )
+  const upToDate = had === wanted && fs.existsSync(path.join(dir, 'node_modules'))
+  if (!upToDate)
+    log(
+      `Installing node_modules in ${dir} (package-lock.json ${had ? 'changed' : 'never installed'}) …`
+    )
   fs.rmSync(installedFor, { force: true })
   const logFile = path.join(gitDir, 'local-verify-deps.log')
   fs.writeFileSync(logFile, '')
-  for (const [cmd, args] of SETUP_STEPS) {
+  for (const [cmd, args] of upToDate ? [FETCH_VENDOR] : SETUP_STEPS) {
     const r = await run(cmd, args, { cwd: dir })
     fs.appendFileSync(logFile, `$ ${cmd} ${args.join(' ')}\n${r.stdout ?? ''}${r.stderr ?? ''}\n`)
     if (r.status !== 0)

@@ -5,9 +5,19 @@ import fs from 'fs'
 import path from 'path'
 import tls from 'tls'
 
-export const NATIVE_DIGESTS_KEY = 'KoloftNativeDigests'
-export const NATIVE_FILE_CHANGED_EXIT = 93
+const NATIVE_DIGESTS_KEY = 'KoloftNativeDigests'
 const LAUNCHCTL_ANSWERS_WITHIN_MS = 2000
+// PLATFORM§83
+const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
+  'remote-debugging-port',
+  'remote-debugging-pipe',
+  'gpu-launcher',
+  'browser-subprocess-path',
+  'renderer-cmd-prefix',
+  'utility-cmd-prefix'
+]
+// PLATFORM§83
+const NODE_VARIABLES_THE_FUSE_CLEARS = ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS']
 
 // ADR-0058
 export function nativeDigestsIn(infoPlist: string): Record<string, string> | undefined {
@@ -41,13 +51,9 @@ export function changedNativeFiles(
     .map(([file]) => file)
 }
 
-export function certificatesIn(pem: string): string[] {
-  return pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? []
-}
-
-function launchdExtraCaCerts(): string {
+function fromLaunchd(name: string): string {
   try {
-    return execFileSync('/bin/launchctl', ['getenv', 'NODE_EXTRA_CA_CERTS'], {
+    return execFileSync('/bin/launchctl', ['getenv', name], {
       encoding: 'utf8',
       timeout: LAUNCHCTL_ANSWERS_WITHIN_MS
     }).trim()
@@ -56,40 +62,46 @@ function launchdExtraCaCerts(): string {
   }
 }
 
-// PLATFORM§83
-export function restoreExtraCaCerts(fromLaunchd: () => string = launchdExtraCaCerts): void {
-  if (process.env.NODE_EXTRA_CA_CERTS) return
-  const file = fromLaunchd()
-  if (!file) return
-  process.env.NODE_EXTRA_CA_CERTS = file
-  let certs: string[]
+function addCaCertificates(file: string): void {
   try {
-    certs = certificatesIn(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return
+    const certs =
+      fs
+        .readFileSync(file, 'utf8')
+        .match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? []
+    if (certs.length) tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...certs])
+  } catch (err) {
+    console.error(`NODE_EXTRA_CA_CERTS ${file} was not added:`, err)
   }
-  if (certs.length) tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...certs])
 }
 
 // PLATFORM§83
-function dropDebuggingSwitches(): void {
-  app.commandLine.removeSwitch('remote-debugging-port')
-  app.commandLine.removeSwitch('remote-debugging-pipe')
+export function restoreNodeVariables(launchd: (name: string) => string = fromLaunchd): void {
+  for (const name of NODE_VARIABLES_THE_FUSE_CLEARS) {
+    if (process.env[name]) continue
+    const value = launchd(name)
+    if (value) process.env[name] = value
+  }
+  if (process.env.NODE_EXTRA_CA_CERTS) addCaCertificates(process.env.NODE_EXTRA_CA_CERTS)
 }
 
 export function lockThePackagedApp(): boolean {
-  dropDebuggingSwitches()
-  restoreExtraCaCerts()
-  const infoPlist = fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8')
+  // PLATFORM§83
+  if (process.env.ELECTRON_RUN_AS_NODE) {
+    app.exit(1)
+    return false
+  }
+  for (const name of SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM)
+    app.commandLine.removeSwitch(name)
+  restoreNodeVariables()
   const changed = changedNativeFiles(
     path.join(process.resourcesPath, 'app.asar.unpacked'),
-    nativeDigestsIn(infoPlist)
+    nativeDigestsIn(fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8'))
   )
   if (!changed.length) return true
   const message = `These files inside Koloft.app were changed after it was built:\n\n${changed.join('\n')}\n\nKoloft will not start. Install it again from koloft.ai.`
   console.error(message)
   if (process.env.KOLOFT_TEST_BACKGROUND !== '1')
     dialog.showErrorBox('Koloft cannot start', message)
-  app.exit(NATIVE_FILE_CHANGED_EXIT)
+  app.exit(1)
   return false
 }

@@ -4,14 +4,18 @@ import fs from 'fs'
 import https from 'https'
 import os from 'os'
 import path from 'path'
+import tls from 'tls'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
 import {
   changedNativeFiles,
   nativeDigestsIn,
-  restoreExtraCaCerts
+  restoreNodeVariables
 } from '../../src/main/packagedLocks'
+
+const NODE_VARIABLES = ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS'] as const
+const NODE_HAS_DEFAULT_CA_SETTER = typeof tls.setDefaultCACertificates === 'function'
 
 let dir: string
 
@@ -105,29 +109,54 @@ describe('before anything else, the packaged app', () => {
     ).toHaveLength(1)
   })
 
-  it('takes back the NODE_EXTRA_CA_CERTS launchd gave it, for its own https and for every program it starts', async () => {
-    const server = https.createServer(
-      {
-        key: fs.readFileSync(path.join(dir, 'leaf.key')),
-        cert: fs.readFileSync(path.join(dir, 'leaf.pem'))
-      },
-      (_req, res) => res.end('ok')
-    )
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    const { port } = server.address() as { port: number }
-    const before = process.env.NODE_EXTRA_CA_CERTS
-    delete process.env.NODE_EXTRA_CA_CERTS
-    try {
-      expect(await get(port)).toBe('UNABLE_TO_VERIFY_LEAF_SIGNATURE')
-      restoreExtraCaCerts(() => path.join(dir, 'ca.pem'))
-      expect(await get(port)).toBe('200')
-      expect(
-        spawnSync('/usr/bin/printenv', ['NODE_EXTRA_CA_CERTS'], { encoding: 'utf8' }).stdout.trim()
-      ).toBe(path.join(dir, 'ca.pem'))
-    } finally {
-      server.close()
-      if (before === undefined) delete process.env.NODE_EXTRA_CA_CERTS
-      else process.env.NODE_EXTRA_CA_CERTS = before
+  it.skipIf(!NODE_HAS_DEFAULT_CA_SETTER)(
+    'takes back the NODE_OPTIONS and NODE_EXTRA_CA_CERTS launchd gave it, the roots for its own https and both for every program it starts',
+    async () => {
+      const server = https.createServer(
+        {
+          key: fs.readFileSync(path.join(dir, 'leaf.key')),
+          cert: fs.readFileSync(path.join(dir, 'leaf.pem'))
+        },
+        (_req, res) => res.end('ok')
+      )
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+      const { port } = server.address() as { port: number }
+      const launchd: Record<string, string> = {
+        NODE_OPTIONS: '--max-old-space-size=4096',
+        NODE_EXTRA_CA_CERTS: path.join(dir, 'ca.pem')
+      }
+      await withoutNodeVariables(async () => {
+        expect(await get(port)).toBe('UNABLE_TO_VERIFY_LEAF_SIGNATURE')
+        restoreNodeVariables((name) => launchd[name] ?? '')
+        expect(await get(port)).toBe('200')
+        for (const name of NODE_VARIABLES)
+          expect(spawnSync('/usr/bin/printenv', [name], { encoding: 'utf8' }).stdout.trim()).toBe(
+            launchd[name]
+          )
+      }).finally(() => server.close())
     }
+  )
+
+  it('still starts when the NODE_EXTRA_CA_CERTS file holds a certificate it cannot read', async () => {
+    const bad = path.join(dir, 'bad.pem')
+    fs.writeFileSync(bad, '-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n')
+    await withoutNodeVariables(async () => {
+      expect(() =>
+        restoreNodeVariables((name) => (name === 'NODE_EXTRA_CA_CERTS' ? bad : ''))
+      ).not.toThrow()
+      expect(process.env.NODE_EXTRA_CA_CERTS).toBe(bad)
+    })
   })
 })
+
+async function withoutNodeVariables(body: () => Promise<void>): Promise<void> {
+  const before = NODE_VARIABLES.map((name) => [name, process.env[name]] as const)
+  for (const name of NODE_VARIABLES) delete process.env[name]
+  try {
+    await body()
+  } finally {
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+  }
+}

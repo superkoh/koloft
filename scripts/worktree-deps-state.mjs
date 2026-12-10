@@ -4,11 +4,12 @@ import { spawnSync } from 'node:child_process'
 
 export const REINSTALL = 'node scripts/worktree-deps.mjs --here'
 export const LOCK_HEARTBEAT_MS = 60_000
+export const FETCH_VENDOR = ['node', ['scripts/fetch-vendor.cjs']]
 export const SETUP_STEPS = [
   ['npm', ['ci']],
   ['npm', ['run', 'rebuild']],
   ['node', ['node_modules/electron/install.js']],
-  ['node', ['scripts/fetch-vendor.cjs']]
+  FETCH_VENDOR
 ]
 const SILENT_LOCK_IS_DEAD_MS = 5 * LOCK_HEARTBEAT_MS
 const NPM_HIDDEN_LOCKFILE = path.join('node_modules', '.package-lock.json')

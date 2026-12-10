@@ -2,19 +2,15 @@ import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
-import {
-  EXEC_MARKER,
-  perInstallHash,
-  pruneDeadInstalls,
-  shippedNode,
-  unpackedModulePath
-} from './statusline'
+import { shippedNode, unpackedModulePath } from './shippedFiles'
+import { EXEC_MARKER, perInstallHash, pruneDeadInstalls } from './statusline'
+import { compileCacheIn } from './statuslineParts'
 
 // PLATFORM§17 PLATFORM§36 ADR-0057
 function cliScript(dir: string): string {
   return `#!/bin/sh
 ${EXEC_MARKER}${process.execPath}
-export NODE_COMPILE_CACHE=${shq(path.join(dir, 'vcache'))}
+export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
 NO_UPDATE_NOTIFIER=1 exec ${shq(shippedNode())} ${shq(unpackedModulePath('@playwright', 'cli', 'playwright-cli.js'))} "$@"
 `
 }
@@ -26,16 +22,21 @@ export function writeExecutable(file: string, text: string): void {
   fs.renameSync(next, file)
 }
 
+function installMarker(entry: string): string {
+  const fromBeforeTheShippedNode = path.join(entry, 'node')
+  return fs.existsSync(fromBeforeTheShippedNode)
+    ? fromBeforeTheShippedNode
+    : path.join(entry, 'bin', 'playwright-cli')
+}
+
 export function setupPlaywrightCli(): string {
   const root = path.join(app.getPath('userData'), 'commands')
   const name = perInstallHash()
   const dir = path.join(root, name)
   const bin = path.join(dir, 'bin')
   fs.mkdirSync(bin, { recursive: true })
-  fs.mkdirSync(path.join(dir, 'vcache'), { recursive: true })
-  fs.rmSync(path.join(dir, 'launcher.cjs'), { force: true })
-  fs.rmSync(path.join(dir, 'node'), { force: true })
+  fs.mkdirSync(compileCacheIn(dir), { recursive: true })
   writeExecutable(path.join(bin, 'playwright-cli'), cliScript(dir))
-  pruneDeadInstalls(root, name, (entry) => path.join(entry, 'bin', 'playwright-cli'))
+  pruneDeadInstalls(root, name, installMarker)
   return bin
 }

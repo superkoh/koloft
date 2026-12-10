@@ -1,6 +1,6 @@
-import { app } from 'electron'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import { unpackedModulePath } from './shippedFiles'
 
 // CC§6
 export interface StatusLineSetting {
@@ -17,25 +17,6 @@ export interface StatuslinePaths {
 // CC§6
 export function statusLineSetting(paths: StatuslinePaths): StatusLineSetting {
   return { type: 'command', command: shq(paths.wrapper), padding: 0 }
-}
-
-// PLATFORM§4
-export function unpackedModulePath(...parts: string[]): string {
-  const raw = path.resolve(__dirname, '..', '..', 'node_modules', ...parts)
-  return app.isPackaged
-    ? raw.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`)
-    : raw
-}
-
-export function vendorPath(name: string): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, name)
-    : path.join(__dirname, '..', '..', 'vendor', name)
-}
-
-// ADR-0057
-export function shippedNode(): string {
-  return path.join(vendorPath('node'), 'bin', 'node')
 }
 
 export function bundlePath(): string {

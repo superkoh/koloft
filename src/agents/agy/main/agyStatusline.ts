@@ -5,9 +5,9 @@ import {
   bundlePath,
   compileCacheIn,
   EXEC_MARKER,
-  shippedNode,
   type StatuslinePaths
 } from '../../../main/statuslineParts'
+import { shippedNode } from '../../../main/shippedFiles'
 import { AGY_COST_ENV } from './agyHooks'
 
 // AGY§11 PLATFORM§36

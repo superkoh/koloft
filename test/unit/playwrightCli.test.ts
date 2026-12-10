@@ -72,8 +72,16 @@ describe('the playwright-cli Koloft puts on a session’s PATH', () => {
       path.join(live, 'bin', 'playwright-cli'),
       `#!/bin/sh\n# koloft-exec: ${process.execPath}\n`
     )
+    const deadFromBefore = path.join(root, 'deadbeef01')
+    fs.mkdirSync(path.join(deadFromBefore, 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(deadFromBefore, 'bin', 'playwright-cli'), '#!/bin/sh\n')
+    fs.writeFileSync(
+      path.join(deadFromBefore, 'node'),
+      `#!/bin/sh\n# koloft-exec: ${path.join(root, 'gone')}\n`
+    )
     setupPlaywrightCli()
     expect(fs.existsSync(dead)).toBe(false)
+    expect(fs.existsSync(deadFromBefore)).toBe(false)
     expect(fs.existsSync(live)).toBe(true)
   })
 })
