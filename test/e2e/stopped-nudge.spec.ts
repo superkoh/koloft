@@ -57,7 +57,7 @@ const A_LOCAL_CASE_TAKES_MS = 150_000
 const A_REMOTE_CASE_TAKES_MS = 240_000
 const A_SHORT_TURN_MS = '500'
 const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
-const A_REPLY_THAT_ENDS_IN_A_TOOL_CALL = 'notes-before.md'
+const A_FILE_THE_TURN_BEFORE_WRITES = 'notes-before.md'
 
 const AGENT_NAME: Record<BackendId, AgentName> = {
   claude: 'Claude',
@@ -344,10 +344,10 @@ test.describe(() => {
           fs.writeFileSync(path.join(env.home, cut.lengthFile), A_SHORT_TURN_MS)
 
           if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
-            await typeInto(page, tabId, `/write ${A_REPLY_THAT_ENDS_IN_A_TOOL_CALL}\r`)
+            await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
             await expect
               .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-              .toContain(`wrote ${A_REPLY_THAT_ENDS_IN_A_TOOL_CALL}`)
+              .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
           }
           await typeInto(page, tabId, `${cut.line}\r`)
           if (cut.endKey) {

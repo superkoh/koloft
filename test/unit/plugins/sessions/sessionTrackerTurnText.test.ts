@@ -297,37 +297,49 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
-  it('a turn that waited for its last words until the next prompt opened a turn says it ended after the next began; a turn that ends at its own Stop does not', async () => {
-    const cwd = makeWorkspace({})
-    const tracker = newTracker()
-    const ended: { said: string[]; endedAfterTheNextBegan?: boolean }[] = []
-    tracker.on('turn-ended', (e) =>
-      ended.push({
-        said: e.turn.said.map((l) => l.text),
-        endedAfterTheNextBegan: e.endedAfterTheNextBegan
-      })
-    )
-    tracker.track('tabLate', cwd)
-    const sid = '68300000-0000-4000-8222-222222222222'
-    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
-    tracker.bindSession('tabLate', file, sid, cwd)
-    await waitFor(tracker, (x) => x.tabId === 'tabLate' && x.title === 'earlier question')
-    const append = (...lines: unknown[]): void =>
-      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+  const whatComesWhileATurnWaitsForItsLastWords: [
+    string,
+    (t: SessionTracker, append: (...lines: unknown[]) => void) => void,
+    boolean
+  ][] = [
+    ['the next prompt’s line opens a turn', (_, append) => append(human('hold on', 33)), true],
+    [
+      'only the next prompt’s hook comes before the wait runs out',
+      (t) => t.receive('tabLate', { type: 'prompt' }),
+      true
+    ],
+    [
+      'a bash-mode line, which starts no turn, comes',
+      (_, append) =>
+        append({ type: 'user', message: { role: 'user', content: '<bash-input>ls</bash-input>' } }),
+      false
+    ]
+  ]
+  whatComesWhileATurnWaitsForItsLastWords.forEach(([what, comes, late], n) =>
+    it(`a turn that waits for its last words ${late ? 'says' : 'does not say'} it ended after the next began when ${what}; a turn that ends at its own Stop never says it`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const ended: (boolean | undefined)[] = []
+      tracker.on('turn-ended', (e) => ended.push(e.endedAfterTheNextBegan))
+      tracker.track('tabLate', cwd)
+      const sid = `68300000-000${n}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabLate', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabLate' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
 
-    append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
-    tracker.receive('tabLate', { type: 'stop' })
-    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
-    append(human('hold on', 33))
-    await expect.poll(() => ended.length).toBe(1)
-    append(said(text('Holding.'), 34))
-    tracker.receive('tabLate', { type: 'stop' })
-    await expect.poll(() => ended.length).toBe(2)
-    expect(ended).toEqual([
-      { said: ['Set up the notes'], endedAfterTheNextBegan: true },
-      { said: ['hold on'], endedAfterTheNextBegan: undefined }
-    ])
-  })
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabLate', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      comes(tracker, append)
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(1)
+      append(human('next task', 40), said(text('Done.'), 41))
+      tracker.receive('tabLate', { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(2)
+      expect(ended.map(Boolean)).toEqual([late, false])
+    })
+  )
 
   const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
   const promptsThatOpenNoLine: [string, unknown][] = [
@@ -346,15 +358,11 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ]
   ]
   promptsThatOpenNoLine.forEach(([name, prompt], p) =>
-    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, saying it ended after the next began, so the next turn’s reply is a turn of its own`, async () => {
+    it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
       const cwd = makeWorkspace({})
       const tracker = newTracker()
       const replies: string[] = []
-      const endedLate: boolean[] = []
-      tracker.on('turn-ended', (e) => {
-        replies.push(e.turn.reply)
-        endedLate.push(!!e.endedAfterTheNextBegan)
-      })
+      tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
       tracker.track('tabGlue', cwd)
       const sid = `68200000-000${p}-4000-8222-222222222222`
       const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
@@ -370,7 +378,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       tracker.receive('tabGlue', { type: 'stop' })
       await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 2))
       expect(replies).toEqual(['Creating NOTES.md.', 'Picked: Large'])
-      expect(endedLate).toEqual([true, false])
     })
   )
 

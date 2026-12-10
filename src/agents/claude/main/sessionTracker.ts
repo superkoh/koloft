@@ -505,6 +505,7 @@ interface Tracked {
   endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
   stopsBeforeTheirLines: number[]
   promptSinceLastStop: boolean
+  openWhenTheNextPromptCame?: TalkTurn
   promptedSinceBind: boolean
   historyTurnAwaitsItsStop: boolean
   inode?: number
@@ -660,13 +661,17 @@ export class SessionTracker extends EventEmitter<{
       t.idleCompaction = false
     }
     if (event.type === 'prompt' && t) {
+      if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
       if (t.caughtUp) t.historyTurnAwaitsItsStop = false
     }
     if (event.type === 'stop') {
       const hasAPromptOfItsOwn = !!t?.promptSinceLastStop
-      if (t) t.promptSinceLastStop = false
+      if (t) {
+        t.promptSinceLastStop = false
+        t.openWhenTheNextPromptCame = undefined
+      }
       void this.endTurn(tabId, hasAPromptOfItsOwn)
     }
     const turn = turnOf(event)
@@ -796,9 +801,8 @@ export class SessionTracker extends EventEmitter<{
 
   private closeTheTurnItsStopEnded(t: Tracked): void {
     const open = t.turns.open()
-    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn, true)
-    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open))
-      this.finishTurn(t, open, true)
+    if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
+    else if (open && t.replyDone && this.takeStopBeforeItsLines(t, open)) this.finishTurn(t, open)
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
@@ -816,11 +820,11 @@ export class SessionTracker extends EventEmitter<{
     )
   }
 
-  private finishTurn(
-    t: Tracked,
-    turn: TalkTurn,
-    endedAfterTheNextBegan = turn !== t.turns.open()
-  ): void {
+  private finishTurn(t: Tracked, turn: TalkTurn): void {
+    const theNextPromptOpensATurnOfItsOwn = !!turn.reply
+    const endedAfterTheNextBegan =
+      turn !== t.turns.open() ||
+      (turn === t.openWhenTheNextPromptCame && theNextPromptOpensATurnOfItsOwn)
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
