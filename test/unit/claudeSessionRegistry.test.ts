@@ -157,14 +157,14 @@ describe("claude's own session registry: the socket a session takes messages on"
 
 // CC§5 CC§11
 describe('the registry of a claude on another machine, read through ssh', () => {
-  const listOnMachine = (home: string): string =>
+  const listOnMachine = (home: string, locale: Record<string, string> = {}): string =>
     execFileSync('sh', ['-c', LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH], {
-      env: { ...envOutsideATab(), HOME: home }
+      env: { ...envOutsideATab(), HOME: home, ...locale }
     }).toString()
   const startAsTheMachineReportsIt = (pid: number): string => {
     const stat = `/proc/${pid}/stat`
     if (!fs.existsSync(stat)) {
-      const utc = { ...process.env, TZ: 'UTC' }
+      const utc = { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
       return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { env: utc })
         .toString()
         .trim()
@@ -182,7 +182,7 @@ describe('the registry of a claude on another machine, read through ssh', () => 
   }
   const A_START_THE_PID_NEVER_HAD = 'Thu Sep 24 08:00:00 2026'
 
-  it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind, one whose pid another process now has, nor a /fork copy’s', () => {
+  it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind, one whose pid another process now has, nor a /fork copy’s, whatever language the machine’s shell runs in', () => {
     const socket = (pid: number | undefined): string => `/tmp/cc-socks/${pid}.sock`
     const gone = spawnSync('true').pid
     write(gone, { procStart: START, messagingSocketPath: socket(gone) })
@@ -202,6 +202,8 @@ describe('the registry of a claude on another machine, read through ssh', () => 
     })
     fs.writeFileSync(path.join(dir, '.claude', 'sessions', `${process.pid}.0123abcd.key`), 'x')
     expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBe(socket(process.pid))
+    const chinese = { LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8' }
+    expect(tabSocketOnMachine(listOnMachine(dir, chinese), SID)).toBe(socket(process.pid))
   })
 
   it('finds nothing on a machine where claude never ran', () => {
