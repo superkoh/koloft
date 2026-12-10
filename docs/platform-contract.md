@@ -4829,7 +4829,11 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
 - **Changing a byte of Electron's linker-signed main executable stops it starting**:
   macOS kills it (exit 137) until it is signed again; `codesign -s - -f` on that one file
   is enough for it to run. (2026-12-10, Electron 43.9.1, macOS 27.2, `--version`.)
+- **Apple's linker writes a version-3 UUID** (the digit after the second dash is `3`):
+  Electron 43.9.1's main and helper executables, every slice of `/usr/bin/true`, and a
+  file `cc` linked on the spot. (2026-12-10, macOS 27.2, `dwarfdump --uuid`.)
 
-Koloft dependents: `scripts/app-identity.cjs` gives the packed main executable a UUID of
-its own, derived from Electron's UUID and the bundle id, before electron-builder signs it,
-and the release build checks it and the description are there.
+Koloft dependents: `scripts/app-identity.cjs` gives the packed main executable a
+version-5 UUID of its own, derived from Electron's UUID and the bundle id, before
+electron-builder signs it; every pack and the release build refuse an app whose UUID is
+still version 3 or whose Info.plist lacks the description.

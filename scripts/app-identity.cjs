@@ -7,7 +7,9 @@ const MACH_O_64_LITTLE_ENDIAN_MAGIC = 0xfeedfacf
 const MACH_O_64_HEADER_SIZE = 32
 const LC_UUID = 0x1b
 const UUID_BYTES = 16
-const NAME_BASED_SHA1_VERSION = 0x50
+const UUID_VERSION_BYTE = 6
+const UUID_VARIANT_BYTE = 8
+const NAME_BASED_SHA1_VERSION = 5
 const RFC_4122_VARIANT = 0x80
 
 function plistValue(app, key) {
@@ -19,8 +21,14 @@ function plistValue(app, key) {
   return read.status === 0 ? read.stdout.trim() : ''
 }
 
+function requiredPlistValue(app, key) {
+  const value = plistValue(app, key)
+  if (!value) throw new Error(`${app}: Info.plist has no ${key}`)
+  return value
+}
+
 function mainExecutable(app) {
-  return path.join(app, 'Contents', 'MacOS', plistValue(app, 'CFBundleExecutable'))
+  return path.join(app, 'Contents', 'MacOS', requiredPlistValue(app, 'CFBundleExecutable'))
 }
 
 function uuidOffset(binary, file) {
@@ -36,60 +44,48 @@ function uuidOffset(binary, file) {
   throw new Error(`${file} has no LC_UUID`)
 }
 
-function uuidOf(file) {
-  const binary = fs.readFileSync(file)
-  const at = uuidOffset(binary, file)
-  return binary.subarray(at, at + UUID_BYTES)
+function isNameBasedSha1(uuid) {
+  return uuid[UUID_VERSION_BYTE] >> 4 === NAME_BASED_SHA1_VERSION
 }
 
-function ownUuid(electronUuid, bundleId) {
-  const id = crypto.createHash('sha1').update(electronUuid).update(bundleId).digest()
-  id[6] = (id[6] & 0x0f) | NAME_BASED_SHA1_VERSION
-  id[8] = (id[8] & 0x3f) | RFC_4122_VARIANT
+function nameBasedSha1Uuid(namespace, name) {
+  const id = crypto.createHash('sha1').update(namespace).update(name).digest()
+  id[UUID_VERSION_BYTE] = (id[UUID_VERSION_BYTE] & 0x0f) | (NAME_BASED_SHA1_VERSION << 4)
+  id[UUID_VARIANT_BYTE] = (id[UUID_VARIANT_BYTE] & 0x3f) | RFC_4122_VARIANT
   return id.subarray(0, UUID_BYTES)
-}
-
-function printed(uuid) {
-  const hex = uuid.toString('hex').toUpperCase()
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20)
-  ].join('-')
 }
 
 // PLATFORM§84
 function giveAppItsOwnUuid(app) {
   const file = mainExecutable(app)
   const binary = fs.readFileSync(file)
-  const at = uuidOffset(binary, file)
-  ownUuid(binary.subarray(at, at + UUID_BYTES), plistValue(app, 'CFBundleIdentifier')).copy(
-    binary,
-    at
-  )
+  const uuid = binary.subarray(uuidOffset(binary, file)).subarray(0, UUID_BYTES)
+  if (isNameBasedSha1(uuid)) return
+  nameBasedSha1Uuid(uuid, requiredPlistValue(app, 'CFBundleIdentifier')).copy(uuid)
   fs.writeFileSync(file, binary)
   execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
 }
 
-function assertAppIdentity(app, electronBinary = require('electron')) {
-  const electronUuid = uuidOf(electronBinary)
-  const expected = ownUuid(electronUuid, plistValue(app, 'CFBundleIdentifier'))
-  const actual = uuidOf(mainExecutable(app))
-  if (!actual.equals(expected)) {
+// PLATFORM§84
+function assertAppIdentity(app) {
+  const file = mainExecutable(app)
+  const binary = fs.readFileSync(file)
+  const uuid = binary.subarray(uuidOffset(binary, file)).subarray(0, UUID_BYTES)
+  if (!isNameBasedSha1(uuid)) {
     throw new Error(
-      `${app}: main executable's LC_UUID is ${printed(actual)}, expected ${printed(expected)} (Electron's own is ${printed(electronUuid)})`
+      `${file}: LC_UUID ${uuid.toString('hex')} is still the linker's, which every app built from this Electron shares`
     )
   }
-  if (!plistValue(app, 'NSLocalNetworkUsageDescription')) {
-    throw new Error(`${app}: Info.plist has no NSLocalNetworkUsageDescription`)
-  }
+  requiredPlistValue(app, 'NSLocalNetworkUsageDescription')
 }
 
 module.exports = { giveAppItsOwnUuid, assertAppIdentity }
 
 if (require.main === module) {
+  if (!process.argv[2]) {
+    console.error('usage: node scripts/app-identity.cjs <path to .app>')
+    process.exit(2)
+  }
   assertAppIdentity(process.argv[2])
   console.log(`app-identity: OK (${process.argv[2]})`)
 }

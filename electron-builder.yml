@@ -75,7 +75,7 @@ mac:
   # The sentence macOS shows when it asks to allow Koloft on the local network
   # (docs/platform-contract.md §84).
   extendInfo:
-    NSLocalNetworkUsageDescription: Koloft connects to computers on your local network when a tool in one of your sessions does, and when you open a remote workspace over SSH.
+    NSLocalNetworkUsageDescription: Tools in your sessions, and remote workspaces you open over SSH, connect to computers on your local network.
   artifactName: ${productName}-${version}-${arch}.${ext}
 
 dmg:
