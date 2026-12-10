@@ -1499,7 +1499,10 @@ still adds `No response requested.`, on both (§2).
   (`enter to confirm · esc to cancel`). The resets around it changed: 2.1.340 wrote them
   twice (two `state=clear`) and ended with one more `ESC[?25h`; 2.1.341 writes them once,
   adds `ESC[0m`, and turns the mouse modes off before `ESC[?1049l` (374 → 224 bytes after
-  it on a clean exit). Each build's bytes replayed through `WorktreeRemovalWatch`, whole
+  it on a clean exit). All of these resets still come before the title clear `ESC]0;BEL`;
+  from there to `Removing worktree…` the bytes are the same on both builds, which matters
+  because `WorktreeRemovalWatch` lets only mode switches and the resume line sit between
+  those two marks. Each build's bytes replayed through `WorktreeRemovalWatch`, whole
   and in 1-, 7- and 64-character pieces, saw the removal on the clean exit and the dirty
   one answered `2`, and none on the one answered `1`, on both builds. Linux not run.
 
@@ -3277,27 +3280,10 @@ other bullets of §9 were not re-measured on this build.
   on the read-only folder. Koloft's one-shot answer is read from stdout
   (`answerFrom(stdout)`); the warning text does not match `saysItHasNoSuchModel`
   (`/issue with the selected model/`), read from the code, not run.
-- **Auto mode behind a gateway shows a billing notice that waits for Enter, once per
-  config folder.** 2026-12-10, CC 2.1.340 and 2.1.341 darwin-arm64, the same on both: a
-  scratch `HOME`, `ANTHROPIC_AUTH_TOKEN` and an `ANTHROPIC_BASE_URL` that is not
-  Anthropic's (the shape of a Koloft custom-endpoint account), a stand-in Messages API that
-  gives no safety-check verdict, no permission flag (the session starts in auto mode), one
-  prompt in a python pty. The TUI drew "We're changing auto mode to no longer charge for
-  classifier requests … These classifier requests will end by January 15, 2027 … enter to
-  continue · esc to cancel" and waited 60 s without moving. OSC 7501 sent
-  `state=blocked` with `msg=dialog open` and no `kind`, so Koloft's `statusEvent` reads it
-  as a need for input; only the `Notification` hook fired ("Auto mode has a classifier
-  billing notice to ackno…"), not `PermissionRequest`. Enter went on and wrote
-  `autoModeClassifierBillingNoticeAcknowledgedAt` into `.claude.json`; Esc cancelled the
-  turn and wrote nothing; `1` did nothing. With that key already in `.claude.json` the
-  notice did not show. Under `-p` it did not wait: the notice went to stderr and the debug
-  log said "no dialog surface to warn on, continuing in auto mode". With
-  `DISABLE_TELEMETRY` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set the notice did not
-  show and "Auto mode can't check actions…" did instead. A Koloft tab uses the person's own
-  config folder, so the notice is met once per machine (read from the code: no
-  `CLAUDE_CONFIG_DIR` is set). A subscription account against Anthropic's own server was
-  not run. The changelog's "its notice about billed safety checks now waits for your
-  answer" did not show as a change: 2.1.340 waited the same way.
+- **Auto mode's billing notice behind a gateway does not wait under `-p`.** 2026-12-10,
+  CC 2.1.340 and 2.1.341 darwin-arm64, the setup of the §12 bullet on that notice: the
+  notice went to stderr and the debug log said "no dialog surface to warn on, continuing
+  in auto mode", on both builds.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
 branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
@@ -4147,9 +4133,11 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   resets twice, so `ESC]7501;state=clear` came twice; 2.1.341 writes it once and sends
   `ESC[?1006l ESC[?1003l ESC[?1002l ESC[?1000l` before `ESC[?1049l`. Both end with the
   same modes off (`?2004l`, `?2031l`, `>4m`, `?1004l`, `?1016l`), `?7h`, `?25h` and the
-  title, and print the same `Resume this session with:` lines. The start sequences are the
-  same (26 against 26). Koloft's `statusEvent` ignores `clear`, so one fewer changes
-  nothing. Exits still give code 0 and `SessionEnd` `prompt_input_exit`; Ctrl+D with text
+  title, and print the same `Resume this session with:` lines; 2.1.341 also adds `ESC[0m`
+  to the resets, and on a worktree exit drops the `ESC[?25h` 2.1.340 wrote after the last
+  line (the earlier one is still sent; §4). The start sequences are the same (26 against 26). `clear` is not
+  among the states after which `ClaudeDialogWatch` (the reader of OSC 7501 in a Claude
+  tab) counts a dialog closed, so one fewer changes nothing. Exits still give code 0 and `SessionEnd` `prompt_input_exit`; Ctrl+D with text
   in the box still does nothing. Back from the external editor (Ctrl+G, a stand-in editor
   that turns some modes off) both builds send the same modes again and the edited text
   goes as before; two Enters at an empty box after a turn send nothing new on either.
@@ -4168,6 +4156,30 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   permission box (`tab to amend · esc to cancel`) (2026-12-10, one run each). The hints
   quoted elsewhere in this ledger are from older builds. No Koloft code or test matches
   them.
+- **Auto mode behind a gateway shows a billing notice that waits for Enter, with no
+  `kind`.** 2026-12-10, CC 2.1.340 and 2.1.341 darwin-arm64, the same on both: a scratch
+  `HOME`, `ANTHROPIC_AUTH_TOKEN` and an `ANTHROPIC_BASE_URL` that is not Anthropic's (the
+  shape of a Koloft custom-endpoint account), a stand-in Messages API that gives no
+  safety-check verdict, no permission flag (the session starts in auto mode), one prompt
+  in a python pty. The TUI drew "We're changing auto mode to no longer charge for
+  classifier requests … These classifier requests will end by January 15, 2027 … enter to
+  continue · esc to cancel" and waited 60 s without moving. OSC 7501 sent
+  `state=blocked` with a `msg` that decodes to `dialog open` and no `kind`; only the
+  `Notification` hook fired (`"message": "Auto mode has a classifier billing notice to
+  acknowledge"`, `"notification_type": "agent_needs_input"`), not `PermissionRequest`.
+  Enter went on and wrote `autoModeClassifierBillingNoticeAcknowledgedAt` into
+  `.claude.json`; Esc cancelled the turn and wrote nothing; `1` did nothing. With that key
+  already in `.claude.json` the notice did not show. With `DISABLE_TELEMETRY` and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set the notice did not show and "Auto mode
+  can't check actions…" did instead. `ClaudeDialogWatch` counts a block as a dialog only
+  for `kind` `permission` or `question`, and a tab's `Notification` matcher
+  (`NOTIFICATIONS_WAITING_ON_THE_PERSON`) does not list `agent_needs_input`, so a Koloft
+  tab most likely does not show that it waits (read from the code, not run in a tab;
+  issue #3269). A tab uses the person's own config folder, so the notice is met once on
+  this Mac and once per SSH machine (inferred, not checked). A subscription account
+  against Anthropic's own server was not run. The changelog's "its notice about billed
+  safety checks now waits for your answer" did not show as a change: 2.1.340 waited the
+  same way.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
 
