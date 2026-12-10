@@ -1201,8 +1201,8 @@ no file renamed or added, SessionStart `"source":"resume"`. On 2.1.330 that Sess
 lacks `seconds_since_last_response` and `context_tokens`, which the resume of the same
 file with the field kept carries on both builds.
 
-**Since 2.1.341 a resumed session judges "changed since read" by a file's content, not its
-time.** 2026-12-10, darwin-arm64, beside 2.1.340, a scratch `HOME`, a stand-in Messages
+**Since 2.1.341 a resumed `-p` Write is no longer refused when only a file's time
+changed.** 2026-12-10, darwin-arm64, beside 2.1.340, a scratch `HOME`, a stand-in Messages
 API: a first `-p` turn reads `f.txt`, the file is touched between turns, then `-p --resume`
 changes it. With only its time changed, an Edit went through on both (2.1.340 adds "(note:
 the file had been modified on disk since you last read it …)", 2.1.341 "(file state is
@@ -1213,7 +1213,7 @@ changed both builds act alike (Edit goes through with the note, Write is refused
 changelog's "resumed sessions sometimes missing earlier messages in `claude -p`" did not
 show on 2.1.340: a `-p --resume` after one and after three turns carried every earlier
 message on both. A reply killed half way is still not saved, and the next `-p --resume`
-still adds `No response requested.`, on both (§2).
+still adds `No response requested.`, on both (§2). The TUI's `--resume` was not run.
 
 ## §4 Worktree session exit
 
@@ -1494,13 +1494,14 @@ still adds `No response requested.`, on both (§2).
   or use a worktree" was not probed (git always answered).
   Rechecked 2026-12-10 on CC 2.1.341 beside 2.1.340, the same way: the question, `git
   worktree list`, the branches, `SessionEnd` `prompt_input_exit` and the text after
-  leaving the alternate screen (`ESC ] 0 ; BEL`, the resume line, `Removing worktree…`,
+  leaving the alternate screen (`ESC]0;BEL`, the resume line, `Removing worktree…`,
   the result line) matched in all three cases; only the footer is lower case on 2.1.341
   (`enter to confirm · esc to cancel`). The resets around it changed: 2.1.340 wrote them
-  twice (two `state=clear`) and ended with one more `ESC[?25h`; 2.1.341 writes them once,
-  adds `ESC[0m`, and turns the mouse modes off before `ESC[?1049l` (374 → 224 bytes after
-  it on a clean exit). All of these resets still come before the title clear `ESC]0;BEL`;
-  from there to `Removing worktree…` the bytes are the same on both builds, which matters
+  twice (two `state=clear`; the 2026-12-09 lines above did not count them) and wrote one
+  more `ESC[?25h` after the result line; 2.1.341 writes them once, adds `ESC[0m`, and
+  turns the mouse modes off before `ESC[?1049l` (374 → 224 bytes after it on a clean
+  exit). On both builds every reset before the result line comes before the title clear
+  `ESC]0;BEL`; from there to `Removing worktree…` the bytes are the same on both builds, which matters
   because `WorktreeRemovalWatch` lets only mode switches and the resume line sit between
   those two marks. Each build's bytes replayed through `WorktreeRemovalWatch`, whole
   and in 1-, 7- and 64-character pieces, saw the removal on the clean exit and the dirty
@@ -1892,7 +1893,10 @@ ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
   builds start in auto mode; with `"defaultMode": "default"` at the top of
   `~/.claude/settings.json`, 2.1.340 still started in auto mode ("Auto mode can't check…")
   and 2.1.341 in manual mode (the `1. Yes … 4. No` box, `PermissionRequest` fired); under
-  `permissions.defaultMode` both builds start in manual mode. Koloft writes neither key.
+  `permissions.defaultMode` both builds start in manual mode. Koloft writes neither key,
+  and a tab launched with the `default` permission passes no permission flag
+  (`claudeArgs.ts` adds one only for `acceptEdits` and `bypass`), so on 2.1.341 such a
+  tab follows a top-level key the person set (read from the code, not run in a tab).
   Managed settings and `-p` were not run.
 
 Evidence: binary reading, the CLI reference and two local experiments, 2026-08-07, CC
@@ -2629,6 +2633,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   subagent waits on a Monitor or a not serve/watch command it started after the idle
   mark (read, not run; the changelog: "Fixed the 'Claude is waiting for your input'
   notification firing while a background subagent waits on its own command or monitor").
+  `agent_needs_input` was seen once, from auto mode's billing notice on 2.1.340 and
+  2.1.341 (§12, 2026-12-10); Koloft's matcher does not list it (issue #3269).
 - **An MCP server's form (`elicitation/create`) sends an `Elicitation` hook, then one
   `elicitation_dialog` Notification, and no Stop while it stays open.** Measured
   2026-10-24 on CC 2.1.310: interactive claude in a python pty, haiku,
@@ -4135,7 +4141,7 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   same modes off (`?2004l`, `?2031l`, `>4m`, `?1004l`, `?1016l`), `?7h`, `?25h` and the
   title, and print the same `Resume this session with:` lines; 2.1.341 also adds `ESC[0m`
   to the resets, and on a worktree exit drops the `ESC[?25h` 2.1.340 wrote after the last
-  line (the earlier one is still sent; §4). The start sequences are the same (26 against 26). `clear` is not
+  line (the earlier one is still sent; §4). The control sequences at start are the same (26 on each build). `clear` is not
   among the states after which `ClaudeDialogWatch` (the reader of OSC 7501 in a Claude
   tab) counts a dialog closed, so one fewer changes nothing. Exits still give code 0 and `SessionEnd` `prompt_input_exit`; Ctrl+D with text
   in the box still does nothing. Back from the external editor (Ctrl+G, a stand-in editor
@@ -4175,8 +4181,8 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   for `kind` `permission` or `question`, and a tab's `Notification` matcher
   (`NOTIFICATIONS_WAITING_ON_THE_PERSON`) does not list `agent_needs_input`, so a Koloft
   tab most likely does not show that it waits (read from the code, not run in a tab;
-  issue #3269). A tab uses the person's own config folder, so the notice is met once on
-  this Mac and once per SSH machine (inferred, not checked). A subscription account
+  issue #3269). A tab uses the person's own config folder, so the notice is met once per
+  machine: each local Mac and each SSH host (inferred, not checked). A subscription account
   against Anthropic's own server was not run. The changelog's "its notice about billed
   safety checks now waits for your answer" did not show as a change: 2.1.340 waited the
   same way.
