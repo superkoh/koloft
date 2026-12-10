@@ -590,8 +590,16 @@ export interface AdoptableTab {
   asleep?: true
 }
 
+export interface ShellTabBack {
+  id: string
+  ownerTabId: string
+  cwd: string
+  title?: string
+}
+
 export interface TabInventoryReply {
   tabs: AdoptableTab[]
+  shells: ShellTabBack[]
   activeTabBeforeReload: string | null
 }
 

@@ -8,6 +8,9 @@ import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   newSessionInWith,
+  openSessionTerminal,
+  panelShellPid,
+  panelTerm,
   processAlive,
   readCalls,
   resumedId,
@@ -594,5 +597,39 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
           await quitAndClose(app)
         }
       })
+
+    test(`T-REL-10: a reload brings back a ${kindName(kind)} tab's Workbench shell — the same shell process, the text it showed, and typing reaches it — and quitting Koloft then ends it`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      const { app, page, ws } = await launchFor(kind, env)
+      let pid = 0
+      try {
+        await kind.start(page, env, ws)
+        const row = wsRows(page, ws).first()
+        await openSessionTerminal(app, page)
+        const shell = page.locator('.wb-panel .wb-term')
+        const shellId = (await shell.first().getAttribute('data-pty'))!
+        pid = await panelShellPid(page, 'REL10')
+
+        await page.reload()
+        await waitBooted(page)
+        await switchToRow(page, row)
+
+        await expect(shell).toHaveCount(1, { timeout: 40_000 })
+        expect(await shell.getAttribute('data-pty')).toBe(shellId)
+        await expect
+          .poll(() => terminalText(page, shellId), { timeout: 25_000 })
+          .toContain(`REL10_${pid}`)
+        await page.locator('.wb-panel .wb-tab:not(.pinned)').last().click()
+        await runIn(page, panelTerm(page), 'echo REL10_AFTER_$$')
+        await expect
+          .poll(() => terminalText(page, shellId), { timeout: ON_THE_MACHINE_WITHIN_MS })
+          .toContain(`REL10_AFTER_${pid}`)
+      } finally {
+        await quitAndClose(app)
+      }
+      await expect.poll(() => processAlive(pid), { timeout: 40_000 }).toBe(false)
+    })
   }
 })

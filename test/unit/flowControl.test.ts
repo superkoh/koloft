@@ -11,6 +11,7 @@ import {
   HELD_FOR_AN_UNSEEN_TAB_MAX,
   PTY_OUTPUT_COALESCE_ONE_FRAME_MS,
   PTY_OUTPUT_COALESCE_OFF_SCREEN_MS,
+  SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX,
   asksTheTerminal
 } from '../../src/main/flowControl'
 
@@ -548,5 +549,85 @@ describe('TerminalOutput — a tab off screen gets its output in fewer, larger b
     vi.advanceTimersByTime(1)
     out.push('t', 'x'.repeat(FLOW_SLICE_UTF16_UNITS))
     expect(sent.map((s) => s.data.length)).toEqual([1, FLOW_SLICE_UTF16_UNITS])
+  })
+})
+
+describe('TerminalOutput — a shell kept for a reload shows its earlier text on the new window', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function keptShellAcrossAReload(): ReturnType<typeof makeOutput> & {
+    window: { rendererUp: boolean }
+  } {
+    const window = { rendererUp: true }
+    const made = makeOutput(window)
+    made.out.keepForAReload('sh')
+    made.out.attach('sh')
+    return { ...made, window }
+  }
+
+  it('the first view after the window goes gets everything the shell said, what it said while no window was up too, once, and without the questions it asked the old terminal', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.push('sh', 'line 1\r\n\x1b[c')
+    out.push('sh', 'line 2\r\n')
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    out.push('sh', 'while reloading\r\n')
+    window.rendererUp = true
+    out.push('sh', 'before the view\r\n')
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    expect(
+      sent
+        .slice(before)
+        .map((s) => s.data)
+        .join('')
+    ).toBe('line 1\r\nline 2\r\nwhile reloading\r\nbefore the view\r\n')
+
+    const again = sent.length
+    out.attach('sh')
+    drainAcking()
+    expect(sent.slice(again)).toEqual([])
+  })
+
+  it('a shell keeps at most its cap of text, dropping the oldest, and what comes back starts at a line start', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    const line = 'x'.repeat(1023) + '\n'
+    for (let i = 0; i < (2 * SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX) / line.length; i++)
+      out.push('sh', `${i % 2 ? 'tail' : 'head'}${line}`)
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    const back = sent
+      .slice(before)
+      .map((s) => s.data)
+      .join('')
+    expect(back.length).toBeLessThanOrEqual(SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX + line.length + 4)
+    expect(back.length).toBeGreaterThanOrEqual(SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX - line.length)
+    expect(back).toMatch(/^(head|tail)x/)
+  })
+
+  it('a tab nobody kept and a kept shell that ended get nothing back after the window goes', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.attach('agent')
+    out.push('agent', 'agent screen')
+    out.push('sh', 'shell said')
+    drainAcking()
+    out.end('sh', true)
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('agent')
+    out.attach('sh')
+    drainAcking()
+    expect(sent.slice(before)).toEqual([])
   })
 })

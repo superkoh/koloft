@@ -8,6 +8,7 @@ import {
   DEFAULT_TERMINAL_TITLE,
   type AccountView,
   type AdoptableTab,
+  type ShellTabBack,
   type ArtifactView,
   type AttentionEvent,
   type BaseChoice,
@@ -277,6 +278,7 @@ interface AppState {
 
   setPartShown: (part: string, on: boolean) => void
   openTerminalTab: (tabId: string) => void
+  adoptTerminalTab: (shell: ShellTabBack) => void
   closeTerminalTab: (ptyId: string) => void
   terminalExited: (ptyId: string) => boolean
   setTermTabProcess: (ptyId: string, name: string) => void
@@ -1354,6 +1356,20 @@ export const useStore = create<AppState>((set, get) => ({
         })
         .catch(() => get().showToast(TERM_SPAWN_FAILED_NOTICE))
     }),
+
+  adoptTerminalTab: (shell) => {
+    if (!get().tabs.some((t) => t.id === shell.ownerTabId)) return get().closeTerminalTab(shell.id)
+    get().updateWorkbenchTabs(shell.ownerTabId, (prev) => ({
+      ...openTab(prev, {
+        kind: 'terminal',
+        id: shell.id,
+        cwd: shell.cwd,
+        title: shell.title ?? DEFAULT_TERMINAL_TITLE,
+        source: 'user'
+      }).set,
+      activeId: prev.activeId
+    }))
+  },
 
   closeTerminalTab: (ptyId) => {
     closedTermPtys.add(ptyId)

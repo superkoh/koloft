@@ -112,6 +112,34 @@ export function asksTheTerminal(data: string): boolean {
   return QUESTION_FOR_THE_TERMINAL.test(data)
 }
 
+const EVERY_QUESTION_FOR_THE_TERMINAL = new RegExp(QUESTION_FOR_THE_TERMINAL.source, 'g')
+
+export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 1024 * 1024
+
+class KeptText {
+  private chunks: string[] = []
+  private units = 0
+  private cutAtTheFront = false
+
+  add(data: string): void {
+    this.chunks.push(data)
+    this.units += data.length
+    while (
+      this.chunks.length > 1 &&
+      this.units - this.chunks[0].length >= SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX
+    ) {
+      this.units -= this.chunks.shift()!.length
+      this.cutAtTheFront = true
+    }
+  }
+
+  forANewScreen(): string {
+    const all = this.chunks.join('')
+    const fromALineStart = this.cutAtTheFront ? all.slice(all.indexOf('\n') + 1) : all
+    return fromALineStart.replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
+  }
+}
+
 interface TabOutput {
   chunks: string[]
   units: number
@@ -148,10 +176,22 @@ export class TerminalOutput {
   private readonly tabs = new Map<string, TabOutput>()
   private readonly gates = new Map<string, FlowGate>()
   private readonly offScreen = new Set<string>()
+  private readonly kept = new Map<string, KeptText>()
+  private readonly shownOnALostScreen = new Set<string>()
 
   constructor(private readonly d: TerminalOutputDeps) {}
 
+  keepForAReload(id: string): void {
+    this.kept.set(id, new KeptText())
+  }
+
   attach(id: string): void {
+    const kept = this.kept.get(id)
+    if (kept && this.shownOnALostScreen.delete(id)) {
+      const text = kept.forANewScreen()
+      this.drop(id, false)
+      if (text) this.queue(id, text)
+    }
     this.gate(id).attach()
     this.wake(id)
   }
@@ -170,14 +210,9 @@ export class TerminalOutput {
   }
 
   push(id: string, data: string): void {
+    this.kept.get(id)?.add(data)
     if (!this.d.rendererUp()) return
-    let tab = this.tabs.get(id)
-    if (!tab) {
-      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
-      this.tabs.set(id, tab)
-    }
-    tab.chunks.push(data)
-    tab.units += data.length
+    const tab = this.queue(id, data)
     const offScreen = this.offScreen.has(id)
     if (offScreen) {
       const kept = QUESTION_START_KEPT_FROM_THE_LAST_READ
@@ -209,14 +244,28 @@ export class TerminalOutput {
     this.drop(id, showTheRest)
     this.gates.get(id)?.reset()
     this.gates.delete(id)
+    this.kept.delete(id)
+    this.shownOnALostScreen.delete(id)
   }
 
   clear(): void {
+    for (const id of this.kept.keys()) this.shownOnALostScreen.add(id)
     for (const tab of this.tabs.values()) if (tab.timer) clearTimeout(tab.timer)
     this.tabs.clear()
     for (const gate of this.gates.values()) gate.reset()
     this.gates.clear()
     this.offScreen.clear()
+  }
+
+  private queue(id: string, data: string): TabOutput {
+    let tab = this.tabs.get(id)
+    if (!tab) {
+      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
+      this.tabs.set(id, tab)
+    }
+    tab.chunks.push(data)
+    tab.units += data.length
+    return tab
   }
 
   private gate(id: string): FlowGate {
