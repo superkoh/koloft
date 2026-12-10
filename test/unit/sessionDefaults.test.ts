@@ -312,6 +312,34 @@ describe('where a workspace’s session defaults are kept', () => {
     expect(lookups).toEqual(['kept /work/notes', 'fresh /work/notes'])
   })
 
+  it('moves what was set for a folder over to its GitHub repository once the folder gets one, unless the repository already has its own', async () => {
+    const forFolder: SessionDefaults = { picks: {}, rules: 'Use sonnet.' }
+    const forRepo: SessionDefaults = { picks: { claude: { model: 'opus' } } }
+    for (const [before, after] of [
+      [{ '/work/app': forFolder }, { 'octo/app': forFolder }],
+      [
+        { '/work/app': forFolder, 'octo/app': forRepo },
+        { '/work/app': forFolder, 'octo/app': forRepo }
+      ]
+    ] as const) {
+      for (const look of ['of', 'read'] as const) {
+        let saved: Record<string, SessionDefaults> = { ...before }
+        const store = projectDefaults({
+          rootOf: (dir) => dir,
+          reachable: async () => {},
+          repoOf: async () => 'octo/app',
+          saved: () => saved,
+          save: (all) => {
+            saved = all
+          },
+          now: () => 0
+        })
+        expect(await store[look]('/work/app'), look).toEqual(after['octo/app'])
+        expect(saved, look).toEqual(after)
+      }
+    }
+  })
+
   it('asks nothing at all while no workspace has defaults', async () => {
     let lookups = 0
     const store = projectDefaults({

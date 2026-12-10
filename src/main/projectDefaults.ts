@@ -39,25 +39,34 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       ? asked.repo
       : freshRepoOf(root)
   }
+  const keyOf = (root: string, repo: string | null): string => {
+    if (!repo) return root
+    const { [root]: forFolder, ...rest } = d.saved()
+    if (forFolder && !rest[repo]) d.save({ ...rest, [repo]: forFolder })
+    return repo
+  }
   const checkedKeyOf = async (dir: string): Promise<string> => {
     const root = d.rootOf(dir)
     await d.reachable(root).catch(() => {
       throw new Error(SET_ONCE_CONNECTED)
     })
-    return (await freshRepoOf(root)) ?? root
+    return keyOf(root, await freshRepoOf(root))
   }
   return {
     of: async (dir) => {
-      const saved = d.saved()
-      if (Object.keys(saved).length === 0) return undefined
+      if (Object.keys(d.saved()).length === 0) return undefined
       try {
         const root = d.rootOf(dir)
-        return saved[(await repoOf(root)) ?? root]
+        const key = keyOf(root, await repoOf(root))
+        return d.saved()[key]
       } catch {
         return undefined
       }
     },
-    read: async (dir) => d.saved()[await checkedKeyOf(dir)] ?? NO_DEFAULTS,
+    read: async (dir) => {
+      const key = await checkedKeyOf(dir)
+      return d.saved()[key] ?? NO_DEFAULTS
+    },
     write: async (dir, next) => {
       const key = await checkedKeyOf(dir)
       const all = { ...d.saved() }
