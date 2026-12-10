@@ -3438,6 +3438,9 @@ Gateway (the live connection that pushes events):
   headless Chrome's CDP endpoint, outside and inside `codex app-server`'s `command/exec`
   (Codex CLI 0.162.0).
 
+Koloft dependents: none since the packaged app's `RunAsNode` fuse went off (§84);
+playwright-cli runs on the Node Koloft ships (ADR-0057), where neither trap applies.
+
 ## §43 Node `fs.renameSync` onto a symbolic link
 
 - **A rename onto a path that is a symbolic link replaces the link, not the file it points
@@ -4793,3 +4796,37 @@ Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch chec
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
 `ESC >`, which are not `?N` modes.
+
+## §84 Electron fuses on a packaged app
+
+- **With `RunAsNode` off, `ELECTRON_RUN_AS_NODE=1` starts the app itself.** The binary
+  ignores the variable and boots as usual, with the script path as one more argument; it
+  does not fail, and the variable is still in `process.env`. Anything that still execs
+  the app binary expecting plain Node — a script an older Koloft wrote, still run while
+  that Koloft runs after an update replaced the bundle — starts a second copy of the app.
+- **With `EnableNodeOptionsEnvironmentVariable` off, `NODE_OPTIONS` and
+  `NODE_EXTRA_CA_CERTS` are taken out of the process environment at startup**, not only
+  ignored: `process.env` no longer has them, and `/usr/bin/env` run from main sees
+  neither. A value main writes back into `process.env` afterwards does reach the
+  children it starts, and `tls.setDefaultCACertificates` (Node 24) puts extra roots back
+  for main's own `https` and `fetch`; it throws on a PEM block it cannot decode
+  (`bad base64 decode`). `/bin/launchctl getenv NAME` prints the value launchd hands to
+  apps the Finder or Dock opens; a value only a terminal exported is gone for good.
+- **No fuse shuts the Chromium switches that hand the app to another program.**
+  `--gpu-launcher=<program>` and `--browser-subprocess-path=<program>` on a fused build
+  started that program as Koloft's child; `--renderer-cmd-prefix` and
+  `--utility-cmd-prefix` crashed the app (`Trace/BPT trap`) without running it, and
+  `--remote-debugging-port` opened DevTools' port. `app.commandLine.removeSwitch(name)` in
+  main's first lines, before `ready`, keeps every one of them from taking effect.
+- **`EnableEmbeddedAsarIntegrityValidation` checks the archive header** (and the blocks it
+  lists) against `ElectronAsarIntegrity` in `Info.plist`: bytes changed inside the header
+  stop the app at once, bytes appended after the last file do not.
+- **`OnlyLoadAppFromAsar`** makes the app refuse an `app` folder put where `app.asar`
+  was; without it Electron 43 ran that folder's `main.js`.
+- **`codesign` rewrites a Mach-O file's bytes**, so a digest taken before signing does
+  not match the signed file; `codesign --deep -s -` on the app (what `@electron/fuses`'
+  `resetAdHocDarwinSignature` runs) re-signs the frameworks and helper apps.
+- Measured 2026-12-10 on macOS 27.2 with Electron 43.9.1 (Node 24.23.0), the fuses set by
+  `@electron/fuses` 1.8.0 on a copy of `node_modules/electron` and on an
+  `electron-builder --dir` build; the round-3 identity probes (2026-12-09, a tart VM)
+  measured the same for the header and the debugging port.

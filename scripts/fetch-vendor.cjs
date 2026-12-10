@@ -67,10 +67,17 @@ async function download(url, sha256) {
   }
 }
 
+const stampOf = (name) => path.join(VENDOR, name, 'VERSION')
+
+function isCurrent(name, version) {
+  const stamp = stampOf(name)
+  return fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8').trim() === version
+}
+
 async function refresh(name, version, unpack) {
+  if (isCurrent(name, version)) return
   const dir = path.join(VENDOR, name)
-  const stamp = path.join(dir, 'VERSION')
-  if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8').trim() === version) return
+  const stamp = stampOf(name)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `koloft-${name}-`))
   try {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -160,14 +167,47 @@ async function unpackGcm(tmp, dir) {
   fs.writeFileSync(path.join(dir, 'LICENSE'), license)
 }
 
+// ADR-0057
+async function unpackNode(tmp, dir) {
+  const { version, macArm64Sha256 } = release.node
+  const name = `node-v${version}-darwin-arm64`
+  const tarball = await download(
+    `https://nodejs.org/dist/v${version}/${name}.tar.gz`,
+    macArm64Sha256
+  )
+  fs.writeFileSync(path.join(tmp, 'node.tar.gz'), tarball)
+  execFileSync('tar', [
+    '-xzf',
+    path.join(tmp, 'node.tar.gz'),
+    '-C',
+    tmp,
+    `${name}/bin/node`,
+    `${name}/LICENSE`
+  ])
+  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true })
+  fs.copyFileSync(path.join(tmp, name, 'bin', 'node'), path.join(dir, 'bin', 'node'))
+  fs.chmodSync(path.join(dir, 'bin', 'node'), 0o755)
+  fs.copyFileSync(path.join(tmp, name, 'LICENSE'), path.join(dir, 'LICENSE'))
+}
+
+const VENDORED = [
+  ['gh', release.gh.version, unpackGh],
+  ['git', release.git.dugiteTag, unpackGit],
+  ['gcm', release.gcm.version, unpackGcm],
+  ['node', release.node.version, unpackNode]
+]
+
+function outOfDate() {
+  return VENDORED.filter(([name, version]) => !isCurrent(name, version)).map(([name]) => name)
+}
+
 async function fetchVendor() {
-  await refresh('gh', release.gh.version, unpackGh)
-  await refresh('git', release.git.dugiteTag, unpackGit)
-  await refresh('gcm', release.gcm.version, unpackGcm)
+  for (const [name, version, unpack] of VENDORED) await refresh(name, version, unpack)
 }
 
 exports.default = fetchVendor
 exports.download = download
+exports.outOfDate = outOfDate
 
 if (require.main === module) {
   fetchVendor().catch((err) => {

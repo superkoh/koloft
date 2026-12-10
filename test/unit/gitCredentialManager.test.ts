@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
+
 import {
   browserUrlIn,
   credentialRequest,

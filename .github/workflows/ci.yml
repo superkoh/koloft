@@ -52,6 +52,9 @@ jobs:
 
       - run: npm run typecheck
 
+      # The status line and playwright-cli tests run the Node the app ships (ADR-0057).
+      - run: node scripts/fetch-vendor.cjs
+
       # Most unit tests wait on real timers rather than use the CPU, so on this 3-core
       # runner 4 workers finish far sooner than vitest's default of cores − 1 = 2.
       - run: npm run test:unit -- --maxWorkers=4

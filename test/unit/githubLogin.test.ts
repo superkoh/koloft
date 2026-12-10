@@ -3,6 +3,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { GitLoginProgress } from '@shared/types'
+
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
+
 import {
   DENY_KEYCHAIN_PROFILE,
   GithubLogin,

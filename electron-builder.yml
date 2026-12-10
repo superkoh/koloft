@@ -16,6 +16,11 @@ files:
   - out/**
   - '!out/THIRD-PARTY-NOTICES.txt'
   - '!out/*/.vite/**'
+  # node-pty loads only build/Release; its prebuilt binaries for other places and its
+  # sources would sit unchecked beside it (docs/adr/0058)
+  - '!**/node_modules/node-pty/{prebuilds,bin,src,deps,scripts,third_party,node-addon-api}/**'
+  - '!**/node_modules/node-pty/build/{Debug,Release/obj.target,Release/.deps,Release/node-addon-api}/**'
+  - '!**/node_modules/node-pty/build/Release/*.{a,mk,stamp,d}'
 
 # Chromium UI locales shipped inside Electron Framework — 220 .lproj folders, ~48 MB.
 # Koloft's own UI is English; these strings only surface in Chromium-internal chrome
@@ -37,21 +42,39 @@ extraResources:
     to: git
   - from: vendor/gcm
     to: gcm
+  # runs every script Koloft hands to another program (docs/adr/0057)
+  - from: vendor/node
+    to: node
   - from: out/THIRD-PARTY-NOTICES.txt
     to: THIRD-PARTY-NOTICES.txt
 
-# Runs after the app is assembled and before it is signed, so the signature covers the
-# stripped native binaries.
-afterPack: scripts/strip-native-build-paths.cjs
+# Runs after the app is assembled and before it is signed: strips build paths out of the
+# native binaries and writes their digests into Info.plist (docs/adr/0058).
+afterPack: scripts/after-pack.cjs
 
+# Locks the shipped binary so no other program can run its own code as Koloft: no plain
+# Node mode, no NODE_OPTIONS, no --inspect, and only an app.asar whose header matches
+# Info.plist. A dev or test run uses node_modules' Electron, which keeps them all.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  resetAdHocDarwinSignature: true
+
+# Only the two native files node-pty loads stay outside app.asar; main checks their
+# digests before it loads them (docs/adr/0058). The rest are run by the shipped Node, a
+# program of its own (docs/adr/0057), which cannot read inside app.asar; the packager
+# hoists playwright and playwright-core to the top of node_modules, and the CLI's
+# require of them fails unless they sit unpacked beside it.
+asar:
+  # left on, electron-builder unpacks every file of a package that holds a native binary
+  smartUnpack: false
 asarUnpack:
-  - '**/node_modules/node-pty/**'
-  # executed by an external bash wrapper (src/main/statusline.ts) via
-  # ELECTRON_RUN_AS_NODE — must exist as real files, not asar entries
+  - '**/node_modules/node-pty/build/Release/pty.node'
+  - '**/node_modules/node-pty/build/Release/spawn-helper'
   - '**/node_modules/ccstatusline/**'
-  # run the same way by the playwright-cli wrapper (src/main/playwrightCli.ts); the
-  # packager hoists its own playwright and playwright-core to the top of node_modules,
-  # and the CLI's require of them fails unless they sit unpacked beside it
   - '**/node_modules/@playwright/cli/**'
   - '**/node_modules/playwright/**'
   - '**/node_modules/playwright-core/**'
@@ -72,6 +95,9 @@ mac:
   # the mic or camera, and these let the hardened runtime grant them.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # signs node-pty's two native files first, so the digests in Info.plist are of the
+  # signed bytes, then signs the rest (docs/adr/0058)
+  sign: scripts/sign-mac.cjs
   artifactName: ${productName}-${version}-${arch}.${ext}
 
 dmg:

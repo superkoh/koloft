@@ -20,6 +20,10 @@ bash scripts/assert-webgl-atlas.sh "$APP/Contents/Resources/app.asar"
 # ticket.
 spctl --assess --type execute --verbose=2 "$APP"
 
+# The signed app still refuses code that is not its own and still runs a session; the
+# spec tampers only with copies.
+KOLOFT_PACKAGED_APP="$PWD/$APP" npx playwright test test/e2e/packaged-app.spec.ts --retries=0
+
 STAGING="$(mktemp -d)"
 ditto "$APP" "$STAGING/Koloft.app"
 ln -s /Applications "$STAGING/Applications"
