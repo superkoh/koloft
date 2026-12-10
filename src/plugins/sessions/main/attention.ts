@@ -159,14 +159,14 @@ export class AttentionTracker {
     return this.pending.get(tabId)?.kind === 'approval'
   }
 
-  asksOnlyTheQuestionOfANudge(tabId: string): boolean {
+  asksOnlyAQuestion(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    return cur?.kind === 'approval' && !!cur.questionOfANudge
+    return cur?.kind === 'approval' && (!!cur.questionOfANudge || !!cur.questionInFull)
   }
 
   sleepsAsking(tabId: string): void {
     const cur = this.pending.get(tabId)
-    if (cur?.kind !== 'approval' || !cur.questionOfANudge) return
+    if (!cur || !this.asksOnlyAQuestion(tabId)) return
     this.pending.set(tabId, { ...cur, kind: 'turn-done', wasAsking: true })
     this.onChange(this.list(), null)
   }

@@ -853,7 +853,7 @@ function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
 }
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
-    attention.asksOnlyTheQuestionOfANudge(tabId) &&
+    attention.asksOnlyAQuestion(tabId) &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)

@@ -635,7 +635,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test("BB-M04: the run's first message is the task text", async ({ env }) => {
+  test("BB-M04: the run's first message is the task text, and the run is not told to end its turns asking the owner", async ({
+    env
+  }) => {
     test.setTimeout(120_000)
     const TASK = '/daily-report please "quote" $HOME'
     gitInit(env.workspaces.a)
@@ -651,6 +653,12 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
       const call = await waitNewCall(env, 0)
       expect(call.firstPrompt).toBe(TASK)
+      const prompt = fs.readFileSync(
+        call.argv[call.argv.indexOf('--append-system-prompt-file') + 1],
+        'utf8'
+      )
+      expect(prompt).toContain('HELPERS')
+      expect(prompt).not.toContain('ENDING A TURN')
 
       // CC§2
       const jsonl = path.join(
