@@ -1564,10 +1564,12 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     env
   }) => {
     test.setTimeout(300_000)
-    const QUIET_WINDOW_MS = 1_000
+    const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS = 6_000
     const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
-    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_MS)
-    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(3 * QUIET_WINDOW_MS)
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(
+      2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS
+    )
     const { app, page } = await launchWithRemote(env)
     try {
       expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })

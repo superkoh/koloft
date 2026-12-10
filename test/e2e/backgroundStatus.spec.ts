@@ -7,8 +7,8 @@ import { centerTerm, oneStillRunning, runIn, startSessionIn, waitBooted } from '
 
 const SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS = 20_000
 const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
-const QUIET_WINDOW_MS = 1_000
-const ONLY_WAITS_MS = 3_000
+const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
+const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
 const OUTLASTS_THE_CASE_MS = 150_000
 
 interface Step {
@@ -161,9 +161,8 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     env
   }) => {
     test.setTimeout(120_000)
-    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_MS)
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS)
     env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
-    env.launchEnv.KOLOFT_PROCS_SCAN_MS = String(QUIET_WINDOW_MS / 2)
     fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
     const peer = path.join(env.home, 'fake-claude-peer.jsonl')
     const timesTold = (): number =>
@@ -181,7 +180,7 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
       expect(timesTold()).toBe(0)
 
-      await expect.poll(timesTold, { timeout: 30_000 }).toBe(1)
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
       expect(fs.readFileSync(peer, 'utf8')).toContain('- bash_e2e · npm test')
       const badge = page.locator('.ws .ws-tab .ws-tab-parked')
       await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
