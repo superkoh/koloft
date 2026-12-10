@@ -842,7 +842,7 @@ function statusInput() {
       used_percentage: used
     },
     conversation_id: c?.id ?? '',
-    conversation_title: c?.conversationTitle ?? null,
+    conversation_title: c?.title || null,
     cwd: process.cwd(),
     exceeds_200k_tokens: false,
     model: term.agentState === 'authenticating' ? null : { ...model },

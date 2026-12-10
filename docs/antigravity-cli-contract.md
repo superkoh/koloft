@@ -759,8 +759,15 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
     mirrored log, 4 runs). So this is not a change between versions: a question never
     carried the flag.
-  - `conversation_title` is `null` until `/rename` or a resume pick, even after the
-    summaries row has its made-up title.
+  - `conversation_title` was `null` until `/rename` or a resume pick, even after the
+    summaries row had its made-up title. **On 1.5.28 it carries the made-up title too**,
+    from the first input after the title call lands (still `working` in the first turn),
+    and a `/rename` typed later just changes it: the two look the same, in the input and
+    in `annotations/<id>.pbtxt` (2026-12-10, agy 1.5.28 from Google's installer on the
+    e2e SSH lab's Linux machine, fake Gemini server, a Koloft remote tab's mirrored log,
+    3 runs, one with a `/rename` typed after the first turn). Koloft dependent: while a
+    name given at launch is still waiting, the first title agy reports is taken as the
+    one it made up and is renamed to that name; a later change is the owner's.
   - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
     `antigravity-cli`, where no transcript is; the hooks' path is right (§12).
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,

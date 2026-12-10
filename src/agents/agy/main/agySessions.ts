@@ -1992,9 +1992,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (state.subagents !== undefined) this.reconcileTitleSubagents(run, state.subagents)
     this.settleCommands(run, state, false, wasConfirming)
     if (state.title && state.title !== before?.title) {
-      run.givenTitle = undefined
-      this.stopTitleChase(run)
-      this.retitle(run.info, state.title)
+      const theTitleAgyMadeUp = !!run.givenTitle && !before?.title && state.title !== run.givenTitle
+      if (!theTitleAgyMadeUp) {
+        run.givenTitle = undefined
+        this.stopTitleChase(run)
+        this.retitle(run.info, state.title)
+      } else if (!run.titleChase && run.info.nativeSessionId)
+        this.chaseListedTitle(run, run.info.nativeSessionId, false)
     } else if (
       state.agentState === 'working' &&
       before?.agentState !== 'working' &&
