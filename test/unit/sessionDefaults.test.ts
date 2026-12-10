@@ -342,7 +342,7 @@ describe('where a workspace’s session defaults are kept', () => {
     expect(await both.store.of('/work/app')).toEqual(forRepo)
     expect(await both.store.read('/work/app')).toEqual(forRepo)
     await both.store.write('/work/app', (was) => was)
-    expect(both.saved()).toEqual({ 'octo/app': forRepo })
+    expect(both.saved()).toEqual({ '/work/app': forFolder, 'octo/app': forRepo })
   })
 
   it('asks nothing at all while no workspace has defaults', async () => {

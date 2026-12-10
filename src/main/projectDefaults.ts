@@ -70,7 +70,7 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       const { root, repo } = await checkedPlaceOf(dir)
       const all = { ...d.saved() }
       const kept = next(savedFor(all, root, repo))
-      delete all[root]
+      if (repo && !all[repo]) delete all[root]
       if (kept) all[repo ?? root] = kept
       else delete all[repo ?? root]
       d.save(all)
