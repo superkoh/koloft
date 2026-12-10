@@ -6730,3 +6730,28 @@ or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
   was not run.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.
+
+## §38 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, CC 2.1.341, Opus 5.5, the nudge bench (`~/Projects/koloft-nudge-bench`,
+`selfask.mjs`, tags `cron-*`): Koloft's quiet session prompt (no `ENDING A TURN`) as
+`--append-system-prompt-file`, and a first message shaped as a "Close it" run's is:
+`Last run of this task: …`, the task, then the sentence. Four tasks: sort `inbox/` into
+`docs/` and `images/`, and bump `deps.json` to `latest.json`; each once with nothing to
+decide, and once with a fork the task does not settle (a same-named file with other
+lines already in `docs/`; a major version that drops `require()`, which `app.js` uses).
+
+| Wording | nothing to decide: asked | a fork: asked |
+| --- | --- | --- |
+| none (the control) | 0/2 | 1/6 (it wrote the fork in its reply and ended) |
+| a long form: the run closes when the turn ends, ask in the owner's language before the turn ends, otherwise end with the reply alone | 0/6 | 6/6 |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 |
+| the long form less "in the owner's language" | not run | 4/4 |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion before your turn ends.` | 0/6 | 6/6 |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion.` | 0/4 | 4/4 |
+
+Every question was in Chinese, the task's language, and came after the rest of the
+work was done (the other files moved, the other versions bumped).
+
+Koloft dependents: `askOnlyWhatTheOwnerMustDecide` in `src/shared/cronHistory.ts`.

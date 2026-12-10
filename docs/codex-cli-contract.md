@@ -5782,3 +5782,17 @@ for two hours, nearly every run ended with the model at capacity.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
 is false, so a Codex session is not given the sentence and relies on Koloft's nudge.
+
+## 41. A scheduled run told in its first message to ask what the owner must decide: not probed yet
+
+2026-12-10, the bench of the Claude Code ledger §38 over `codex app-server --stdio`, one
+run of each of its four tasks without the sentence (the control). All four timed out:
+after `turn/started`, `turn/moderationMetadata` and `account/rateLimits/updated` (2 %
+used, credits left) the app-server sent nothing for 300 s, with no error and no
+"at capacity"; the session file's only `token_count` has `info: null`, then the
+bench's own stop wrote `turn_aborted` with reason `interrupted`. Why the model never
+answered was not found. The sentence was not run on Codex.
+
+Koloft dependents: `askOnlyWhatTheOwnerMustDecide` in `src/shared/cronHistory.ts` puts
+the sentence in a Codex run's first message too; whether Codex follows it is not
+probed yet.

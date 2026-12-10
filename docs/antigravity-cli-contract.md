@@ -2979,3 +2979,22 @@ done, only talking), and "ask your question again" 6/6.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/agy/agent.ts`;
 a turn it ends without asking is left to Koloft's nudge.
+
+## §37 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, agy 1.5.28, `gemini-4-neon-high`, the bench, tasks and wordings of CC§38
+(Koloft's quiet agy prompt as the system message, the sentence naming `ask_question`).
+
+| Wording | nothing to decide: asked | a fork: asked |
+| --- | --- | --- |
+| none (the control) | 0/2 | 3/6 (the file clash 3/3, the major version 0/3) |
+| the long form of CC§38 | 0/6 | 6/6 |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 |
+| the long form less "in the owner's language" | not run | 4/4 |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run |
+| `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 |
+
+Every question was in Chinese and came after the rest of the work was done.
+
+Koloft dependents: `askOnlyWhatTheOwnerMustDecide` in `src/shared/cronHistory.ts`.
