@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   OnlyWaiting,
-  TOLD_AGAIN_AFTER_A_FAILED_TELL_MS
+  TOLD_AGAIN_AFTER_A_FAILED_TELL_MS,
+  TRIES_BEFORE_IT_GIVES_UP
 } from '../../../../src/plugins/sessions/main/onlyWaiting'
 import type { BackgroundItem } from '../../../../src/shared/types'
 
@@ -121,5 +122,30 @@ describe('OnlyWaiting — a session held only by commands that just wait is told
     await theTellAnswered()
     expect(told).toHaveLength(2)
     expect([...toldToCheck]).toEqual(['t1:b1'])
+  })
+
+  it('gives up on a tab after its telling failed a few times, until that tab ends', async () => {
+    const { state, told, onlyWaiting, theTellAnswered } = world([waits('b1')])
+    state.takesWhatItIsTold = false
+    for (let i = 0; i < TRIES_BEFORE_IT_GIVES_UP; i++) {
+      onlyWaiting.check()
+      await theTellAnswered()
+      state.now += TOLD_AGAIN_AFTER_A_FAILED_TELL_MS
+    }
+    expect(told).toHaveLength(TRIES_BEFORE_IT_GIVES_UP)
+    state.now += 10 * TOLD_AGAIN_AFTER_A_FAILED_TELL_MS
+    onlyWaiting.check()
+    expect(told).toHaveLength(TRIES_BEFORE_IT_GIVES_UP)
+    onlyWaiting.forget('t1')
+    onlyWaiting.check()
+    expect(told).toHaveLength(TRIES_BEFORE_IT_GIVES_UP + 1)
+  })
+
+  it('a command written over several lines is named on one line', async () => {
+    const { told, onlyWaiting } = world([
+      { ...waits('b1'), label: 'until grep -q done log; do\n  sleep 30\ndone' }
+    ])
+    onlyWaiting.check()
+    expect(told[0][1]).toContain('- b1 · until grep -q done log; do sleep 30 done\n')
   })
 })

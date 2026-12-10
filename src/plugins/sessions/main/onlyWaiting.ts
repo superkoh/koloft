@@ -3,6 +3,7 @@ import { checkYourWaitingCommands } from '../shared/nudgeWords'
 
 export const ONLY_WAITING_CHECKED_EVERY_MS = 5_000
 export const TOLD_AGAIN_AFTER_A_FAILED_TELL_MS = 10 * 60_000
+export const TRIES_BEFORE_IT_GIVES_UP = 2
 
 export interface WaitingTab {
   tabId: string
@@ -26,15 +27,19 @@ const onlyWaits = (item: BackgroundItem): item is BackgroundItem & { quietMs: nu
 
 export class OnlyWaiting {
   private telling = new Set<string>()
-  private failedAt = new Map<string, number>()
+  private failed = new Map<string, { at: number; times: number }>()
 
   constructor(private readonly d: OnlyWaitingDeps) {}
 
   check(): void {
     for (const { tabId, background } of this.d.tabs()) {
       if (this.telling.has(tabId)) continue
-      const failedAt = this.failedAt.get(tabId)
-      if (failedAt !== undefined && this.d.now() - failedAt < TOLD_AGAIN_AFTER_A_FAILED_TELL_MS)
+      const failed = this.failed.get(tabId)
+      if (
+        failed &&
+        (failed.times >= TRIES_BEFORE_IT_GIVES_UP ||
+          this.d.now() - failed.at < TOLD_AGAIN_AFTER_A_FAILED_TELL_MS)
+      )
         continue
       const items = (background ?? [])
         .filter(onlyWaits)
@@ -51,11 +56,15 @@ export class OnlyWaiting {
         .catch(() => false)
         .then((told) => {
           this.telling.delete(tabId)
-          if (told) this.failedAt.delete(tabId)
-          else this.failedAt.set(tabId, this.d.now())
+          if (told) this.failed.delete(tabId)
+          else this.failed.set(tabId, { at: this.d.now(), times: (failed?.times ?? 0) + 1 })
           if (told) this.d.toldToCheck(tabId, ids)
           this.d.note(tabId, `${told ? 'told' : 'could not tell'} to check ${ids.join(' ')}`)
         })
     }
+  }
+
+  forget(tabId: string): void {
+    this.failed.delete(tabId)
   }
 }

@@ -588,6 +588,19 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 20_000)
 
+  it('a stretch the session worked through with nobody looking at its commands counts as one quiet window at most, not as all the time it lasted', async () => {
+    const tracker = await aCommandThatListensOnNothing('tabL6g', () => false)
+    await sleep(SCAN_MS * 2)
+    const pidOf = tracker.pidOf
+    tracker.pidOf = () => undefined
+    await sleep(ONLY_WAITS_MS + SERVER_QUIET_MS)
+    tracker.pidOf = pidOf
+    await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
+    expect(parked(tracker, 'tabL6g')).toEqual([
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working' }
+    ])
+  }, 20_000)
+
   it('a command that listens on nothing and stays quiet past the only-waiting mark still holds the turn, marked as only waiting, until the session is told to check it', async () => {
     const tracker = await aCommandThatListensOnNothing('tabL6q', () => false)
     await sleep(PAST_THE_ONLY_WAITING_MARK_MS)

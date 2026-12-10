@@ -872,7 +872,7 @@ export class SessionTracker extends EventEmitter<{
       } else if (task.type === 'shell') {
         const label = t.ledger.labelOf(task.id) ?? task.id
         const kept = this.runtime.wasToldToCheck(t.info.tabId, task.id)
-        if (!procs && kept) parkWaiter(task, label)
+        if (!procs && kept && t.remote) parkWaiter(task, label)
         else if (!procs) {
           trusted = true
           run(task, 'command', label)
@@ -1031,7 +1031,12 @@ export class SessionTracker extends EventEmitter<{
       if (now - prev.at < SERVER_QUIET_WINDOW_MS) continue
       prev.quiet =
         !prev.printed && (prev.spentMs * 60_000) / (now - prev.at) < IDLE_SERVER_CPU_MS_PER_MINUTE
-      prev.quietSince = prev.quiet ? (prev.quietSince ?? prev.at) : undefined
+      const watchedAllAlong = now - prev.at <= 2 * SERVER_QUIET_WINDOW_MS
+      prev.quietSince = !prev.quiet
+        ? undefined
+        : watchedAllAlong
+          ? (prev.quietSince ?? prev.at)
+          : now - SERVER_QUIET_WINDOW_MS
       prev.worked = !prev.quiet
       prev.spentMs = 0
       prev.printed = false
