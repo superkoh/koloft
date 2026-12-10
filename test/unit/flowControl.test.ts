@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { Terminal } from '@xterm/headless'
 import {
   FlowGate,
   TerminalOutput,
@@ -186,7 +187,7 @@ describe('flow watermarks — requirements, not implementation echoes', () => {
   })
 })
 
-function makeOutput(opts: { rendererUp?: boolean } = {}): {
+function makeOutput(opts: { rendererUp?: boolean | (() => boolean) } = {}): {
   out: TerminalOutput
   sent: { id: string; data: string }[]
   calls: string[]
@@ -204,7 +205,8 @@ function makeOutput(opts: { rendererUp?: boolean } = {}): {
       unacked.push({ id, data })
       return true
     },
-    rendererUp: () => opts.rendererUp ?? true,
+    rendererUp: () =>
+      typeof opts.rendererUp === 'function' ? opts.rendererUp() : (opts.rendererUp ?? true),
     now: () => Date.now()
   })
   const drainAcking = (): void => {
@@ -548,5 +550,96 @@ describe('TerminalOutput — a tab off screen gets its output in fewer, larger b
     vi.advanceTimersByTime(1)
     out.push('t', 'x'.repeat(FLOW_SLICE_UTF16_UNITS))
     expect(sent.map((s) => s.data.length)).toEqual([1, FLOW_SLICE_UTF16_UNITS])
+  })
+})
+
+async function screenAfter(data: string): Promise<Record<string, unknown>> {
+  vi.useRealTimers()
+  const term = new Terminal({ allowProposedApi: true })
+  await new Promise<void>((done) => term.write(data, done))
+  const screen = { buffer: term.buffer.active.type, ...term.modes }
+  term.dispose()
+  return screen
+}
+
+const FULL_SCREEN_PROGRAM_STARTS =
+  '\x1b[?2004h\x1b[?2031h\x1b[?1004h\x1b[?1049h\x1b[?1;1000;1002;1006h\x1b=\x1b[?25l'
+
+describe('TerminalOutput — a view that comes back to a running program starts in the modes the program set', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('after the window reloads, the new view starts in the full screen, paste, focus, mouse, cursor-key and keypad modes the program set before, ahead of what it draws next', async () => {
+    const { out, sent } = makeOutput()
+    out.attach('t')
+    out.push('t', FULL_SCREEN_PROGRAM_STARTS)
+    out.push('t', 'first frame')
+    vi.runAllTimers()
+    const before = await screenAfter(sent.map((s) => s.data).join(''))
+    vi.useFakeTimers()
+    out.clear()
+    const reloadedFrom = sent.length
+    out.push('t', 'redrawn frame')
+    out.attach('t')
+    vi.runAllTimers()
+    const afterReload = sent
+      .slice(reloadedFrom)
+      .map((s) => s.data)
+      .join('')
+    expect(afterReload.endsWith('redrawn frame')).toBe(true)
+    expect(await screenAfter(afterReload)).toEqual(before)
+    expect(before).toMatchObject({ buffer: 'alternate', bracketedPasteMode: true })
+  })
+
+  it('modes the program set while no window was up, and modes still waiting to go out when the window went, are not lost', async () => {
+    let windowUp = true
+    const { out, sent } = makeOutput({ rendererUp: () => windowUp })
+    out.push('t', '\x1b[?2004h')
+    out.clear()
+    windowUp = false
+    out.push('t', '\x1b[?1049h\x1b[?1004h')
+    windowUp = true
+    out.attach('t')
+    vi.runAllTimers()
+    expect(await screenAfter(sent.map((s) => s.data).join(''))).toMatchObject({
+      buffer: 'alternate',
+      bracketedPasteMode: true,
+      sendFocusMode: true
+    })
+  })
+
+  it('a first view gets what the program printed once, with nothing added in front', () => {
+    const { out, sent } = makeOutput()
+    out.push('t', '\x1b[?2004h$ ')
+    out.attach('t')
+    vi.runAllTimers()
+    expect(sent).toEqual([{ id: 't', data: '\x1b[?2004h$ ' }])
+  })
+
+  it('a program that ended leaves no modes to a new program on the same tab', () => {
+    const { out, sent } = makeOutput()
+    out.attach('t')
+    out.push('t', FULL_SCREEN_PROGRAM_STARTS)
+    vi.runAllTimers()
+    out.end('t', false)
+    out.clear()
+    out.push('t', 'restarted$ ')
+    out.attach('t')
+    vi.runAllTimers()
+    expect(sent.at(-1)).toEqual({ id: 't', data: 'restarted$ ' })
+  })
+
+  it('what goes to a view first is counted in its send window like any output, so its acks balance', () => {
+    const { out, drainAcking } = makeOutput()
+    out.attach('t')
+    out.push('t', FULL_SCREEN_PROGRAM_STARTS)
+    drainAcking()
+    out.clear()
+    out.attach('t')
+    drainAcking()
+    const [stats] = out.stats()
+    expect(stats.sentUnits).toBeGreaterThan(0)
+    expect(stats.ackedUnits).toBe(stats.sentUnits)
   })
 })

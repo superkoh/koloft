@@ -471,8 +471,12 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
-  turnEnded: (tabId, turn) =>
-    announceNow(TURN_ENDED, { tabId, turn, ...nudge.turnEnded(tabId, turn) }),
+  turnEnded: (tabId, turn, endedAfterTheNextBegan) =>
+    announceNow(TURN_ENDED, {
+      tabId,
+      turn,
+      ...nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
+    }),
   prompted: (tabId) => {
     consumeOutletDedupe(tabId)
     nudge.turnStarted(tabId)

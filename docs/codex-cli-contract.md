@@ -5801,3 +5801,16 @@ minutes or more.
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/codex/agent.ts` is false, so a Codex "Close it" run's first message does not
 end with `askOnlyWhatTheOwnerMustDecide` (`src/shared/cronHistory.ts`).
+
+## 42. A resize redraws the screen and sends none of its terminal modes again
+
+2026-12-08 and 12-09, Codex 0.169.0, the real binary against a local stand-in model
+server, on the Mac and with its app-server on the e2e Docker lab machine; Koloft's main
+process wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach probe,
+outside the repo), re-read 2026-12-10. At start Codex sets `?2004h ?1004h ?1049h ?1000h
+?1002h ?1003h ?1006h`. After a one-row shrink and the size put back (ADR-0007) it redraws
+and sends only `?25l ?25h`: a terminal that starts empty then shows Codex on the main
+screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
+ledger §39 says.

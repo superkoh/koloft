@@ -5,7 +5,7 @@ export const askYourQuestionAgain = (questionTool: string, question?: string): s
   `Koloft closed your open question; the owner did not dismiss it. Ask it again with ${questionTool}.` +
   (question ? ` Your record of this conversation may not hold it. It was:\n${question}` : '')
 
-// CC§39
+// CC§40
 export const checkYourWaitingCommands = (
   commands: { id: string; label: string }[],
   quietMinutes: number

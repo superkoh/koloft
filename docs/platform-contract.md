@@ -4778,3 +4778,18 @@ waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder 
 
 Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
 `<repo>/.local-verify/batch`, beside the git folder, not inside it.
+
+## §83 A tmux client redraws after a resize but sets neither its alternate screen nor its cursor and keypad keys again
+
+- **A remote tab is a tmux client, and a resize brings back only part of its modes**: at
+  attach the client sets `?1049h ?1h ESC=` (the alternate screen, application cursor keys,
+  application keypad) and its mouse and paste modes. After a one-row shrink and the size
+  put back (ADR-0007) it redraws the pane and sends its mouse modes and `?2004h` again,
+  never `?1049h`, `?1h` or `ESC=`: a terminal that starts empty then holds the pane on the
+  main screen, and arrow keys send other bytes than before. (2026-12-09, tmux 3.3a on the
+  e2e Docker ssh lab image, a full-screen Claude Code and agy in the pane; every byte the
+  Mac pty sent, in `b-pty.jsonl` of the LAN-control attach probe outside the repo, re-read
+  2026-12-10.)
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
+`ESC >`, which are not `?N` modes.
