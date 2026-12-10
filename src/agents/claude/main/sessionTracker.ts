@@ -522,7 +522,7 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
-  'turn-ended': [{ tabId: string; turn: TalkTurn }]
+  'turn-ended': [{ tabId: string; turn: TalkTurn; endedAfterTheNextBegan?: boolean }]
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
@@ -821,7 +821,11 @@ export class SessionTracker extends EventEmitter<{
       t.endingTurn = undefined
     }
     if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
-      this.emit('turn-ended', { tabId: t.info.tabId, turn: { ...turn, said: [...turn.said] } })
+      this.emit('turn-ended', {
+        tabId: t.info.tabId,
+        turn: { ...turn, said: [...turn.said] },
+        ...(t.promptSinceLastStop && { endedAfterTheNextBegan: true })
+      })
   }
 
   private judgeReported(t: Tracked, holding = true): boolean {

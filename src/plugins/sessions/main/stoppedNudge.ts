@@ -127,7 +127,12 @@ export class StoppedNudge {
     return this.toldToReport.has(tabId) || !this.workedAfterAnyQuestion.has(tabId)
   }
 
-  turnEnded(tabId: string, turn: Pick<Turn, 'cutShort'>): { onlyAnsweredANudge: boolean } {
+  turnEnded(
+    tabId: string,
+    turn: Pick<Turn, 'cutShort'>,
+    endedAfterTheNextBegan = false
+  ): { onlyAnsweredANudge: boolean } {
+    if (endedAfterTheNextBegan) return { onlyAnsweredANudge: false }
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)

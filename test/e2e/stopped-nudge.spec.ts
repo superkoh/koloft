@@ -270,7 +270,14 @@ test.describe(() => {
 
   const CUT_SHORT: Record<
     BackendId,
-    { how: string; lengthFile: string; line: string; endKey?: string; ended: string }[]
+    {
+      how: string
+      lengthFile: string
+      line: string
+      endKey?: string
+      typedAsATurnEndsAsUsual?: boolean
+      ended: string
+    }[]
   > = {
     // CC§34
     claude: [
@@ -281,10 +288,11 @@ test.describe(() => {
         ended: 'API Error: Request rejected (429)'
       },
       {
-        how: 'the owner interrupts with Esc',
+        how: 'the owner interrupts with Esc, typed as the turn before it ends as usual,',
         lengthFile: 'fake-claude-busy-ms',
         line: '/hold',
         endKey: '\x1b',
+        typedAsATurnEndsAsUsual: true,
         ended: 'What should Claude do instead?'
       }
     ],
@@ -324,6 +332,12 @@ test.describe(() => {
           const told = (): number => timesToldToAsk(backend, env.home)
           fs.writeFileSync(path.join(env.home, cut.lengthFile), A_SHORT_TURN_MS)
 
+          if (cut.typedAsATurnEndsAsUsual) {
+            await doesATurnThatEndsAsUsual(page, tabId)
+            await expect
+              .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+              .toContain('handled: say hello')
+          }
           await typeInto(page, tabId, `${cut.line}\r`)
           if (cut.endKey) {
             await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
