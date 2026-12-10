@@ -324,7 +324,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches.map((l) => l.worktree)).toEqual(['nightly-report-260902-1000-2'])
   })
 
-  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill; a \"Close it\" run's ends by telling it to ask with its own question tool only what the owner must decide, but not one that opens with a command", async () => {
+  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill; a \"Close it\" run's ends by telling it to ask with its own question tool only what the owner must decide, when its agent is known to follow that, but not one that opens with a command", async () => {
     const TASK = 'Look at the issues'
     const lastLine = (id: string): RegExp =>
       new RegExp(
@@ -353,9 +353,10 @@ describe('CronRunner — starting one run', () => {
       }),
       makeJob({ id: 'j7', task: TASK, history, autoClose: true }),
       makeJob({ id: 'j8', task: TASK, backend: 'agy', autoClose: true }),
-      makeJob({ id: 'j9', autoClose: true })
+      makeJob({ id: 'j9', autoClose: true }),
+      makeJob({ id: 'j10', task: TASK, backend: 'codex', autoClose: true })
     ])
-    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8', 'j9'])
+    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8', 'j9', 'j10'])
       await h.runner.runNow(id)
     expect(h.launches[0].firstPrompt).toMatch(lastLine('s-last'))
     expect(h.launches[1].firstPrompt).toBe(TASK)
@@ -370,6 +371,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches[6].firstPrompt.endsWith(closesItself('AskUserQuestion'))).toBe(true)
     expect(h.launches[7].firstPrompt).toBe(`${TASK}${closesItself('ask_question')}`)
     expect(h.launches[8].firstPrompt).toBe('/koloft.release-dmg patch')
+    expect(h.launches[9].firstPrompt).toBe(TASK)
   })
 
   it('BB-E22: a folder whose .git is not a directory runs in place, with no worktree', async () => {

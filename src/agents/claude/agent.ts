@@ -143,7 +143,9 @@ export const agent = {
     // CC§32
     aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
     // CC§37
-    endsEachTurnAskingWhenTold: true
+    endsEachTurnAskingWhenTold: true,
+    // CC§38
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

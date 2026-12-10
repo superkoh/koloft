@@ -183,12 +183,15 @@ async function expectAClosingRunsFirstMessage(
   await expect
     .poll(first, { timeout })
     .toMatch(
-      /^Last run of this task: 2026-11-18T05:00[+-]\d\d:\d\d, session s-last-run\.\n\nlook around\n\n/
+      /^Last run of this task: 2026-11-18T05:00[+-]\d\d:\d\d, session s-last-run\.\n\nlook around/
     )
+  const agent = agentManifest(backend)
   expect(first()!.split('\n\n')).toEqual([
     expect.any(String),
     'look around',
-    askOnlyWhatTheOwnerMustDecide(agentManifest(backend).questionToolName)
+    ...(agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo
+      ? [askOnlyWhatTheOwnerMustDecide(agent.questionToolName)]
+      : [])
   ])
 }
 
@@ -1242,6 +1245,61 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  const ASKING_RUNS: {
+    agent?: NonNullable<JobSpec['agent']>
+    setUp: (env: E2EEnv) => void
+  }[] = [
+    { setUp: (env) => gitInit(env.workspaces.a) },
+    {
+      agent: 'Antigravity',
+      setUp: (env) => {
+        gitInit(env.workspaces.a)
+        installAgy(env)
+        trustInAgy(env, env.workspaces.a)
+      }
+    }
+  ]
+  for (const { agent, setUp } of ASKING_RUNS) {
+    test(`BB-M33${agent ? ` in ${agent}` : ''}: with "Close it" on, a run that asks you stays open asking through several close checks; once you pick an answer and its turn ends, it closes`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      setUp(env)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+
+        const dlg = await openCron(page, 'ws-a')
+        await dlg.locator('button.mini', { hasText: 'New job' }).click()
+        await fillForm(dlg, { agent, name: 'Colour check', task: '/ask Which colour?|Red|Blue' })
+        await dlg.locator('.chip', { hasText: 'Close it' }).click()
+        await dlg.locator('.modal-foot .btn-primary').click()
+        await clickRunNow(page, 'Colour check')
+
+        const row = cronRows(page, 'ws-a')
+        await expect(row).toHaveClass(/st-approval/, { timeout: 60_000 })
+        await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
+        await expect(row).toHaveClass(/st-approval/)
+        expect((await histLines(page)).some((line) => line.state.startsWith('Done'))).toBe(false)
+        expect(await tabDisplays(page)).toHaveLength(1)
+
+        const tabId = await row.getAttribute('data-tab-id')
+        await closeCron(page)
+        await row.click()
+        await page.evaluate((t) => window.api.terminal.write(t!, '1'), tabId)
+        await openCron(page, 'ws-a')
+        await expect
+          .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+          .toBe('Done — closed itself')
+        await expect(row).toHaveCount(0, { timeout: 30_000 })
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
   test('BB-M33 in Codex: with "Close it" on, a Codex run whose question goes unanswered past the time the TUI would let it go still asks you; once you pick an answer and its turn ends, it closes', async ({
     env
   }) => {
@@ -1624,7 +1682,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     ...STORED_AGENTS
   ]
   for (const { agent, backend, setUp, tabLaunches } of EVERY_AGENT) {
-    test(`in ${agent ?? 'Claude'}: a "Close it" run's first message opens with when the last run was due and its agent's own session id, then the task, and ends telling it to ask with its question tool only what the owner must decide`, async ({
+    test(`in ${agent ?? 'Claude'}: a "Close it" run's first message opens with when the last run was due and its agent's own session id, then the task, and, for an agent known to follow it, ends telling it to ask with its question tool only what the owner must decide`, async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -2527,7 +2585,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   ]
   for (const { agent, backend, setUp, prompts } of REMOTE_PROMPTS) {
-    test(`in ${agent ?? 'Claude'} on a remote workspace: a "Close it" run's first message opens with when the last run was due and its agent's own session id, then the task, and ends telling it to ask with its question tool only what the owner must decide`, async ({
+    test(`in ${agent ?? 'Claude'} on a remote workspace: a "Close it" run's first message opens with when the last run was due and its agent's own session id, then the task, and, for an agent known to follow it, ends telling it to ask with its question tool only what the owner must decide`, async ({
       env
     }) => {
       test.setTimeout(300_000)

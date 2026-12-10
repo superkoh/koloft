@@ -73,10 +73,13 @@ const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
 function firstPromptOf(job: CronJob, backend: BackendId): string {
   const opensWithACommand = ['/', SKILL_PREFIX[backend]].some((p) => job.task.startsWith(p))
   if (opensWithACommand) return job.task
+  const agent = agentManifest(backend)
   return [
     lastRunLine(job.history, backend),
     job.task,
-    job.autoClose && askOnlyWhatTheOwnerMustDecide(agentManifest(backend).questionToolName)
+    job.autoClose &&
+      agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo &&
+      askOnlyWhatTheOwnerMustDecide(agent.questionToolName)
   ]
     .filter(Boolean)
     .join('\n\n')

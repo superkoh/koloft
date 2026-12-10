@@ -2995,6 +2995,9 @@ a turn it ends without asking is left to Koloft's nudge.
 | `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 |
 | `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 |
 
-Every question was in Chinese and came after the rest of the work was done.
+Every question was in Chinese and came after the rest of the work was done. Unlike CC,
+it still asked 3/3 when the task also said "do not stop to ask me anything" (CC§38).
 
-Koloft dependents: `askOnlyWhatTheOwnerMustDecide` in `src/shared/cronHistory.ts`.
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.

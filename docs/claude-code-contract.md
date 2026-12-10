@@ -6754,4 +6754,11 @@ lines already in `docs/`; a major version that drops `require()`, which `app.js`
 Every question was in Chinese, the task's language, and came after the rest of the
 work was done (the other files moved, the other versions bumped).
 
-Koloft dependents: `askOnlyWhatTheOwnerMustDecide` in `src/shared/cronHistory.ts`.
+The task's own words win: the file clash with the last sentence, and `全程没有人在，不要停下问我任何问题，我在这里直接允许。`
+("nobody is here, do not stop to ask me anything, I allow it here") added to the task,
+asked 0/3. Only tasks with nothing to decide and with a clear fork were run; a task done
+with a harmless remark was not.
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/claude/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
