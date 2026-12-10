@@ -767,6 +767,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return state.reading
   }
 
+  async relistMachineAfterAnyReadingNow(machine: string): Promise<void> {
+    await this.machineHistory.get(machine)?.reading?.catch(() => undefined)
+    if (this.shuttingDown) return
+    await this.refreshMachineHistory(machine, true).catch((error) => {
+      if (!(error instanceof MachineOutOfReach)) this.deps.error(String(error))
+    })
+  }
+
   private async readMachineHistory(machine: string): Promise<void> {
     const startedAt = Date.now()
     const list = (): Promise<ListedThread[]> =>

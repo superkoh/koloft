@@ -1,7 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import type { Locator, Page } from '@playwright/test'
+import { codexThreadNamesHeartbeat } from '../../src/agents/codex/main/codexMachine'
 import { test, expect, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import { portOffset } from '../../src/shared/worktreeName'
 import { barePath } from '../../src/shared/remoteKey'
@@ -27,6 +29,7 @@ import {
   openWorktreeSession,
   processAlive,
   readCalls,
+  restoreOffered,
   runIn,
   sendShortcut,
   ERASED_BY_COMMAND_BACKSPACE,
@@ -49,6 +52,7 @@ import {
 import {
   addRemoteWorkspace,
   breakConnection,
+  heartbeatsAnsweredAsking,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -193,6 +197,49 @@ async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {
 
 test.describe('Codex on a remote workspace: its app-server runs on the machine, its screen on this Mac, signed in from this Mac', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
+
+  // ADR-0039 CODEX§15
+  test("E-RC-24: a thread another Koloft starts in Koloft's Codex home on the machine while this one is open turns Restore session on for the remote workspace with nothing else done, and deleting it there turns it off again", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 60_000 })
+        .toBeGreaterThan(0)
+      expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
+      const sessions = path.join(machineHome(env), '.koloft', 'codex-home', 'sessions')
+      fs.mkdirSync(sessions, { recursive: true })
+      const id = randomUUID()
+      const now = Math.floor(Date.now() / 1000)
+      const thread = path.join(sessions, `${id}.json`)
+      fs.writeFileSync(
+        thread,
+        JSON.stringify({
+          id,
+          cwd: fs.realpathSync(remoteDir(env)),
+          path: null,
+          name: null,
+          preview: 'started by another Koloft',
+          createdAt: now,
+          updatedAt: now,
+          cliVersion: '0.161.0',
+          source: 'vscode',
+          threadSource: 'user',
+          ephemeral: false,
+          status: { type: 'notLoaded' },
+          turns: []
+        })
+      )
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
+      fs.unlinkSync(thread)
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // ADR-0039 ADR-0047 CODEX§16
   test("E-RC-01: a Codex session there starts its own app-server on the machine in Koloft's Codex home, signed in with the Mac account's token that never lands on the machine, with its sandbox open to the network and Koloft's reply-language hook trusted and run there; it binds in the sidebar, and closing its tab ends that server", async ({

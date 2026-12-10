@@ -1,13 +1,18 @@
 import path from 'path'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
-import { codexMachineInstance, codexMachinePackage } from './codexMachine'
+import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
+import {
+  codexMachineInstance,
+  codexMachinePackage,
+  codexThreadNamesHeartbeat
+} from './codexMachine'
 import { codexConfigFile } from './codexTrust'
 import { codexHomeAccounts, codexHomeOf, codexHomes, prepareCodexHome } from './codexAccounts'
 import { codexCatalog } from './codexCatalog'
 import { codexTools } from './codexShim'
 import { codexSearch, codexUsage } from './codexUsage'
-import { CodexSessions } from './codexSessions'
+import { CODEX_HISTORY_STORE, CodexSessions } from './codexSessions'
 import { writeCodexReplyLanguageScript } from './codexHooks'
 import { codexBackend } from './backend'
 
@@ -39,7 +44,7 @@ export const start: StartAgent = (koloft) => {
       catalog: codexCatalog(sharedConfig, accounts.listedModels),
       tools: codexTools,
       machinePackage: codexMachinePackage,
-      heartbeat: null,
+      heartbeat: codexThreadNamesHeartbeat,
       accounts: accounts.accounts,
       usage: codexUsage(
         () => sessions,
@@ -51,7 +56,13 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      heartbeatAnswered: () => {}
+      // ADR-0039
+      heartbeatAnswered: relistWhenSessionNamesChange({
+        heartbeat: codexThreadNamesHeartbeat,
+        settleMs: CODEX_HISTORY_STORE.settleMs,
+        relistsOnItsFirstAnswer: false,
+        relist: (host) => void sessions?.relistMachineAfterAnyReadingNow(host)
+      })
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)

@@ -31,6 +31,7 @@ import {
   type ReadFrame
 } from './codexTransport'
 import { record } from '@core/unknownValue'
+import { sessionNamesHeartbeat } from '@agents/kit/main/sessionNamesOnTheMachine'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
@@ -331,6 +332,12 @@ export function sweepCodexServersCmd(instance: string): string {
 }
 
 export const HAS_CODEX_HOME_CMD = remoteShCommand(`test -d "${REMOTE_CODEX_HOME}"`)
+
+// ADR-0039 CODEX§15
+export const codexThreadNamesHeartbeat = sessionNamesHeartbeat(
+  'codex threads ',
+  `find "${REMOTE_CODEX_HOME}/sessions" -type f`
+)
 
 // CODEX§11
 export function realDirAndConfigCmd(dir: string): string {

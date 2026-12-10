@@ -11,7 +11,11 @@ import { CODEX_SANDBOX_IS_READ_ONLY, codexTools } from '../../../src/agents/code
 import { COULD_NOT_REACH_KOLOFT } from '../../../src/core/command'
 import { agyTools } from '../../../src/agents/agy/main/agyShim'
 import { claudeMachinePackage } from '../../../src/agents/claude/main/claudeMachinePackage'
-import { codexMachinePackage } from '../../../src/agents/codex/main/codexMachine'
+import {
+  codexMachinePackage,
+  codexThreadNamesHeartbeat
+} from '../../../src/agents/codex/main/codexMachine'
+import { agyConversationNamesHeartbeat } from '../../../src/agents/agy/main/agyMirror'
 import { agyMachinePackage } from '../../../src/agents/agy/main/agyMachinePackage'
 import { claudeHeartbeat } from '../../../src/agents/claude/main/machineTmp'
 import { accountsThatAreNeverAsked } from './agentAccounts'
@@ -32,8 +36,8 @@ export const EVERY_AGENTS_MACHINE_PACKAGE: Record<AgentId, AgentMachinePackage> 
 
 export const EVERY_AGENTS_HEARTBEAT: Record<AgentId, AgentHeartbeat | null> = {
   claude: claudeHeartbeat,
-  codex: null,
-  agy: null
+  codex: codexThreadNamesHeartbeat,
+  agy: agyConversationNamesHeartbeat
 }
 
 export const CANNOT_WRITE_THE_REQUEST = {
