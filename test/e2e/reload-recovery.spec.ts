@@ -8,6 +8,9 @@ import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   newSessionInWith,
+  openSessionTerminal,
+  panelShellPid,
+  panelTerm,
   processAlive,
   readCalls,
   resumedId,
@@ -158,7 +161,7 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
     await expect.poll(() => pendingAttention(page), { timeout: 15_000 }).toHaveLength(2)
   })
 
-  test('T-REL-03: a crashed renderer auto-recovers and re-adopts (the production path)', async ({
+  test('T-REL-03: a crashed renderer auto-recovers and re-adopts (the production path), its Workbench shell with the text it showed too', async ({
     app,
     page,
     env
@@ -167,7 +170,10 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     const [launch] = await waitForCalls(env, 1)
+    await openSessionTerminal(app, page)
+    const shellPid = await panelShellPid(page, 'REL03')
     const idsBefore = await termIds(page)
+    expect(idsBefore).toHaveLength(2)
 
     const crashed = page.waitForEvent('crash')
     await app.evaluate(({ BrowserWindow }) => {
@@ -195,22 +201,22 @@ test.describe("a renderer reload re-adopts main's live ptys instead of orphaning
       app,
       `window.api.terminal.write(${JSON.stringify(idsBefore[0])}, 'after-crash-marker\\r')`
     )
-    await expect
-      .poll(
-        () =>
-          inRenderer<string>(
-            app,
-            `(() => { const t = (window.__koloftTerms ?? {})[${JSON.stringify(idsBefore[0])}];
-             if (!t) return '';
-             const b = t.buffer.active; const out = [];
-             for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
-             return out.join('\\n') })()`
-          ),
-        { timeout: 30_000 }
+    const textOf = (id: string) => (): Promise<string> =>
+      inRenderer<string>(
+        app,
+        `(() => { const t = (window.__koloftTerms ?? {})[${JSON.stringify(id)}];
+         if (!t) return '';
+         const b = t.buffer.active; const out = [];
+         for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
+         return out.join('\\n') })()`
       )
+    await expect
+      .poll(textOf(idsBefore[0]), { timeout: 30_000 })
       .toContain('handled: after-crash-marker')
     expect(readCalls(env)).toHaveLength(1)
     expect(processAlive(launch.pid)).toBe(true)
+    expect(processAlive(shellPid)).toBe(true)
+    await expect.poll(textOf(idsBefore[1]), { timeout: 30_000 }).toContain(`REL03_${shellPid}`)
   })
 
   test('T-REL-05: a renderer that crashed past its reload limit is closed for real by the red button, and the Dock opens a new window that brings back the tab the user was on, though that path runs the renderer teardown twice', async ({
@@ -637,5 +643,39 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
           await quitAndClose(app)
         }
       })
+
+    test(`T-REL-10: a reload brings back a ${kindName(kind)} tab's Workbench shell — the same shell process, the text it showed, and typing reaches it — and quitting Koloft then ends it`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      const { app, page, ws } = await launchFor(kind, env)
+      let pid = 0
+      try {
+        await kind.start(page, env, ws)
+        const row = wsRows(page, ws).first()
+        await openSessionTerminal(app, page)
+        const shell = page.locator('.wb-panel .wb-term')
+        const shellId = (await shell.first().getAttribute('data-pty'))!
+        pid = await panelShellPid(page, 'REL10')
+
+        await page.reload()
+        await waitBooted(page)
+        await switchToRow(page, row)
+
+        await expect(shell).toHaveCount(1, { timeout: 40_000 })
+        expect(await shell.getAttribute('data-pty')).toBe(shellId)
+        await expect
+          .poll(() => terminalText(page, shellId), { timeout: 25_000 })
+          .toContain(`REL10_${pid}`)
+        await page.locator('.wb-panel .wb-tab:not(.pinned)').last().click()
+        await runIn(page, panelTerm(page), 'echo REL10_AFTER_$$')
+        await expect
+          .poll(() => terminalText(page, shellId), { timeout: ON_THE_MACHINE_WITHIN_MS })
+          .toContain(`REL10_AFTER_${pid}`)
+      } finally {
+        await quitAndClose(app)
+      }
+      await expect.poll(() => processAlive(pid), { timeout: 40_000 }).toBe(false)
+    })
   }
 })
