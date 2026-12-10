@@ -146,6 +146,15 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
+  it('the end of a turn heard only after the next turn started does not start the count, so a next turn the owner stops with Esc, which brings no end of its own, is not told', () => {
+    const { told, nudge, after } = world()
+    nudge.turnStarted('t1')
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN, true)
+    after(10 * QUIET)
+    expect(told).toEqual([])
+  })
+
   it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not a scheduled run that closes itself, not one whose reply went to someone else', () => {
     for (const notTold of [
       { koloftsOwn: true },

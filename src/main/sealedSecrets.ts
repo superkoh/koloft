@@ -12,7 +12,7 @@ function fileOf(service: string, account: string): string {
   return path.join(app.getPath('userData'), SEALED_FOLDER, name)
 }
 
-// ADR-0001 PLATFORM§83
+// ADR-0001 PLATFORM§84
 export async function sealedRead(service: string, account: string): Promise<SealedRead> {
   let sealed: Buffer
   try {

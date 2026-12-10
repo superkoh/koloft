@@ -759,8 +759,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
     mirrored log, 4 runs). So this is not a change between versions: a question never
     carried the flag.
-  - `conversation_title` is `null` until `/rename` or a resume pick, even after the
-    summaries row has its made-up title.
+  - `conversation_title` was `null` until `/rename` or a resume pick, even after the
+    summaries row had its made-up title. **On 1.5.28 it carries the made-up title too**,
+    from the first input after the title call lands (still `working` in the first turn),
+    and a `/rename` typed later just changes it: the two look the same, in the input and
+    in `annotations/<id>.pbtxt` (2026-12-10, agy 1.5.28 from Google's installer on the
+    e2e SSH lab's Linux machine, fake Gemini server, a Koloft remote tab's mirrored log,
+    2 runs, one with a `/rename` typed after the first turn). Koloft dependent: while a
+    name given at launch is still waiting, a first title agy reports in its turn (`working`
+    or `tool_use`, or the input that ends it) is taken as the one it made up, and the
+    chase at the turn's end renames it to that name; a first title reported while idle
+    (a `/rename`, a resume pick) or any later change is the owner's.
   - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
     `antigravity-cli`, where no transcript is; the hooks' path is right (§12).
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
@@ -3002,3 +3011,16 @@ the last clause it asked even when the task said not to, which CC did not (CC§3
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
 (`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
+
+## §38 A resize redraws the screen but does not set the full screen again
+
+2026-12-08, agy 1.5.27, the real binary against a local stand-in model server; Koloft's
+main process wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach
+probe, outside the repo), re-read 2026-12-10. At start agy sets `?1049h ?2004h ?1004h
+?1003h ?1006h ?1002h`. After a one-row shrink and the size put back (ADR-0007) it redraws,
+but never sends `?1049h` again: a terminal that starts empty then shows agy on the main
+screen. Which of its other modes it sends again was not pinned down: the bytes after the
+resize also hold that probe's own later steps.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
+ledger §39 says.

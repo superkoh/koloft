@@ -166,18 +166,24 @@ export class StoppedNudge {
     return this.toldToReport.has(tabId) || !this.workedAfterAnyQuestion.has(tabId)
   }
 
-  turnEnded(tabId: string, turn: Pick<Turn, 'cutShort'>): { onlyAnsweredANudge: boolean } {
+  turnEnded(
+    tabId: string,
+    turn: Pick<Turn, 'cutShort'>,
+    endedAfterTheNextBegan = false
+  ): { onlyAnsweredANudge: boolean } {
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
     const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
     this.noLongerOnTheList(tabId)
-    if (turn.cutShort || onlyAnsweredANudge || reportedForANudge) {
+    if (turn.cutShort || endedAfterTheNextBegan || onlyAnsweredANudge || reportedForANudge) {
       const why = turn.cutShort
         ? `its-turn-was-${turn.cutShort}`
-        : onlyAnsweredANudge
-          ? 'it-answered-a-nudge-without-asking'
-          : 'it-reported-to-its-starter'
+        : endedAfterTheNextBegan
+          ? 'its-turn-ended-after-the-next-began'
+          : onlyAnsweredANudge
+            ? 'it-answered-a-nudge-without-asking'
+            : 'it-reported-to-its-starter'
       this.d.note(tabId, `not told: ${why}`)
     } else this.quietSince.set(tabId, this.d.now())
     return { onlyAnsweredANudge }
