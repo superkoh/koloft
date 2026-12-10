@@ -135,6 +135,7 @@ shell_key() {
 }
 shell_before() {
   [ -n "$2" ] || return 0
+  find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'koloft-shell-*' -type f -mtime +0 -exec rm -f {} + 2>/dev/null
   files_now "$1" | LC_ALL=C sort > "${TMPDIR:-/tmp}/koloft-shell-$2" 2>/dev/null
 }
 shell_wrote() {
