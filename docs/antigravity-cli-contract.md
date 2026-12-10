@@ -765,7 +765,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     and a `/rename` typed later just changes it: the two look the same, in the input and
     in `annotations/<id>.pbtxt` (2026-12-10, agy 1.5.28 from Google's installer on the
     e2e SSH lab's Linux machine, fake Gemini server, a Koloft remote tab's mirrored log,
-    3 runs, one with a `/rename` typed after the first turn). Koloft dependent: while a
+    2 runs, one with a `/rename` typed after the first turn). Koloft dependent: while a
     name given at launch is still waiting, a first title agy reports in its turn (`working`
     or `tool_use`, or the input that ends it) is taken as the one it made up, and the
     chase at the turn's end renames it to that name; a first title reported while idle
