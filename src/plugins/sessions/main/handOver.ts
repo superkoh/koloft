@@ -27,7 +27,6 @@ export interface Words extends Partial<HandingMarks> {
   clientId: string
   text(): Promise<string>
   typeAsCommand?(tab: string, command: string): Promise<void>
-  saysWhereOwnerIs?: boolean
   koloftWroteIt?: boolean
   settle(failed?: string): void
 }
@@ -60,7 +59,6 @@ export class HandOver {
       this.hand(to, {
         clientId: `koloft-notice-${++this.told}`,
         text: async () => text,
-        saysWhereOwnerIs: true,
         koloftWroteIt: true,
         ...marks,
         settle: (failed) => resolve(!failed)
@@ -98,8 +96,8 @@ export class HandOver {
   private async deliver(to: Recipient, words: Words): Promise<void> {
     const tab = await this.readyTab(to)
     const first = !this.d.boundKey(tab)
-    const said = await words.text()
-    const text = words.saysWhereOwnerIs && to.ownerIsWhere ? `${said} ${to.ownerIsWhere()}` : said
+    const said = this.asKoloftHandsIt(tab, words, await words.text())
+    const text = words.koloftWroteIt && to.ownerIsWhere ? `${said} ${to.ownerIsWhere()}` : said
     words.handing?.(tab, said)
     try {
       await this.handTo(tab, words, text)
@@ -115,20 +113,24 @@ export class HandOver {
     if (words.typeAsCommand) return words.typeAsCommand(tab, text)
     const backend = this.d.backendOf(tab)
     const cannotHold = backend && textItCannotHold(backend, text)
-    if (cannotHold && !words.koloftWroteIt)
-      throw new Error(`Koloft cannot hand it over: ${cannotHoldRefusal(cannotHold)}`)
-    const handed = cannotHold ? text.replaceAll(cannotHold, spelledApart(cannotHold)) : text
+    if (cannotHold) throw new Error(`Koloft cannot hand it over: ${cannotHoldRefusal(cannotHold)}`)
     const outcome = backend
       ? await this.d.send(backend, tab, {
-          text: handed,
+          text,
           handedOverAs: words.clientId,
           senderPermission: this.d.modeOf(tab),
           // ADR-0028
-          koloftWroteTheOpening: this.d.opensAsOnlyKoloftSends(handed)
+          koloftWroteTheOpening: this.d.opensAsOnlyKoloftSends(text)
         })
       : 'only-its-terminal-takes-it'
     if (outcome === 'taken') return
-    await this.d.type(tab, [handed, '\r'])
+    await this.d.type(tab, [text, '\r'])
+  }
+
+  private asKoloftHandsIt(tab: string, words: Words, said: string): string {
+    const backend = this.d.backendOf(tab)
+    const cannotHold = words.koloftWroteIt && backend && textItCannotHold(backend, said)
+    return cannotHold ? said.replaceAll(cannotHold, spelledApart(cannotHold)) : said
   }
 
   private async readyTab(to: Recipient): Promise<string> {
