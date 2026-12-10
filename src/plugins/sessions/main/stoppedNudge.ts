@@ -22,11 +22,9 @@ export interface StoppedSession {
   openStarter: string | undefined
 }
 
-const A_SCHEDULED_RUN_THAT_CLOSES_ITSELF = 'a-scheduled-run-that-closes-itself-when-done'
-
 type WhyNotNudged =
   | 'koloft-own-session'
-  | typeof A_SCHEDULED_RUN_THAT_CLOSES_ITSELF
+  | 'closes-itself-when-done'
   | 'its-reply-went-to-another-session'
   | 'its-reply-went-to-its-open-starter'
 
@@ -34,7 +32,7 @@ type WhyHeld = 'working-or-asking' | 'owner-has-unsent-words' | 'waits-on-other-
 
 function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.koloftsOwn) return 'koloft-own-session'
-  if (s.closesItselfWhenDone) return A_SCHEDULED_RUN_THAT_CLOSES_ITSELF
+  if (s.closesItselfWhenDone) return 'closes-itself-when-done'
   if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
   if (s.replyWentToItsOpenStarter) return 'its-reply-went-to-its-open-starter'
   return null
@@ -179,9 +177,7 @@ export class StoppedNudge {
           ? 'it-answered-a-nudge-without-asking'
           : 'it-reported-to-its-starter'
       this.d.note(tabId, `not told: ${why}`)
-    } else if (this.d.stopped(tabId).closesItselfWhenDone)
-      this.d.note(tabId, `not told: ${A_SCHEDULED_RUN_THAT_CLOSES_ITSELF}`)
-    else this.quietSince.set(tabId, this.d.now())
+    } else this.quietSince.set(tabId, this.d.now())
     return { onlyAnsweredANudge }
   }
 

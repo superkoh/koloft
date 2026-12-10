@@ -872,7 +872,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  // CC§37
   test('a "Close it" run that closes itself once its turn ends is not told to ask the owner, and nudges.log says why under its session', async ({
     env
   }) => {
@@ -896,15 +895,17 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         })
         .toBe('Done — closed itself')
       const log = path.join(env.userData, 'nudges.log')
-      const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
-      expect(
-        lines.filter((l) => l.includes(call.sessionId!)).map((l) => l.split(' not told: ')[1])
-      ).toEqual(['a-scheduled-run-that-closes-itself-when-done'])
+      const notesOfItsSession = (): string[] =>
+        (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : [])
+          .filter((l) => l.includes(call.sessionId!))
+          .map((l) => l.slice(l.indexOf(call.sessionId!) + call.sessionId!.length + 1))
+      await expect.poll(notesOfItsSession).toEqual(['not told: closes-itself-when-done'])
     } finally {
       await quitAndClose(app)
     }
   })
 
+  // CC§37
   test('a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar', async ({
     env
   }) => {
