@@ -59,6 +59,7 @@ export interface AgentFlags {
   aOneShotRunSometimesAnswersLate: boolean
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
   endsEachTurnAskingWhenTold: boolean
+  asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: boolean
 }
 
 export interface SkillFolderNames {

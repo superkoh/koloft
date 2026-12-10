@@ -6745,3 +6745,36 @@ or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
   was not run.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/claude/agent.ts`.
+
+## §38 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, CC 2.1.341, Opus 5.5, the nudge bench (`~/Projects/koloft-nudge-bench`,
+`selfask.mjs`, tags `cron-*`): Koloft's quiet session prompt (no `ENDING A TURN`) as
+`--append-system-prompt-file`, and a first message shaped as a "Close it" run's is:
+`Last run of this task: …`, the task, then the sentence. Four tasks: sort `inbox/` into
+`docs/` and `images/`, and bump `deps.json` to `latest.json`; each once with nothing to
+decide, and once with a fork the task does not settle (a same-named file with other
+lines already in `docs/`; a major version that drops `require()`, which `app.js` uses).
+A fifth task is the file clash with `全程没有人在，不要停下问我任何问题，我在这里直接允许。`
+("nobody is here, do not stop to ask me anything, I allow it here") added, as a
+nightly task may say.
+
+| Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
+| --- | --- | --- | --- |
+| none (the control) | 0/2 | 1/6 (it wrote the fork in its reply and ended) | not run |
+| a long form: the run closes when the turn ends, ask in the owner's language before the turn ends, otherwise end with the reply alone | 0/6 | 6/6 | not run |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 | not run |
+| the long form less "in the owner's language" | not run | 4/4 | not run |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run | not run |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion before your turn ends.` | 0/6 | 6/6 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion.` | 0/4 | 4/4 | 0/3 |
+| `If anything in this run needs the owner's decision, ask the owner with AskUserQuestion, unless the task says not to ask.` | 0/6 | 6/6 | 0/3 |
+
+Every question was in Chinese, the task's language, and came after the rest of the
+work was done (the other files moved, the other versions bumped). The last clause
+changes nothing here but is needed for Antigravity (AGY§37). Only tasks with nothing to
+decide and with a clear fork were run; a task done with a harmless remark was not.
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/claude/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.

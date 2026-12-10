@@ -15,6 +15,7 @@ import {
   worktreeHomeOf
 } from '@shared/cronNames'
 import { BACKEND_LABEL, SKILL_PREFIX } from '@shared/sessionBackend'
+import { agentManifest } from '@core/agent/registry'
 import {
   isStepKind,
   isValidSchedule,
@@ -24,6 +25,7 @@ import {
   sameOnce
 } from '@shared/schedule'
 import {
+  askOnlyWhatTheOwnerMustDecide,
   holdsTheNextRun,
   lastRunLine,
   oncePassed,
@@ -70,8 +72,17 @@ const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
 
 function firstPromptOf(job: CronJob, backend: BackendId): string {
   const opensWithACommand = ['/', SKILL_PREFIX[backend]].some((p) => job.task.startsWith(p))
-  const last = opensWithACommand ? null : lastRunLine(job.history, backend)
-  return last ? `${last}\n\n${job.task}` : job.task
+  if (opensWithACommand) return job.task
+  const agent = agentManifest(backend)
+  return [
+    lastRunLine(job.history, backend),
+    job.task,
+    job.autoClose &&
+      agent.flags.asksWhatTheOwnerMustDecideWhenItsTaskSaysTo &&
+      askOnlyWhatTheOwnerMustDecide(agent.questionToolName)
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 function withSuffix(base: string, suffix: string): string {

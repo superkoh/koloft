@@ -12,7 +12,7 @@ import {
   sanitizeCron
 } from '../../../../src/plugins/scheduled-tasks/main/cronStore'
 import type { TidyResult } from '../../../../src/core/worktree'
-import { lastRunOf } from '../../../../src/shared/cronHistory'
+import { askOnlyWhatTheOwnerMustDecide, lastRunOf } from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -324,7 +324,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches.map((l) => l.worktree)).toEqual(['nightly-report-260902-1000-2'])
   })
 
-  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill", async () => {
+  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill; a \"Close it\" run's ends by telling it to ask with its own question tool only what the owner must decide, when its agent is known to follow that, but not one that opens with a command", async () => {
     const TASK = 'Look at the issues'
     const lastLine = (id: string): RegExp =>
       new RegExp(
@@ -350,15 +350,28 @@ describe('CronRunner — starting one run', () => {
         task: '$release-notes patch',
         backend: 'codex',
         history: switchedToCodex
-      })
+      }),
+      makeJob({ id: 'j7', task: TASK, history, autoClose: true }),
+      makeJob({ id: 'j8', task: TASK, backend: 'agy', autoClose: true }),
+      makeJob({ id: 'j9', autoClose: true }),
+      makeJob({ id: 'j10', task: TASK, backend: 'codex', autoClose: true })
     ])
-    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6']) await h.runner.runNow(id)
+    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8', 'j9', 'j10'])
+      await h.runner.runNow(id)
     expect(h.launches[0].firstPrompt).toMatch(lastLine('s-last'))
     expect(h.launches[1].firstPrompt).toBe(TASK)
     expect(h.launches[2].firstPrompt).toBe('/koloft.release-dmg patch')
     expect(h.launches[3].firstPrompt).toMatch(lastLine('019a-thread'))
     expect(h.launches[4].firstPrompt).toBe(TASK)
     expect(h.launches[5].firstPrompt).toBe('$release-notes patch')
+    const closesItself = (tool: string): string => `\n\n${askOnlyWhatTheOwnerMustDecide(tool)}`
+    expect(h.launches[6].firstPrompt).toMatch(
+      new RegExp(`^Last run of this task: .*, session s-last\\.\\n\\n${TASK}\\n\\n`)
+    )
+    expect(h.launches[6].firstPrompt.endsWith(closesItself('AskUserQuestion'))).toBe(true)
+    expect(h.launches[7].firstPrompt).toBe(`${TASK}${closesItself('ask_question')}`)
+    expect(h.launches[8].firstPrompt).toBe('/koloft.release-dmg patch')
+    expect(h.launches[9].firstPrompt).toBe(TASK)
   })
 
   it('BB-E22: a folder whose .git is not a directory runs in place, with no worktree', async () => {

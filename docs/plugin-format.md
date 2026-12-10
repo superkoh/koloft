@@ -558,6 +558,7 @@ These are the slots, values, facts and agent flags in use today:
 | agent flag | `commandsItRunsCanHaveATerminalOfTheirOwn` | each agent's manifest; a command the model runs can have a terminal of its own, which is not the owner's. Passwords and sign-in names these agents in its sentence on when sudo asks |
 | agent flag | `runsCommandsInASandboxWhereSudoCannotStart` | each agent's manifest; unless told otherwise the agent runs the model's commands in a sandbox, and sudo cannot start in it. Passwords and sign-in names these agents in its sentence on the sandbox |
 | agent flag | `endsEachTurnAskingWhenTold` | each agent's manifest; told in its prompt to end every turn asking the owner what comes next, the model does so, and leaves it out when the turn's message came from Koloft or another session. Sessions core picks `session-ending-a-turn` by it |
+| agent flag | `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` | each agent's manifest; a task that ends telling the model to ask the owner what only the owner can decide makes it ask then, and not when nothing needs deciding or the task says not to ask. Scheduled tasks end a "Close it" run's first message with that sentence for these agents |
 | agent flag | `questionToolTakesNoOptionDescriptions` | each agent's manifest; the agent's question tool takes no description for an option. Todo names these agents in its rule on writing a question's options |
 | fact | `discord-bound` | Discord's code, when Discord has a bound channel; it reaches the butler's prompt through the butler's `roleFacts` |
 

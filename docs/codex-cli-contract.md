@@ -5782,3 +5782,22 @@ for two hours, nearly every run ended with the model at capacity.
 
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
 is false, so a Codex session is not given the sentence and relies on Koloft's nudge.
+
+## 41. A scheduled run told in its first message to ask what the owner must decide: not probed yet, the model was at capacity
+
+2026-12-10, Codex 0.169.0, `gpt-6.2-astra`, the bench of the Claude Code ledger §38 over
+`codex app-server --stdio`: each of its four tasks once without the sentence, and once
+more with it, 30 minutes later. All eight timed out. After `turn/started`,
+`turn/moderationMetadata` and `account/rateLimits/updated` (2 % used, credits left) the
+app-server sent nothing for the bench's 240–300 s, no error notification either; the
+session file's only `token_count` has `info: null`, then the bench's stop wrote
+`turn_aborted` with reason `interrupted`. Codex's own log (`logs_2.sqlite` in its
+`CODEX_HOME`, target `codex_core::responses_retry`, level WARN) says why, once per turn:
+`stream disconnected - retrying sampling request (1/5 in 301.996998916s)...
+sampling_error=Selected model is at capacity. Please try a different model.` The first
+retry waited 302–374 s in all eight, so a client sees a turn that says nothing for five
+minutes or more.
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/codex/agent.ts` is false, so a Codex "Close it" run's first message does not
+end with `askOnlyWhatTheOwnerMustDecide` (`src/shared/cronHistory.ts`).

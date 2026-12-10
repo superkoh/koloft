@@ -148,7 +148,9 @@ export const agent = {
     // AGY§30
     aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
     // AGY§36
-    endsEachTurnAskingWhenTold: true
+    endsEachTurnAskingWhenTold: true,
+    // AGY§37
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

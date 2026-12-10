@@ -76,6 +76,10 @@ export function lastRunLine(history: HistoryLine[], backend: BackendId): string 
     : null
 }
 
+// CC§38 AGY§37 CODEX§41
+export const askOnlyWhatTheOwnerMustDecide = (questionTool: string): string =>
+  `If anything in this run needs the owner's decision, ask the owner with ${questionTool}, unless the task says not to ask.`
+
 export function histEnd(h: HistoryLine): number {
   return h.until !== undefined && h.until > h.dueAt ? h.until : h.dueAt
 }
