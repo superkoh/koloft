@@ -38,7 +38,7 @@ import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
-import { messageText } from './messageText'
+import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
 import {
   parseRecord,
   type TextBlock,
@@ -374,19 +374,16 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   }
   const content = obj.message?.content
   if (obj.type !== 'assistant' || !Array.isArray(content)) return []
+  const readsThinking = thinkingIsWrittenToTheOwner(obj.thinkingDisplay)
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
-    const said = wordsItWroteToTheOwner(b)
+    const words =
+      b?.type === 'text' ? b.text : readsThinking && b?.type === 'thinking' ? b.thinking : ''
+    const said = typeof words === 'string' ? words.trim() : ''
     if (!said) return []
     const line: SaidLine = { who: 'assistant', text: said, at }
     return [{ line, midTurn: true, ...(b.type === 'thinking' && { moreFollows: true }) }]
   })
-}
-
-// CC§35
-function wordsItWroteToTheOwner(b: { type?: unknown; text?: unknown; thinking?: unknown }): string {
-  const words = b?.type === 'text' ? b.text : b?.type === 'thinking' ? b.thinking : undefined
-  return typeof words === 'string' ? words.trim() : ''
 }
 
 function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {

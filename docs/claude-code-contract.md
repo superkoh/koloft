@@ -6483,16 +6483,22 @@ record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-cla
 
 - **The model's own reasoning is stored empty.** The binary's API notes say thinking
   "is omitted (empty thinking text)" on these models unless a summary is asked for.
-- **A worded `thinking` block is what the model said to the owner**, the same as a
-  `text` block, as long as thinking summaries are off. The setting
-  `showThinkingSummaries` ("Request API-side thinking summaries and show them in the
-  conversation and in the transcript view") turns them on; with it on, a `thinking`
-  block may hold a summary of the reasoning instead. Not probed: what such a summary
-  looks like in the transcript, and the setting's default on an account.
+- **The record says which kind of thinking it holds.** Each `assistant` record carries
+  `thinkingDisplay`, the `thinking.display` CC asked the API for. With the setting
+  `showThinkingSummaries` off it is `"updates"`: the reasoning is stored empty and the
+  words are what the model said to the owner. With it on it is `"summarized"`, and the
+  words are a summary of the reasoning. 2026-12-10, `npm run handtest`, Opus 5.5, the
+  same prompt: off, one empty block, `"updates"`; on, 2 of 2 blocks held reasoning
+  ("I'm counting how many 7s show up…"), each before a `text` block, `"summarized"`.
+  The 3-day look above: all 745 worded blocks (Opus 659, Fable 86) were `"updates"`;
+  empty ones were also seen with `"omitted"` (Fable) or no field (Opus).
 
 Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
-reads a worded `thinking` block as an `assistant` line, like a `text` block, so
-`koloft session read`, a reply handed to the session that asked, and Discord carry it.
+reads a worded `thinking` block of an `"updates"` record as an `assistant` line, like a
+`text` block, so `koloft session read`, a reply handed to the session that asked, and
+Discord carry it; such a line never ends the reply, since a tool call or a `text` block
+follows it. `messageText` in `src/agents/claude/main/messageText.ts` does the same for
+session search.
 
 ## §36 Told in its instructions to end each turn asking, it asks
 
@@ -6520,6 +6526,12 @@ or left out for the control; each case 6 runs, a stand-in `koloft` on `PATH`.
   again" arrived inside CC's `<cross-session-message>` envelope, and each wake showed the
   question once (4 wakes seen on screen, 4 times asked, never twice). Answered, 2 of 2 replied with words
   alone and asked nothing more.
+- Koloft's nudge to ask the owner what comes next still opens the question, with the
+  sentence in place. 2026-12-10, `npm run handtest`, Sonnet 5.5: 3 sessions told "Reply
+  with just OK, do not ask", left alone; each got the nudge and opened `AskUserQuestion`
+  (3/3). The nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, its seeded
+  sessions resumed with this prompt), Opus 5.5: the nudge opened the question 6/6 (2 each
+  of a task done, half done, only talking), and its "ask your question again" 6/6.
 - The bench put the sentence last in the whole system prompt. A real session gets the
   owner's instructions for the workspace after it (`--append-system-prompt`); that layout
   was not run.

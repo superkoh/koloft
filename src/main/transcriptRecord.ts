@@ -61,6 +61,8 @@ export interface TranscriptRecord {
   isMeta?: boolean
   isApiErrorMessage?: boolean
   isCompactSummary?: boolean
+  // CC§35
+  thinkingDisplay?: string
   origin?: Origin
   message?: {
     id?: string

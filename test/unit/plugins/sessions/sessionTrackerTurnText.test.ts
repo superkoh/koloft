@@ -47,6 +47,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ...over
   })
   const text = (t: string): unknown => ({ type: 'text', text: t })
+  const UPDATES = { thinkingDisplay: 'updates' }
   const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
   const toolResult = (s: number): unknown => ({
     type: 'user',
@@ -127,22 +128,28 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   })
 
   // CC§35
-  it('the words Claude writes into a thinking block between its tools are its reply, and an empty thinking block says nothing', async () => {
+  it('the words Claude writes into a thinking block shown as updates are its reply; an empty one, or one holding a summary of its reasoning, says nothing', async () => {
     const cwd = makeWorkspace({})
     const ask = { type: 'tool_use', id: 'toolu_2', name: 'AskUserQuestion', input: {} }
     const file = writeJsonl(cwd, '35353535-3535-4353-8353-353535353535', [
       human('Make hello.txt and tell me what you did.', 1),
-      said({ type: 'thinking', thinking: '', signature: 'sig' }, 2),
+      said({ type: 'thinking', thinking: '', signature: 'sig' }, 2, UPDATES),
       said({ type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }, 3),
       toolResult(4),
       said(
         { type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' },
-        5
+        5,
+        UPDATES
       ),
-      said(ask, 6)
+      said(ask, 6),
+      human('Which is larger, 17^3 or 4^7?', 7),
+      said({ type: 'thinking', thinking: 'I am working out 17^3 = 4913.', signature: 'sig' }, 8, {
+        thinkingDisplay: 'summarized'
+      }),
+      said(text('4^7 is larger.'), 9)
     ])
-    const [turn] = await transcriptTurns(file, 1)
-    expect(turn.reply).toBe('I made hello.txt with one line.')
+    const turns = await transcriptTurns(file, 2)
+    expect(turns.map((t) => t.reply)).toEqual(['I made hello.txt with one line.', '4^7 is larger.'])
   })
 
   // CC§2
@@ -333,7 +340,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     append(human('fix the login', 30), said(bash, 31), toolResult(32))
     tracker.receive('tabThink', { type: 'stop' })
     setTimeout(
-      () => append(said({ type: 'thinking', thinking: 'Summing up.', signature: 's' }, 33)),
+      () =>
+        append(said({ type: 'thinking', thinking: 'Summing up.', signature: 's' }, 33, UPDATES)),
       TURN_TEXT_WAIT_SHORTENED_MS / 4
     )
     setTimeout(() => append(said(text('Fixed.'), 34)), TURN_TEXT_WAIT_SHORTENED_MS / 2)
