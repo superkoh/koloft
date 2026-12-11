@@ -1818,7 +1818,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
   }
-  const agyTabLaunches = (env: E2EEnv): AgyCall[] =>
+  const agyTabLaunches = (env: E2EEnv): { pid: number; argv: string[] }[] =>
     agyCalls(env).filter((c) => !c.argv.includes('-p') && !c.argv.includes('--version'))
   type AgentLaunch = { pid: number; argv: string[] }
   const STORED_AGENTS: {
@@ -2879,38 +2879,39 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     })
   }
 
-  type TabLaunch = { argv: string[]; promptFile: string; sessionId?: string }
+  type TabLaunch = { told: () => string; resumes: string | undefined }
   const AGY_START_FILE_ENV = 'KOLOFT_AGY_START'
-  const agyLaunch = (c: AgyCall): TabLaunch => ({
-    argv: c.argv,
-    promptFile: String(c.env[AGY_START_FILE_ENV])
-  })
-  const agyResumed = (launches: TabLaunch[]): boolean =>
-    launches[1].argv.some((a) => a.startsWith('--conversation='))
+  const AGY_RESUME_FLAG = '--conversation='
+  const agyLaunchesWithAStartText = (calls: AgyCall[]): TabLaunch[] =>
+    calls.flatMap((c) => {
+      const startFile = c.env[AGY_START_FILE_ENV]
+      return typeof startFile === 'string'
+        ? [
+            {
+              told: () => fs.readFileSync(startFile, 'utf8'),
+              resumes: c.argv
+                .find((a) => a.startsWith(AGY_RESUME_FLAG))
+                ?.slice(AGY_RESUME_FLAG.length)
+            }
+          ]
+        : []
+    })
   const QUIET_RUNS: {
     agent?: NonNullable<JobSpec['agent']>
     remote?: true
     setUp: (env: E2EEnv) => void
     launches: (env: E2EEnv) => TabLaunch[]
-    resumedTheFirst: (launches: TabLaunch[]) => boolean
   }[] = [
     {
       agent: 'Antigravity',
       setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree,
-      launches: (env) => agyTabLaunches(env).map(agyLaunch),
-      resumedTheFirst: agyResumed
+      launches: (env) => agyLaunchesWithAStartText(agyCalls(env))
     },
     {
       remote: true,
       setUp: trustRemoteDirInClaude,
       launches: (env) =>
-        readCalls(env).map((c) => ({
-          argv: c.argv,
-          sessionId: c.sessionId,
-          promptFile: c.argv[c.argv.indexOf('--append-system-prompt-file') + 1]
-        })),
-      resumedTheFirst: ([first, second]) =>
-        second.argv[second.argv.indexOf('--resume') + 1] === first.sessionId
+        readCalls(env).map((c) => ({ told: () => promptOf(c), resumes: resumedId(c) }))
     },
     {
       agent: 'Antigravity',
@@ -2919,12 +2920,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installAgy(env)
         installRemoteAgy(env)
       },
-      launches: (env) => machineAgyCalls(env).map(agyLaunch),
-      resumedTheFirst: agyResumed
+      launches: (env) => agyLaunchesWithAStartText(agyCalls(env, machineHome(env)))
     }
   ]
   // CC§37 AGY§36 AGY§12
-  for (const { agent, remote, setUp, launches, resumedTheFirst } of QUIET_RUNS) {
+  for (const { agent, remote, setUp, launches } of QUIET_RUNS) {
     test(`in ${agent ?? 'Claude'}${remote ? ' on a remote workspace' : ''}: a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar`, async ({
       env
     }) => {
@@ -2935,7 +2935,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
       const toldOnLaunch = async (count: number): Promise<void> => {
         await expect.poll(() => launches(env).length, { timeout: 120_000 }).toBe(count)
-        const told = fs.readFileSync(launches(env)[count - 1].promptFile, 'utf8')
+        const told = launches(env)[count - 1].told()
         expect(told).toContain('HELPERS')
         expect(told).not.toContain('ENDING A TURN')
       }
@@ -2949,6 +2949,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
         const row = wsRows(page, wsName)
         await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Nightly report', row)
+        const tabId = await row.getAttribute('data-tab-id')
+        const runSession = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === tabId
+        )?.nativeSessionId
+        expect(runSession).toBeTruthy()
         await closeCron(page)
         await row.click()
         await expect(row).toHaveClass(/\bactive\b/)
@@ -2956,7 +2961,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
         await row.click()
         await toldOnLaunch(2)
-        expect(resumedTheFirst(launches(env))).toBe(true)
+        expect(launches(env)[1].resumes).toBe(runSession)
       } finally {
         await quitAndClose(app)
         if (remote) killFakeRemote(env)
