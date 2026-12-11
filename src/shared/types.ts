@@ -562,6 +562,7 @@ export interface CreateTabOptions {
   ownerText?: string
   ownerWords?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   trustFolder?: boolean
 }
 
@@ -591,8 +592,16 @@ export interface AdoptableTab {
   asleep?: true
 }
 
+export interface ShellTabBack {
+  id: string
+  ownerTabId: string
+  cwd: string
+  title?: string
+}
+
 export interface TabInventoryReply {
   tabs: AdoptableTab[]
+  shells: ShellTabBack[]
   activeTabBeforeReload: string | null
 }
 
@@ -780,10 +789,12 @@ export interface ListeningPort {
 
 export interface BackgroundItem {
   id: string
-  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate'
+  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate' | 'waiter'
   label: string
   state: 'working' | 'waiting' | 'unknown'
   ageMs?: number
+  quietMs?: number
+  stoppable?: boolean
 }
 
 export interface SessionUsage {
@@ -1372,6 +1383,7 @@ export interface HistoryLine {
   liveState?: 'running' | 'done'
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
+  runsStillWaiting?: number
 }
 
 export interface CronFile {
@@ -1391,8 +1403,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started' | 'after-parked-work'
   sessionsItStartedOpen?: number
+  waitsOn?: string
   letTheNextRunGo?: true
   note?: string
 }
@@ -1620,6 +1633,7 @@ export interface SessionResumeRequest {
   rebuild?: { worktreePath: string; branch: string; baseRef: string }
   role?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   permission?: LaunchPermission
   trustFolder?: boolean
   model?: string

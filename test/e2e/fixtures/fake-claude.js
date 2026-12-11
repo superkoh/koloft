@@ -873,11 +873,15 @@ function lastPlanAsked() {
     .at(-1)
 }
 let turnHeld = false
+let questionOnScreen = false
+const waitedOnTheQuestion = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
+const backgroundStillRunning = new Map()
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
-// CC§13
+// CC§13 CC§14
 function peerTurn(content) {
+  if (questionOnScreen) return void waitedOnTheQuestion.push(content)
   if (turnHeld) {
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
     append([
@@ -931,7 +935,13 @@ function peerTurn(content) {
       cwd
     }
   ])
-  fireHook('stop', { hook_event_name: 'Stop' })
+  // CC§8
+  fireHook('stop', {
+    hook_event_name: 'Stop',
+    ...(backgroundStillRunning.size
+      ? { background_tasks: [...backgroundStillRunning.values()] }
+      : {})
+  })
   process.stdout.write('[fake-claude] took a peer message\r\n> ')
 }
 fs.rmSync(peerSocket, { force: true })
@@ -1685,17 +1695,20 @@ function handleLine(line) {
     const toolShell = cp.spawn(
       '/bin/sh',
       ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'] }
+      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
     )
     fs.closeSync(outputFd)
-    fireHook('stop', {
-      hook_event_name: 'Stop',
-      background_tasks: [
-        { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
-      ]
+    process.on('exit', () => {
+      try {
+        process.kill(-toolShell.pid)
+      } catch {}
     })
+    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    backgroundStillRunning.set(listed.id, listed)
+    fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
     toolShell.on('exit', () => {
+      backgroundStillRunning.delete(listed.id)
       const done = usageMeta()
       append([
         {
@@ -2062,7 +2075,17 @@ function handleLine(line) {
     return
   }
   // CC§14
-  const ask = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
+  const ask = async (name, ...asked) => {
+    if (name !== 'AskUserQuestion') return askOnce(name, ...asked)
+    questionOnScreen = true
+    try {
+      return await askOnce(name, ...asked)
+    } finally {
+      questionOnScreen = false
+      for (const content of waitedOnTheQuestion.splice(0)) peerTurn(content)
+    }
+  }
+  const askOnce = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const showFirst = path.join(home, 'fake-claude-open-before-ask')
@@ -2102,7 +2125,9 @@ function handleLine(line) {
     if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
-      const key = keysOnTheDialog(dialogKeys, { escEndsTheTurn: name === 'Bash' })
+      const key = keysOnTheDialog(dialogKeys, {
+        escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion'
+      })
       const thisDialog = dialogKey
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
       // CC§14

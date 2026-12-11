@@ -15,6 +15,7 @@ import type { Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
@@ -122,6 +123,7 @@ import {
   agyConversations,
   agyConversationTitle,
   agyHeldElsewhere,
+  agyCancelStep,
   agyRename,
   agySend,
   launchAgy,
@@ -131,6 +133,7 @@ import type { Machine } from '../../../main/host/machine'
 import { seedAssistMemory } from '../../../main/assistMemory'
 import { NOTICE_ENV, noticeFile } from '../../../main/hookFiles'
 import { SHELL_WROTE_FIELD } from '@agents/kit/main/hookScriptParts'
+import { wholeMinutes } from '@agents/kit/main/longOpenCommands'
 import { formatRemoteKey, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
@@ -707,6 +710,11 @@ function listFromStrings(value: unknown): string[] {
     : []
 }
 
+// AGY§11
+function midTurn(agentState: string | undefined): boolean {
+  return agentState === 'working' || agentState === 'tool_use'
+}
+
 // AGY§11 AGY§12 AGY§29
 function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined {
   if ('hook' in read) {
@@ -716,9 +724,7 @@ function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined 
     return undefined
   }
   const { agentState, confirmationPending } = read.title
-  const interruptedMidTurn =
-    run.shown === 'working' &&
-    (run.lastTitleState === 'working' || run.lastTitleState === 'tool_use')
+  const interruptedMidTurn = run.shown === 'working' && midTurn(run.lastTitleState)
   const exitedReview = run.lastTitleState === 'reviewing' && run.shown !== 'done'
   run.lastTitleState = agentState
   if (
@@ -990,7 +996,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
@@ -1174,7 +1180,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
     const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, rules),
+      agentTools && this.deps.koloftPrompt(this.id, rules, ctx.opts.quietTurnEnds),
       opts.role,
       ownerTextFor(ctx, false)
     ).join('\n\n')
@@ -1618,11 +1624,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         c.item.kind === 'server' && c.startTime !== undefined
           ? {
               ...c.item,
-              ageMs: Math.floor(Math.max(0, now - c.startTime) / 60_000) * 60_000
+              ageMs: wholeMinutes(Math.max(0, now - c.startTime))
             }
           : c.item
       if (item.state === 'working') hasExplainedNonIdle = true
-      items.push(item)
+      items.push(
+        this.stoppableStep(run, item.id) === undefined ? item : { ...item, stoppable: true }
+      )
     }
     for (const s of run.schedules?.values() ?? []) {
       if (!s.shown) continue
@@ -1992,9 +2000,16 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (state.subagents !== undefined) this.reconcileTitleSubagents(run, state.subagents)
     this.settleCommands(run, state, false, wasConfirming)
     if (state.title && state.title !== before?.title) {
-      run.givenTitle = undefined
-      this.stopTitleChase(run)
-      this.retitle(run.info, state.title)
+      const theTitleAgyMadeUpInItsTurn =
+        !!run.givenTitle &&
+        !before?.title &&
+        (midTurn(state.agentState) || midTurn(before?.agentState)) &&
+        state.title !== run.givenTitle
+      if (!theTitleAgyMadeUpInItsTurn) {
+        run.givenTitle = undefined
+        this.stopTitleChase(run)
+        this.retitle(run.info, state.title)
+      }
     } else if (
       state.agentState === 'working' &&
       before?.agentState !== 'working' &&
@@ -3325,36 +3340,57 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return this.openApproval(tabId) ?? this.openQuestion(tabId)
   }
 
-  // AGY§14 AGY§16 AGY§19
-  async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
+  private async waitingOnceItsQuestionIsRead(tabId: string): Promise<AgyRun | undefined> {
     const run = this.runs.get(tabId)
     const shown = run?.waiting
     if (run && shown?.question && !shown.pending) {
       await this.questionReadSettled(run)
       if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
-        return false
+        return undefined
     }
+    return run
+  }
+
+  // AGY§14 AGY§16
+  private async questionsAnswered(
+    run: AgyRun,
+    send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
+  ): Promise<boolean> {
+    const pending = run.waiting?.pending
+    const sent = pending && run.api ? send(run.api, pending) : undefined
+    const viaApi = sent
+      ? await sent.then(
+          () => true,
+          () => false
+        )
+      : false
+    if (viaApi) run.waiting = undefined
+    return viaApi
+  }
+
+  // AGY§14 AGY§16
+  async closeQuestions(tabId: string): Promise<boolean> {
+    const run = await this.waitingOnceItsQuestionIsRead(tabId)
+    const id = run?.info?.nativeSessionId
+    if (!run?.waiting?.question || !id) return false
+    return this.questionsAnswered(run, (api, pending) => api.refuse(id, pending))
+  }
+
+  // AGY§14 AGY§16 AGY§19
+  async answer(tabId: string, reply: string): Promise<AnsweredInPlace | false> {
+    const run = await this.waitingOnceItsQuestionIsRead(tabId)
     const ask = run?.waiting
     const id = run?.info?.nativeSessionId
     if (!run || !ask || !id) return false
     if (ask.question) {
       const { questions } = ask.question
-      const pending = ask.pending
       const answers = questionAnswers(questions, reply)
-      const sent = !pending
-        ? undefined
-        : refusesTheQuestions(questions, reply)
-          ? run.api?.refuse(id, pending)
-          : answers && run.api?.answer(id, pending, answers)
-      const viaApi = sent
-        ? await sent.then(
-            () => true,
-            () => false
-          )
-        : false
-      if (!viaApi) return false
-      run.waiting = undefined
-      return { taken: 'now' }
+      const answered = await this.questionsAnswered(run, (api, pending) =>
+        refusesTheQuestions(questions, reply)
+          ? api.refuse(id, pending)
+          : answers && api.answer(id, pending, answers)
+      )
+      return answered && { taken: 'now' }
     }
     if (!ask.approval) return false
     const said = yesOrNo(reply)
@@ -3390,6 +3426,41 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private async deliverText(run: AgyRun, text: string): Promise<void> {
     if (!(await this.deliver(run.tabId, text)))
       this.deps.pty.write(run.tabId, bracketedPaste(text) + '\r')
+  }
+
+  // AGY§13
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const run = this.runs.get(tabId)
+    const step = run && this.stoppableStep(run, itemId)
+    if (!run || step === undefined) return COMMAND_ALREADY_ENDED
+    try {
+      await this.cancelInAgy(run, run.info!.nativeSessionId!, step)
+    } catch {
+      return 'Antigravity could not stop that command.'
+    }
+    this.dropTasks(run, [itemId], [])
+    return null
+  }
+
+  private stoppableStep(run: AgyRun, itemId: string): number | undefined {
+    const prefix = `${run.info?.nativeSessionId}/task-`
+    const step = Number(itemId.slice(prefix.length))
+    return (run.remote || run.api) &&
+      run.commands?.get(itemId)?.item.kind === 'command' &&
+      itemId.startsWith(prefix) &&
+      Number.isInteger(step)
+      ? step
+      : undefined
+  }
+
+  private async cancelInAgy(run: AgyRun, id: string, step: number): Promise<void> {
+    if (!run.remote) {
+      if (!run.api) throw new Error('its local API is not known')
+      return run.api.cancelStep(id, step)
+    }
+    const machine = this.deps.remote.machine(run.remote.host)
+    if (!(await agyCancelStep(machine, run.remote.tmuxName, id, step)))
+      throw new Error(`its API on ${run.remote.host} did not take it`)
   }
 
   // AGY§16 AGY§29

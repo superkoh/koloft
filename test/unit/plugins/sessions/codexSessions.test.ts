@@ -1706,6 +1706,31 @@ describe('CodexSessions', () => {
     expect(fs.existsSync(requestDir)).toBe(false)
   })
 
+  // CODEX§4
+  it('the Stop on a background command asks Codex to end it by the process id it started with, on its thread, and says so when Codex had already ended it', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    const command = { type: 'commandExecution', id: 'dev', command: 'npm run dev' }
+    transports[0].options.onFrame('server', {
+      method: 'item/started',
+      params: { threadId: A, item: { ...command, status: 'inProgress', processId: '61024' } }
+    })
+    const item = sessions.list()[0].background![0]
+    expect(item).toMatchObject({ label: 'npm run dev', stoppable: true })
+    vi.mocked(transports[0].request)
+      .mockResolvedValueOnce({ terminated: true })
+      .mockResolvedValueOnce({ terminated: false })
+    expect(await sessions.stopBackground(launched.id, item.id)).toBeNull()
+    expect(transports[0].request).toHaveBeenCalledWith(
+      'thread/backgroundTerminals/terminate',
+      { threadId: A, processId: '61024' },
+      expect.any(Number)
+    )
+    expect(await sessions.stopBackground(launched.id, item.id)).toBe(
+      'That command had already ended.'
+    )
+  })
+
   // CODEX§17
   it("koloft session send queues on the session's own thread, never on the TUI's title thread", async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })

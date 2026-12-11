@@ -63,6 +63,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   pickOnItsInboxCard,
@@ -72,6 +73,7 @@ import {
   type CodexWireLine
 } from './helpers/codex'
 import { portOffset } from '../../src/shared/worktreeName'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { turnedOffLine } from '../../src/shared/sessionBackend'
 import {
   addWorkspace,
@@ -120,6 +122,8 @@ const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_REMOVAL_WOULD_HAVE_FINISHED_MS = 3000
+const OPEN_PAST_ITS_TURN_MS = 6_000
+const PRINTS_PAST_THE_MARK = 'for i in $(seq 20); do echo tick; sleep 1; done'
 
 function codexOpenOutputs(env: E2EEnv): string[] {
   return fs
@@ -130,7 +134,7 @@ function codexOpenOutputs(env: E2EEnv): string[] {
     .filter((item) => item?.type === 'commandExecution' && item.id.startsWith('open-'))
     .map((item) => item.aggregatedOutput)
 }
-function codexPrompts(env: E2EEnv): string[] {
+function clientTexts(env: E2EEnv, method: string): string[] {
   const file = path.join(env.home, 'fake-codex-wire.jsonl')
   if (!fs.existsSync(file)) return []
   return fs
@@ -139,13 +143,15 @@ function codexPrompts(env: E2EEnv): string[] {
     .flatMap((line) => {
       try {
         const { direction, frame } = JSON.parse(line)
-        const text = frame?.method === 'turn/start' ? frame.params?.input?.[0]?.text : undefined
+        const text = frame?.method === method ? frame.params?.input?.[0]?.text : undefined
         return direction === 'client' && typeof text === 'string' ? [text] : []
       } catch {
         return []
       }
     })
 }
+const codexPrompts = (env: E2EEnv): string[] => clientTexts(env, 'turn/start')
+const codexQueued = (env: E2EEnv): string[] => clientTexts(env, 'thread/queue/add')
 async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Promise<CodexCall> {
   const before = codexCalls(env).length
   await newIn(page, true)
@@ -1244,6 +1250,30 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // CODEX§4
+  test("a command Codex leaves running in the background is stopped from its row's card: Koloft asks Codex to end it, Codex says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const badge = codexRows(page).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      expect(
+        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a Codex turn that ends while its child agent still runs shows the working lamp with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
     env
   }) => {
@@ -1289,6 +1319,51 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(page.locator('.tbu-pop.parked')).toContainText('agent · lint_checker · working')
       await page.keyboard.press('Escape')
       await expect(stillRunning).toHaveCount(0, { timeout: 15_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test('a command Codex leaves running past the mark after its turn, printing nothing, is named once to the session to check; what the session keeps rests parked with how long it has run, and the Stop on its card ends it, while one that keeps printing is never named', async ({
+    env
+  }) => {
+    test.setTimeout(150_000)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(OPEN_PAST_ITS_TURN_MS)
+    installCodex(env)
+    const toldToCheck = (): string[] =>
+      codexQueued(env).filter((p) => p.includes('These background commands are still running'))
+    const timesTold = (): number => toldToCheck().length
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const row = codexRows(page)
+      const badge = row.locator('.ws-tab-parked')
+
+      await runIn(page, centerTerm(page), `/bg ${PRINTS_PAST_THE_MARK}`)
+      await expect(badge).toBeVisible()
+      await page.waitForTimeout(OPEN_PAST_ITS_TURN_MS + 2 * ONLY_WAITING_CHECKED_EVERY_MS)
+      expect(timesTold()).toBe(0)
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+
+      await runIn(page, centerTerm(page), '/bg sleep 120')
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
+      expect(toldToCheck()[0]).toContain(' · sleep 120\n')
+      expect(toldToCheck()[0]).not.toContain('tick')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await expect(row).toHaveClass(/st-waiting/)
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · sleep 120 · running')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(timesTold()).toBe(1)
+
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
     } finally {
       await quitAndClose(app)
     }

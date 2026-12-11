@@ -786,6 +786,7 @@ let pasteBuffer = null
 let trustCursor = 0
 const queue = []
 const backgroundTasks = new Map()
+const backgroundChildren = new Map()
 const term = {
   statusOn: process.env.AGY_CLI_OSC7501 === 'on',
   statusOff: process.env.AGY_CLI_OSC7501 === 'off',
@@ -1379,13 +1380,14 @@ function runCommandEnv(c, stepIdx, toolCall) {
     ANTIGRAVITY_AGENTAPI_EXE: process.argv[1]
   }
 }
-function runShell(shell, cmd, env, logFile) {
+function runShell(shell, cmd, env, logFile, started = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', cmd], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    started(child)
     let output = ''
     const collect = (chunk) => {
       output += chunk
@@ -1583,7 +1585,7 @@ async function askScenario(turn, spec) {
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-function backgroundCommand(c, cmd, whenItEnds) {
+function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
   return {
     name: 'run_command',
     args: {
@@ -1591,7 +1593,8 @@ function backgroundCommand(c, cmd, whenItEnds) {
       Cwd: process.cwd(),
       WaitMsBeforeAsync: 0,
       toolAction: 'Running command',
-      toolSummary: cmd
+      toolSummary: cmd,
+      ...(daemon ? { IsDaemon: true } : {})
     },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
@@ -1601,10 +1604,19 @@ function backgroundCommand(c, cmd, whenItEnds) {
       const taskId = `${c.id}/task-${stepIdx}`
       backgroundTasks.set(taskId, {
         conversationId: c.id,
-        task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
+        task: {
+          taskId,
+          toolName: 'run_command',
+          description: cmd,
+          stepIndex: stepIdx,
+          ...(daemon ? { isDaemon: true } : {})
+        }
       })
-      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
-        backgroundTasks.delete(taskId)
+      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
+        backgroundChildren.set(taskId, child)
+      ).then(() => {
+        backgroundChildren.delete(taskId)
+        if (!backgroundTasks.delete(taskId)) return
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
         whenItEnds()
       })
@@ -1615,14 +1627,16 @@ function backgroundCommand(c, cmd, whenItEnds) {
     }
   }
 }
-async function backgroundScenario(turn, command) {
+// AGY§13
+async function backgroundScenario(turn, command, daemon = false) {
   const c = turn.conv
   const cmd = command || 'sleep 2'
   const result = await useTool(
     turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
   )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
 }
 const CARRY_ON_GATE = 'fake-agy-carry-on-go'
@@ -1801,6 +1815,7 @@ const SCENARIOS = {
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
@@ -2346,6 +2361,16 @@ const API_METHODS = {
   ListBackgroundTasks: (body, res) => {
     const tasks = tasksOf(body.cascadeId)
     reply(res, 200, tasks.length ? { tasks } : {})
+  },
+  // AGY§13
+  CancelCascadeSteps: (body, res) => {
+    for (const step of body.stepIndices ?? []) {
+      const taskId = `${body.cascadeId}/task-${step}`
+      backgroundChildren.get(taskId)?.kill()
+      backgroundTasks.delete(taskId)
+    }
+    reply(res, 200, {})
+    runScripts()
   },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)
