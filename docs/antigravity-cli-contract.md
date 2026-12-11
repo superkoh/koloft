@@ -116,7 +116,7 @@ only downloaded the public release.
   `storage.googleapis.com/antigravity-public/antigravity-cli/<ver>-<build>/…`, checks
   its sha512, unpacks it in `~/.cache/antigravity/staging` (left empty), copies the
   binary to `~/.local/bin/agy` (or `--dir`), then runs `agy install`. It installs the
-  current release (1.4.0 when run on macOS). If `~/.local/bin/agy` already exists it
+  current release (1.4.0 on macOS in October 2026, 1.5.29 on 2026-12-11). If `~/.local/bin/agy` already exists it
   exits 0 and does nothing.
 - The binary is one 207 MB file, no launcher script (Linux 1.3.6). On 1.5.16 the
   arm64 tarball, `…/linux-arm/cli_linux_arm64.tar.gz`, is 93 MB (92,724,848 bytes) and
@@ -133,6 +133,7 @@ only downloaded the public release.
   network on, one run).
 - `agy install` (flags `--dir`, `--skip-path`, `--skip-aliases`) appends
   `# Added by Antigravity CLI installer` and `export PATH="$HOME/.local/bin:$PATH"`
+  (on 1.5.29 macOS the line holds the home folder spelled out, not `$HOME`)
   only to shell start-up files that already exist: `.bashrc` and `.profile` for a bash
   user, `.zshrc` and `.zprofile` for a zsh user who had both. A second run adds
   nothing. With none of them it writes nothing, exits 0 and prints an
@@ -173,6 +174,34 @@ only downloaded the public release.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
+- **The same on 1.5.x, macOS.** 2026-12-11, darwin arm64 on macOS 27.2, each run in
+  its own scratch `HOME` with `PATH` cut to `<home>/.local/bin` and the system folders,
+  stdin closed, network on, one run each:
+  - the installer, read before it ran, took the manifest's 1.5.29 (build
+    `1.5.29-4984632496750592`, `…/darwin-arm/cli_mac_arm64.tar.gz`), checked its
+    sha512 with `shasum -a 512`, put a 275,538,896-byte `~/.local/bin/agy` in 4.6 s,
+    left `~/.cache/antigravity/staging` empty, wrote the two lines to the `.zshrc` and
+    `.zprofile` that were there, and exited 0; run again it printed `Notice: 'agy' is
+    already installed at …` and exited 0, and a second `agy install` added nothing;
+  - the installer for a zsh user with no start-up file at all wrote none and exited 0,
+    and printed no `echo 'export PATH=…'` hint; `command -v agy` then failed in
+    `zsh -l -c`, `zsh -l -i -c`, `zsh -c`, `zsh -i -c` and `bash -l -c`, as on 1.4.0;
+  - `agy --version` printed only `1.5.29`; `agy version` exited 2 (`Error: unexpected
+    argument "version".`);
+  - 1.5.24 (build `1.5.24-5270640559783936`, the darwin tarball, its sha512 not
+    checked as the manifest names only the current release) at `~/.local/bin/agy`:
+    `agy update`, run by its name from `PATH`, printed `Checking for updates… (current
+    version 1.5.24)` through `Update successful! Please restart agy.` in 2.5 s, exited
+    0 and asked nothing; the next `--version` printed `1.5.29`, the old binary stayed as
+    `agy.<unixnanos>.old`, and `~/.gemini/antigravity-cli/updater/update_status.json`
+    held the success line above. With `AGY_CLI_DISABLE_AUTO_UPDATE=true` it updated
+    just the same;
+  - 1.5.24 in a folder of the user's own set to mode 555: `agy update` printed
+    `Error: directory <folder> is not fully accessible (readable: true, writable:
+    false)`, exited 1 and stayed 1.5.24.
+  - not probed on 1.5.x: the 15-minute gap between background checks (the
+    `--bg-updater` process itself was seen on 1.5.16, above), and two data folders
+    updating at once.
 
 ## §4 Where agy keeps its data and what moves it
 
@@ -1218,6 +1247,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Picture:` line, and the `<SKILL>` block in the same user part; `$ARGUMENTS` stays as
   written. `/nosuch do X` went as plain text, the `Picture:` line in `<USER_REQUEST>`. No
   request held `inlineData`, `fileData` or `image/png`.
+- **`CancelCascadeSteps` stops a daemon command and a subagent's command too, sent with the
+  task's own conversation id** (a plain command of the conversation itself: "Daemon
+  commands, and no Monitor" above). Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the
+  manifest, sha512 checked), the e2e Docker ssh lab image with `--network none`, agy in
+  `tmux -L koloft` with `--csrf_token` and `--dangerously-skip-permissions`, a fake Gemini
+  server whose first reply held `run_command` `perl -e 'sleep 901'` and `perl -e 'fork;
+  sleep 902'` with `IsDaemon: true`, a plain `perl -e 'sleep 903'`, and `invoke_subagent
+  {TypeName:"self", Role, Prompt}`, the subagent's first reply a plain `perl -e 'sleep 911'`
+  and a daemon `perl -e 'fork; sleep 912'`; `WaitMsBeforeAsync: 1000` each; 3 runs (the
+  first without the subagent).
+  - `ListBackgroundTasks` answered the same five tasks for the parent's id and for the
+    subagent's: the subagent's as `taskId` `<subagent id>/task-N` with its own
+    `conversationId`, and its step numbers 2 and 3 the same as two of the parent's. The
+    subagent itself is not a task (as in the subagent bullet above); its commands are.
+  - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
+    each one, both straight to the local port and through the script Koloft runs over SSH
+    (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
+    the three across the runs: the parent's daemon (3 runs), the subagent's plain command
+    and the subagent's daemon (2 runs each). The process was gone 4 s later (both
+    processes of a `fork`, stopped through the local port; not tried through the script),
+    it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and the fake
+    server got no request from either conversation. The parent's plain command was left
+    running each time.
+  - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
+    'toolSummary' not allowed").
+  - Not probed: a daemon or a subagent's command on the macOS build (a plain command
+    there: "Daemon commands, and no Monitor" above), a step of an old conversation after
+    `/clear`, and whether a `PostToolUse` follows.
 
 ## §14 Asks in the terminal and the keys that answer them
 
