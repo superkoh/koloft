@@ -1111,6 +1111,9 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  // CODEX§42
+  process.stdout.write('\x1b[?2004h\x1b[?1004h')
+  process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))
   process.stdin.setRawMode?.(true)
   const resume = argv.indexOf('resume')
   if (resume >= 0 && flag('fake-codex-confirm-resume')) {
@@ -1424,7 +1427,8 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~)/)) {
+        const withoutFocusReports = bytes.toString('utf8').replace(/\x1b\[[IO]/g, '')
+        for (const part of withoutFocusReports.split(/(\x1b\[20[01]~)/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {

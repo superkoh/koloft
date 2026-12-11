@@ -4790,6 +4790,11 @@ Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch chec
   e2e Docker ssh lab image, a full-screen Claude Code and agy in the pane; every byte the
   Mac pty sent, in `b-pty.jsonl` of the LAN-control attach probe outside the repo, re-read
   2026-12-10.)
+- **The attach itself sets them, whatever runs in the pane**: a plain `tmux attach` to a
+  pane running only `sleep` writes `?1049h ?1h ESC=` before anything else, then clears
+  the mouse and paste modes the pane has not asked for, and writes `?1l ESC>` and
+  `?1049l` as it ends. (2026-12-11, tmux 3.3a on the e2e Docker ssh lab image, under
+  `script` with `TERM=xterm-256color`.)
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
 `ESC >`, which are not `?N` modes.
