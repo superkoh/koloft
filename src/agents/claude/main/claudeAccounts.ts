@@ -134,6 +134,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   } = deps
 
   const loginWatchers = new Map<string, LoginWatch>()
+  const cancelledSignIns = new Set<string>()
 
   function foldProbeResult(
     name: string,
@@ -433,8 +434,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
+    cancelledSignIns.delete(name)
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
+    if (cancelledSignIns.has(name)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
     const stillInstalling = installFirst
@@ -452,6 +455,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }
 
   function cancelLoginOf(name: string): void {
+    cancelledSignIns.add(name)
     for (const [id, w] of [...loginWatchers]) if (w.name === name) cancelGuidedLogin(id)
   }
 
@@ -462,6 +466,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     again: boolean
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
+    if (cancelledSignIns.has(name)) {
+      try {
+        ptyMgr.kill(tabId)
+      } catch {}
+      return
+    }
     if (!result.ok && result.error === 'expired') {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
