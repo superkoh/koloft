@@ -1352,6 +1352,73 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.closeForGood).not.toHaveBeenCalled()
   })
 
+  it('with "Close it" on, whyNotClosed says what holds a finished run open once Koloft finds it cannot close, stays undefined while it is still running, checking, or finishing background work, and clears again on a new turn', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.busy = true
+    await h.runner.runNow('j1')
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(false)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.runner.onBound('tab-1', 'sess-1')
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    await flush()
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.flags.busy = false
+    h.flags.left = [
+      'Changes not committed:\n?? report.md',
+      'Commits on no other branch and no remote branch:\nabc1234 draft'
+    ]
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(
+      'Changes not committed; Commits on no other branch and no remote branch'
+    )
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.flags.left = []
+    h.flags.startedOpen = 2
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+
+    h.flags.startedOpen = 0
+    h.flags.parked = ['server · npm run dev']
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe('still waiting on server · npm run dev')
+
+    delete h.jobs[0].autoClose
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(false)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+  })
+
+  it('with "Close it" on, whyNotClosed stays undefined while the end-of-run check failed and waits to retry', async () => {
+    let fails = true
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: async () => {
+        if (fails) throw new Error('index.lock exists')
+        return ['Commits on no other branch and no remote branch:\nabc1234 draft']
+      }
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    fails = false
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe('Commits on no other branch and no remote branch')
+  })
+
   it('with "Close it" on, a run waiting for permission stays open', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
     await h.runner.runNow('j1')

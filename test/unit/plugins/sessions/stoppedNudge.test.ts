@@ -155,12 +155,8 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not a scheduled run that closes itself, not one whose reply went to someone else', () => {
-    for (const notTold of [
-      { koloftsOwn: true },
-      { closesItselfWhenDone: true },
-      { replyWentElsewhere: true }
-    ]) {
+  it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not one whose reply went to someone else', () => {
+    for (const notTold of [{ koloftsOwn: true }, { replyWentElsewhere: true }]) {
       const { state, told, after, stoppedQuietly } = world()
       stoppedQuietly()
       after(QUIET - 1)
@@ -170,6 +166,53 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
       after(10 * QUIET)
       expect(told).toEqual([])
     }
+  })
+
+  it('a scheduled run that closes itself is not told while it is closing or waiting on background work, and is told to ask the owner about what holds it open once Koloft finds it cannot close', () => {
+    const { state, told, noted, nudge, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    expect(nudge.willNudge('t1')).toBe(false)
+    after(QUIET)
+    after(5 * QUIET)
+    expect(told).toEqual([])
+    expect(noted).toEqual(['not told: closes-itself-when-done'])
+
+    state.stopped.closesItselfWhenDone = false
+    state.stopped.notClosedBecause = 'Changes not committed'
+    expect(nudge.willNudge('t1')).toBe(true)
+    after(QUIET)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+    expect(noted).toEqual(['not told: closes-itself-when-done', 'told to ask the owner'])
+    after(5 * QUIET)
+    expect(told).toHaveLength(1)
+  })
+
+  it('a scheduled run that closes itself and leaves while waiting is never told', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    after(3 * QUIET)
+    state.status.set('t1', undefined)
+    after(QUIET)
+    expect(told).toEqual([])
+  })
+
+  it('a scheduled run held open that asked the owner and then only talked is not told again until a new turn starts', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    state.stopped.notClosedBecause = '1 session it started is still open'
+    stoppedQuietly()
+    after(QUIET)
+    expect(told).toEqual([
+      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }]
+    ])
+
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
   })
 
   it('a session whose reply went to the session that started it is not told while that session is open, and asks the owner itself within one wait of that session being gone', () => {
@@ -308,6 +351,17 @@ describe('what a stopped session is told', () => {
     expect(words).toContain('Ask the owner what comes next with ask_the_person')
     expect(words).toContain("in the owner's language")
     expect(words).toContain('Never put closing or deleting as the first option')
+  })
+
+  it('a scheduled run held open is told what keeps it from closing, to tell the owner and ask what to do with its own question tool, in the owner’s language, without putting deleting or discarding work first', () => {
+    const words = nudgeWords(
+      { ask: 'about-not-closing', why: 'Changes not committed' },
+      'ask_the_person'
+    )
+    expect(words).toContain('Changes not committed')
+    expect(words).toContain('ask_the_person')
+    expect(words).toContain("in the owner's language")
+    expect(words).toContain('never put deleting or discarding work as the first option')
   })
 
   it('a session another session started is told how to reach that session, and is not sent to the owner', () => {

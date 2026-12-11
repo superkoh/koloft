@@ -954,6 +954,17 @@ export class CronRunner {
     return !!run && this.runStarted(run) && !!this.byId(run.jobId)?.autoClose
   }
 
+  whyNotClosed(tabId: string): string | undefined {
+    const run = this.live.get(tabId)
+    if (!run || run.state !== 'done' || !this.byId(run.jobId)?.autoClose) return undefined
+    if (run.closing === 'after-background-work') return undefined
+    if (run.kept) return run.kept
+    if (run.closing === 'after-sessions-it-started')
+      return sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)
+    if (run.closing === 'after-parked-work' && run.waitsOn) return stillWaitingOn(run.waitsOn)
+    return undefined
+  }
+
   private runStarted(run: LiveRun): boolean {
     return run.state === 'running' || run.state === 'done'
   }

@@ -1,6 +1,7 @@
 import type { SessionStatus } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import {
+  askTheOwnerAboutNotClosing,
   askTheOwnerWhatIsNext,
   askYourQuestionAgain,
   reportToYourStarter
@@ -11,12 +12,14 @@ export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 
 export type Nudge =
   | { ask: 'the-owner' }
+  | { ask: 'about-not-closing'; why: string }
   | { ask: 'again'; question?: string }
   | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
   koloftsOwn: boolean
   closesItselfWhenDone: boolean
+  notClosedBecause?: string
   replyWentElsewhere: boolean
   replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
@@ -40,9 +43,9 @@ function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
 }
 
 function nudgeFor(s: StoppedSession): Nudge {
-  return s.openStarter
-    ? { report: 'to-its-starter', starterSessionId: s.openStarter }
-    : { ask: 'the-owner' }
+  if (s.openStarter) return { report: 'to-its-starter', starterSessionId: s.openStarter }
+  if (s.notClosedBecause) return { ask: 'about-not-closing', why: s.notClosedBecause }
+  return { ask: 'the-owner' }
 }
 
 const whatWasTold = (nudge: Nudge): string =>
@@ -50,9 +53,9 @@ const whatWasTold = (nudge: Nudge): string =>
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
-  return nudge.ask === 'again'
-    ? askYourQuestionAgain(questionTool, nudge.question)
-    : askTheOwnerWhatIsNext(questionTool)
+  if (nudge.ask === 'again') return askYourQuestionAgain(questionTool, nudge.question)
+  if (nudge.ask === 'about-not-closing') return askTheOwnerAboutNotClosing(questionTool, nudge.why)
+  return askTheOwnerWhatIsNext(questionTool)
 }
 
 export interface StoppedNudgeDeps {
@@ -80,7 +83,7 @@ export class StoppedNudge {
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
   private lastNoted = new Map<string, string>()
-  private waitsForItsStarterToGo = new Set<string>()
+  private lookedAtOncePerWait = new Set<string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -117,7 +120,7 @@ export class StoppedNudge {
 
   private noLongerOnTheList(tabId: string): void {
     this.quietSince.delete(tabId)
-    this.waitsForItsStarterToGo.delete(tabId)
+    this.lookedAtOncePerWait.delete(tabId)
     this.lastNoted.delete(tabId)
   }
 
@@ -230,8 +233,7 @@ export class StoppedNudge {
   check(): void {
     const now = this.d.now()
     for (const [tabId, since] of this.quietSince) {
-      const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)
-      if (itsStarterIsLookedAtOncePerWait && now - since < this.d.quietMs) continue
+      if (this.lookedAtOncePerWait.has(tabId) && now - since < this.d.quietMs) continue
       const status = this.d.statusOf(tabId)
       if (status === undefined) {
         this.noLongerOnTheList(tabId)
@@ -251,8 +253,8 @@ export class StoppedNudge {
       if (now - leftAloneSince < this.d.quietMs) continue
       const stopped = this.d.stopped(tabId)
       const why = this.whyNotNudgedNow(tabId, stopped)
-      if (why === 'its-reply-went-to-its-open-starter') {
-        this.waitsForItsStarterToGo.add(tabId)
+      if (why === 'its-reply-went-to-its-open-starter' || why === 'closes-itself-when-done') {
+        this.lookedAtOncePerWait.add(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `not told: ${why}`)
         continue
