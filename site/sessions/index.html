@@ -477,9 +477,9 @@
           <li>
             Claude Code and Antigravity sessions are told, in the text Koloft gives them when they
             start, to end every turn that way, also a turn where they only answered a question. They
-            do not ask when the turn's message came from Koloft or from another session, or while a
-            session they started or a background command they ran is still working. Codex sessions
-            are not told this. Nor are a session another session started, a
+            do not ask when the turn's message came from Koloft or from a session they did not
+            start, or while a session they started or a background command they ran is still
+            working. Codex sessions are not told this. Nor are a session another session started, a
             <a href="../scheduled/">scheduled</a> run, and your butler.
           </li>
           <li>
@@ -493,9 +493,9 @@
             question card in the <a href="#inbox">Inbox</a>.
           </li>
           <li>
-            A model may answer the note with words only. Then its row gets a ring again, with no
-            notification, and it is not told again until you write to it or it starts a turn by
-            itself.
+            A model may answer the note with words only. Then its row gets a ring again (none if you
+            are watching its tab), with no notification, and it is not told again until you write to
+            it or it starts a turn by itself.
           </li>
           <li>
             Answer its question and it goes on. If it then does some work and stops again without
@@ -506,15 +506,18 @@
             Nothing is sent while you have typed words in its box and not sent them, while you are
             picking a word in an input method in its tab, while a message is on its way to it, or
             while it waits on other work Koloft can see, such as a session it started that is still
-            busy, or background work, even work that only waits. Write to it, or let it start
+            busy, a background command that still runs or only waits, or a Monitor. A server it left
+            running in the background does not hold the note back. Write to it, or let it start
             working by itself, and nothing is sent until its next turn ends.
           </li>
           <li>
             When a message from another session comes in while the session shows the question the
             note had it ask (a helper's report, <code>koloft session send</code>, or Claude's own
-            SendMessage), Koloft closes that question and lets the message in at once. The session
-            works on it, then asks again. A question it asked by itself, an OK or a plan still keeps
-            the message waiting until you answer.
+            SendMessage), Koloft closes that question and lets the message in at once, unless you
+            have already started to answer it. For a Claude Code session, the sender must also run
+            with the same permission mode. Otherwise the message waits until you answer. The session
+            works on the message, then asks again. A question it asked by itself, an OK or a plan
+            still keeps the message waiting until you answer.
           </li>
           <li>
             Never told: a turn that ended with a model error, or that you stopped with
