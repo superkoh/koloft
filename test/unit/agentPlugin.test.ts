@@ -72,7 +72,7 @@ describe("the skills Koloft keeps in an Antigravity account's skills folder", ()
 
 describe('the prompt files Koloft writes for workspaces with rules', () => {
   // CC§5
-  it('a file no launch has used for over a day goes when Koloft starts, and one a launch used since stays', () => {
+  it('a file no launch has used for over a day goes when Koloft starts, and one a launch used since stays', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-prompts-'))
     roots.push(userData)
     const kept = projectPromptFile('claude', userData, 'rules still saved')!
@@ -80,7 +80,7 @@ describe('the prompt files Koloft writes for workspaces with rules', () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
     for (const file of [kept, gone]) fs.utimesSync(file, twoDaysAgo, twoDaysAgo)
     expect(projectPromptFile('claude', userData, 'rules still saved')).toBe(kept)
-    removeUnusedPromptFiles(userData)
+    await removeUnusedPromptFiles(userData)
     expect(fs.existsSync(kept)).toBe(true)
     expect(fs.existsSync(gone)).toBe(false)
   })
