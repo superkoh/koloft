@@ -2045,7 +2045,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (changed && !replaying) this.publishBackground(run)
       return
     }
-    const hadRealChildren = [...(run.children?.values() ?? [])].some((ch) => !ch.fromTitle)
+    const hadRealChildren =
+      !!run.knownChildren?.size || [...(run.children?.values() ?? [])].some((ch) => !ch.fromTitle)
     const hadPendingSpawns = (run.pendingSpawns?.length ?? 0) > 0
     const seenIds = new Set<string>()
     subagents.forEach((sub, idx) => {
