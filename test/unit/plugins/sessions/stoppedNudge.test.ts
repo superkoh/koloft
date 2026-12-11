@@ -215,6 +215,59 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toHaveLength(1)
   })
 
+  it('a scheduled run held open is not asked about the same reason again after doing more work: it asks what comes next instead, and asks about not closing again only if the reason changes or the first nudge did not arrive', async () => {
+    const { state, told, nudge, after, stoppedQuietly, theTellAnswered } = world()
+    state.stopped.notClosedBecause = 'Changes not committed'
+    state.takesWhatItIsTold = false
+    stoppedQuietly()
+    after(QUIET)
+    await theTellAnswered()
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+
+    state.takesWhatItIsTold = true
+    stoppedQuietly()
+    after(QUIET)
+    await theTellAnswered()
+    expect(told).toHaveLength(2)
+    expect(told[1]).toEqual(['t1', { ask: 'about-not-closing', why: 'Changes not committed' }])
+
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told[2]).toEqual(['t1', ASK_THE_OWNER])
+
+    state.stopped.notClosedBecause = 'Commits on no other branch and no remote branch'
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told[3]).toEqual([
+      't1',
+      { ask: 'about-not-closing', why: 'Commits on no other branch and no remote branch' }
+    ])
+  })
+
+  it('a hold that starts while a closing run is checked once per wait restarts the full wait once the hold ends', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    after(QUIET)
+    state.stopped.closesItselfWhenDone = false
+    state.stopped.notClosedBecause = 'Changes not committed'
+    state.unsentWords = true
+    after(QUIET)
+    const A_LOOK_MS = QUIET / 12
+    for (let looks = 0; looks < 4; looks++) after(A_LOOK_MS)
+    state.unsentWords = false
+    for (let looks = 0; looks < 11; looks++) after(A_LOOK_MS)
+    expect(told).toEqual([])
+    after(A_LOOK_MS)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+  })
+
   it('a session whose reply went to the session that started it is not told while that session is open, and asks the owner itself within one wait of that session being gone', () => {
     const { state, told, after, stoppedQuietly } = world()
     state.stopped.replyWentToItsOpenStarter = true

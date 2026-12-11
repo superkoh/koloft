@@ -42,9 +42,10 @@ function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   return null
 }
 
-function nudgeFor(s: StoppedSession): Nudge {
+function nudgeFor(s: StoppedSession, alreadyToldNotClosed?: string): Nudge {
   if (s.openStarter) return { report: 'to-its-starter', starterSessionId: s.openStarter }
-  if (s.notClosedBecause) return { ask: 'about-not-closing', why: s.notClosedBecause }
+  if (s.notClosedBecause && s.notClosedBecause !== alreadyToldNotClosed)
+    return { ask: 'about-not-closing', why: s.notClosedBecause }
   return { ask: 'the-owner' }
 }
 
@@ -84,6 +85,7 @@ export class StoppedNudge {
   private toldToAskItsOwnAgain = new Set<string>()
   private lastNoted = new Map<string, string>()
   private lookedAtOncePerWait = new Set<string>()
+  private toldNotClosed = new Map<string, string>()
 
   constructor(private readonly d: StoppedNudgeDeps) {}
 
@@ -220,6 +222,7 @@ export class StoppedNudge {
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
+    this.toldNotClosed.delete(tabId)
   }
 
   private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
@@ -241,6 +244,7 @@ export class StoppedNudge {
       }
       const held = this.whyHeld(tabId, status)
       if (held) {
+        this.lookedAtOncePerWait.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `held: ${held}`)
         continue
@@ -264,7 +268,7 @@ export class StoppedNudge {
         this.d.note(tabId, `not told: ${why}`)
         continue
       }
-      const nudge = nudgeFor(stopped)
+      const nudge = nudgeFor(stopped, this.toldNotClosed.get(tabId))
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
@@ -288,7 +292,9 @@ export class StoppedNudge {
 
   private nudgeOf(tabId: string): Nudge | null {
     const stopped = this.d.stopped(tabId)
-    return this.whyNotNudgedNow(tabId, stopped) ? null : nudgeFor(stopped)
+    return this.whyNotNudgedNow(tabId, stopped)
+      ? null
+      : nudgeFor(stopped, this.toldNotClosed.get(tabId))
   }
 
   private tell(tabId: string, nudge: Nudge): Promise<boolean> {
@@ -299,8 +305,17 @@ export class StoppedNudge {
     this.workedAfterAnyQuestion.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
+    const isAboutNotClosing = 'ask' in nudge && nudge.ask === 'about-not-closing'
+    const prevNotClosed = this.toldNotClosed.get(tabId)
+    if (isAboutNotClosing) this.toldNotClosed.set(tabId, nudge.why)
     const notTold = (): false => {
-      if (this.toldAt.get(tabId) === at) this.toldAt.delete(tabId)
+      if (this.toldAt.get(tabId) === at) {
+        this.toldAt.delete(tabId)
+        if (isAboutNotClosing) {
+          if (prevNotClosed === undefined) this.toldNotClosed.delete(tabId)
+          else this.toldNotClosed.set(tabId, prevNotClosed)
+        }
+      }
       return false
     }
     return this.d.tell(tabId, nudge).then((told) => told || notTold(), notTold)

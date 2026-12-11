@@ -337,6 +337,7 @@ export class CronRunner {
   private folders: Record<string, number> = {}
   private foldersRound = 0
   private live = new Map<string, LiveRun>()
+  private lastNotedKept = new Map<string, string>()
   private killedRuns = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
@@ -419,6 +420,7 @@ export class CronRunner {
 
   private dropRun(run: LiveRun): void {
     this.live.delete(run.tabId)
+    this.lastNotedKept.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
     if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
@@ -919,8 +921,11 @@ export class CronRunner {
     const kept = headlines(left)
     if (run.kept === kept) return
     run.kept = kept
-    this.d.toast(`⏰ ${job.name} finished but was not closed: ${kept}`)
-    this.d.notify(job.name, `Finished, but not closed — ${kept}`)
+    if (this.lastNotedKept.get(run.tabId) !== kept) {
+      this.lastNotedKept.set(run.tabId, kept)
+      this.d.toast(`⏰ ${job.name} finished but was not closed: ${kept}`)
+      this.d.notify(job.name, `Finished, but not closed — ${kept}`)
+    }
     this.push()
   }
 
