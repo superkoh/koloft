@@ -1619,6 +1619,20 @@ cat "$p" >> "$L/prompt"
     expect(sessionsLeft(b)).toEqual([])
   })
 
+  // ADR-0044
+  it('closing a tab whose tracker still holds the name its agent left, which another tab’s session has taken since, ends its own agent’s session and leaves the other tab’s', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    agentRenames(b, 'k-sess2')
+    resumedInTabX(b, 'k-sess1')
+    const kill = killThere(b, 'k-sess1')
+    expect(kill.status).toBe(0)
+    expect(kill.stdout).toMatch(/k-sess2$/)
+    expect(sessionsLeft(b)).toEqual(['k-sess1'])
+  })
+
   // PLATFORM§35 ADR-0044 AGY§11
   it('an Antigravity tab taken back after a Koloft restart, whose agent then moved to a new conversation, reconnects to the tmux session its agent runs in', () => {
     const agyTabOf = (tabId: string, tmuxName: string): TabSpec => {

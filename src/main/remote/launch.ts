@@ -446,12 +446,16 @@ export function killSessionCmd(
 ): string {
   const names = nameIfARenameLandedFirst ? [tmuxName, nameIfARenameLandedFirst] : [tmuxName]
   assertSafeNames(...names)
-  const tries = names.map(
-    (name) => `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
-  )
+  const kill = (name: string): string =>
+    `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
+  const tries = tabWhoseNameFileToTryLast
+    ? [
+        `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
+        ...names.map((name) => `${anotherTabsSession(name, '"$1"')} || { ${kill(name)}; }`)
+      ]
+    : names.map(kill)
   if (tabWhoseNameFileToTryLast)
     tries.push(
-      `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
       `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
       `n="$(cat "$f.tmux" 2>/dev/null)"`,
       `case "$n" in k-?*) ;; *) continue ;; esac`,
