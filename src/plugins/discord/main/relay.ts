@@ -125,6 +125,7 @@ export class DiscordRelay {
   private unreadable = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sending = new Map<string, Promise<void>>()
+  private queuedCards = new Map<string, string[]>()
   private heldCheck: ReturnType<typeof setInterval> | undefined
 
   constructor(private d: RelayDeps) {
@@ -194,6 +195,8 @@ export class DiscordRelay {
   roomOpened(tab: string): void {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
+    const askedIn = this.d.askChannelOf(tab)
+    if (askedIn && this.queuedCards.get(tab)?.includes(askedIn)) return
     this.posted.delete(tab)
     this.unreadable.delete(tab)
     this.postOpenAsk(tab)
@@ -435,6 +438,7 @@ export class DiscordRelay {
     const before = this.sending.get(tab)
     if (!before && !sends.length) return post()
     this.shownNotSent.delete(tab)
+    this.queuedCards.set(tab, [...(this.queuedCards.get(tab) ?? []), channelId])
     this.cardsWaitFor(
       tab,
       sends
@@ -443,6 +447,9 @@ export class DiscordRelay {
           before ?? Promise.resolve()
         )
         .then(() => {
+          const left = withoutOne(this.queuedCards.get(tab) ?? [], channelId)
+          if (left.length) this.queuedCards.set(tab, left)
+          else this.queuedCards.delete(tab)
           if (stillAsked()) post()
         })
     )
@@ -521,6 +528,7 @@ export class DiscordRelay {
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
     this.sending.delete(tab)
+    this.queuedCards.delete(tab)
   }
 
   // PLATFORM§39
