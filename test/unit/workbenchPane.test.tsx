@@ -115,7 +115,7 @@ const browserApi = new Proxy(api.browser as Record<string, unknown>, {
   get: (t, k) => (k === 'browser' ? browserApi : t[k as string])
 })
 
-const { render, cleanup, act, fireEvent, waitFor, within } = await import('@testing-library/react')
+const { render, cleanup, act, fireEvent, waitFor } = await import('@testing-library/react')
 const { useStore } = await import('../../src/renderer/src/store')
 const { WorkbenchPane } = await import('../../src/renderer/src/components/WorkbenchPane')
 
@@ -155,7 +155,11 @@ const statesFor = (p: string) =>
       recency: []
     },
     [`pty-${p}-b`]: {
-      tabs: [tab('files', 'files'), tab(`${p}-t2`, 'terminal', { cwd: '/repo' })],
+      tabs: [
+        tab('files', 'files'),
+        tab(`${p}-t2`, 'terminal', { cwd: '/repo' }),
+        tab(`${p}-w3`, 'web', { url: `http://${p}.test/three` })
+      ],
       activeId: 'files',
       recency: []
     }
@@ -369,32 +373,34 @@ describe('WorkbenchPane page full screen', () => {
 })
 
 describe('WorkbenchPane refusal note', () => {
-  it('a refusal from a page of a session not on screen shows no note; one from a page of the session on screen does, and its button opens that page, not the page in front', async () => {
+  it('a refusal from a page of a session not on screen shows no note and leaves the note shown alone; one from a page of the session on screen shows, and its button opens that page, not the page in front', async () => {
     const p = 'wbrefused'
     const opened: string[] = []
     const open = (url: string): void => void opened.push(url)
     seedSession(p)
-    const { container, rerender } = render(<Panel p={p} onExternalOpen={open} />)
-    for (const id of [`${p}-w2`, `${p}-w1`]) {
+    const { container, rerender } = render(<Panel p={p} session="b" onExternalOpen={open} />)
+    const visit = async (id: string): Promise<void> => {
       await act(async () => {
         fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
       })
     }
+    await visit(`${p}-w3`)
+    rerender(<Panel p={p} onExternalOpen={open} />)
+    await visit(`${p}-w2`)
+    await visit(`${p}-w1`)
     const refusedBy = (path: string) => ({
       origin: `http://${p}.test`,
       permission: 'display-capture',
       guestId: guestIdOfUrl(`http://${p}.test/${path}`)
     })
+    const note = (): HTMLElement | null => container.querySelector('.bperm.refused')
 
-    rerender(<Panel p={p} session="b" onExternalOpen={open} />)
-    await act(async () => permissionRefused(refusedBy('one')))
-    expect(container.querySelector('.bperm.refused')).toBeNull()
+    await act(async () => permissionRefused(refusedBy('three')))
+    expect(note()).toBeNull()
 
-    rerender(<Panel p={p} onExternalOpen={open} />)
     await act(async () => permissionRefused(refusedBy('two')))
-    const note = container.querySelector('.bperm.refused')!
-    expect(note).not.toBeNull()
-    fireEvent.click(within(note as HTMLElement).getByText('Open in system browser'))
+    await act(async () => permissionRefused(refusedBy('three')))
+    fireEvent.click(note()!.querySelector('.bperm-b')!)
     expect(opened).toEqual([`http://${p}.test/two`])
   })
 })
