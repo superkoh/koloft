@@ -1018,6 +1018,7 @@ export interface BrowserPageFullscreen {
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string
+  guestId: number
 }
 
 export type BrowserDownloadEvent =

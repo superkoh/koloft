@@ -308,12 +308,19 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
   const guestIdOf = useCallback((id: string): number => guestId(els.current.get(id)), [])
 
-  const ownerOfGuest = useCallback((gid: number): string | undefined => {
-    for (const [tabId, el] of els.current) {
-      if (guestId(el) === gid) return webIndexRef.current.get(tabId)?.owner
-    }
-    return undefined
-  }, [])
+  const pageOfGuest = useCallback(
+    (gid: number): { owner: string; tab: WorkbenchTab } | undefined => {
+      for (const [tabId, el] of els.current) {
+        if (guestId(el) === gid) return webIndexRef.current.get(tabId)
+      }
+      return undefined
+    },
+    []
+  )
+  const ownerOfGuest = useCallback(
+    (gid: number): string | undefined => pageOfGuest(gid)?.owner,
+    [pageOfGuest]
+  )
 
   const pinnedIds = useMemo(() => new Set(Object.values(pinned).flat()), [pinned])
   const pinnedRef = useRef(pinnedIds)
@@ -767,6 +774,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pageAskOwner = (ask: BrowserPermissionAsk): string | null =>
     ownerOfGuest(ask.guestId) ?? ownerTab
   const pagePerms = routePageAsks(perms.asks, pageAskOwner, ownerTab, visible)
+  const refusedPage = perms.refusal ? pageOfGuest(perms.refusal.guestId) : undefined
+  const refusalHere =
+    perms.refusal && (refusedPage?.owner ?? ownerTab) === ownerTab ? perms.refusal : null
   const { waitingIn } = pagePerms
   useEffect(() => pagesWaitIn(waitingIn), [waitingIn.join('\n')])
   useEffect(() => () => pagesWaitIn([]), [])
@@ -1608,12 +1618,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
       <BrowserPermissionBar
         ask={pagePerms.shown}
-        refusal={pagePerms.shown ? null : perms.refusal}
+        refusal={pagePerms.shown ? null : refusalHere}
         onAnswer={perms.answer}
         onDismissRefusal={perms.dismissRefusal}
         onEscapeHatch={(origin) => {
           perms.dismissRefusal()
-          onExternalOpen(activeTab?.url || origin)
+          onExternalOpen(refusedPage?.tab.url || origin)
         }}
       />
 
