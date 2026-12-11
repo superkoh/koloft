@@ -966,8 +966,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     }
     switch (event.type) {
       case 'compacting':
-      case 'compacted':
-        return runtime.recordCompaction(run.tabId, event)
+      case 'compacted': {
+        runtime.recordCompaction(run.tabId, event)
+        const after = runtime.turn(run.tabId)
+        return after && this.longOpen.turn(run.tabId, after)
+      }
       case 'background-changed':
         return this.longOpen.given(run.tabId, event.items)
       case 'background-printed':

@@ -2,14 +2,12 @@ import type { BackgroundItem } from '@shared/types'
 import { envMs, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
 
 export const OPEN_PAST_ITS_TURN_MS = envMs('KOLOFT_ONLY_WAITS_MS', 30 * 60_000)
-export const A_KEPT_COMMAND_WORKS_FOR_MS_AFTER_IT_PRINTS = envMs(
-  'KOLOFT_SERVER_QUIET_MS',
-  2 * 60_000
-)
+export const A_KEPT_COMMAND_WORKS_FOR_MS_AFTER_IT_PRINTS = 2 * 60_000
 export const LONG_OPEN_COMMANDS_LOOKED_AT_EVERY_MS = 5_000
 
 interface Clock {
   seenAt: number
+  openFrom?: number
   quietFrom?: number
   printedAt?: number
 }
@@ -42,7 +40,11 @@ export class LongOpenCommands {
     for (const id of tab.clocks.keys()) if (!live.has(id)) tab.clocks.delete(id)
     for (const id of live)
       if (!tab.clocks.has(id))
-        tab.clocks.set(id, { seenAt: now, quietFrom: tab.turnEnded ? now : undefined })
+        tab.clocks.set(id, {
+          seenAt: now,
+          openFrom: tab.turnEnded ? now : undefined,
+          quietFrom: tab.turnEnded ? now : undefined
+        })
     this.show(tabId, tab)
   }
 
@@ -51,7 +53,8 @@ export class LongOpenCommands {
     if (tab.turnEnded === (turn === 'ended')) return
     tab.turnEnded = turn === 'ended'
     const now = this.now()
-    for (const clock of tab.clocks.values()) clock.quietFrom = tab.turnEnded ? now : undefined
+    for (const clock of tab.clocks.values())
+      clock.openFrom = clock.quietFrom = tab.turnEnded ? now : undefined
     this.show(tabId, tab)
   }
 
@@ -105,9 +108,10 @@ export class LongOpenCommands {
             state: 'waiting',
             ageMs: wholeMinutes(now - clock.seenAt)
           }
-        if (kept || clock.quietFrom === undefined) return item
-        const openMs = now - clock.quietFrom
-        return openMs < OPEN_PAST_ITS_TURN_MS ? item : { ...item, ageMs: wholeMinutes(openMs) }
+        if (kept || clock.quietFrom === undefined || clock.openFrom === undefined) return item
+        return now - clock.quietFrom < OPEN_PAST_ITS_TURN_MS
+          ? item
+          : { ...item, ageMs: wholeMinutes(now - clock.openFrom) }
       })
     )
     if (tab.clocks.size) this.keepLooking()

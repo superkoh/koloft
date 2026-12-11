@@ -64,7 +64,7 @@ describe('LongOpenCommands — a background command still open long after its tu
     expect(w.shown()[0].ageMs).toBeUndefined()
   })
 
-  it('a command that printed starts its count again from that moment', () => {
+  it('a command that printed starts its count again from that moment, and once it reaches the mark still says how long it has run since the turn ended', () => {
     const w = world()
     w.commands.given(TAB, [cmd('c1')])
     w.commands.turn(TAB, 'ended')
@@ -72,6 +72,8 @@ describe('LongOpenCommands — a background command still open long after its tu
     w.commands.printed(TAB, ['c1'])
     w.pass(2 * MIN)
     expect(w.shown()[0].ageMs).toBeUndefined()
+    w.pass(OPEN_PAST_ITS_TURN_MS)
+    expect(w.shown()[0].ageMs).toBe(2 * OPEN_PAST_ITS_TURN_MS + MIN)
   })
 
   it('once its session was told to check it and kept it, it rests as a waiting command that says how long it has run, and works again only while it prints', () => {

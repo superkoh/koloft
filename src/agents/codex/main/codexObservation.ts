@@ -171,6 +171,7 @@ const SERVER_METHODS_OBSERVED = [
 
 // CODEX§4
 const COMMAND_PRINTED = 'item/commandExecution/outputDelta'
+const A_PRINT_IS_NOTED_ONCE_PER_MS = 10_000
 
 // CODEX§3
 function asksTheOwner(method: string): boolean {
@@ -255,6 +256,7 @@ export class CodexObservation {
   private childRoots = new Map<string, string>()
   private childTurns = new Map<string, string>()
   private activities = new Map<string, Activity>()
+  private printNoted = new Map<string, number>()
   private touched = new Map<string, FileAcc>()
   private lastTouched?: string
   private lastWritten?: string
@@ -364,8 +366,15 @@ export class CodexObservation {
   }
 
   wants(direction: 'client' | 'server', { method, replyTo }: CodexFrameHead): boolean {
-    if (method === COMMAND_PRINTED && direction === 'server')
-      return [...this.activities.values()].some((a) => a.kind === 'command' && a.visible)
+    if (method === COMMAND_PRINTED && direction === 'server') {
+      const now = Date.now()
+      return [...this.activities].some(
+        ([id, a]) =>
+          a.kind === 'command' &&
+          a.visible &&
+          now - (this.printNoted.get(id) ?? -Infinity) >= A_PRINT_IS_NOTED_ONCE_PER_MS
+      )
+    }
     if (method !== undefined)
       return direction === 'client'
         ? CLIENT_METHODS_OBSERVED.includes(method)
@@ -790,8 +799,15 @@ export class CodexObservation {
     } else if (method === COMMAND_PRINTED) {
       // CODEX§4
       const id = `command:${owner}:${String(params.itemId)}`
-      if (root === this.threadId && this.activities.get(id)?.visible)
-        this.emit({ type: 'background-printed', ids: [id] })
+      const now = Date.now()
+      if (
+        root !== this.threadId ||
+        !this.activities.get(id)?.visible ||
+        now - (this.printNoted.get(id) ?? -Infinity) < A_PRINT_IS_NOTED_ONCE_PER_MS
+      )
+        return
+      this.printNoted.set(id, now)
+      this.emit({ type: 'background-printed', ids: [id] })
       return
     } else if (this.childRoots.get(owner) === root) {
       const child = this.activities.get(`agent:${owner}`)

@@ -13,6 +13,7 @@ export interface WaitingTab {
 export interface OnlyWaitingDeps {
   now(): number
   tabs(): WaitingTab[]
+  heldOnlyByItsBackground(tabId: string): boolean
   turnOverAndNotAsking(tabId: string): boolean
   ownerHasUnsentWords(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
@@ -30,18 +31,26 @@ const openLong = (item: BackgroundItem): item is BackgroundItem & { ageMs: numbe
 
 const minutesOf = (ms: number[]): number => Math.min(...ms) / 60_000
 
-function dueOf(items: BackgroundItem[]): { items: BackgroundItem[]; words: string } | undefined {
+interface Due {
+  items: BackgroundItem[]
+  words: string
+  mayTell(tabId: string): boolean
+}
+
+function dueOf(items: BackgroundItem[], d: OnlyWaitingDeps): Due | undefined {
   const quiet = items.filter(quietLong)
   if (quiet.length)
     return {
       items: quiet,
-      words: checkYourWaitingCommands(quiet, minutesOf(quiet.map((item) => item.quietMs)))
+      words: checkYourWaitingCommands(quiet, minutesOf(quiet.map((item) => item.quietMs))),
+      mayTell: d.heldOnlyByItsBackground
     }
   const open = items.filter(openLong)
   if (open.length)
     return {
       items: open,
-      words: checkYourLongOpenCommands(open, minutesOf(open.map((item) => item.ageMs)))
+      words: checkYourLongOpenCommands(open, minutesOf(open.map((item) => item.ageMs))),
+      mayTell: d.turnOverAndNotAsking
     }
   return undefined
 }
@@ -62,8 +71,11 @@ export class OnlyWaiting {
           this.d.now() - failed.at < TOLD_AGAIN_AFTER_A_FAILED_TELL_MS)
       )
         continue
-      const due = dueOf((background ?? []).filter((item) => !this.d.wasToldToCheck(tabId, item.id)))
-      if (!due || !this.d.turnOverAndNotAsking(tabId)) continue
+      const due = dueOf(
+        (background ?? []).filter((item) => !this.d.wasToldToCheck(tabId, item.id)),
+        this.d
+      )
+      if (!due || !due.mayTell(tabId)) continue
       if (this.d.ownerHasUnsentWords(tabId) || this.d.aMessageIsOnItsWay(tabId)) continue
       this.telling.add(tabId)
       const ids = due.items.map((item) => item.id)

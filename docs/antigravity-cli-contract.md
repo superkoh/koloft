@@ -1110,6 +1110,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - After `/clear` the footer showed no task while the daemon kept running, and
     `ListBackgroundTasks` with the old conversation id still listed it. Ending agy
     (Ctrl+C twice) ended it.
+  - The status line and title scripts (§11) get `task_count`, the conversation's
+    background tasks, left out when there are none. With a daemon started: `working`
+    without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
+    ran the scripts again 0.3 s later, `idle` with no `task_count`.
+  - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
+    the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
+    title input is `idle` with no `task_count`, and no other hook comes (no
+    `PostToolUse`, no `Stop`). Allowed with `1`: `working` with no `task_count`, then
+    `Stop`, then `idle` with `task_count:1`; the count came only after the turn ended.
 - **A plain backgrounded command stays open past its turn, with no sign of life on the
   hooks, and the model can kill it.** Measured 2026-12-10, agy 1.5.28 (linux-arm64),
   Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
@@ -1126,15 +1135,6 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
     process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
     `manage_task`, no `PostToolUse` for the `run_command`.
-  - The status line and title scripts (§11) get `task_count`, the conversation's
-    background tasks, left out when there are none. With a daemon started: `working`
-    without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
-    ran the scripts again 0.3 s later, `idle` with no `task_count`.
-  - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
-    the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
-    title input is `idle` with no `task_count`, and no other hook comes (no
-    `PostToolUse`, no `Stop`). Allowed with `1`: `working` with no `task_count`, then
-    `Stop`, then `idle` with `task_count:1`; the count came only after the turn ended.
 - **Plain background commands, one after another, and a decline between them.** 1.4.7
   Linux arm64 in Docker with no network, a fake Gemini server, the TUI in tmux in the
   default approval mode (every command asked, `1` to allow, `4` to decline), every hook
