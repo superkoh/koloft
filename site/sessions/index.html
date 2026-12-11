@@ -514,10 +514,10 @@
             When a message from another session comes in while the session shows the question the
             note had it ask (a helper's report, <code>koloft session send</code>, or Claude's own
             SendMessage), Koloft closes that question and lets the message in at once, unless you
-            have already started to answer it. For a Claude Code session, the sender must also run
-            with the same permission mode. Otherwise the message waits until you answer. The session
-            works on the message, then asks again. A question it asked by itself, an OK or a plan
-            still keeps the message waiting until you answer.
+            have already started to answer it. For a Claude Code session, the sender and the session
+            must also both skip permission prompts, or both not skip them. Otherwise the message
+            waits until you answer. The session works on the message, then asks again. A question it
+            asked by itself, an OK or a plan still keeps the message waiting until you answer.
           </li>
           <li>
             Never told: a turn that ended with a model error, or that you stopped with
