@@ -82,11 +82,11 @@ function attach(name, paneJustStarted = false) {
   // PLATFORM§83
   process.stdout.write('\x1b[?1h\x1b=')
   process.on('exit', () => process.stdout.write('\x1b[?1l\x1b>'))
-  const cursorKeysAsThePaneAskedForThem = (d) =>
-    Buffer.from(d.toString('latin1').replace(/\x1bO([A-D])/g, '\x1b[$1'), 'latin1')
+  const cursorKeysInNormalMode = (d) =>
+    Buffer.from(d.toString('latin1').replace(/\x1bO([A-DHF])/g, '\x1b[$1'), 'latin1')
   process.stdin.on('data', (d) => {
     try {
-      fs.writeSync(wfd, cursorKeysAsThePaneAskedForThem(d))
+      fs.writeSync(wfd, cursorKeysInNormalMode(d))
     } catch {}
   })
   process.stdin.resume()

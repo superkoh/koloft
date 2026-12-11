@@ -1427,14 +1427,14 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        const withoutFocusReports = bytes.toString('utf8').replace(/\x1b\[[IO]/g, '')
-        for (const part of withoutFocusReports.split(/(\x1b\[20[01]~)/)) {
+        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~|\x1b\[[IO])/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {
             typed += part
             process.stdout.write(part.replace(/\n/g, '\r\n'))
-          } else if (typeIn(part) === 'stop') return
+          } else if (part === '\x1b[I' || part === '\x1b[O') continue
+          else if (typeIn(part) === 'stop') return
         }
       })
     } catch (error) {
