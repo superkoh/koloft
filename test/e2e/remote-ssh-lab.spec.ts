@@ -2732,6 +2732,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           const threadOfTheTab = async (): Promise<string> =>
             (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
+          // CODEX§21
           const turnEndedOnCodexsOwnScreenWithNothingAsked = async (): Promise<boolean> => {
             const session = await sessionOfTheTab()
             return (
