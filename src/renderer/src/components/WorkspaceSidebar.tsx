@@ -578,16 +578,26 @@ function SidebarFloating({
   const parkedFor = (row: SessionRow) => {
     const tabId = rowLookups(sessions, storeTabs, []).tabOf(row)
     const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-    return { sess, badge: sessionActivityBadge(sess, leftovers[row.id]) }
+    return { tabId, badge: sessionActivityBadge(sess, leftovers[row.id]) }
   }
+
+  useEffect(() => {
+    const listed = new Set(
+      sessions.flatMap((s) => (s.background ?? []).map((b) => backgroundStopKey(s.tabId, b.id)))
+    )
+    setBackgroundStops((all) => {
+      const kept = Object.entries(all).filter(([key]) => listed.has(key))
+      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept)
+    })
+  }, [sessions])
 
   const stopBackground = (tabId: string, item: BackgroundItem): void => {
     const key = backgroundStopKey(tabId, item.id)
-    const settle = (stop?: BackgroundStop): void =>
-      setBackgroundStops(({ [key]: _, ...rest }) => (stop ? { ...rest, [key]: stop } : rest))
+    const settle = (stop: BackgroundStop): void =>
+      setBackgroundStops((all) => ({ ...all, [key]: stop }))
     settle({ state: 'stopping' })
     window.api.sessions.stopBackground(tabId, item.id).then(
-      (why) => settle(why ? { state: 'failed', why } : undefined),
+      (why) => settle(why ? { state: 'failed', why } : { state: 'stopped' }),
       (error: unknown) => settle({ state: 'failed', why: String(error) })
     )
   }
@@ -938,7 +948,7 @@ function SidebarFloating({
     const parked = row ? parkedFor(row) : null
     const badge = parked?.badge
     if (!parked || !badge) return null
-    const { sess } = parked
+    const { tabId } = parked
     return (
       <div
         className="tbu-pop parked"
@@ -957,19 +967,19 @@ function SidebarFloating({
         </div>
         <div className="tbu-sep" />
         <div className="tbu-row parked-hint">{badge.hint}</div>
-        {sess?.background
-          ?.filter((item) => item.stoppable)
-          .map((item) => {
-            const stop = backgroundStops[backgroundStopKey(sess.tabId, item.id)]
+        {tabId &&
+          badge.stoppable.map((item) => {
+            const stop = backgroundStops[backgroundStopKey(tabId, item.id)]
+            const stopping = stop?.state === 'stopping' || stop?.state === 'stopped'
             return (
               <Fragment key={item.id}>
                 <button
                   className="tbu-act"
                   title={item.label}
-                  disabled={stop?.state === 'stopping'}
-                  onClick={() => stopBackground(sess.tabId, item)}
+                  disabled={stopping}
+                  onClick={() => stopBackground(tabId, item)}
                 >
-                  {stop?.state === 'stopping' ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
+                  {stopping ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
                 </button>
                 {stop?.state === 'failed' && (
                   <div className="tbu-row">

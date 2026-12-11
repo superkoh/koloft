@@ -304,6 +304,10 @@ export class CodexObservation {
       : undefined
   }
 
+  processEnded(itemId: string): void {
+    if (this.activities.delete(itemId)) this.publishActivity()
+  }
+
   // CODEX§34
   screenLeft(): void {
     this.requests.clear()

@@ -1413,7 +1413,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         process,
         TERMINATE_ANSWER_MS
       )
-      return record(answer).terminated === true ? null : COMMAND_ALREADY_ENDED
+      if (record(answer).terminated === true) return null
+      run.observer.processEnded(itemId)
+      return COMMAND_ALREADY_ENDED
     } catch (error) {
       return `Codex could not stop that command: ${errorText(error)}`
     }

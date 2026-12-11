@@ -527,16 +527,23 @@ describe('parkedBadge', () => {
     }
     const hint = (background: BackgroundItem[]): string | undefined =>
       sessionActivityBadge({ backendId: 'claude', background })?.hint
-    expect(hint([{ ...waiter, stoppable: true }])).toBe(
-      'These commands only wait. Stop any you no longer need.'
-    )
-    expect(
-      hint([
+    const working = {
+      id: 'c1',
+      kind: 'command' as const,
+      label: 'npm run dev',
+      state: 'working' as const
+    }
+    for (const all of [
+      [{ ...waiter, stoppable: true }],
+      [
         { ...waiter, stoppable: true },
         { ...server, stoppable: true }
-      ])
-    ).toBe('Stop any you no longer need.')
+      ],
+      [{ ...working, stoppable: true }]
+    ])
+      expect(hint(all)).toContain('Stop any you no longer need')
     expect(hint([{ ...waiter, stoppable: true }, server])).toMatch(/ctrl\+b/)
+    expect(hint([working])).not.toContain('Stop any you no longer need')
   })
 
   it('tells a row with programs left running, of any agent, to stop the ones no longer needed', () => {

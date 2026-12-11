@@ -3443,8 +3443,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   private stoppableStep(run: AgyRun, itemId: string): number | undefined {
     const prefix = `${run.info?.nativeSessionId}/task-`
-    return run.commands?.get(itemId)?.item.kind === 'command' && itemId.startsWith(prefix)
-      ? Number(itemId.slice(prefix.length))
+    const step = Number(itemId.slice(prefix.length))
+    return (run.remote || run.api) &&
+      run.commands?.get(itemId)?.item.kind === 'command' &&
+      itemId.startsWith(prefix) &&
+      Number.isInteger(step)
+      ? step
       : undefined
   }
 

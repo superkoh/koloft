@@ -1196,6 +1196,7 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     t.procs?.shells.delete(taskId)
     t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
+    this.setBackgroundItems(t, t.info.background?.filter((item) => item.id !== taskId) ?? [])
     this.reconcileBackground(t)
   }
 
