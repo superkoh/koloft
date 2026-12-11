@@ -14,6 +14,7 @@ import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remot
 import type { Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { record } from '@core/unknownValue'
+import { errorText } from '@core/errorText'
 import {
   CodexObservation,
   codexTurns,
@@ -148,6 +149,7 @@ export function codexListedModels(reply: unknown): ListedModel[] {
 const MACHINE_HISTORY_FRESH_MS = 15_000
 
 const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
+const TERMINATE_ANSWER_MS = 10_000
 const MESSAGE_SHOWN_IN_A_NOTICE_CHARS = 120
 
 // CODEX§35
@@ -1396,6 +1398,23 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error
+    }
+  }
+
+  // CODEX§4
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const run = this.runs.get(tabId)
+    const process = run?.observer.processOf(itemId)
+    if (!run || !process) return 'That command had already ended.'
+    try {
+      const answer = await run.transport.request(
+        'thread/backgroundTerminals/terminate',
+        process,
+        TERMINATE_ANSWER_MS
+      )
+      return record(answer).terminated === true ? null : 'That command had already ended.'
+    } catch (error) {
+      return `Codex could not stop that command: ${errorText(error)}`
     }
   }
 

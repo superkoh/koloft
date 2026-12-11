@@ -2596,6 +2596,25 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   turn from its `<task-notification>`, whose Stop listed `[]`. A real model asked to check
   such commands (§40) found `TaskStop` through `ToolSearch` and stopped a helper's shell the
   same way.
+- **A background command killed from outside CC ends as failed, exit 144, and wakes its
+  thread for one turn; the shell's process group must go, not the shell alone.** Measured
+  2026-12-10 on CC 2.1.345, darwin-arm64 (interactive TUI in a python pty) and linux-arm64
+  (the e2e Docker ssh lab image, user `node`, no network), scratch `HOME` and
+  `CLAUDE_CONFIG_DIR`, a fake Messages API, hooks saving Stop, SubagentStop,
+  UserPromptSubmit, PostToolUse and PostToolUseFailure; 1 run per case. The tool shell of a
+  `run_in_background` Bash (`zsh -c` on the Mac, `/bin/bash -c` on Linux, its command line
+  naming `shell-snapshots`, a child of `claude`) leads its own process group and holds
+  `<session id>/tasks/<task id>.output` open as stdout. `kill -TERM` of that shell's pid
+  alone left its `perl -e 'sleep 900'` child alive, adopted by init, though CC still called
+  the task failed; `kill -TERM -<pgid>` took both within 2 s. A main-session command: 35–50
+  ms later a UserPromptSubmit `<task-notification>` with `<status>failed</status>` and
+  `Background command "<description>" failed with exit code 144`, inside a system-reminder
+  "[SYSTEM NOTIFICATION - NOT USER INPUT]", then one turn whose Stop listed `[]`. A helper's
+  (a background Agent's) command: the helper got that notice after ~50 ms, its SubagentStop
+  listed only `subagent:<a…>:running`, then the main session got the helper's
+  `<status>completed</status>` notification and took one turn, Stop `[]`. The same kill run
+  as a separate process (the script Koloft runs) gave the same, Mac and Linux. Not probed:
+  whether a real model starts the command again after reading "exit code 144".
 - **CC's own "check-in" on a quiet background command is not on in a normal session.** The
   2.1.341 binary holds the text "This is a check-in, not a completion. The command may be
   working quietly, or it may be hung …" with `task_local_shell_quiet_checkin` and the flag

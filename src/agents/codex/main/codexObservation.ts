@@ -225,6 +225,7 @@ interface Activity extends BackgroundItem {
   root: string
   owner: string
   visible: boolean
+  processId?: string
 }
 
 export class CodexObservation {
@@ -294,6 +295,13 @@ export class CodexObservation {
 
   turnRunning(): boolean {
     return this.publishedTurn === 'working'
+  }
+
+  processOf(itemId: string): { threadId: string; processId: string } | undefined {
+    const activity = this.activities.get(itemId)
+    return activity?.processId
+      ? { threadId: activity.owner, processId: activity.processId }
+      : undefined
   }
 
   // CODEX§34
@@ -778,7 +786,8 @@ export class CodexObservation {
           state: visible ? 'unknown' : 'working',
           owner,
           root,
-          visible
+          visible,
+          processId: typeof item.processId === 'string' ? item.processId : previous?.processId
         })
         changed = true
       }
@@ -817,7 +826,13 @@ export class CodexObservation {
   private publishActivity(): void {
     const items = [...this.activities.values()]
       .filter((item) => item.root === this.threadId && item.visible)
-      .map(({ id, kind, label, state }) => ({ id, kind, label, state }))
+      .map(({ id, kind, label, state, processId }) => ({
+        id,
+        kind,
+        label,
+        state,
+        ...(processId && { stoppable: true })
+      }))
     this.emit({ type: 'background-changed', items })
     const turn: Turn = [...this.approvals.values()].some((method) =>
       method.endsWith('/requestApproval')

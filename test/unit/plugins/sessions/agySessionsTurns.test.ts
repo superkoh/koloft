@@ -512,7 +512,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 45; echo done',
+          state: 'working',
+          stoppable: true
+        }
       ])
     )
     hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
@@ -558,10 +564,17 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         {
           id: `${A}/task-2`,
           kind: 'server',
+          stoppable: true,
           label: 'python3 -m http.server 8077',
           state: 'waiting'
         },
-        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-4`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting',
+          stoppable: true
+        }
       ])
     )
     expect(runtime.statusOf(id)).toBe('waiting')
@@ -657,7 +670,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
         { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 30',
+          state: 'working',
+          stoppable: true
+        },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
       ])
     )
@@ -823,7 +842,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     })
     await vi.waitFor(() => expect(events('compacted')).toHaveLength(1))
     expect(sessions.list()[0].background).toMatchObject([
-      { id: `${A}/task-9`, kind: 'server', label: 'vite dev', state: 'waiting' }
+      { id: `${A}/task-9`, kind: 'server', label: 'vite dev', state: 'waiting', stoppable: true }
     ])
     expect(sessions.list()[0].background![0].ageMs).toBeGreaterThanOrEqual(120_000)
 

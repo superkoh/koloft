@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import type { Frame, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { EDIT, editReady, typeAtEnd } from './helpers/editPane'
@@ -1595,6 +1595,22 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · npm test · quiet <1m')
       await page.keyboard.press('Escape')
       expect(timesTold()).toBe(1)
+
+      const tasks = path.join(machineHome(env), '.claude-tmp')
+      const writers = (): string =>
+        spawnSync(
+          'lsof',
+          [
+            '-t',
+            ...fs.readdirSync(tasks).map((s) => path.join(tasks, s, 'tasks', 'bash_e2e.output'))
+          ],
+          { encoding: 'utf8' }
+        ).stdout.trim()
+      expect(writers()).not.toBe('')
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 60_000 })
+      expect(writers()).toBe('')
     } finally {
       await quitAndClose(app)
     }

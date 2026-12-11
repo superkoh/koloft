@@ -153,7 +153,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(status(tracker, 'tabL2')).toBe('working')
     expect(runtimeOf(tracker).turnOver('tabL2')).toBe(true)
     expect(parked(tracker, 'tabL2')).toEqual([
-      { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working' }
+      { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
     ])
     stageProcs(tracker, {})
     await waitFor(tracker, (s) => s.tabId === 'tabL2' && s.status === 'waiting', 6000)
@@ -177,6 +177,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_srv',
         kind: 'server',
+        stoppable: true,
         label: 'python3 -m http.server 4179',
         state: 'waiting',
         ageMs: 0
@@ -214,7 +215,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL4')).toBe('working')
     expect(parked(tracker, 'tabL4')).toEqual([
-      { id: 'btoolu_e2e', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_e2e',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -247,7 +254,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL5')).toBe('working')
     expect(parked(tracker, 'tabL5')).toEqual([
-      { id: 'btoolu_relaunch', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_relaunch',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -281,7 +294,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL7')).toBe('working')
     expect(parked(tracker, 'tabL7')).toEqual([
-      { id: 'btoolu_printing', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_printing',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -329,6 +348,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_job',
         kind: 'command',
+        stoppable: true,
         label: 'npx playwright test > e2e.txt 2>&1',
         state: 'working'
       }
@@ -338,6 +358,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_job',
         kind: 'server',
+        stoppable: true,
         label: 'npx playwright test > e2e.txt 2>&1',
         state: 'waiting',
         ageMs: 0
@@ -387,7 +408,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     phase = 'testing'
     await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'working', SCAN_MS * 8)
     expect(parked(tracker, 'tabL15')).toEqual([
-      { id: 'btoolu_late', kind: 'command', label: 'npm run serve-then-test', state: 'working' }
+      {
+        id: 'btoolu_late',
+        kind: 'command',
+        label: 'npm run serve-then-test',
+        state: 'working',
+        stoppable: true
+      }
     ])
     phase = 'served'
     await waitFor(
@@ -400,6 +427,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_late',
         kind: 'server',
+        stoppable: true,
         label: 'npm run serve-then-test',
         state: 'waiting',
         ageMs: 0
@@ -490,6 +518,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_reload',
         kind: 'server',
+        stoppable: true,
         label: 'node --watch server.js',
         state: 'waiting',
         ageMs: 0
@@ -535,6 +564,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_bserve',
         kind: 'server',
+        stoppable: true,
         label: 'npm run build && npm run preview',
         state: 'waiting',
         ageMs: 0
@@ -584,7 +614,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
     expect(status(tracker, 'tabL6')).toBe('working')
     expect(parked(tracker, 'tabL6')).toEqual([
-      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working' }
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
     ])
   }, 20_000)
 
@@ -597,7 +627,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     tracker.pidOf = pidOf
     await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
     expect(parked(tracker, 'tabL6g')).toEqual([
-      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working' }
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
     ])
   }, 20_000)
 
@@ -606,7 +636,14 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
     expect(status(tracker, 'tabL6q')).toBe('working')
     expect(parked(tracker, 'tabL6q')).toEqual([
-      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', quietMs: 0 }
+      {
+        id: 'btoolu_wait',
+        kind: 'command',
+        label: WAIT_LOOP,
+        state: 'working',
+        quietMs: 0,
+        stoppable: true
+      }
     ])
   }, 20_000)
 
@@ -617,12 +654,19 @@ describe('run-state from the typed task list: each task judged by what it is, an
     runtimeOf(tracker).toldToCheck('tabL6t', ['btoolu_wait'])
     await waitFor(tracker, (s) => s.tabId === 'tabL6t' && s.status === 'waiting', SILENCE_MS)
     expect(parked(tracker, 'tabL6t')).toEqual([
-      { id: 'btoolu_wait', kind: 'waiter', label: WAIT_LOOP, state: 'waiting', quietMs: 0 }
+      {
+        id: 'btoolu_wait',
+        kind: 'waiter',
+        label: WAIT_LOOP,
+        state: 'waiting',
+        quietMs: 0,
+        stoppable: true
+      }
     ])
     spends = true
     await waitFor(tracker, (s) => s.tabId === 'tabL6t' && s.status === 'working', SILENCE_MS)
     expect(parked(tracker, 'tabL6t')).toEqual([
-      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working' }
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
     ])
   }, 20_000)
 
@@ -641,7 +685,14 @@ describe('run-state from the typed task list: each task judged by what it is, an
       PAST_THE_ONLY_WAITING_MARK_MS + SILENCE_MS
     )
     expect(parked(tracker, 'tabL6r')).toEqual([
-      { id: 'btoolu_wait', kind: 'waiter', label: WAIT_LOOP, state: 'waiting', quietMs: 0 }
+      {
+        id: 'btoolu_wait',
+        kind: 'waiter',
+        label: WAIT_LOOP,
+        state: 'waiting',
+        quietMs: 0,
+        stoppable: true
+      }
     ])
   }, 25_000)
 })

@@ -212,6 +212,15 @@ const post = async (port, method, body) => {
   return t ? JSON.parse(t) : {}
 }
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
+  if (action === '\''cancel-step'\'') {
+    try {
+      await post(port, '\''GetStatus'\'', {})
+      await post(port, '\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] })
+      process.exit(0)
+    } catch {
+      continue
+    }
+  }
   if (action === '\''rename'\'') {
     try {
       await post(port, '\''GetStatus'\'', {})

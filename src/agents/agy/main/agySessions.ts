@@ -122,6 +122,7 @@ import {
   agyConversations,
   agyConversationTitle,
   agyHeldElsewhere,
+  agyCancelStep,
   agyRename,
   agySend,
   launchAgy,
@@ -1625,7 +1626,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
             }
           : c.item
       if (item.state === 'working') hasExplainedNonIdle = true
-      items.push(item)
+      items.push({ ...item, stoppable: true })
     }
     for (const s of run.schedules?.values() ?? []) {
       if (!s.shown) continue
@@ -3421,6 +3422,26 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private async deliverText(run: AgyRun, text: string): Promise<void> {
     if (!(await this.deliver(run.tabId, text)))
       this.deps.pty.write(run.tabId, bracketedPaste(text) + '\r')
+  }
+
+  // AGY§13
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const run = this.runs.get(tabId)
+    const step = /^(.+)\/task-(\d+)$/.exec(itemId)
+    if (!run?.commands?.has(itemId) || !step) return 'That command had already ended.'
+    const [, conversationId, stepIndex] = step
+    const cancelled = run.remote
+      ? agyCancelStep(
+          this.deps.remote.machine(run.remote.host),
+          run.remote.tmuxName,
+          conversationId,
+          Number(stepIndex)
+        )
+      : run.api?.cancelStep(conversationId, Number(stepIndex)).then(() => true)
+    if (!((await cancelled?.catch(() => false)) ?? false))
+      return 'Antigravity could not stop that command.'
+    this.dropTasks(run, [itemId], [])
+    return null
   }
 
   // AGY§16 AGY§29

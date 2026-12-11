@@ -786,6 +786,7 @@ let pasteBuffer = null
 let trustCursor = 0
 const queue = []
 const backgroundTasks = new Map()
+const backgroundChildren = new Map()
 const term = {
   statusOn: process.env.AGY_CLI_OSC7501 === 'on',
   statusOff: process.env.AGY_CLI_OSC7501 === 'off',
@@ -1379,13 +1380,14 @@ function runCommandEnv(c, stepIdx, toolCall) {
     ANTIGRAVITY_AGENTAPI_EXE: process.argv[1]
   }
 }
-function runShell(shell, cmd, env, logFile) {
+function runShell(shell, cmd, env, logFile, started = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', cmd], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    started(child)
     let output = ''
     const collect = (chunk) => {
       output += chunk
@@ -1603,8 +1605,11 @@ function backgroundCommand(c, cmd, whenItEnds) {
         conversationId: c.id,
         task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
       })
-      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
-        backgroundTasks.delete(taskId)
+      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
+        backgroundChildren.set(taskId, child)
+      ).then(() => {
+        backgroundChildren.delete(taskId)
+        if (!backgroundTasks.delete(taskId)) return
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
         whenItEnds()
       })
@@ -2346,6 +2351,16 @@ const API_METHODS = {
   ListBackgroundTasks: (body, res) => {
     const tasks = tasksOf(body.cascadeId)
     reply(res, 200, tasks.length ? { tasks } : {})
+  },
+  // AGY§13
+  CancelCascadeSteps: (body, res) => {
+    for (const step of body.stepIndices ?? []) {
+      const taskId = `${body.cascadeId}/task-${step}`
+      backgroundChildren.get(taskId)?.kill()
+      backgroundTasks.delete(taskId)
+    }
+    reply(res, 200, {})
+    runScripts()
   },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)

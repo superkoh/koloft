@@ -792,6 +792,7 @@ export interface BackgroundItem {
   state: 'working' | 'waiting' | 'unknown'
   ageMs?: number
   quietMs?: number
+  stoppable?: boolean
 }
 
 export interface SessionUsage {

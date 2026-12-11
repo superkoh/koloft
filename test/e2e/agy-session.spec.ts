@@ -666,6 +666,14 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 20_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
 
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await oneStillRunning(row).click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
+      expect(apiCalls(env).filter((c) => c.method === 'CancelCascadeSteps')).toHaveLength(1)
+
       await runIn(page, centerTerm(page), '/subagent Check auth flow')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
       await expect(row).toHaveClass(/st-working/)

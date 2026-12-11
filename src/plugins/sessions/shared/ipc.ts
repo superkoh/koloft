@@ -16,6 +16,7 @@ export const CHANNELS = {
   noAccountToResume: 'sessions:noAccountToResume',
   leftovers: 'sessions:leftovers',
   stopLeftover: 'sessions:stopLeftover',
+  stopBackground: 'sessions:stopBackground',
   ports: 'sessions:ports',
   search: 'sessions:search',
   searchHits: 'sessions:search-hits',

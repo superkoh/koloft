@@ -1695,9 +1695,14 @@ function handleLine(line) {
     const toolShell = cp.spawn(
       '/bin/sh',
       ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'] }
+      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
     )
     fs.closeSync(outputFd)
+    process.on('exit', () => {
+      try {
+        process.kill(-toolShell.pid)
+      } catch {}
+    })
     const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })

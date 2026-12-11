@@ -76,6 +76,7 @@ export function stubBackend(
     goneFromTheMachine: () => true,
     worktreeExitWatch: () => undefined,
     showsAPanel: async () => undefined,
+    stopBackground: async () => null,
     send: async () => 'taken' as const,
     mightNotTakeAMessageNow: async () => false,
     handOverLaunch: (): never => {

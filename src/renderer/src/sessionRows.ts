@@ -58,8 +58,23 @@ const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set([
   'waiter'
 ])
 
+export type BackgroundStop =
+  { state: 'stopping' } | { state: 'stopped' } | { state: 'failed'; why: string }
+
+export const backgroundStopKey = (tabId: string, itemId: string): string => `${tabId}\n${itemId}`
+
+const STOP_BUTTON_LABEL_CHARS = 36
+
+export function stopButtonLabel(label: string): string {
+  return label.length > STOP_BUTTON_LABEL_CHARS
+    ? `${label.slice(0, STOP_BUTTON_LABEL_CHARS).trimEnd()} …`
+    : label
+}
+
+const ONLY_STOPPABLE_WAITERS_HINT = 'These commands only wait. Stop any you no longer need.'
+
 export function parkedBadge(
-  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs'>[],
+  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs' | 'stoppable'>[],
   backend?: SessionBackend,
   leftovers: LeftoverProcess[] = []
 ): { text: string; lines: string[]; hint: string } {
@@ -86,7 +101,9 @@ export function parkedBadge(
     hint:
       leftovers.length || !agent
         ? 'Programs this session started keep running on their own. Stop any you no longer need.'
-        : agentManifest(agent).howToStopItsBackgroundTasks
+        : items.length && items.every((p) => p.kind === 'waiter' && p.stoppable)
+          ? ONLY_STOPPABLE_WAITERS_HINT
+          : agentManifest(agent).howToStopItsBackgroundTasks
   }
 }
 

@@ -119,6 +119,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   endOnTheMachine(host: string, key: string): void
   goneFromTheMachine(host: string, key: string): boolean
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
+  stopBackground(tabId: string, itemId: string): Promise<string | null>
 }
 
 export interface MachineReach {
@@ -285,6 +286,13 @@ export class SessionBackends {
     return session
       ? this.get(session.backendId).showsAPanel(tabId, screen)
       : Promise.resolve(undefined)
+  }
+
+  stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const owner = this.ownerOfTab(tabId)
+    return owner
+      ? owner.stopBackground(tabId, itemId)
+      : Promise.resolve('That session is no longer open.')
   }
 
   availability(

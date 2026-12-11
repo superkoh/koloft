@@ -29,13 +29,16 @@ import {
   IconPin,
   IconPlus
 } from '../icons'
-import type { BackendId, HostId, MachineState, SessionRow } from '@shared/types'
+import type { BackendId, BackgroundItem, HostId, MachineState, SessionRow } from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
   askedBeforeItStopped,
+  backgroundStopKey,
+  stopButtonLabel,
+  type BackgroundStop,
   unreadMarkClass,
   endedTabOf,
   everyWorkspaceRows,
@@ -538,6 +541,7 @@ function SidebarFloating({
   const [parkedPop, setParkedPop] = useState<{ rowId: string; left: number; top: number } | null>(
     null
   )
+  const [backgroundStops, setBackgroundStops] = useState<Record<string, BackgroundStop>>({})
   const freshBusy = useRef(false)
   const setFreshBusy = useCallback((busy: boolean) => {
     freshBusy.current = busy
@@ -571,10 +575,28 @@ function SidebarFloating({
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
 
-  const parkedFor = (row: SessionRow): ReturnType<typeof sessionActivityBadge> => {
+  const parkedFor = (row: SessionRow) => {
     const tabId = rowLookups(sessions, storeTabs, []).tabOf(row)
     const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-    return sessionActivityBadge(sess, leftovers[row.id])
+    const stopOf = (item: BackgroundItem): BackgroundStop | undefined =>
+      tabId ? backgroundStops[backgroundStopKey(tabId, item.id)] : undefined
+    const background = sess?.background?.filter((item) => stopOf(item)?.state !== 'stopped')
+    return {
+      tabId,
+      stoppable: (background ?? []).filter((item) => item.stoppable),
+      stopOf,
+      badge: sessionActivityBadge(sess && { ...sess, background }, leftovers[row.id])
+    }
+  }
+
+  const stopBackground = (tabId: string, item: BackgroundItem): void => {
+    const key = backgroundStopKey(tabId, item.id)
+    const settle = (stop: BackgroundStop): void =>
+      setBackgroundStops((all) => ({ ...all, [key]: stop }))
+    settle({ state: 'stopping' })
+    void window.api.sessions
+      .stopBackground(tabId, item.id)
+      .then((why) => settle(why ? { state: 'failed', why } : { state: 'stopped' }))
   }
 
   const menuItemCount = (t: MenuTarget): number =>
@@ -920,8 +942,10 @@ function SidebarFloating({
   const renderParked = (): JSX.Element | null => {
     if (!parkedPop) return null
     const row = rows.flatMap((w) => w.rows).find((r) => r.id === parkedPop.rowId)
-    const badge = row ? parkedFor(row) : null
-    if (!badge) return null
+    const parked = row ? parkedFor(row) : null
+    const badge = parked?.badge
+    if (!parked || !badge) return null
+    const { tabId, stoppable, stopOf } = parked
     return (
       <div
         className="tbu-pop parked"
@@ -940,6 +964,27 @@ function SidebarFloating({
         </div>
         <div className="tbu-sep" />
         <div className="tbu-row parked-hint">{badge.hint}</div>
+        {tabId &&
+          stoppable.map((item) => {
+            const stop = stopOf(item)
+            return (
+              <Fragment key={item.id}>
+                <button
+                  className="tbu-act"
+                  title={item.label}
+                  disabled={stop?.state === 'stopping'}
+                  onClick={() => stopBackground(tabId, item)}
+                >
+                  {stop?.state === 'stopping' ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
+                </button>
+                {stop?.state === 'failed' && (
+                  <div className="tbu-row">
+                    <div className="fx-note warn">{stop.why}</div>
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         {(leftovers[parkedPop.rowId] ?? []).map((p) => (
           <button
             key={p.pid}
