@@ -24,7 +24,8 @@ export function asGuestUser(command) {
 export function run(command, args, opts = {}) {
   const r = spawnSync(command, args, { encoding: 'utf8', ...opts })
   if (r.error) throw new Error(`${command} could not run: ${r.error.message}`)
-  if (r.status !== 0) throw new Error(`${command} ${args.join(' ')} failed: ${r.stderr}`)
+  if (r.status !== 0)
+    throw new Error(`${command} ${args.join(' ')} failed: ${r.stderr || `exit ${r.status}`}`)
   return (r.stdout ?? '').trim()
 }
 

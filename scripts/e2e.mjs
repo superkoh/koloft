@@ -11,19 +11,21 @@ const CONFIG = 'playwright.config.ts'
 const TEST_DIR = path.join(ROOT, 'test', 'e2e')
 const PLAYWRIGHT_CLI = path.join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
 const DEFAULT_OUTPUT = 'test-results'
-const LIST_OUTPUT_LIMIT = 256 * 1024 * 1024
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+const RUN_ON_THIS_MAC_AS_IS = new Set(['--list', '--help', '-h', '--version'])
+const RUNNER_VARIABLES = ['CI', 'DEBUG', 'PWDEBUG', 'FORCE_COLOR']
 
 const args = process.argv.slice(2)
 const hereEnv = { ...process.env, [ENTRY_MARK]: '1' }
 const running = []
 const hereDone = []
-const onStop = []
+const stop = { asked: null, actions: [] }
 for (const signal of STOP_SIGNALS)
   process.on(signal, () => {
-    for (const stop of onStop) stop()
-    for (const child of running) child.kill(signal)
-    if (running.length === 0) process.exit(130)
+    stop.asked = signal
+    for (const action of stop.actions) action()
+    for (const child of running)
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
   })
 
 function ensureElectron() {
@@ -66,19 +68,38 @@ function exitOf(child) {
   )
 }
 
-function listedFiles() {
-  const env = { ...hereEnv }
-  delete env[JSON_REPORT]
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function listedTests(scratch) {
+  const report = path.join(scratch, 'list.json')
   const r = spawnSync(
     process.execPath,
     [PLAYWRIGHT_CLI, 'test', '-c', CONFIG, ...args, '--list', '--reporter=json'],
-    { cwd: ROOT, env, encoding: 'utf8', maxBuffer: LIST_OUTPUT_LIMIT }
+    { cwd: ROOT, env: { ...hereEnv, [JSON_REPORT]: report }, stdio: ['ignore', 'ignore', 'pipe'] }
   )
-  if (r.status !== 0) {
-    process.stderr.write(r.stderr || r.stdout)
+  const listed = readJson(report)
+  if (r.status !== 0 || !listed) {
+    process.stderr.write(r.stderr ?? '')
     throw new Error(`listing the tests failed (exit ${r.status})`)
   }
-  return JSON.parse(r.stdout).suites.map((s) => s.file)
+  const tests = new Map()
+  const walk = (suite, file, titles) => {
+    for (const spec of suite.specs ?? [])
+      tests.get(file).add([file, ...titles, spec.title].join(' › '))
+    for (const inner of suite.suites ?? [])
+      walk(inner, file, inner.title ? [...titles, inner.title] : titles)
+  }
+  for (const suite of listed.suites) {
+    tests.set(suite.file, new Set())
+    walk(suite, suite.file, [])
+  }
+  return tests
 }
 
 function shareRootOf() {
@@ -105,28 +126,28 @@ function prefixLines(stream, prefix, out) {
   stream.on('end', () => rest && out.write(`${prefix}${rest}\n`))
 }
 
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
+function stoppedCode() {
+  return 128 + os.constants.signals[stop.asked]
 }
 
 // ADR-0057
-async function main() {
+async function run(scratch) {
   ensureElectron()
   const noVm = whyNoVm()
   if (noVm) console.log(`e2e: running on this Mac (${noVm})`)
-  const { here, vm } =
-    noVm || args.includes('--list')
-      ? { here: null, vm: [] }
-      : splitFiles(TEST_DIR, listedFiles(), realAccountsGiven(process.env))
+  if (noVm || args.some((a) => RUN_ON_THIS_MAC_AS_IS.has(a))) {
+    playwrightHere(args, hereEnv)
+    return hereDone[0]
+  }
+  const tests = listedTests(scratch)
+  const { here, vm } = splitFiles(TEST_DIR, [...tests.keys()], realAccountsGiven(process.env))
+  if (stop.asked) return stoppedCode()
   if (vm.length === 0) {
     playwrightHere(args, hereEnv)
     return hereDone[0]
   }
 
+  const testsOf = (files) => [...new Set(files.flatMap((f) => [...tests.get(f)]))]
   const wantedReport = process.env[JSON_REPORT]
   const both = here.length > 0
   const output = optionValue(args, '--output') ?? DEFAULT_OUTPUT
@@ -136,40 +157,44 @@ async function main() {
       : withoutOption(args, '--shard')
   const stdio = both ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit']
   const shareRoot = shareRootOf()
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-e2e-'))
   const hereReport = path.join(scratch, 'here.json')
-  let guest = null
-  try {
-    if (both) {
-      const list = path.join(scratch, 'here.txt')
-      fs.writeFileSync(list, here.join('\n') + '\n')
-      const local = playwrightHere(
-        [...halfArgs('mac'), '--test-list', list],
-        { ...hereEnv, ...(wantedReport && { [JSON_REPORT]: hereReport }) },
-        stdio
-      )
-      prefixLines(local.stdout, '[mac] ', process.stdout)
-      prefixLines(local.stderr, '[mac] ', process.stderr)
-      console.log(`e2e: ${vm.length} file(s) in the test VM, ${here.length} on this Mac`)
-    }
-    const ip = await ensureVm(shareRoot, onStop).catch((error) => {
-      for (const child of running) child.kill('SIGINT')
-      throw error
-    })
-    const switches = runnerSwitches(TEST_DIR)
-    guest = runInVm({
-      ip,
-      cwd: ROOT,
-      playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
-      files: vm,
-      env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => switches.has(k))),
-        [ENTRY_MARK]: '1'
-      },
-      withReport: Boolean(wantedReport),
+  if (both) {
+    const list = path.join(scratch, 'here.txt')
+    fs.writeFileSync(list, testsOf(here).join('\n') + '\n')
+    const local = playwrightHere(
+      [...halfArgs('mac'), '--test-list', list],
+      { ...hereEnv, ...(wantedReport && { [JSON_REPORT]: hereReport }) },
       stdio
-    })
-    onStop.push(guest.stop)
+    )
+    prefixLines(local.stdout, '[mac] ', process.stdout)
+    prefixLines(local.stderr, '[mac] ', process.stderr)
+    console.log(`e2e: ${vm.length} file(s) in the test VM, ${here.length} on this Mac`)
+  }
+  const ip = await ensureVm(shareRoot, stop).catch((error) => {
+    for (const child of running) child.kill('SIGINT')
+    throw error
+  })
+  if (stop.asked) {
+    await Promise.all(hereDone)
+    return stoppedCode()
+  }
+  const switches = runnerSwitches(TEST_DIR)
+  const guest = runInVm({
+    ip,
+    cwd: ROOT,
+    playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
+    tests: testsOf(vm),
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => switches.has(k) || RUNNER_VARIABLES.includes(k))
+      ),
+      [ENTRY_MARK]: '1'
+    },
+    withReport: Boolean(wantedReport),
+    stdio
+  })
+  stop.actions.push(guest.stop)
+  try {
     if (both) {
       prefixLines(guest.child.stdout, '[vm] ', process.stdout)
       prefixLines(guest.child.stderr, '[vm] ', process.stderr)
@@ -179,14 +204,17 @@ async function main() {
       const merged = mergeReports([readJson(guest.report), readJson(hereReport)])
       if (merged) fs.writeFileSync(wantedReport, JSON.stringify(merged))
     }
-    return codes.find((c) => c !== 0) ?? 0
+    return stop.asked ? stoppedCode() : (codes.find((c) => c !== 0) ?? 0)
   } finally {
-    guest?.forget()
-    fs.rmSync(scratch, { recursive: true, force: true })
+    guest.forget()
   }
 }
 
-process.exitCode = await main().catch((error) => {
-  console.error(`e2e: ${error.message}`)
-  return 2
-})
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-e2e-'))
+process.exitCode = await run(scratch)
+  .catch((error) => {
+    if (stop.asked) return stoppedCode()
+    console.error(`e2e: ${error.message}`)
+    return 2
+  })
+  .finally(() => fs.rmSync(scratch, { recursive: true, force: true }))

@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { tryLock, unlock } from '../local-verify/lock.mjs'
+import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
 import {
   BASE_IMAGE,
   GUEST_HOME,
@@ -24,11 +24,12 @@ import {
 export const VM_NAME = 'koloft-e2e'
 export const JSON_REPORT = 'PLAYWRIGHT_JSON_OUTPUT_NAME'
 const KIT = path.join(os.homedir(), 'Library', 'Caches', 'koloft-e2e-vm')
+const SHARED = path.join(KIT, 'shared')
 const GUEST_KIT = `${GUEST_SHARES}/kit`
 const GUEST_NODE = `${GUEST_HOME}/node`
 const SHARE_FILE = path.join(KIT, 'share-root')
-const CLOSING_FILE = path.join(KIT, 'closing')
-const LAST_USE_FILE = path.join(KIT, 'last-use')
+const CLOSING_FILE = path.join(SHARED, 'closing')
+const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
@@ -104,9 +105,22 @@ done
 `
 }
 
-async function withLock(work) {
-  fs.mkdirSync(KIT, { recursive: true, mode: 0o700 })
-  while (!tryLock(LOCK_FILE, { kind: VM_NAME })) await sleep(1000)
+function stopIfAsked(stop) {
+  if (stop.asked) throw new Error(`stopped by ${stop.asked}`)
+}
+
+async function withLock(stop, work) {
+  fs.mkdirSync(SHARED, { recursive: true, mode: 0o700 })
+  let told = false
+  while (!tryLock(LOCK_FILE, { kind: VM_NAME })) {
+    stopIfAsked(stop)
+    if (!told)
+      console.log(
+        `e2e: waiting for another e2e run (pid ${lockHolder(LOCK_FILE)?.pid ?? '?'}) to finish setting up ${VM_NAME}`
+      )
+    told = true
+    await sleep(1000)
+  }
   try {
     return await work()
   } finally {
@@ -114,8 +128,9 @@ async function withLock(work) {
   }
 }
 
-async function closingSettled() {
+async function closingSettled(stop) {
   for (let i = 0; i < SHUTDOWN_WAIT_SECONDS; i++) {
+    stopIfAsked(stop)
     const state = vmState()
     if (state !== 'running' || !fs.existsSync(CLOSING_FILE)) return state
     await sleep(1000)
@@ -143,15 +158,22 @@ async function startAndPrepare(shareRoot) {
   const { cpus, memoryMb } = shareOfThisMac()
   tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
   writeAskpass(KIT)
-  fs.copyFileSync(process.execPath, path.join(KIT, 'node'), fs.constants.COPYFILE_FICLONE)
-  fs.writeFileSync(path.join(KIT, 'prepare.sh'), prepareScript())
-  fs.writeFileSync(path.join(KIT, 'idle.sh'), idleScript())
+  fs.copyFileSync(process.execPath, path.join(SHARED, 'node'), fs.constants.COPYFILE_FICLONE)
+  fs.writeFileSync(path.join(SHARED, 'prepare.sh'), prepareScript())
+  fs.writeFileSync(path.join(SHARED, 'idle.sh'), idleScript())
   fs.rmSync(CLOSING_FILE, { force: true })
   fs.rmSync(SHARE_FILE, { force: true })
   const log = fs.openSync(BOOT_LOG, 'w')
   const vm = spawn(
     'tart',
-    ['run', '--no-graphics', '--no-audio', `--dir=root:${shareRoot}`, `--dir=kit:${KIT}`, VM_NAME],
+    [
+      'run',
+      '--no-graphics',
+      '--no-audio',
+      `--dir=root:${shareRoot}`,
+      `--dir=kit:${SHARED}`,
+      VM_NAME
+    ],
     { detached: true, stdio: ['ignore', log, log] }
   )
   fs.closeSync(log)
@@ -189,45 +211,50 @@ async function startAndPrepare(shareRoot) {
   return ip
 }
 
-async function boot(shareRoot, onStop) {
-  onStop.push(stopVm)
+async function boot(shareRoot, stop) {
+  stop.actions.push(stopVm)
   try {
     return await startAndPrepare(shareRoot)
   } catch (error) {
     stopVm()
     throw error
   } finally {
-    onStop.splice(onStop.indexOf(stopVm), 1)
+    stop.actions.splice(stop.actions.indexOf(stopVm), 1)
   }
 }
 
 // ADR-0057
-export async function ensureVm(shareRoot, onStop) {
-  return withLock(async () => {
+export async function ensureVm(shareRoot, stop) {
+  return withLock(stop, async () => {
     fs.writeFileSync(LAST_USE_FILE, '')
     let state = vmState()
     if (state === 'running' && fs.existsSync(CLOSING_FILE)) {
       console.log(`e2e: ${VM_NAME} is about to shut down after being idle; waiting for it`)
-      state = await closingSettled()
+      state = await closingSettled(stop)
     }
     if (state === 'missing') create()
-    if (state !== 'running') return boot(shareRoot, onStop)
     const shared = fs.existsSync(SHARE_FILE) ? fs.readFileSync(SHARE_FILE, 'utf8') : null
+    if (state === 'running' && shared === null) {
+      console.log(`e2e: ${VM_NAME} is running but was never set up; starting it again`)
+      stopVm()
+      state = 'stopped'
+    }
+    if (state !== 'running') return boot(shareRoot, stop)
     if (shared !== shareRoot)
       throw new Error(
-        `${VM_NAME} is running, but ${shared ? `with ${shared} shared, not ${shareRoot}` : 'not set up by this entry'}. It stops by itself ${IDLE_SECONDS_BEFORE_SHUTDOWN / 60} minutes after its last run; try again then, or stop it with \`tart stop ${VM_NAME}\` if nothing runs in it.`
+        `${VM_NAME} is running with ${shared} shared, not ${shareRoot}. It stops by itself ${IDLE_SECONDS_BEFORE_SHUTDOWN / 60} minutes after its last run; try again then, or stop it with \`tart stop ${VM_NAME}\` if nothing runs in it.`
       )
     return tart(['ip', VM_NAME])
   })
 }
 
 // PLATFORM§85
-export function runInVm({ ip, cwd, playwrightArgs, files, env, withReport, stdio }) {
+export function runInVm({ ip, cwd, playwrightArgs, tests, env, withReport, stdio }) {
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  const runDir = path.join(KIT, 'runs', runId)
+  const runDir = path.join(SHARED, 'runs', runId)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   fs.mkdirSync(runDir, { recursive: true })
-  fs.writeFileSync(path.join(runDir, 'list.txt'), files.join('\n') + '\n')
+  fs.writeFileSync(path.join(runDir, 'list.txt'), tests.join('\n') + '\n')
   const guestEnv = {
     ...env,
     ...(withReport && { [JSON_REPORT]: `${guestRunDir}/report.json` })
