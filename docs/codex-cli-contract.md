@@ -406,10 +406,11 @@ Measured 2026-12-10, codex-cli 0.169.0 on macOS: `codex app-server --stdio` in a
 `CODEX_HOME` with an API-key `auth.json`, `sandbox: workspace-write`, an in-process fake
 Responses server that asked for two `exec_command` calls with `yield_time_ms: 1000`
 (`until [ -f <work>/never.flag ]; do sleep 15; done` and `while true; do echo tick; sleep
-20; done`), then ended the turn; 1 short run (40 s) and 1 long run (LONG_RUN_RESULT).
+20; done`), then ended the turn; 1 short run (40 s) and 1 long run (31 min,
+`thread/backgroundTerminals/list` and `ps` read every 5 min).
 
 - Both commands are direct children of the app-server process, and outlive
-  `turn/completed`.
+  `turn/completed`: both were alive and listed at 31 min, `ps` pcpu 0.0 each.
 - A command that prints after its turn ended sends
   `item/commandExecution/outputDelta {threadId, turnId, itemId, delta}` for each print,
   with the item ID of its `item/started` (`"tick\n"` every 20 s in the long run); the
