@@ -139,9 +139,12 @@ export function projectPromptFile(
 ): string | undefined {
   const text = projectPrompt(agent, rules, quietTurnEnds)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
-  const file = path.join(folder, 'agent-prompts', `${name}.md`)
+  const file = path.join(folder, PROMPT_FILES_DIR, `${name}.md`)
   try {
-    if (!fs.existsSync(file)) {
+    if (fs.existsSync(file)) {
+      const now = new Date()
+      fs.utimesSync(file, now, now)
+    } else {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       writePrivateAtomically(file, text)
     }
@@ -149,6 +152,28 @@ export function projectPromptFile(
   } catch (err) {
     console.error('[koloft] could not write the project prompt', err)
     return undefined
+  }
+}
+
+const PROMPT_FILES_DIR = 'agent-prompts'
+const A_PROMPT_FILE_UNUSED_FOR_MS = 24 * 60 * 60 * 1000
+
+// CC§5
+export function removeUnusedPromptFiles(folder: string, now = Date.now()): void {
+  const dir = path.join(folder, PROMPT_FILES_DIR)
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const file = path.join(dir, name)
+    try {
+      if (now - fs.statSync(file).mtimeMs > A_PROMPT_FILE_UNUSED_FOR_MS) fs.rmSync(file)
+    } catch (err) {
+      console.error('[koloft] could not remove an old project prompt', err)
+    }
   }
 }
 
