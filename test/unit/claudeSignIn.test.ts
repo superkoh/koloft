@@ -100,7 +100,7 @@ describe('Claude guided sign-in', () => {
     accounts.cancelSignIn('oauth', 'early')
   })
 
-  it('a cancel while the printed token is being checked saves no account and closes its terminal, even when a sign-in of the same name starts again before the check ends; a sign-in nobody cancels goes on to save it', async () => {
+  it('a cancel while the printed token is being checked saves no account and closes its terminal, even when a sign-in of the same name starts again before the check ends; a sign-in nobody cancels goes on to write its token to the Keychain', async () => {
     const checked: ((r: ProbeResult) => void)[] = []
     vi.mocked(probeAccount).mockImplementation(
       () => new Promise<ProbeResult>((done) => void checked.push(done))
