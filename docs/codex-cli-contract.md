@@ -94,8 +94,8 @@ Schema availability is distinguished from behavior actually seen on the wire.
   `turn` in `turn/completed` and in `thread/turns/list` gained the key `clientTurnId`
   (`null`, as Koloft sends none; openai/codex#65807, #66236). On 0.175.0 the key is not
   there at all; the "`turn.clientTurnId` was `null`" of §7's 0.175.0 entry was a missing
-  key read as empty. The experimental `thread/turns/list` rows also gained `metadata`. The other turn keys and every notification
-  kind Koloft reads stayed the same (§7).
+  key read as empty. The experimental `thread/turns/list` rows also gained `metadata`.
+  The other turn keys and every notification kind Koloft reads stayed the same (§7).
 - **Checked on 2026-09-25 with the standalone 0.153.4 binary**, in a Python PTY at
   120×40, with a fresh `CODEX_HOME` holding only a trusted folder, a test provider on
   an unused localhost port, and a `version.json` whose `latest_version` was `0.156.1`
@@ -472,8 +472,10 @@ tick; sleep 1; done`; 1 run per cell.
   on 0.175.0 a paragraph ending `<id>: running`, on 0.177.1 the one line
   `<command_sessions>running <id></command_sessions>`.
 
-Koloft's Stop button sends `terminate` and drops the row on any `failed` item, and Koloft
-reads neither the exit code nor that note, so a Koloft tab sees no change.
+Koloft's Stop button sends `terminate` (still `-1`) and never `clean`, and drops the row on
+any `failed` item; it reads `exitCode` only in `itemFinished` (a `failed` command with an
+exit code above 0 counts as finished) and never reads that note, so a Koloft tab sees no
+change.
 
 ### Schema limits
 
@@ -1240,8 +1242,8 @@ six `usage` keys; the same rollout record types and counts for the real turn), 1
 `auth.json` byte-identical after the real turn and after Assist's one-shot; `login
 status` "Logged in using ChatGPT"; Assist's one-shot, there), 16 (there), 17 and 33 (a
 `thread/queue/add` during a turn started the next turn 4 ms after the first ended on both
-builds, `clientId` kept; `turn.clientTurnId` was `null` on both, so openai/codex#65369
-showed nothing on this path; a trusted UserPromptSubmit hook's `additionalContext`,
+builds, `clientId` kept; `turn` had no `clientTurnId` key on either (§1), so
+openai/codex#65369 showed nothing on this path; a trusted UserPromptSubmit hook's `additionalContext`,
 `developer_instructions` and the `koloft` skill's description from
 `skills/extraRoots/set` reached every model request on both), 19 and 32 (a turn
 interrupted with `turn/interrupt` ends `interrupted`, and the next request still carries
@@ -1330,8 +1332,8 @@ Koloft calls. Field changes Koloft does not read: `Turn.clientTurnId` (§1), the
 plain view** for the catalog models (with a real login too). Told to use it, a real
 `gpt-6.1-sol` called the waiting tool on 0.175.0 (1 run) and `request_user_input_async` on
 0.177.1 (1 run), and `gpt-6-luna` on 0.177.1 called `request_user_input_async` 2 of 2; on
-0.177.1 no question reached the client (§20); **the model no longer gets skill
-descriptions** (§17); `thread/backgroundTerminals/clean` now sends SIGTERM first and the
+0.177.1 no question reached the client (§20, issue #3333); **the model no longer gets
+skill descriptions** (§17, issue #3334); `thread/backgroundTerminals/clean` now sends SIGTERM first and the
 model's note on running commands is one line (§4); `codex exec` with no login fails in
 0.3 s instead of after 15 s of retries (§15); and `command/exec` with `tty: true` in a
 folder that does not exist now answers "failed to spawn command: No such file or
@@ -1358,8 +1360,8 @@ native binary), 13 (`model/list` the same eight models, `gpt-6.2-sol` the defaul
 0.175.0's real turn in that probe hit "Selected model is at capacity", so its record was
 not compared), 15 (`account/read` and `account/rateLimits/read` the same keys for a ChatGPT
 login, plan `pro`; `auth.json` byte-identical after every real turn and one-shot; `login
-status` "Logged in using ChatGPT"; `login --with-api-key` the same; Assist's one-shot,
-there; Assist's one-shot on 0.177.1 printed `ROUTED` and no warning on stderr, so
+status` "Logged in using ChatGPT"; `login --with-api-key` the same; Assist's one-shot on
+0.177.1 printed `ROUTED` and no warning on stderr, so
 openai/codex#66514's `never` warning does not show for its `read-only` run and
 openai/codex#65651 and #66219 changed nothing it reads), 17 and 33 (a
 `thread/queue/add` during a turn started the next turn 2–4 ms after
@@ -1388,8 +1390,8 @@ UserPromptSubmit hook's `additionalContext`, `systemMessage` and plain stdout re
 `hook/completed` and the model the same way on both, so openai/codex#65814 showed
 nothing on the app-server side), and 38 (the model's command
 saw `KOLOFT_TAB_ID`, `KOLOFT_PORT_OFFSET`, `KOLOFT_CODEX_REPLY_LANGUAGE` and the same
-`CODEX_*` names, after openai/codex#66442's shell change too). Not reached: real `gpt-6-luna` turns on 0.175.0 (3 tries) and 3 of 4
-real `gpt-6.1-sol` tries on 0.177.1, all "Selected model is at capacity" (issue #3277);
+`CODEX_*` names, after openai/codex#66442's shell change too). Not reached: real
+`gpt-6-luna` turns on 0.175.0 (3 tries) and 3 of 4 real `gpt-6.1-sol` tries on 0.177.1, all "Selected model is at capacity" (issue #3277);
 device-code sign-in (openai/codex#66372; it needs a real sign-in, and `login
 --help` did not change); `thread/environment/attach`, `thread/metadata/list` and
 `fs/createUniqueDirectory`; steering during compaction (openai/codex#66531); the `exec
@@ -1409,9 +1411,10 @@ re-run: `config/read`. The four real-CLI e2e specs (`agent-tools-real-smoke`,
 `cron-real-smoke`, `conductor-ssh-lab`, `remote-ssh-lab`) ran with 0.177.1 on the Mac,
 `--workers=1`: every case that runs Codex against a stand-in model passed (E-SSH-24 and
 E-SSH-58 on the Linux lab machine among them), and none of the 12 cases that need a real
-OpenAI turn passed: the two rollouts read stalled after a prompt, and a `codex exec` run beside
-them logged `retrying response stream … error_kind="server_overloaded"` (issue #3277). So
-the real-model e2e cases did not run on this build.
+OpenAI turn passed: the two rollouts read stalled after a prompt, and a `codex exec` run
+beside them logged `retrying response stream … error_kind="server_overloaded"` (issue
+#3277). So the real-model e2e cases did not run on this build. 0.177.1 breaks a Koloft
+tab's questions (issue #3333), so `TESTED_CODEX_LINE` stays 0.173.
 
 TUI and remote, on 0.177.1 (2026-12-11, against 0.175.0; the native binary of
 each npm package, a throwaway `HOME` and `CODEX_HOME` per run; the TUI in a python pty
@@ -1422,8 +1425,8 @@ of server: a Node relay listening on a unix socket under `/tmp` in front of `app
 `features.default_mode_request_user_input=true`; no hooks), logging every frame; a
 stand-in Responses server, model `gpt-6.2-sol`; the pty answering as xterm.js does and
 leaving `?u` unanswered; the workspace a git repository with a staged, an unstaged and an
-untracked change; 120×40 unless said; one run per cell): nothing a Koloft tab reads or
-sends changed. **`--help` is byte-identical** for `codex`, `resume`, `fork`,
+untracked change; 120×40 unless said; one run per cell): no key, byte or screen a Koloft
+tab reads or sends changed (the server side's question and skill changes are above). **`--help` is byte-identical** for `codex`, `resume`, `fork`,
 `app-server`, `app-server proxy` and `exec-server`, as above. So Koloft's lists of
 subcommands without a TUI and of flags that take a value (§18) still match. **Every `-c`
 key Koloft gives the TUI is still accepted** (the TUI started with all of them), and
@@ -3569,7 +3572,7 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   `-c features.omit_skill_descriptions=false` on the app-server brought the descriptions
   back on 0.177.1 for both models. So a skill Koloft adds this way (the `koloft` skill
   and the docs-writing skill) is now offered by its name alone; whether a real model
-  still opens it when it should is not probed yet.
+  still opens it when it should is not probed yet (issue #3334).
 - **Subagent roles are read from `.codex/agents/` in a trusted project and from
   `$CODEX_HOME/agents/`, not from `.agents/agents/`.** 2026-12-02, codex-cli 0.169.0 on
   macOS, `codex exec --skip-git-repo-check "hi"` in a throwaway `CODEX_HOME` with a fake
@@ -4167,7 +4170,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     do you prefer?\n- Red\n- Green"), then called `sleep` and `wait_agent`; no question
     reached the client and the turn had not ended at 120 s. The other cells (`gpt-6-luna`
     on 0.175.0, 3 tries; `gpt-6.1-sol` on 0.177.1, 3 of 4 tries) got "Selected model is
-    at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`.
+    at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft's
+    questions from a Codex tab are tracked in issue #3333.
   - None of these brought the waiting tool back into the visible list on 0.177.1 (one
     run per model each): `features.defer_async_user_messaging=false` (new, stable, on),
     `features.code_mode_host=false`, `features.code_mode=false`,

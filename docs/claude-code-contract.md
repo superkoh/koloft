@@ -2307,15 +2307,18 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   full link handed to `BROWSER` and the lines before them match 2.1.330's (2026-11-24,
   2.1.330 and 2.1.331 linux-arm64 in Docker, `script`, not signed in; the 2.1.331
   changelog's shorter link is the Console one of `/login` and `auth login --console`).
-  The same on 2.1.345 beside 2.1.341 (2026-12-11, linux-arm64 in Docker `--network none`
+  On 2.1.345 beside 2.1.341 (2026-12-11, linux-arm64 in Docker `--network none`
   as user `node`, a python pty 800 columns wide, `BROWSER` a script that logs its
   argument, not signed in; one run each): the logo, "This will guide you through
   long-lived (1-year) auth token setup…", "Browser didn't open? Use the URL below to sign
   in (c to copy)", the short `https://claude.ai/oauth/authorize?<44 characters>` link
   inside `ESC]8;id=<7 characters>;<url>BEL … ESC]8;;BEL`, then "Paste code here if
-  prompted" and `>`. The link handed to `BROWSER` is now
+  prompted" and `>`. The link handed to `BROWSER` is
   `https://claude.com/cai/oauth/authorize?code=true&client_id=…&scope=user%3Ainference&…`
-  on both builds. The part that prints the token was not run (no sign-in was made); its
+  on both builds. Two things changed since 2.1.331, in a build between that was not
+  probed: the OSC 8 `id=` is 7 characters (6 before), and the `BROWSER` link's host is
+  `claude.com/cai`. Koloft's `AUTH_URL_RE` matches any host and stops at the first control
+  character, so neither reaches it. The part that prints the token was not run (no sign-in was made); its
   text ("Long-lived authentication token created", "Store this token securely. You won't
   be able to see it again.") is the same in both binaries (`rg -a`, not run).
 - **Since 2.1.345 `claude login` and `claude logout` refuse at once; on 2.1.341 they
@@ -4344,10 +4347,11 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   then a press and release with the Shift bit (`ESC[<4;20;8M`, `ESC[<4;20;8m`) on the same
   row: 2.1.345 showed "copied 16 chars to clipboard · turn off auto-copy in /config" and
   wrote those 16 characters in an OSC 52 (`ESC]52;c;<base64>`); 2.1.341 copied nothing.
-  On a Mac, xterm.js keeps a click for its own selection only with Option held
-  (`shouldForceSelection`: `altKey && macOptionClickForcesSelection`; Shift only off the
-  Mac), so a Shift-click in a Koloft tab is sent to claude with the Shift bit, as the
-  mouse bullet above says (read from xterm.js's source, not run in a tab). Not run:
+  On a Mac, xterm.js keeps a click for its own selection only with Option held and
+  `macOptionClickForcesSelection` on (`shouldForceSelection`; Shift only off the Mac);
+  Koloft never sets that option (off by default), so with Koloft's options both a
+  Shift-click and an Option-click are sent to claude, as the mouse bullet above says
+  (read from xterm.js's source, not run in a tab). Not run:
   linux-arm64.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
@@ -5417,11 +5421,11 @@ below was one run.
   typed into a one-pick field first, own words went as `helloPurple stripes` and a pick as
   `→ Green · note: hello`; a lone many-pick question answered `Apple, Cherry` sent nothing
   (the last `1` unticked `Apple`; the same on both builds), and own words for it left a
-  `1` in the prompt box; two untouched questions were sent as asked on 2.1.345. A local
-  tab answers through the `PermissionRequest` hook, which none of this touches; only a
-  tab on another machine, whose settings are written with `dialogs: 'record-only'`
-  (`machineHookSettings`), answers by keys (read from the code, not run in Koloft). Not
-  run: linux-arm64.
+  `1` in the prompt box; two untouched questions were sent as asked on 2.1.345. Koloft
+  answers by these keys on a tab on another machine (`dialogs: 'record-only'`,
+  `machineHookSettings`) and on a local tab whose hook turned `ask` into `asked` (no
+  `<tab>.answerable`, or a `<tab>.typed` there); a local tab the hook answers is not
+  touched (read from the code, not run in Koloft). Not run: linux-arm64.
 - **Since 2.1.345 a question stops the other tool calls of the same reply, and the turn
   goes on with the answer.** 2026-12-11, the setup above, `--dangerously-skip-permissions`,
   a reply holding an `AskUserQuestion` and then a Bash `touch`, one run per line. On
@@ -5440,8 +5444,9 @@ below was one run.
   "Which colour do you prefer?"="Green". …` in `--permission-mode auto`. A plan
   (`--permission-mode plan`, the plans file written, then `ExitPlanMode`) drew the same
   screen on both builds (`Ready to code?`, `1. Yes, and use auto mode`, `2. Yes, manually
-  approve edits`, `3. Tell Claude what to change`), and Koloft's keys (Ctrl+U, Down,
-  Ctrl+U, Down, Ctrl+U, Shift+Tab) approved it on both. In auto mode a Bash call that
+  approve edits`, `3. Tell Claude what to change`), and the three-row run (Ctrl+U, Down,
+  Ctrl+U, Down, Ctrl+U, Shift+Tab) approved it on both; the run `claudeKeysFor` sends
+  today (Ctrl+U and four rounds of Down and Ctrl+U, then Shift+Tab) was not typed. In auto mode a Bash call that
   goes to auto mode's check (`curl … | sh`) was refused when the stand-in gave the check
   no verdict ("Not run · auto mode's check had no usable answer", a `PermissionDenied`
   hook, no `PermissionRequest`; 10 check requests on `claude-sonnet-5` with the system
