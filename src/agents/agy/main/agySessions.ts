@@ -2062,6 +2062,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     else if (state.agentState !== 'reviewing' && run.waiting?.plan) run.waiting = undefined
   }
 
+  // AGY§11 AGY§13
   private reconcileTitleSubagents(
     run: AgyRun,
     subagents: NonNullable<AgyTitleState['subagents']>,
@@ -2080,6 +2081,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       return
     }
     const hadRealChildren = [...(run.children?.values() ?? [])].some((ch) => !ch.fromTitle)
+    let notSeenThroughHooks =
+      subagents.filter((sub) => !sub.id).length - (run.knownChildren?.size ?? 0)
     const hadPendingSpawns = (run.pendingSpawns?.length ?? 0) > 0
     const seenIds = new Set<string>()
     subagents.forEach((sub, idx) => {
@@ -2124,7 +2127,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           if (nextState === 'working') run.unattributedBackground = false
           changed = true
         }
-      } else if (!hadRealChildren && !hadPendingSpawns) {
+      } else if (!hadRealChildren && !hadPendingSpawns && notSeenThroughHooks-- > 0) {
         const id = `title-subagent:${idx}`
         seenIds.add(id)
         const existing = run.children?.get(id)

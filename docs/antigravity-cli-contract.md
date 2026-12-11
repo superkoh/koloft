@@ -1035,6 +1035,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     A worker parks by calling `swarm_wait`, which returns at once and ends its turn with
     `Stop {fullyIdle: true}`; `@<name>` or `@all` in `post_message` wakes it on a new
     `PreInvocation`; `swarm {action: "kill", name}` ends it.
+  - **A subagent next to a background command.** 2026-12-11, agy 1.5.29 linux-arm64 (from
+    the manifest, sha512 checked), Docker `--network none`, the TUI in tmux with
+    `--dangerously-skip-permissions`, a fake Gemini server whose first reply held
+    `invoke_subagent {TypeName:"self", Role, Prompt}` and `run_command {CommandLine:"sleep
+    <n>", WaitMsBeforeAsync:500}`, every hook and title input logged, `ListBackgroundTasks`
+    and the summaries db read every 2 s; 2 runs, the subagent ending first and the command
+    ending first.
+    - `invoke_subagent` returns at once: its `PostToolUse` came 0.05–0.2 s after its
+      `PreToolUse`, then the child's `SessionStart` (the child's own id), then the
+      command's `PreToolUse`. The child's hooks carry its own id, and its `Stop` says
+      `fullyIdle: true` even while the parent's command still runs.
+    - The parent's `Stop` says `fullyIdle: false` while either one runs, also in the turn
+      agy starts by itself when the first of them ends; it says `true` once both have.
+    - `task_count` and `ListBackgroundTasks` count the command only, never the subagent.
+      The title input's `subagents` holds `{name:"self", role:<the Prompt>, status}`: the
+      `Prompt`, not the `Role`, is its `role`. `status` went `running` → `completed`, but
+      one title input still saying `running` came 0.3 s after the child's `Stop` in both
+      runs, and `completed` only 0.3 s after that.
 - **`schedule` and what the hooks see of it.** 1.4.7 Linux arm64 in Docker with no
   network, fake Gemini server, the TUI in tmux, every hook logged, 2026-10-26. The
   tool is `schedule {Prompt, DurationSeconds | CronExpression, IsDaemon?,
