@@ -6,6 +6,11 @@ input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
+left="$notice.left"
+if [ -n "$notice" ] && [ -s "$left" ]; then
+  conv="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversationId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  [ -n "$conv" ] && grep -q -x -F "$conv" "$left" && { notice=""; turn=""; }
+fi
 take_notice() {
   [ -f "$notice" ] && mv -f "$notice" "$notice.$$" 2>/dev/null || return 0
   cat "$notice.$$"

@@ -336,6 +336,49 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     ])
   })
 
+  // AGY§13
+  it('a turn agy runs in a conversation the screen has left, as when a timer set before /clear fires, neither takes nor ends what Koloft left for the tab; the conversation on screen gets it, so does any conversation the screen never left, such as a subagent, and so does the old one once the screen shows it again', () => {
+    const notice = path.join(dir, 'tab.notice')
+    const env = { KOLOFT_NOTICE: notice }
+    const screenShows = (id: string): void => {
+      run(
+        runWithSh(scripts.title),
+        JSON.stringify({ conversation_id: id, agent_state: 'idle' }),
+        env
+      )
+    }
+    const told = (input: Record<string, unknown>): string | undefined => {
+      const out = hook(
+        'PreInvocation',
+        { transcriptPath: path.join(dir, 'missing.jsonl'), ...input },
+        env
+      )
+      return out ? (JSON.parse(out).injectSteps[0].ephemeralMessage as string) : undefined
+    }
+    const said = '(From Koloft:) main moved.'
+    screenShows(C1)
+    screenShows(C2)
+    fs.writeFileSync(notice, noticeLine(said))
+
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    expect(hook('Stop', { conversationId: C1 }, env)).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
+
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    hook('Stop', { conversationId: C1 }, env)
+    expect(told({ conversationId: C2, invocationNum: 1 })).toBe(`${said}\n\n`)
+
+    fs.writeFileSync(notice, noticeLine(said))
+    const subagent = '9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e'
+    expect(told({ conversationId: subagent, invocationNum: 0 })).toBe(`${said}\n\n`)
+
+    screenShows(C1)
+    fs.writeFileSync(notice, noticeLine(said))
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBeUndefined()
+  })
+
   // ADR-0031
   it('leaves out only the English handover Koloft puts at the very start of a task it hands to a new session; a handover translated into the owner’s language stays and names that language, and an owner’s own message that quotes a hand-back line is judged whole', () => {
     const task = withHandover(
