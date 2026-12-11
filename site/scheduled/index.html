@@ -390,7 +390,8 @@
                   such as <code>monitor · tail -f bot.log</code> (with more than one, the line adds
                   <code>and N more</code>). A message pops up once: "⏰ <i>name</i> finished but was
                   not closed: still waiting on …". The next run still starts on time. Once that work
-                  is stopped or ends, the run cleans up within about a minute.
+                  is stopped or ends, and if nothing else keeps the run open, it cleans up within
+                  about a minute.
                 </td>
               </tr>
               <tr>
