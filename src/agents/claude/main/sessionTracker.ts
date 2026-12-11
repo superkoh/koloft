@@ -1112,7 +1112,8 @@ export class SessionTracker extends EventEmitter<{
     } else if (!file && sessionId) {
       file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
     }
-    if (file && file !== t.info.jsonlPath) this.bind(t, file)
+    if (file && file !== t.info.jsonlPath)
+      this.bind(t, file, source === 'startup' || source === 'clear')
     if (source !== 'compact') {
       t.reported = []
       this.setBackgroundItems(t, t.wakeups)
@@ -1377,7 +1378,7 @@ export class SessionTracker extends EventEmitter<{
     this.recompute(t)
   }
 
-  private bind(t: Tracked, file: string): void {
+  private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
     t.info.sessionId = path.basename(file, '.jsonl')
     if (t.landTimer) clearTimeout(t.landTimer)
@@ -1385,6 +1386,7 @@ export class SessionTracker extends EventEmitter<{
     t.info.relocated = undefined
     t.info.scratchpadDir = this.scratchpadOf(t, file)
     this.resetParseState(t)
+    if (fresh) t.bindMs = 0
     t.swept = false
     try {
       const st = fs.statSync(file)

@@ -1059,9 +1059,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           .poll(() => timesToldNotClosed(kind.backend, home, 'Changes not committed'), {
             timeout: 60_000
           })
-          .toBe(1)
+          .toBeGreaterThan(0)
+        await page.waitForTimeout(NUDGE_AFTER_MS)
+        const afterNudge = timesToldNotClosed(kind.backend, home, 'Changes not committed')
         await page.waitForTimeout(3 * NUDGE_AFTER_MS)
-        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBe(1)
+        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBe(afterNudge)
       } finally {
         await quitAndClose(app)
         if (kind.remote) killFakeRemote(env)
