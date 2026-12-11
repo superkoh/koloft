@@ -574,12 +574,58 @@ export function claudeRepliesIn(jsonl: string): string[] {
   return jsonlRecords(jsonl).flatMap(replyTextsOf)
 }
 
-// CC§2 CC§21
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion'
+
+function questionsAskedIn(record: TranscriptRecord): [string, string][] {
+  const content = record.type === 'assistant' ? record.message?.content : undefined
+  return Array.isArray(content)
+    ? content.flatMap(
+        (part: {
+          type?: string
+          id?: string
+          name?: string
+          input?: { questions?: { question?: unknown }[] }
+        }) =>
+          part?.type === 'tool_use' && part.name === CLAUDE_QUESTION_TOOL && part.id
+            ? [
+                [
+                  part.id,
+                  (part.input?.questions ?? [])
+                    .map((q) => (typeof q?.question === 'string' ? q.question : ''))
+                    .join('\n')
+                ] as [string, string]
+              ]
+            : []
+      )
+    : []
+}
+
+function declinedQuestionIn(
+  record: TranscriptRecord,
+  asked: Map<string, string>
+): string | undefined {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  if (!Array.isArray(content)) return undefined
+  const declined = content.find(
+    (part: { type?: string; tool_use_id?: string; is_error?: boolean }) =>
+      part?.type === 'tool_result' && part.is_error === true && asked.has(part.tool_use_id ?? '')
+  ) as { tool_use_id: string } | undefined
+  return declined && asked.get(declined.tool_use_id)
+}
+
+// CC§2 CC§14 CC§21 CC§37
 export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
   const ended: string[] = []
   let lastReply = ''
   let stopWasBlocked = false
+  const asked = new Map<string, string>()
   for (const record of jsonlRecords(jsonl)) {
+    for (const [id, question] of questionsAskedIn(record)) asked.set(id, question)
+    const declined = declinedQuestionIn(record, asked)
+    if (declined !== undefined) {
+      ended.push(lastReply || declined)
+      continue
+    }
     if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string')
       lastReply = ''
     else if (

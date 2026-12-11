@@ -181,6 +181,8 @@ async function inARealWorktreeSession(
   ])
   const app = await launchApp(env)
   const page = await app.firstWindow()
+  const stopDeclining =
+    backend === 'default' ? declineEachQuestionThatEndsATurn(page) : () => undefined
   try {
     await page.waitForLoadState('domcontentloaded')
     await waitBooted(page)
@@ -196,6 +198,7 @@ async function inARealWorktreeSession(
     await keepWhatTheAgentSawAndDid(page, env)
     throw e
   } finally {
+    stopDeclining()
     await quitAndClose(app)
   }
 }
@@ -309,6 +312,35 @@ function closesTheSessionItStarted(
       expect(fs.existsSync(tree)).toBe(true)
     }
   )
+}
+
+const A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS = 1_000
+
+// CC§14 CC§37
+function declineEachQuestionThatEndsATurn(page: Page): () => void {
+  let looking = true
+  const declined = new Set<string>()
+  void (async () => {
+    while (looking) {
+      const asking = await page
+        .evaluate(() =>
+          window.api.sessions.list().then((all) => all.filter((s) => s.asking).map((s) => s.tabId))
+        )
+        .catch((): string[] => [])
+      if (page.isClosed()) return
+      for (const tabId of declined) if (!asking.includes(tabId)) declined.delete(tabId)
+      for (const tabId of asking.filter((id) => !declined.has(id))) {
+        declined.add(tabId)
+        await page
+          .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
+          .catch(() => undefined)
+      }
+      await new Promise((r) => setTimeout(r, A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS))
+    }
+  })()
+  return () => {
+    looking = false
+  }
 }
 
 async function keepWhatTheAgentSawAndDid(page: Page, env: E2EEnv): Promise<void> {
@@ -1399,6 +1431,8 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
       const server = await startEchoServer()
       const app = await launchApp(env)
       const page = await app.firstWindow()
+      const stopDeclining =
+        method === 'Claude' ? declineEachQuestionThatEndsATurn(page) : () => undefined
       try {
         await waitBooted(page)
         const rows = wsRows(page, 'ws-a')
@@ -1450,6 +1484,7 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
         await keepWhatTheAgentSawAndDid(page, env)
         throw e
       } finally {
+        stopDeclining()
         await quitAndClose(app)
         await server.close()
       }
