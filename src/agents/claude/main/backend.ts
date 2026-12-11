@@ -163,6 +163,7 @@ import {
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
 import { STOP_DEADLINE_MS, STOP_TOOL_SHELL, stopToolShellHere, whyNotStopped } from './stopShell'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import {
   holdingTheFolder,
   preparedKeyOf,
@@ -676,18 +677,21 @@ export class ClaudeBackend implements SessionBackend {
   // CC§8
   async stopBackground(tabId: string, itemId: string): Promise<string | null> {
     const shell = this.d.tracker.shellOfTask(tabId, itemId)
-    if (!shell) return whyNotStopped(null)
+    if (!shell) return COMMAND_ALREADY_ENDED
     const args = [String(shell.pid), shell.sessionId, itemId]
     const remote = this.d.tracker.remoteOf(tabId)
     const code = remote
       ? await this.d.hosts
           .machine(remote.host)
           .sh(STOP_TOOL_SHELL, args, { timeoutMs: STOP_DEADLINE_MS })
-          .then((r) => r.code)
+          .then(
+            (r) => r.code,
+            () => null
+          )
       : await stopToolShellHere(args)
-    if (remote) this.d.machines.pokeNow(remote.host)
-    else await this.d.tracker.lookAgainAtShells(tabId)
-    return whyNotStopped(code)
+    const why = whyNotStopped(code)
+    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    return why
   }
 
   private rememberClosedClaude(sessionId: string): void {

@@ -1748,8 +1748,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         id: `${A}/task-2`,
         kind: 'server',
         label: 'npm run dev',
-        state: 'waiting',
-        stoppable: true
+        state: 'waiting'
       },
       { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working', stoppable: true }
     ])
@@ -1763,7 +1762,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: B, agent_state: 'idle' }
     ])
     expect(background(older)).toEqual([
-      { id: `${B}/task-2`, kind: 'server', label: 'npm run dev', state: 'waiting', stoppable: true }
+      { id: `${B}/task-2`, kind: 'server', label: 'npm run dev', state: 'waiting' }
     ])
   })
 
@@ -1796,8 +1795,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
           id: `${A}/task-6`,
           kind: 'server',
           label: 'npm run watch',
-          state: 'waiting',
-          stoppable: true
+          state: 'waiting'
         }
       ])
     )

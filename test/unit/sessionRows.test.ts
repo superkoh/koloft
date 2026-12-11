@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { BackgroundItem } from '../../src/shared/types'
 import {
   PLACEHOLDER_TITLES,
   PLAN_READY,
@@ -514,6 +515,28 @@ describe('parkedBadge', () => {
   ] as const)('tells a %s row, word for word, how to stop its parked work', (backend, hint) => {
     const parked = [{ id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }]
     expect(sessionActivityBadge({ backendId: backend, background: parked })?.hint).toBe(hint)
+  })
+
+  it('a card where Koloft can stop every parked item says to stop the ones no longer needed, not to stop them in the session', () => {
+    const server = { id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }
+    const waiter = {
+      id: 'w1',
+      kind: 'waiter' as const,
+      label: 'npm test',
+      state: 'waiting' as const
+    }
+    const hint = (background: BackgroundItem[]): string | undefined =>
+      sessionActivityBadge({ backendId: 'claude', background })?.hint
+    expect(hint([{ ...waiter, stoppable: true }])).toBe(
+      'These commands only wait. Stop any you no longer need.'
+    )
+    expect(
+      hint([
+        { ...waiter, stoppable: true },
+        { ...server, stoppable: true }
+      ])
+    ).toBe('Stop any you no longer need.')
+    expect(hint([{ ...waiter, stoppable: true }, server])).toMatch(/ctrl\+b/)
   })
 
   it('tells a row with programs left running, of any agent, to stop the ones no longer needed', () => {

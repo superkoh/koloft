@@ -1,4 +1,5 @@
 import { execFile } from 'child_process'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 
 const STILL_THE_SHELL_OF_THAT_TASK = 3
 const KILL_REFUSED = 4
@@ -11,7 +12,7 @@ f="/$2/tasks/$3.output"
 set -f
 set -- $(ps -o pgid= -o command= -p "$p" 2>/dev/null)
 [ "$1" = "$p" ] || exit ${STILL_THE_SHELL_OF_THAT_TASK}
-case "$*" in *shell-snapshots*) ;; *) exit ${STILL_THE_SHELL_OF_THAT_TASK} ;; esac
+case "$*" in *shell-snapshots*|*sh" -c "*eval*) ;; *) exit ${STILL_THE_SHELL_OF_THAT_TASK} ;; esac
 if [ -d "/proc/$p/fd" ]; then ls -l "/proc/$p/fd" 2>/dev/null; else lsof -n -P -a -p "$p" -Fn 2>/dev/null; fi | grep -qF "$f" || exit ${STILL_THE_SHELL_OF_THAT_TASK}
 kill -TERM -"$p" || exit ${KILL_REFUSED}
 for i in 1 2 3 4 5 6; do ps -A -o pgid= -o stat= | grep -Eq "^ *$p +[^Z]" || exit 0; sleep 0.5; done
@@ -22,7 +23,7 @@ export function whyNotStopped(code: number | null): string | null {
     case 0:
       return null
     case STILL_THE_SHELL_OF_THAT_TASK:
-      return 'That command had already ended.'
+      return COMMAND_ALREADY_ENDED
     case LIVED_ON:
       return 'That command did not stop when Koloft asked it to.'
     default:

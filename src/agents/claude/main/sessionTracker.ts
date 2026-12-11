@@ -1191,11 +1191,12 @@ export class SessionTracker extends EventEmitter<{
     return t?.info.sessionId && pid ? { pid, sessionId: t.info.sessionId } : undefined
   }
 
-  async lookAgainAtShells(tabId: string): Promise<void> {
+  shellEnded(tabId: string, taskId: string): void {
     const t = this.tracked.get(tabId)
     if (!t) return
-    await this.refreshProcs(t, true)
-    if (this.tracked.get(tabId) === t) this.reconcileBackground(t)
+    t.procs?.shells.delete(taskId)
+    t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
+    this.reconcileBackground(t)
   }
 
   infoOf(tabId: string): SessionInfo | undefined {

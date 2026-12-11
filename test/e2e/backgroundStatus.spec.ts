@@ -18,6 +18,7 @@ function pidsStillWritingTheBackgroundCommand(home: string): string {
     .readdirSync(root)
     .map((sid) => path.join(root, sid, 'tasks', 'bash_e2e.output'))
     .filter((f) => fs.existsSync(f))
+  expect(outputs).not.toHaveLength(0)
   return spawnSync('lsof', ['-t', ...outputs], { encoding: 'utf8' }).stdout.trim()
 }
 

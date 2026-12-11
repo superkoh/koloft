@@ -15,6 +15,7 @@ import type { Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
@@ -1627,7 +1628,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           : c.item
       if (item.state === 'working') hasExplainedNonIdle = true
       items.push(
-        item.id.startsWith(`${run.info?.nativeSessionId}/`) ? { ...item, stoppable: true } : item
+        this.stoppableStep(run, item.id) === undefined ? item : { ...item, stoppable: true }
       )
     }
     for (const s of run.schedules?.values() ?? []) {
@@ -3429,21 +3430,32 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   // AGY§13
   async stopBackground(tabId: string, itemId: string): Promise<string | null> {
     const run = this.runs.get(tabId)
-    const step = /^(.+)\/task-(\d+)$/.exec(itemId)
-    if (!run?.commands?.has(itemId) || !step) return 'That command had already ended.'
-    const [, conversationId, stepIndex] = step
-    const cancelled = run.remote
-      ? agyCancelStep(
-          this.deps.remote.machine(run.remote.host),
-          run.remote.tmuxName,
-          conversationId,
-          Number(stepIndex)
-        )
-      : run.api?.cancelStep(conversationId, Number(stepIndex)).then(() => true)
-    if (!((await cancelled?.catch(() => false)) ?? false))
+    const step = run && this.stoppableStep(run, itemId)
+    if (!run || step === undefined) return COMMAND_ALREADY_ENDED
+    try {
+      await this.cancelInAgy(run, run.info!.nativeSessionId!, step)
+    } catch {
       return 'Antigravity could not stop that command.'
+    }
     this.dropTasks(run, [itemId], [])
     return null
+  }
+
+  private stoppableStep(run: AgyRun, itemId: string): number | undefined {
+    const prefix = `${run.info?.nativeSessionId}/task-`
+    return run.commands?.get(itemId)?.item.kind === 'command' && itemId.startsWith(prefix)
+      ? Number(itemId.slice(prefix.length))
+      : undefined
+  }
+
+  private async cancelInAgy(run: AgyRun, id: string, step: number): Promise<void> {
+    if (!run.remote) {
+      if (!run.api) throw new Error('its local API is not known')
+      return run.api.cancelStep(id, step)
+    }
+    const machine = this.deps.remote.machine(run.remote.host)
+    if (!(await agyCancelStep(machine, run.remote.tmuxName, id, step)))
+      throw new Error(`its API on ${run.remote.host} did not take it`)
   }
 
   // AGY§16 AGY§29

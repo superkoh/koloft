@@ -113,6 +113,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import type { StoredApproval, StoredAsk, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import {
   StoredSessions,
@@ -1405,14 +1406,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   async stopBackground(tabId: string, itemId: string): Promise<string | null> {
     const run = this.runs.get(tabId)
     const process = run?.observer.processOf(itemId)
-    if (!run || !process) return 'That command had already ended.'
+    if (!run || !process) return COMMAND_ALREADY_ENDED
     try {
       const answer = await run.transport.request(
         'thread/backgroundTerminals/terminate',
         process,
         TERMINATE_ANSWER_MS
       )
-      return record(answer).terminated === true ? null : 'That command had already ended.'
+      return record(answer).terminated === true ? null : COMMAND_ALREADY_ENDED
     } catch (error) {
       return `Codex could not stop that command: ${errorText(error)}`
     }

@@ -243,8 +243,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           id: `${A}/task-2`,
           kind: 'server',
           label: 'vite dev server',
-          state: 'waiting',
-          stoppable: true
+          state: 'waiting'
         },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Standing monitor', state: 'waiting' }
       ])
@@ -552,8 +551,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           id: `${A}/task-1`,
           kind: 'server',
           label: 'npm run dev',
-          state: 'waiting',
-          stoppable: true
+          state: 'waiting'
         }
       ])
     )
@@ -584,8 +582,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           id: `${A}/task-1`,
           kind: 'server',
           label: 'npm run dev',
-          state: 'waiting',
-          stoppable: true
+          state: 'waiting'
         },
         { id: `${A}/task-4`, kind: 'command', label: 'sleep 5', state: 'working', stoppable: true }
       ])

@@ -10,3 +10,5 @@ export function parkedItemName(item: Pick<BackgroundItem, 'kind' | 'label'>): st
   const k = idleTeammateCount(item)
   return `${k} teammate${k === 1 ? '' : 's'} idle`
 }
+
+export const COMMAND_ALREADY_ENDED = 'That command had already ended.'
