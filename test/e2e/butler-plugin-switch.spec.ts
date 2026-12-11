@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
+import { agyTranscriptOf, installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import {
   butlerHelperRows,
   butlerRow,
@@ -45,6 +45,15 @@ function butlerCalls(env: E2EEnv): ReturnType<typeof readAllCalls> {
   return readAllCalls(env).filter(
     (c) => c.cwd === fs.realpathSync(path.join(env.userData, 'conductors', 'global'))
   )
+}
+
+const AGY_REPLY_STEP = 'PLANNER_RESPONSE'
+
+async function butlersAgyTranscript(page: Page, env: E2EEnv): Promise<string> {
+  const tab = await butlerRow(page).getAttribute('data-tab-id')
+  const sessions = await page.evaluate(() => window.api.sessions.list())
+  const id = sessions.find((s) => s.tabId === tab)?.nativeSessionId
+  return id ? agyTranscriptOf(env, id) : ''
 }
 
 function fileText(env: E2EEnv, name: string): string {
@@ -114,6 +123,10 @@ test.describe('The butler while a plugin switch changes', () => {
           })
           .toBe(1)
         await expect(butlerRow(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
+        if (backend === 'agy')
+          await expect
+            .poll(() => butlersAgyTranscript(page, env), { timeout: 60_000 })
+            .toContain(AGY_REPLY_STEP)
       } finally {
         await quitAndClose(first)
       }
