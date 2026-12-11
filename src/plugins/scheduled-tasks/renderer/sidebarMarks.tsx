@@ -3,7 +3,7 @@ import { IconScheduled } from '@renderer/icons'
 import type { MarkOf } from '@renderer/slots'
 import { forecastFor, type Forecast } from './cronForm'
 import { openScheduledJobs, useCron } from './state'
-import { isRunFolderOf, slugOf } from '@shared/cronNames'
+import { runFolderNamesOf, slugOf } from '@shared/cronNames'
 import { describeWhen } from '@shared/schedule'
 import type { CronState, SessionRow } from '@shared/types'
 
@@ -35,16 +35,16 @@ export function startedByAJob(
 ) => boolean {
   const liveTabs = new Set(cron.live.map((l) => l.tabId))
   const liveSessions = new Set(cron.live.map((l) => l.sessionId))
-  const jobSlugs = new Map<string, string[]>()
+  const runFolderNames = new Map<string, RegExp[]>()
   for (const j of cron.jobs) {
-    const list = jobSlugs.get(j.workspacePath) ?? []
-    list.push(slugOf(j.name))
-    jobSlugs.set(j.workspacePath, list)
+    const list = runFolderNames.get(j.workspacePath) ?? []
+    list.push(runFolderNamesOf(slugOf(j.name)))
+    runFolderNames.set(j.workspacePath, list)
   }
   return (wsPath, row, tabId) =>
     (!!tabId && liveTabs.has(tabId)) ||
     liveSessions.has(row.id) ||
-    (jobSlugs.get(wsPath) ?? []).some((slug) => isRunFolderOf(slug, row.worktree))
+    (runFolderNames.get(wsPath) ?? []).some((names) => names.test(row.worktree))
 }
 
 export function useJobMarkOf(): MarkOf {
