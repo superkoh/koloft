@@ -303,6 +303,7 @@ interface AgyRun extends StoredRun {
     key: string
     onScreenNoSoonerThan: number
   }
+  questionEnd?: { seenAt: number; inPullSince: number }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -2567,7 +2568,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           args,
           key,
           onScreenNoSoonerThan: run.remote
-            ? this.deps.remote.newInTheMirrorSince(run.remote.host)
+            ? this.remoteOnScreenSince(run, run.remote.host)
             : Date.now()
         }
         if (name === 'send_message') {
@@ -2579,6 +2580,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
       case 'PostToolUse':
         // AGY§13
+        if (run.remote && !replaying && record(input.toolCall).name === 'ask_question')
+          run.questionEnd = {
+            seenAt: Date.now(),
+            inPullSince: this.deps.remote.newInTheMirrorSince(run.remote.host)
+          }
         if (run.lastTool?.key === callKey(hook)) run.lastTool = undefined
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
@@ -2590,6 +2596,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         break
     }
     return changed
+  }
+
+  // AGY§29
+  private remoteOnScreenSince(run: AgyRun, host: string): number {
+    const since = this.deps.remote.newInTheMirrorSince(host)
+    const end = run.questionEnd
+    return end?.inPullSince === since ? Math.max(since, end.seenAt) : since
   }
 
   // AGY§12
@@ -3359,6 +3372,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run: AgyRun,
     send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
   ): Promise<boolean> {
+    const askIdOf = (ask: AgyAsk | undefined) => (ask?.question ?? ask?.approval)?.id
+    const answered = askIdOf(run.waiting)
     const pending = run.waiting?.pending
     const sent = pending && run.api ? send(run.api, pending) : undefined
     const viaApi = sent
@@ -3367,7 +3382,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           () => false
         )
       : false
-    if (viaApi) run.waiting = undefined
+    if (viaApi && askIdOf(run.waiting) === answered) run.waiting = undefined
     return viaApi
   }
 
