@@ -9,7 +9,7 @@ import {
 
 export const NUDGED_AFTER_QUIET_MS = 5_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
-const A_DIALOG_NEVER_READ = ''
+const A_CLOSED_DIALOG = ''
 
 export type Nudge =
   | { ask: 'the-owner' }
@@ -153,8 +153,9 @@ export class StoppedNudge {
   }
 
   dialogClosed(tabId: string): void {
-    if (this.openDialogReadYet.get(tabId) === false)
-      this.questionOfItsTurn.set(tabId, A_DIALOG_NEVER_READ)
+    const mayHaveBeenAQuestion = this.openDialogReadYet.get(tabId) === false
+    if (mayHaveBeenAQuestion || this.questionOfItsTurn.has(tabId))
+      this.questionOfItsTurn.set(tabId, A_CLOSED_DIALOG)
     this.openDialogReadYet.delete(tabId)
   }
 

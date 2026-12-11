@@ -580,6 +580,16 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.dialogShows('t1', question('Q2'))).toBe(false)
   })
 
+  it("the same question asked again in a later dialog of the nudged turn, after the first was answered, is not the nudge's", () => {
+    const { nudge, after, stoppedQuietly, askedAQuestion } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    expect(askedAQuestion('Q')).toBe(true)
+    nudge.dialogClosed('t1')
+    expect(askedAQuestion('Q')).toBe(false)
+  })
+
   it('a question read while Koloft knows of no open dialog is not known to be or not be the nudge’s yet, and is counted once its dialog opens', () => {
     const { nudge, after, stoppedQuietly, askedAQuestion } = world()
     stoppedQuietly()
