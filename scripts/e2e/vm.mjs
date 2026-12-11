@@ -1,14 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { tryLock, unlock } from '../local-verify/lock.mjs'
 import {
   BASE_IMAGE,
   GUEST_HOME,
   GUEST_LOGIN,
   GUEST_SHARES,
-  GUEST_UID,
   IP_WAIT_SECONDS,
+  asGuestUser,
+  quote,
+  sleep,
   ssh,
   sshArgs,
   sshEnv,
@@ -18,24 +22,26 @@ import {
 } from '../macos-vm.mjs'
 
 export const VM_NAME = 'koloft-e2e'
-const KIT = path.join(os.tmpdir(), 'koloft-e2e-vm')
+export const JSON_REPORT = 'PLAYWRIGHT_JSON_OUTPUT_NAME'
+const KIT = path.join(os.homedir(), 'Library', 'Caches', 'koloft-e2e-vm')
 const GUEST_KIT = `${GUEST_SHARES}/kit`
 const GUEST_NODE = `${GUEST_HOME}/node`
-const SHARE_FILE = path.join(KIT, 'share.json')
+const SHARE_FILE = path.join(KIT, 'share-root')
 const CLOSING_FILE = path.join(KIT, 'closing')
-const LOCK_DIR = path.join(KIT, 'lock')
+const LAST_USE_FILE = path.join(KIT, 'last-use')
+const LOCK_FILE = path.join(KIT, 'lock')
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
+const SECONDS_BETWEEN_CLOSING_AND_SHUTDOWN = 5
 const SHUTDOWN_WAIT_SECONDS = 180
+const NODE_DOES_NOT_START_IN_THE_VM = 3
 // PLATFORM§85
 const SCREEN = '1920x1200'
 const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -44,17 +50,13 @@ export function whyNoVm() {
   return null
 }
 
-export function testVmExists() {
-  return spawnSync('tart', ['get', VM_NAME], { stdio: 'ignore' }).status === 0
-}
-
 function vmState() {
   const vm = JSON.parse(tart(['list', '--format', 'json'])).find((v) => v.Name === VM_NAME)
   return vm?.State ?? 'missing'
 }
 
-function quote(text) {
-  return `'${String(text).replaceAll("'", "'\\''")}'`
+function stopVm() {
+  spawnSync('tart', ['stop', VM_NAME], { stdio: 'ignore' })
 }
 
 // PLATFORM§85
@@ -63,9 +65,13 @@ function prepareScript() {
 set -eu
 root=$1
 zone=$2
+nohup /bin/zsh "${GUEST_KIT}/idle.sh" </dev/null >/dev/null 2>&1 &
 mkdir -p "$(dirname "$root")"
 [ -L "$root" ] || ln -s "${GUEST_SHARES}/root" "$root"
 ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
+cmp -s "${GUEST_KIT}/node" ${GUEST_NODE} || cp "${GUEST_KIT}/node" ${GUEST_NODE}
+chown ${GUEST_LOGIN} ${GUEST_NODE}
+${GUEST_NODE} --version >/dev/null 2>&1 || exit ${NODE_DOES_NOT_START_IN_THE_VM}
 if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
   touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
   label=$(softwareupdate -l 2>/dev/null | grep -E '\\* Label: Command Line Tools' | tail -1 | sed 's/^.*Label: //')
@@ -73,57 +79,45 @@ if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
   rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 fi
 /usr/bin/xcrun --find git >/dev/null
-cp "${GUEST_KIT}/node" ${GUEST_NODE}
-chown ${GUEST_LOGIN} ${GUEST_NODE}
 sudo -u ${GUEST_LOGIN} defaults write com.apple.CrashReporter DialogType none
-nohup /bin/zsh "${GUEST_KIT}/idle.sh" </dev/null >/dev/null 2>&1 &
 `
 }
 
 // PLATFORM§85
 function idleScript() {
   return `#!/bin/zsh
-last_busy=$(date +%s)
+last_session=$(date +%s)
+idle() {
+  pgrep -f 'sshd-session' >/dev/null && last_session=$(date +%s)
+  local used=$(stat -f %m "${GUEST_KIT}/last-use" 2>/dev/null || echo 0)
+  (( used > last_session )) && last_session=$used
+  (( $(date +%s) - last_session >= ${IDLE_SECONDS_BEFORE_SHUTDOWN} ))
+}
 while true; do
   sleep ${IDLE_CHECK_SECONDS}
-  if pgrep -f 'sshd-session' >/dev/null; then last_busy=$(date +%s); continue; fi
-  (( $(date +%s) - last_busy < ${IDLE_SECONDS_BEFORE_SHUTDOWN} )) && continue
+  idle || continue
   touch "${GUEST_KIT}/closing"
-  sleep 3
-  if pgrep -f 'sshd-session' >/dev/null; then rm -f "${GUEST_KIT}/closing"; last_busy=$(date +%s); continue; fi
-  shutdown -h now
-  exit 0
+  sleep ${SECONDS_BETWEEN_CLOSING_AND_SHUTDOWN}
+  if idle; then shutdown -h now; exit 0; fi
+  rm -f "${GUEST_KIT}/closing"
 done
 `
 }
 
 async function withLock(work) {
   fs.mkdirSync(KIT, { recursive: true, mode: 0o700 })
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK_DIR)
-      fs.writeFileSync(path.join(LOCK_DIR, 'pid'), String(process.pid))
-      break
-    } catch {
-      const holder = Number(fs.readFileSync(path.join(LOCK_DIR, 'pid'), 'utf8').trim() || 0)
-      let alive = false
-      try {
-        alive = holder > 0 && process.kill(holder, 0)
-      } catch {}
-      if (!alive) fs.rmSync(LOCK_DIR, { recursive: true, force: true })
-      else await sleep(1000)
-    }
-  }
+  while (!tryLock(LOCK_FILE, { kind: VM_NAME })) await sleep(1000)
   try {
     return await work()
   } finally {
-    fs.rmSync(LOCK_DIR, { recursive: true, force: true })
+    unlock(LOCK_FILE)
   }
 }
 
-async function waitUntilStopped() {
+async function closingSettled() {
   for (let i = 0; i < SHUTDOWN_WAIT_SECONDS; i++) {
-    if (vmState() !== 'running') return
+    const state = vmState()
+    if (state !== 'running' || !fs.existsSync(CLOSING_FILE)) return state
     await sleep(1000)
   }
   throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
@@ -145,14 +139,15 @@ function shareOfThisMac() {
   return { cpus, memoryMb }
 }
 
-async function boot(shareRoot) {
+async function startAndPrepare(shareRoot) {
   const { cpus, memoryMb } = shareOfThisMac()
   tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
   writeAskpass(KIT)
-  fs.copyFileSync(process.execPath, path.join(KIT, 'node'))
+  fs.copyFileSync(process.execPath, path.join(KIT, 'node'), fs.constants.COPYFILE_FICLONE)
   fs.writeFileSync(path.join(KIT, 'prepare.sh'), prepareScript())
   fs.writeFileSync(path.join(KIT, 'idle.sh'), idleScript())
   fs.rmSync(CLOSING_FILE, { force: true })
+  fs.rmSync(SHARE_FILE, { force: true })
   const log = fs.openSync(BOOT_LOG, 'w')
   const vm = spawn(
     'tart',
@@ -184,45 +179,58 @@ async function boot(shareRoot) {
     `sudo /bin/zsh ${quote(`${GUEST_KIT}/prepare.sh`)} ${quote(shareRoot)} ${quote(zone)}`,
     { stdio: ['ignore', 'inherit', 'inherit'] }
   )
+  if (prepared.status === NODE_DOES_NOT_START_IN_THE_VM)
+    throw new Error(
+      `the node running this script (${process.execPath}) does not start in ${VM_NAME}, most likely because it loads libraries only this Mac has; run the e2e entry with a self-contained node, such as the build from nodejs.org`
+    )
   if (prepared.status !== 0)
     throw new Error(`preparing ${VM_NAME} failed (exit ${prepared.status})`)
-  fs.writeFileSync(SHARE_FILE, JSON.stringify({ shareRoot }))
+  fs.writeFileSync(SHARE_FILE, shareRoot)
   return ip
 }
 
+async function boot(shareRoot, onStop) {
+  onStop.push(stopVm)
+  try {
+    return await startAndPrepare(shareRoot)
+  } catch (error) {
+    stopVm()
+    throw error
+  } finally {
+    onStop.splice(onStop.indexOf(stopVm), 1)
+  }
+}
+
 // ADR-0057
-export async function ensureVm(shareRoot) {
+export async function ensureVm(shareRoot, onStop) {
   return withLock(async () => {
+    fs.writeFileSync(LAST_USE_FILE, '')
     let state = vmState()
     if (state === 'running' && fs.existsSync(CLOSING_FILE)) {
-      console.log(
-        `e2e: ${VM_NAME} is shutting down after being idle; waiting, then starting it again`
-      )
-      await waitUntilStopped()
-      state = vmState()
+      console.log(`e2e: ${VM_NAME} is about to shut down after being idle; waiting for it`)
+      state = await closingSettled()
     }
     if (state === 'missing') create()
-    if (state !== 'running') return boot(shareRoot)
-    const shared = fs.existsSync(SHARE_FILE)
-      ? JSON.parse(fs.readFileSync(SHARE_FILE, 'utf8')).shareRoot
-      : null
+    if (state !== 'running') return boot(shareRoot, onStop)
+    const shared = fs.existsSync(SHARE_FILE) ? fs.readFileSync(SHARE_FILE, 'utf8') : null
     if (shared !== shareRoot)
       throw new Error(
-        `${VM_NAME} is running with ${shared ?? 'another folder'} shared, not ${shareRoot}. It stops by itself ${IDLE_SECONDS_BEFORE_SHUTDOWN / 60} minutes after its last run; try again then, or stop it with \`tart stop ${VM_NAME}\` if nothing runs in it.`
+        `${VM_NAME} is running, but ${shared ? `with ${shared} shared, not ${shareRoot}` : 'not set up by this entry'}. It stops by itself ${IDLE_SECONDS_BEFORE_SHUTDOWN / 60} minutes after its last run; try again then, or stop it with \`tart stop ${VM_NAME}\` if nothing runs in it.`
       )
     return tart(['ip', VM_NAME])
   })
 }
 
 // PLATFORM§85
-export function runInVm({ ip, cwd, runId, playwrightArgs, files, env, withReport, stdio }) {
+export function runInVm({ ip, cwd, playwrightArgs, files, env, withReport, stdio }) {
+  const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   const runDir = path.join(KIT, 'runs', runId)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   fs.mkdirSync(runDir, { recursive: true })
   fs.writeFileSync(path.join(runDir, 'list.txt'), files.join('\n') + '\n')
   const guestEnv = {
     ...env,
-    ...(withReport && { PLAYWRIGHT_JSON_OUTPUT_NAME: `${guestRunDir}/report.json` })
+    ...(withReport && { [JSON_REPORT]: `${guestRunDir}/report.json` })
   }
   const exports = Object.entries(guestEnv)
     .map(([k, v]) => `export ${k}=${quote(v)}`)
@@ -239,10 +247,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
   )
   const child = spawn(
     'ssh',
-    sshArgs(
-      ip,
-      `sudo launchctl asuser ${GUEST_UID} sudo -u ${GUEST_LOGIN} HOME=${GUEST_HOME} USER=${GUEST_LOGIN} /bin/zsh ${quote(`${guestRunDir}/run.sh`)}`
-    ),
+    sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
   return {

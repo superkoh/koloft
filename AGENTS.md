@@ -240,7 +240,7 @@ Working principles:
   only the fast checks. A commit that lands after a test round throws that round away.
   Playwright never builds: a bare `npm run test:e2e -- <spec…>` after a `src/` change or
   merge of `main` needs `npm run build` first, or it tests the old `out/`. Run e2e only
-  through `npm run test:e2e`, never `npx playwright test`: on a Mac with the test VM the
+  through `npm run test:e2e`, never `npx playwright test`: on a Mac that can run the test VM the
   entry launches the app there (ADR-0057), and a run started any other way is refused.
 - The PR title becomes `main`'s commit subject on squash, and the release notes and
   the site changelog sort by its type, so it reads `type(scope): what changed`, the

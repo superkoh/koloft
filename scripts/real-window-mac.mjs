@@ -5,10 +5,10 @@ import path from 'node:path'
 import {
   BASE_IMAGE,
   GUEST_HOME,
-  GUEST_LOGIN,
   GUEST_SHARES,
-  GUEST_UID,
   IP_WAIT_SECONDS,
+  asGuestUser,
+  quote,
   run,
   ssh,
   tart,
@@ -79,7 +79,7 @@ EOF
 plutil -lint "${REPLAYD_GROUP}/ScreenCaptureApprovals.plist"`
 
 function guestScript(args) {
-  const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ')
+  const quoted = args.map(quote).join(' ')
   return `set -eu
 ${SCREEN_CAPTURE_APPROVED_FOR_TESTS_RUN_OVER_SSH}
 rsync -a --exclude /.git --exclude /.claude --exclude /dist --exclude /test-results "${GUEST_SHARES}/repo/" ${GUEST_HOME}/koloft/
@@ -88,7 +88,7 @@ cd ${GUEST_HOME}/koloft
 codesign --force --deep --sign - node_modules/electron/dist/Electron.app
 ${LSREGISTER} -f node_modules/electron/dist/Electron.app
 set +e
-sudo launchctl asuser ${GUEST_UID} sudo -u ${GUEST_LOGIN} HOME=${GUEST_HOME} USER=${GUEST_LOGIN} ${GUEST_HOME}/node scripts/real-window-mac.mjs here ${quoted}
+${asGuestUser(`${GUEST_HOME}/node scripts/real-window-mac.mjs here ${quoted}`)}
 code=$?
 rsync -a ${GUEST_HOME}/koloft/test-results/real-window/ "${GUEST_SHARES}/kit/results/"
 exit $code

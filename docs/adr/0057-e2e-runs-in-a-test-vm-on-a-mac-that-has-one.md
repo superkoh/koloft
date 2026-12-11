@@ -15,7 +15,7 @@ and a container cannot reach the VM back), a file that compares screen pixels (i
 baselines were taken on this Mac's screen; the VM draws different pixels), and, when the
 run was given real accounts (`KOLOFT_SMOKE_*`), a file that reads them (they are this
 Mac's logins and Keychain). Both halves run at once and their JSON reports are merged.
-A Playwright run on a Mac that has `koloft-e2e` but did not come from the entry stops in
+A Playwright run on such a Mac that did not come from the entry stops in
 its global setup. When no VM slot is free (macOS allows two macOS VMs at a time) the
 entry fails with tart's own message instead of running here.
 **Rejected**: a gate that only warns the owner to log out once the port count is high:

@@ -9,7 +9,17 @@ export const GUEST_UID = 501
 export const GUEST_HOME = '/Users/admin'
 export const GUEST_SHARES = '/Volumes/My Shared Files'
 export const IP_WAIT_SECONDS = 300
-export const SSH_READY_TRIES = 60
+const SSH_READY_TRIES = 60
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+export function quote(text) {
+  return `'${String(text).replaceAll("'", "'\\''")}'`
+}
+
+export function asGuestUser(command) {
+  return `sudo launchctl asuser ${GUEST_UID} sudo -u ${GUEST_LOGIN} HOME=${GUEST_HOME} USER=${GUEST_LOGIN} ${command}`
+}
 
 export function run(command, args, opts = {}) {
   const r = spawnSync(command, args, { encoding: 'utf8', ...opts })
@@ -64,7 +74,7 @@ export function ssh(ip, kit, remote, opts = {}) {
 export async function waitForSsh(ip, kit) {
   for (let i = 0; i < SSH_READY_TRIES; i++) {
     if (ssh(ip, kit, 'true').status === 0) return
-    await new Promise((r) => setTimeout(r, 1000))
+    await sleep(1000)
   }
   throw new Error(`no ssh login on ${ip}`)
 }

@@ -1,73 +1,96 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const HELPERS_THAT_KEEP_A_FILE_ON_THIS_MAC = [
-  { helper: path.join('helpers', 'docker.ts'), why: 'the Docker lab' },
-  { helper: path.join('helpers', 'screenCompare.ts'), why: 'screen baselines' }
+const HELPERS_ONLY_THIS_MAC_CAN_SERVE = [
+  path.join('helpers', 'docker.ts'),
+  path.join('helpers', 'screenCompare.ts')
 ]
 const READS_REAL_ACCOUNTS = /\bKOLOFT_SMOKE_|\bHAVE_REAL_/
-const RELATIVE_IMPORT = /(?:from|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g
+const RELATIVE_IMPORT = /(?:from|import|import\(|require\()\s*['"](\.{1,2}\/[^'"]+)['"]/g
 const IMPORT_SUFFIXES = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts']
+const RUNNER_SWITCH = /process\.env\.(KOLOFT_[A-Z0-9_]+)|['"](KOLOFT_[A-Z0-9_]+)['"]/g
+const FOLDERS_THE_APP_RUNS_NOT_THE_RUNNER = new Set(['fixtures'])
 
 export function realAccountsGiven(env) {
   return Object.entries(env).some(([k, v]) => k.startsWith('KOLOFT_SMOKE_') && v)
 }
 
 function resolveImport(from, spec) {
-  const base = path.resolve(path.dirname(from), spec)
+  const base = path.resolve(path.dirname(from), spec.replace(/\.js$/, ''))
   return (
     IMPORT_SUFFIXES.map((s) => base + s).find((f) => fs.existsSync(f) && fs.statSync(f).isFile()) ??
     null
   )
 }
 
-export function importClosure(file) {
+function importsIn(testDir, file, cache) {
+  if (!cache.has(file))
+    cache.set(
+      file,
+      [...fs.readFileSync(file, 'utf8').matchAll(RELATIVE_IMPORT)]
+        .map((m) => resolveImport(file, m[1]))
+        .filter((f) => f && f.startsWith(testDir + path.sep))
+    )
+  return cache.get(file)
+}
+
+function reaches(testDir, file, targets, cache) {
   const seen = new Set()
-  const queue = [path.resolve(file)]
+  const queue = [file]
   while (queue.length > 0) {
     const next = queue.pop()
+    if (targets.has(next)) return true
     if (seen.has(next)) continue
     seen.add(next)
-    for (const m of fs.readFileSync(next, 'utf8').matchAll(RELATIVE_IMPORT)) {
-      const found = resolveImport(next, m[1])
-      if (found) queue.push(found)
-    }
+    queue.push(...importsIn(testDir, next, cache))
   }
-  return seen
+  return false
 }
 
 // ADR-0057
-export function whyOnThisMac(testDir, file, { realAccounts }) {
-  const full = path.join(testDir, file)
-  const closure = importClosure(full)
-  for (const { helper, why } of HELPERS_THAT_KEEP_A_FILE_ON_THIS_MAC)
-    if (closure.has(path.join(testDir, helper))) return why
-  if (realAccounts && READS_REAL_ACCOUNTS.test(fs.readFileSync(full, 'utf8')))
-    return 'real accounts'
-  return null
-}
-
-export function splitFiles(testDir, files, opts) {
+export function splitFiles(testDir, files, realAccounts) {
+  const targets = new Set(HELPERS_ONLY_THIS_MAC_CAN_SERVE.map((h) => path.join(testDir, h)))
+  const cache = new Map()
   const here = []
   const vm = []
-  for (const file of files) (whyOnThisMac(testDir, file, opts) ? here : vm).push(file)
+  for (const file of files) {
+    const full = path.join(testDir, file)
+    const stays =
+      reaches(testDir, full, targets, cache) ||
+      (realAccounts && READS_REAL_ACCOUNTS.test(fs.readFileSync(full, 'utf8')))
+    ;(stays ? here : vm).push(file)
+  }
   return { here, vm }
+}
+
+export function runnerSwitches(testDir) {
+  const names = new Set()
+  for (const entry of fs.readdirSync(testDir, { recursive: true })) {
+    const top = entry.split(path.sep)[0]
+    if (FOLDERS_THE_APP_RUNS_NOT_THE_RUNNER.has(top) || !/\.(ts|tsx|js|mjs)$/.test(entry)) continue
+    for (const m of fs.readFileSync(path.join(testDir, entry), 'utf8').matchAll(RUNNER_SWITCH)) {
+      const name = m[1] ?? m[2]
+      if (!name.startsWith('KOLOFT_SMOKE_')) names.add(name)
+    }
+  }
+  return names
 }
 
 export function mergeReports(reports) {
   const present = reports.filter(Boolean)
   if (present.length === 0) return null
-  const [first, ...rest] = present
   const merged = {
-    ...first,
+    ...present[0],
     suites: present.flatMap((r) => r.suites ?? []),
     errors: present.flatMap((r) => r.errors ?? [])
   }
-  if (first.stats) {
-    merged.stats = { ...first.stats }
-    for (const r of rest)
-      for (const key of ['expected', 'unexpected', 'flaky', 'skipped'])
-        merged.stats[key] = (merged.stats[key] ?? 0) + (r.stats?.[key] ?? 0)
+  const stats = present.map((r) => r.stats).filter(Boolean)
+  if (stats.length > 0) {
+    const start = Math.min(...stats.map((s) => Date.parse(s.startTime)))
+    const end = Math.max(...stats.map((s) => Date.parse(s.startTime) + s.duration))
+    merged.stats = { startTime: new Date(start).toISOString(), duration: end - start }
+    for (const key of ['expected', 'unexpected', 'flaky', 'skipped'])
+      merged.stats[key] = stats.reduce((n, s) => n + (s[key] ?? 0), 0)
   }
   return merged
 }

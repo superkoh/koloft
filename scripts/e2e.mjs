@@ -1,22 +1,30 @@
 import { spawn, spawnSync } from 'node:child_process'
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { mergeReports, realAccountsGiven, splitFiles } from './e2e/split.mjs'
+import { mergeReports, realAccountsGiven, runnerSwitches, splitFiles } from './e2e/split.mjs'
 import { ENTRY_MARK } from './e2e/gate.mjs'
-import { ensureVm, runInVm, whyNoVm } from './e2e/vm.mjs'
+import { JSON_REPORT, ensureVm, runInVm, whyNoVm } from './e2e/vm.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CONFIG = 'playwright.config.ts'
 const TEST_DIR = path.join(ROOT, 'test', 'e2e')
 const PLAYWRIGHT_CLI = path.join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
-const JSON_REPORT = 'PLAYWRIGHT_JSON_OUTPUT_NAME'
-const FORWARDED_TO_THE_VM = /^KOLOFT_E2E_/
+const DEFAULT_OUTPUT = 'test-results'
 const LIST_OUTPUT_LIMIT = 256 * 1024 * 1024
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
 
 const args = process.argv.slice(2)
 const hereEnv = { ...process.env, [ENTRY_MARK]: '1' }
+const running = []
+const hereDone = []
+const onStop = []
+for (const signal of STOP_SIGNALS)
+  process.on(signal, () => {
+    for (const stop of onStop) stop()
+    for (const child of running) child.kill(signal)
+    if (running.length === 0) process.exit(130)
+  })
 
 function ensureElectron() {
   const electron = path.join(ROOT, 'node_modules', 'electron')
@@ -26,12 +34,30 @@ function ensureElectron() {
   if (r.status !== 0) throw new Error('downloading Electron failed')
 }
 
-function playwrightHere(extra, env, stdio = 'inherit') {
-  return spawn(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', CONFIG, ...args, ...extra], {
+function withoutOption(list, name) {
+  const out = []
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === name) i++
+    else if (!list[i].startsWith(`${name}=`)) out.push(list[i])
+  }
+  return out
+}
+
+function optionValue(list, name) {
+  const i = list.findIndex((a) => a === name || a.startsWith(`${name}=`))
+  if (i < 0) return null
+  return list[i] === name ? list[i + 1] : list[i].slice(name.length + 1)
+}
+
+function playwrightHere(runArgs, env, stdio = 'inherit') {
+  const child = spawn(process.execPath, [PLAYWRIGHT_CLI, 'test', '-c', CONFIG, ...runArgs], {
     cwd: ROOT,
     env,
     stdio
   })
+  running.push(child)
+  hereDone.push(exitOf(child))
+  return child
 }
 
 function exitOf(child) {
@@ -60,7 +86,12 @@ function shareRootOf() {
     cwd: ROOT,
     encoding: 'utf8'
   })
-  return r.status === 0 ? path.dirname(r.stdout.trim()) : ROOT
+  const shareRoot = r.status === 0 ? path.dirname(r.stdout.trim()) : ROOT
+  if (ROOT !== shareRoot && !ROOT.startsWith(shareRoot + path.sep))
+    throw new Error(
+      `this checkout (${ROOT}) is outside ${shareRoot}, the folder shared with the test VM; run e2e from a worktree inside it`
+    )
+  return shareRoot
 }
 
 function prefixLines(stream, prefix, out) {
@@ -82,75 +113,75 @@ function readJson(file) {
   }
 }
 
-function hasOutputArg() {
-  return args.some((a) => a === '--output' || a.startsWith('--output='))
-}
-
 // ADR-0057
 async function main() {
   ensureElectron()
   const noVm = whyNoVm()
-  if (noVm || args.includes('--list')) {
-    if (noVm) console.log(`e2e: running on this Mac (${noVm})`)
-    return exitOf(playwrightHere([], hereEnv))
+  if (noVm) console.log(`e2e: running on this Mac (${noVm})`)
+  const { here, vm } =
+    noVm || args.includes('--list')
+      ? { here: null, vm: [] }
+      : splitFiles(TEST_DIR, listedFiles(), realAccountsGiven(process.env))
+  if (vm.length === 0) {
+    playwrightHere(args, hereEnv)
+    return hereDone[0]
   }
-  const { here, vm } = splitFiles(TEST_DIR, listedFiles(), {
-    realAccounts: realAccountsGiven(process.env)
-  })
-  if (vm.length === 0) return exitOf(playwrightHere([], hereEnv))
 
-  const ip = await ensureVm(shareRootOf())
   const wantedReport = process.env[JSON_REPORT]
   const both = here.length > 0
-  const ownOutput = both && !hasOutputArg()
+  const output = optionValue(args, '--output') ?? DEFAULT_OUTPUT
+  const halfArgs = (half) =>
+    both
+      ? [...withoutOption(withoutOption(args, '--shard'), '--output'), `--output=${output}/${half}`]
+      : withoutOption(args, '--shard')
   const stdio = both ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit']
+  const shareRoot = shareRootOf()
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-e2e-'))
-  const guest = runInVm({
-    ip,
-    cwd: ROOT,
-    runId: `${process.pid}-${crypto.randomBytes(4).toString('hex')}`,
-    playwrightArgs: ['-c', CONFIG, ...args, ...(ownOutput ? ['--output=test-results/vm'] : [])],
-    files: vm,
-    env: {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => FORWARDED_TO_THE_VM.test(k))
-      ),
-      [ENTRY_MARK]: '1'
-    },
-    withReport: Boolean(wantedReport),
-    stdio
-  })
-  const children = [guest.child]
   const hereReport = path.join(scratch, 'here.json')
-  if (both) {
-    prefixLines(guest.child.stdout, '[vm] ', process.stdout)
-    prefixLines(guest.child.stderr, '[vm] ', process.stderr)
-    const list = path.join(scratch, 'here.txt')
-    fs.writeFileSync(list, here.join('\n') + '\n')
-    const local = playwrightHere(
-      ['--test-list', list, ...(ownOutput ? ['--output=test-results/mac'] : [])],
-      { ...hereEnv, ...(wantedReport && { [JSON_REPORT]: hereReport }) },
-      stdio
-    )
-    prefixLines(local.stdout, '[mac] ', process.stdout)
-    prefixLines(local.stderr, '[mac] ', process.stderr)
-    children.push(local)
-    console.log(`e2e: ${vm.length} file(s) in the test VM, ${here.length} on this Mac`)
-  }
-  const stopAll = () => {
-    guest.stop()
-    for (const c of children.slice(1)) c.kill('SIGINT')
-  }
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, stopAll)
+  let guest = null
   try {
-    const codes = await Promise.all(children.map(exitOf))
+    if (both) {
+      const list = path.join(scratch, 'here.txt')
+      fs.writeFileSync(list, here.join('\n') + '\n')
+      const local = playwrightHere(
+        [...halfArgs('mac'), '--test-list', list],
+        { ...hereEnv, ...(wantedReport && { [JSON_REPORT]: hereReport }) },
+        stdio
+      )
+      prefixLines(local.stdout, '[mac] ', process.stdout)
+      prefixLines(local.stderr, '[mac] ', process.stderr)
+      console.log(`e2e: ${vm.length} file(s) in the test VM, ${here.length} on this Mac`)
+    }
+    const ip = await ensureVm(shareRoot, onStop).catch((error) => {
+      for (const child of running) child.kill('SIGINT')
+      throw error
+    })
+    const switches = runnerSwitches(TEST_DIR)
+    guest = runInVm({
+      ip,
+      cwd: ROOT,
+      playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
+      files: vm,
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => switches.has(k))),
+        [ENTRY_MARK]: '1'
+      },
+      withReport: Boolean(wantedReport),
+      stdio
+    })
+    onStop.push(guest.stop)
+    if (both) {
+      prefixLines(guest.child.stdout, '[vm] ', process.stdout)
+      prefixLines(guest.child.stderr, '[vm] ', process.stderr)
+    }
+    const codes = await Promise.all([exitOf(guest.child), ...hereDone])
     if (wantedReport) {
-      const merged = mergeReports([readJson(guest.report), both ? readJson(hereReport) : null])
+      const merged = mergeReports([readJson(guest.report), readJson(hereReport)])
       if (merged) fs.writeFileSync(wantedReport, JSON.stringify(merged))
     }
     return codes.find((c) => c !== 0) ?? 0
   } finally {
-    guest.forget()
+    guest?.forget()
     fs.rmSync(scratch, { recursive: true, force: true })
   }
 }

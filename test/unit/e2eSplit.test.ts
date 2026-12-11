@@ -5,12 +5,17 @@ import path from 'path'
 // @ts-expect-error
 import * as untyped from '../../scripts/e2e/split.mjs'
 
-type Report = { suites?: { file: string }[]; errors?: unknown[]; stats?: Record<string, number> }
-const { splitFiles, mergeReports, realAccountsGiven } = untyped as {
+type Report = {
+  suites?: { file: string }[]
+  errors?: unknown[]
+  stats?: Record<string, number | string>
+}
+const { splitFiles, mergeReports, realAccountsGiven, runnerSwitches } = untyped as {
+  runnerSwitches: (testDir: string) => Set<string>
   splitFiles: (
     testDir: string,
     files: string[],
-    opts: { realAccounts: boolean }
+    realAccounts: boolean
   ) => { here: string[]; vm: string[] }
   mergeReports: (reports: (Report | null)[]) => Report | null
   realAccountsGiven: (env: Record<string, string | undefined>) => boolean
@@ -42,7 +47,8 @@ describe('which e2e files stay on this Mac', () => {
       'lab.spec.ts': "import { startLab } from './helpers/lab'\n",
       'shots.spec.ts': "import { expectScreen } from './helpers/screenCompare'\n",
       'smoke.spec.ts': 'const claude = process.env.KOLOFT_SMOKE_CLAUDE\n',
-      'nested/deep.spec.ts': "import x from '../helpers/docker.ts'\n"
+      'nested/deep.spec.ts': "import x from '../helpers/docker.ts'\n",
+      'required.spec.ts': "const lab = require('./helpers/lab.js')\n"
     })
 
   it('keeps a file that reaches the Docker lab or the screen baselines, through any helper chain', () => {
@@ -52,17 +58,18 @@ describe('which e2e files stay on this Mac', () => {
       'lab.spec.ts',
       'shots.spec.ts',
       'smoke.spec.ts',
-      'nested/deep.spec.ts'
+      'nested/deep.spec.ts',
+      'required.spec.ts'
     ]
-    expect(splitFiles(d, files, { realAccounts: false })).toEqual({
-      here: ['lab.spec.ts', 'shots.spec.ts', 'nested/deep.spec.ts'],
+    expect(splitFiles(d, files, false)).toEqual({
+      here: ['lab.spec.ts', 'shots.spec.ts', 'nested/deep.spec.ts', 'required.spec.ts'],
       vm: ['plain.spec.ts', 'smoke.spec.ts']
     })
   })
 
   it('keeps a file that reads real accounts only when the run was given them, not every file whose helper mentions one', () => {
     const d = dir()
-    expect(splitFiles(d, ['plain.spec.ts', 'smoke.spec.ts'], { realAccounts: true })).toEqual({
+    expect(splitFiles(d, ['plain.spec.ts', 'smoke.spec.ts'], true)).toEqual({
       here: ['smoke.spec.ts'],
       vm: ['plain.spec.ts']
     })
@@ -74,24 +81,56 @@ describe('which e2e files stay on this Mac', () => {
   })
 })
 
+describe('the switches a VM run takes along', () => {
+  it('are the KOLOFT_ variables the specs and helpers read, not the ones only the app’s children read, and never a real account', () => {
+    const d = testDir({
+      'opt-in.spec.ts': "test.skip(process.env.KOLOFT_REAL_INSTALL !== '1')\n",
+      'helpers/env.ts': 'const a = process.env.KOLOFT_SMOKE_ACCOUNT\n',
+      'fixtures/fake-agent.js': 'const tab = process.env.KOLOFT_TAB_ID\n'
+    })
+    expect([...runnerSwitches(d)]).toEqual(['KOLOFT_REAL_INSTALL'])
+  })
+})
+
 describe('merging the two halves’ JSON reports', () => {
-  it('holds both halves’ files, errors and counts, so local-verify sees every spec', () => {
+  it('holds both halves’ files, errors and counts, and spans both halves’ time, so local-verify sees every spec', () => {
     const merged = mergeReports([
       {
         suites: [{ file: 'a.spec.ts' }],
         errors: [],
-        stats: { expected: 3, unexpected: 0, flaky: 1, skipped: 2 }
+        stats: {
+          startTime: '2026-01-01T00:00:10.000Z',
+          duration: 5000,
+          expected: 3,
+          unexpected: 0,
+          flaky: 1,
+          skipped: 2
+        }
       },
       null,
       {
         suites: [{ file: 'b.spec.ts' }],
         errors: ['boom'],
-        stats: { expected: 1, unexpected: 1, flaky: 0, skipped: 0 }
+        stats: {
+          startTime: '2026-01-01T00:00:00.000Z',
+          duration: 8000,
+          expected: 1,
+          unexpected: 1,
+          flaky: 0,
+          skipped: 0
+        }
       }
     ])
     expect(merged?.suites?.map((s) => s.file)).toEqual(['a.spec.ts', 'b.spec.ts'])
     expect(merged?.errors).toEqual(['boom'])
-    expect(merged?.stats).toMatchObject({ expected: 4, unexpected: 1, flaky: 1, skipped: 2 })
+    expect(merged?.stats).toEqual({
+      startTime: '2026-01-01T00:00:00.000Z',
+      duration: 15000,
+      expected: 4,
+      unexpected: 1,
+      flaky: 1,
+      skipped: 2
+    })
   })
 
   it('gives no report when neither half wrote one', () => {
