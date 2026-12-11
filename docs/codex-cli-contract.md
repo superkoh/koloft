@@ -4226,8 +4226,8 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
   one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
   55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
-  "Worked for …" line yet; that line came after the refusal. Waiting for that line
-  before typing gave no refusal. Whether the time goes in the SSH hops back to the TUI
+  "Worked for …" line yet; that line came after the refusal. With a wait for that line
+  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
   or inside the TUI is not probed yet, and a local tab was not measured.
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
