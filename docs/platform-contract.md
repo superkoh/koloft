@@ -4852,6 +4852,15 @@ Koloft dependents: the script that stops a Claude Code background command
   `/Volumes/My Shared Files/<name>`; a symlink at the host's own path to it lets a git
   worktree's `.git` file, which holds absolute paths, resolve. Over SSH, each connection
   is a process named `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **A shared file the host replaces stays "No such file" in the guest.** Once the guest
+  has looked a path up, a host-side delete-and-write of that name (`npm run build`
+  rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
+  the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
+  loads a blank window. New names show at once. `purge` does not clear it; setting
+  `kern.namecache_disabled` to 1, waiting a second, then setting it to 0 does (back to 0 at once leaves it). Keeping
+  it at 1 makes a spec file take about 1.9 times as long (2.4 → 4.5 minutes). Found when a
+  full run after a build failed every VM test at `waitBooted`. (2026-12-11, the same
+  guest, tart 2.43.0.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.

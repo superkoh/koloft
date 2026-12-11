@@ -43,6 +43,9 @@ const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
+// PLATFORM§85
+const FORGET_FILE_NAMES_THE_HOST_MAY_HAVE_REPLACED =
+  'sudo sysctl kern.namecache_disabled=1 >/dev/null && sleep 1 && sudo sysctl kern.namecache_disabled=0 >/dev/null'
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -274,7 +277,10 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
   )
   const child = spawn(
     'ssh',
-    sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
+    sshArgs(
+      ip,
+      `${FORGET_FILE_NAMES_THE_HOST_MAY_HAVE_REPLACED} && ${asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)}`
+    ),
     { env: sshEnv(KIT), stdio }
   )
   return {
