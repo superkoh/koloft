@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 
 vi.mock('electron', async () => {
@@ -26,6 +26,7 @@ import { probeAccount, type ProbeResult } from '../../src/agents/claude/main/cla
 import { keychainWrite } from '../../src/main/accounts'
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
+afterEach(() => vi.clearAllMocks())
 
 const SIGN_IN_OUTPUT_STARTS = '\x1b]7600;koloft-sign-in\x07'
 const TOKEN = `sk-ant-oat01-${'a'.repeat(40)}`
@@ -99,7 +100,7 @@ describe('Claude guided sign-in', () => {
     accounts.cancelSignIn('oauth', 'early')
   })
 
-  it('a cancel while the printed token is being checked saves no account and closes its terminal; a sign-in nobody cancels goes on to save it', async () => {
+  it('a cancel while the printed token is being checked saves no account and closes its terminal, even when a sign-in of the same name starts again before the check ends; a sign-in nobody cancels goes on to save it', async () => {
     const checked: ((r: ProbeResult) => void)[] = []
     vi.mocked(probeAccount).mockImplementation(
       () => new Promise<ProbeResult>((done) => void checked.push(done))
@@ -117,8 +118,10 @@ describe('Claude guided sign-in', () => {
     printToken('login-2')
     await vi.waitFor(() => expect(checked).toHaveLength(2))
     accounts.cancelSignIn('oauth', 'dropped')
+    await accounts.signIn('oauth', 'dropped', false)
     checked[1]({ ok: false, error: 'unknown' })
     await vi.waitFor(() => expect(alive.has('login-2')).toBe(false))
     expect(keychainWrite).not.toHaveBeenCalledWith('oauth', 'dropped', TOKEN)
+    accounts.cancelSignIn('oauth', 'dropped')
   })
 })

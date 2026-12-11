@@ -47,6 +47,7 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 interface LoginWatch {
   name: string
   again: boolean
+  signInTry: number
   buf: string
   sawUrl: boolean
   done: boolean
@@ -134,7 +135,13 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   } = deps
 
   const loginWatchers = new Map<string, LoginWatch>()
-  const cancelledSignIns = new Set<string>()
+  const signInTries = new Map<string, number>()
+  const nextTry = (name: string): number => {
+    const n = (signInTries.get(name) ?? 0) + 1
+    signInTries.set(name, n)
+    return n
+  }
+  const stillTheTry = (name: string, n: number): boolean => signInTries.get(name) === n
 
   function foldProbeResult(
     name: string,
@@ -327,7 +334,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       return
     }
     endLoginWatch(tabId, w)
-    void completeLogin(tabId, w.name, m[0], w.again)
+    void completeLogin(tabId, w.name, m[0], w.again, w.signInTry)
   }
 
   function endLoginWatch(tabId: string, w: LoginWatch): void {
@@ -374,7 +381,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     } catch {}
   }
 
-  function startGuidedLogin(name: string, installFirst: boolean, again: boolean): string {
+  function startGuidedLogin(
+    name: string,
+    installFirst: boolean,
+    again: boolean,
+    signInTry: number
+  ): string {
     const handle = ptyMgr.create({
       kind: 'shell',
       koloftShim: PLAIN_KOLOFT_SHIM,
@@ -394,6 +406,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     loginWatchers.set(handle.id, {
       name,
       again,
+      signInTry,
       buf: '',
       sawUrl: false,
       done: false,
@@ -434,10 +447,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
-    cancelledSignIns.delete(name)
+    const signInTry = nextTry(name)
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
-    if (cancelledSignIns.has(name)) return 'ok'
+    if (!stillTheTry(name, signInTry)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
     const stillInstalling = installFirst
@@ -446,16 +459,17 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     if (stillInstalling) {
       stillInstalling.name = name
       stillInstalling.again = reauth === true
+      stillInstalling.signInTry = signInTry
       sendLoginProgress({ phase: 'starting', name }, stillInstalling.again)
       return 'ok'
     }
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
-    startGuidedLogin(name, installFirst, reauth === true)
+    startGuidedLogin(name, installFirst, reauth === true, signInTry)
     return 'ok'
   }
 
   function cancelLoginOf(name: string): void {
-    cancelledSignIns.add(name)
+    nextTry(name)
     for (const [id, w] of [...loginWatchers]) if (w.name === name) cancelGuidedLogin(id)
   }
 
@@ -463,15 +477,18 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     tabId: string,
     name: string,
     token: string,
-    again: boolean
+    again: boolean,
+    signInTry: number
   ): Promise<void> {
-    const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
-    if (cancelledSignIns.has(name)) {
+    const cancelled = (): boolean => {
+      if (stillTheTry(name, signInTry)) return false
       try {
         ptyMgr.kill(tabId)
       } catch {}
-      return
+      return true
     }
+    const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
+    if (cancelled()) return
     if (!result.ok && result.error === 'expired') {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
@@ -488,7 +505,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       return
     }
     const stored = await keychainWrite('oauth', name, token)
-    if (!stored) return
+    if (!stored || cancelled()) return
     const prev = findAccount(name, 'oauth')
     upsertAccountMeta({
       name,
