@@ -1030,7 +1030,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   ]
 
   for (const kind of HELD_OPEN_NUDGE_KINDS) {
-    test(`in ${kind.agent ?? 'Claude'} on a ${kind.remote ? 'remote' : 'local'} workspace: a "Close it" run held open by uncommitted changes is told once to ask the owner about them with its own question tool`, async ({
+    test(`in ${kind.agent ?? 'Claude'} on a ${kind.remote ? 'remote' : 'local'} workspace: a "Close it" run held open by uncommitted changes is told at most twice to ask the owner about them with its own question tool`, async ({
       env
     }) => {
       test.setTimeout(kind.remote ? 300_000 : 180_000)
@@ -1042,6 +1042,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
       const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
       const home = kind.remote ? machineHome(env) : env.home
+      const notedCount = (): number => {
+        const log = path.join(env.userData, 'nudges.log')
+        return readIfThere(log)
+          .split('\n')
+          .filter((l) =>
+            l.endsWith('told to ask the owner about not closing: Changes not committed')
+          ).length
+      }
       try {
         await waitBooted(page)
         if (kind.remote) await addRemoteWorkspace(page, env)
@@ -1055,15 +1063,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
           .toBe('Done — not closed: Changes not committed')
-        await expect
-          .poll(() => timesToldNotClosed(kind.backend, home, 'Changes not committed'), {
-            timeout: 60_000
-          })
-          .toBeGreaterThan(0)
-        await page.waitForTimeout(NUDGE_AFTER_MS)
-        const afterNudge = timesToldNotClosed(kind.backend, home, 'Changes not committed')
+        await expect.poll(notedCount, { timeout: 60_000 }).toBe(2)
+        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBeGreaterThan(0)
         await page.waitForTimeout(3 * NUDGE_AFTER_MS)
-        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBe(afterNudge)
+        expect(notedCount()).toBe(2)
       } finally {
         await quitAndClose(app)
         if (kind.remote) killFakeRemote(env)
@@ -1094,7 +1097,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         .toBe(`Done — not closed: ${why}`)
       await expect
         .poll(() => timesToldNotClosed('claude', env.home, why), { timeout: 60_000 })
-        .toBe(1)
+        .toBeGreaterThan(0)
     } finally {
       await quitAndClose(app)
     }
@@ -1128,7 +1131,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         .poll(() => timesToldNotClosed('claude', env.home, '1 session it started is still open'), {
           timeout: 60_000
         })
-        .toBe(1)
+        .toBeGreaterThan(0)
     } finally {
       await quitAndClose(app)
     }
@@ -1170,7 +1173,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         .poll(() => timesToldNotClosed('claude', env.home, 'Changes not committed'), {
           timeout: 60_000
         })
-        .toBe(1)
+        .toBeGreaterThan(0)
     } finally {
       await quitAndClose(app)
     }

@@ -328,7 +328,8 @@ export async function untilTheRowHoldsANewSession(
 
 export async function agyConversationOnceFirstTurnEnded(
   page: Page,
-  tabId?: string
+  tabId?: string,
+  timeout = 30_000
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -346,7 +347,7 @@ export async function agyConversationOnceFirstTurnEnded(
         found = s && { tabId: s.tabId, id: s.nativeSessionId! }
         return !!found
       },
-      { timeout: 30_000 }
+      { timeout }
     )
     .toBe(true)
   return found!

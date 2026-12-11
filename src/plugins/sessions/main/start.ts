@@ -104,7 +104,7 @@ export const start: PluginStart<
   const instructionAsksBuilt: MadeLater<InstructionAsks> = () => instructionAsks
   const instructionAsksOrNone: ChannelDeps['instructionAsks'] = () =>
     instructionAsks ?? { views: () => [], answer: () => undefined }
-  const sessionCommand = sessionVerb(d.session)
+  const sessionCommand = sessionVerb(d.session, (tabId) => nudge.reportedToStarter(tabId))
   attention.turnIsItsStarters = sessionCommand.turnIsItsStarters
   attention.onlyAnsweredANudge = (tabId) => nudge.onlyAnswersANudge(tabId)
   const turnsTaken = followEachTurn(moments, {

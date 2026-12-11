@@ -1835,7 +1835,7 @@ function handleLine(line) {
             role: 'assistant',
             id: done.id,
             model: done.model,
-            content: [{ type: 'text', text: `Ran: ${command}` }],
+            content: [{ type: 'text', text: `Ran ${command}.` }],
             usage: done.usage
           },
           cwd
