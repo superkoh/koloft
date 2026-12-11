@@ -2731,9 +2731,11 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           const threadOfTheTab = async (): Promise<string> =>
             (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
-          await expect
-            .poll(async () => (await sessionOfTheTab())?.turnOver, { timeout: 60_000 })
-            .toBe(true)
+          const turnEndedWithNothingAsked = async (): Promise<boolean> => {
+            const session = await sessionOfTheTab()
+            return session?.turnOver === true && session.status !== 'approval'
+          }
+          await expect.poll(turnEndedWithNothingAsked, { timeout: 60_000 }).toBe(true)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
