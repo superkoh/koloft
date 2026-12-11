@@ -631,6 +631,10 @@ function commandsOf(run: AgyRun, conversationId: string): [string, AgyCommand][]
   return [...(run.commands ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
 
+function stepOfTask(taskId: string): number {
+  return Number(taskId.slice(taskId.lastIndexOf('/task-') + '/task-'.length))
+}
+
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
   return [...(run.schedules ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
@@ -1378,8 +1382,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.recentSpawns = next.length ? next : undefined
       }
     }
-    if (declinedConfirm && (!taskCount || !run.api || replaying))
-      this.pruneUnconfirmedTasksFor(run, conversationId)
+    if (declinedConfirm && !taskCount) this.pruneUnconfirmedTasksFor(run, conversationId)
     if (!run.commands?.size && !run.schedules?.size) {
       if (
         run.unattributedBackground &&
@@ -1412,10 +1415,29 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (changed && !dropped && !replaying) this.publishBackground(run)
       return
     }
+    if (taskCount) this.takeTaskCount(run, myCommands, mySchedules, taskCount)
     for (const [, command] of myCommands) command.shown ||= !!command.ran
     for (const [, schedule] of mySchedules) schedule.shown ||= !!schedule.ran
     this.syncWakeupPending(run)
     if (!replaying) this.publishBackground(run)
+  }
+
+  // AGY§13
+  private takeTaskCount(
+    run: AgyRun,
+    myCommands: [string, AgyCommand][],
+    mySchedules: [string, AgySchedule][],
+    taskCount: number
+  ): void {
+    const all: [string, AgyCommand | AgySchedule][] = [...myCommands, ...mySchedules]
+    const unconfirmed = all
+      .filter(([, task]) => !task.ran && !task.shown)
+      .sort(([a], [b]) => stepOfTask(a) - stepOfTask(b))
+    let notYetCounted = taskCount - (all.length - unconfirmed.length)
+    for (const [id, task] of unconfirmed) {
+      if (notYetCounted-- > 0) task.ran = true
+      else if (!run.commands?.delete(id)) run.schedules?.delete(id)
+    }
   }
 
   // AGY§13 AGY§16

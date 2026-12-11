@@ -1180,6 +1180,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     commands ending started no turn: their `PostToolUse` and the title scripts came, no
     model request and no `Stop` in the next 40 s. A decline followed by a typed prompt
     that ran a command left that next command's ending its turn as usual.
+- **In one reply, a background task followed by a declined command shows only in
+  `task_count`.** Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the manifest, sha512
+  checked), Docker `--network none`, the TUI in tmux in the default approval mode, a fake
+  Gemini server, every hook and title input logged, `ListBackgroundTasks` read every 2 s.
+  - A reply holding `run_command sleep 60` then `run_command echo …` (`WaitMsBeforeAsync:
+    500` each), `1` on the first ask and `4` on the second (1 run): the sleep went to the
+    background, then the echo's `PreToolUse` and ask came. After the decline nothing came on
+    the hooks: no `PreInvocation`, no `Stop`, no `PostToolUse` for the echo. The title
+    inputs: `tool_use` with no `task_count` (the first ask), `working`, `tool_use` with
+    `task_count:1` (the second ask), `working` with it, `idle` with it;
+    `ListBackgroundTasks` listed the sleep. When the sleep ended: its `PostToolUse`, one
+    title input still saying `task_count:1`, then one without it; no turn started.
+  - A reply holding `schedule {DurationSeconds: 50}` then a `run_command`, `4` on the
+    command (1 run): the timer was not asked; the title inputs said `tool_use`, `working`
+    and `idle`, each with `task_count:1`, and nothing came on the hooks after the decline.
+    When the timer fired: its `PostToolUse`, one title input still saying `task_count:1`,
+    then one without it; no turn started.
+  - `task_count` counts the conversation's own commands and timers, not its subagents'
+    commands: with a timer set by the parent and a `sleep` run by its subagent both
+    running, the parent's title input said `task_count:1`, while `ListBackgroundTasks
+    {cascadeId: <parent>}` listed both, the sleep under the subagent's `conversationId`
+    (1 run).
+  - Esc right after a command goes to the background comes too late to cut its turn
+    short: after `1` on a `run_command` with `WaitMsBeforeAsync: 500`, the
+    `PreInvocation` with `invocationNum` 1 came about 10 ms after the command went to the
+    background, before an Esc 0.6 s or 1.6 s after the `1` (2 runs). An Esc inside a
+    3000 ms `WaitMsBeforeAsync` killed the command: no process, no `task_count`, no
+    `PostToolUse`, no `Stop` (1 run).
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run
