@@ -344,6 +344,7 @@ function declineEachQuestionThatEndsATurn(page: Page): () => void {
         const key = `${tabId}\n${line}`
         if (escSent.has(key)) continue
         escSent.add(key)
+        test.info().annotations.push({ type: 'declined with Esc', description: line })
         await page
           .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
           .catch(() => undefined)
