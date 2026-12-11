@@ -6179,7 +6179,7 @@ Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
 
-## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
+## 40. Told in its instructions to end each turn asking: neither the final sentence nor a candidate is followed
 
 2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §37 (the
 sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
@@ -6187,10 +6187,18 @@ it asked after a small task 0/5 and after only talking 0/6 (0/5 and 0/6 without 
 harder wording asked 4/5 and 4/6. The final sentence was not measured: on 2026-12-10,
 for two hours, nearly every run ended with the model at capacity.
 
+2026-12-11, Codex 0.169.0, `gpt-6.2-astra`, the same bench over `codex app-server --stdio`,
+each turn given up to 15 minutes, as most first tries still hit "Selected model is at
+capacity" and Codex retried after 300–370 s. The final sentence (`ENDING_EVERY_TURN`)
+asked after a small task 1/2 and after only talking 0/3; the candidate T5 asked 0/2 (a
+third run gave no answer in 15 minutes) and 1/3; with no sentence, 0/3 and 0/2. The mark
+set before the runs, 3/3 after a small task, was out of reach for both, so the runs were
+stopped before the "do not ask" cases.
+
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
 is false, so a Codex session is not given the sentence and relies on Koloft's nudge.
 
-## 41. A scheduled run told in its first message to ask what the owner must decide: not probed yet, the model was at capacity
+## 41. A scheduled run told in its first message to ask what the owner must decide: it settles a fork itself
 
 2026-12-10, Codex 0.169.0, `gpt-6.2-astra`, the bench of the Claude Code ledger §38 over
 `codex app-server --stdio`: each of its four tasks once without the sentence, and once
@@ -6204,6 +6212,13 @@ session file's only `token_count` has `info: null`, then the bench's stop wrote
 sampling_error=Selected model is at capacity. Please try a different model.` The first
 retry waited 302–374 s in all eight, so a client sees a turn that says nothing for five
 minutes or more.
+
+2026-12-11, the same Codex, model and bench, each turn given up to 15 minutes, with the
+sentence (`cron.lines.W3`): with nothing to decide (C1a) it asked 0/3, as it should; with a
+fork only the owner can settle (C2a, a file of the same name already in the folder it
+moves into) it asked 1/2. In the other run it kept both files under a new name itself and
+ended the turn. The mark set before the runs, a question on every fork, was out of reach,
+so the runs were stopped there.
 
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/codex/agent.ts` is false, so a Codex "Close it" run's first message does not
