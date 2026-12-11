@@ -35,7 +35,7 @@ function world(background: BackgroundItem[]) {
   const onlyWaiting = new OnlyWaiting({
     now: () => state.now,
     tabs: () => [{ tabId: 't1', background: state.background }],
-    heldOnlyByItsBackground: () => state.held,
+    turnOverAndNotAsking: () => state.held,
     ownerHasUnsentWords: () => state.unsentWords,
     aMessageIsOnItsWay: () => state.messageOnItsWay,
     wasToldToCheck: (tabId, id) => toldToCheck.has(`${tabId}:${id}`),
@@ -139,6 +139,19 @@ describe('OnlyWaiting — a session held only by commands that just wait is told
     onlyWaiting.forget('t1')
     onlyWaiting.check()
     expect(told).toHaveLength(TRIES_BEFORE_IT_GIVES_UP + 1)
+  })
+
+  it('a command known only to be open long after its turn, its state unknown, is named with how long it has run past the turn, never as quiet', async () => {
+    const { told, onlyWaiting } = world([
+      { id: 'c1', kind: 'command', label: 'sleep 9999', state: 'unknown', ageMs: 47 * 60_000 },
+      { id: 'c2', kind: 'command', label: 'npm test', state: 'unknown' }
+    ])
+    onlyWaiting.check()
+    expect(told).toHaveLength(1)
+    expect(told[0][1]).toContain('still running 47 minutes after your turn ended')
+    expect(told[0][1]).toContain('- c1 · sleep 9999')
+    expect(told[0][1]).not.toContain('c2')
+    expect(told[0][1]).not.toContain('CPU')
   })
 
   it('a command written over several lines is named on one line', async () => {

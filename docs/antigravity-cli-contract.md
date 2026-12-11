@@ -1110,6 +1110,22 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - After `/clear` the footer showed no task while the daemon kept running, and
     `ListBackgroundTasks` with the old conversation id still listed it. Ending agy
     (Ctrl+C twice) ended it.
+- **A plain backgrounded command stays open past its turn, with no sign of life on the
+  hooks, and the model can kill it.** Measured 2026-12-10, agy 1.5.28 (linux-arm64),
+  Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
+  `run_command` calls with `WaitMsBeforeAsync: 1000` and no `IsDaemon`
+  (`until [ -f /tmp/never.flag ]; do sleep 15; done` and `while true; do echo tick;
+  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run
+  (AGY_LONG_RESULT).
+  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn:
+    `Stop` says `fullyIdle:false` and the status line's `task_count` is 2. A new plain
+    turn leaves both running.
+  - Nothing on the hooks or the status line tells a quiet command from a printing one:
+    the printing one only grows its `brain/<conv>/.system_generated/tasks/task-N.log`
+    (12, 18, 24 bytes at one tick a time). `ps` reads each one's CPU.
+  - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
+    process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
+    `manage_task`, no `PostToolUse` for the `run_command`.
   - The status line and title scripts (§11) get `task_count`, the conversation's
     background tasks, left out when there are none. With a daemon started: `working`
     without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`

@@ -72,11 +72,12 @@ export function parkedBadge(
     }
     n += 1
     if (p.kind === 'monitor') return `monitor · ${p.label}`
+    const ran = p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`
     if (p.kind === 'waiter')
       return (
-        `waiting · ${p.label}` + (p.quietMs === undefined ? '' : ` · quiet ${shortDur(p.quietMs)}`)
+        `waiting · ${p.label}` + (p.quietMs === undefined ? ran : ` · quiet ${shortDur(p.quietMs)}`)
       )
-    return `server · ${p.label}` + (p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`)
+    return `server · ${p.label}${ran}`
   })
   lines.push(...leftovers.map((p) => `left running · ${leftoverLabel(p)}`))
   const agent = backend ?? AGENT_OF_UNNAMED_OLD_DATA

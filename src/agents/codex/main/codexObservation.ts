@@ -169,6 +169,9 @@ const SERVER_METHODS_OBSERVED = [
   'error'
 ]
 
+// CODEX§4
+const COMMAND_PRINTED = 'item/commandExecution/outputDelta'
+
 // CODEX§3
 function asksTheOwner(method: string): boolean {
   return (
@@ -361,6 +364,8 @@ export class CodexObservation {
   }
 
   wants(direction: 'client' | 'server', { method, replyTo }: CodexFrameHead): boolean {
+    if (method === COMMAND_PRINTED && direction === 'server')
+      return [...this.activities.values()].some((a) => a.kind === 'command' && a.visible)
     if (method !== undefined)
       return direction === 'client'
         ? CLIENT_METHODS_OBSERVED.includes(method)
@@ -782,6 +787,12 @@ export class CodexObservation {
         })
         changed = true
       }
+    } else if (method === COMMAND_PRINTED) {
+      // CODEX§4
+      const id = `command:${owner}:${String(params.itemId)}`
+      if (root === this.threadId && this.activities.get(id)?.visible)
+        this.emit({ type: 'background-printed', ids: [id] })
+      return
     } else if (this.childRoots.get(owner) === root) {
       const child = this.activities.get(`agent:${owner}`)
       if (!child) return

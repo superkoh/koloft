@@ -400,6 +400,33 @@ login, 1 run.**
   strings hold "thread/backgroundTerminals/clean failed in TUI", "/ps to view" and
   "/stop to close"; the TUI's `/ps` and `/stop` were not run.
 
+### A background command's output after its turn, and stopping it
+
+Measured 2026-12-10, codex-cli 0.169.0 on macOS: `codex app-server --stdio` in a temp
+`CODEX_HOME` with an API-key `auth.json`, `sandbox: workspace-write`, an in-process fake
+Responses server that asked for two `exec_command` calls with `yield_time_ms: 1000`
+(`until [ -f <work>/never.flag ]; do sleep 15; done` and `while true; do echo tick; sleep
+20; done`), then ended the turn; 1 short run (40 s) and 1 long run (LONG_RUN_RESULT).
+
+- Both commands are direct children of the app-server process, and outlive
+  `turn/completed`.
+- A command that prints after its turn ended sends
+  `item/commandExecution/outputDelta {threadId, turnId, itemId, delta}` for each print,
+  with the item ID of its `item/started` (`"tick\n"` every 20 s in the long run); the
+  quiet one sends nothing. This is the only per-command sign of life on the wire:
+  `thread/backgroundTerminals/list` answered `osPid: null, cpuPercent: null, rssKb: null`
+  for both on every ask, and its `processId` (e.g. `"88624"`) is the unified-exec session
+  ID, not an OS PID (`ps` showed other PIDs). Not probed: the same list on Linux.
+- A new plain turn on the thread leaves both running and still listed.
+- The model is offered `exec_command`, `write_stdin`, `request_user_input`,
+  `apply_patch`, `view_image`, `get_goal`, `create_goal`, `update_goal`, `tool_search`,
+  `web_search`: no tool that lists or kills background terminals. `write_stdin
+  {session_id: <processId>, chars: "\u0003"}` stops one: the `until` loop ended with exit
+  130 and its item completed `failed`.
+- The same holds over the generated schema (`codex app-server generate-json-schema
+  --experimental`): `CommandExecutionOutputDeltaNotification` is
+  `{threadId, turnId, itemId, delta}`.
+
 ### Schema limits
 
 The 0.153.4 generated schemas declare:

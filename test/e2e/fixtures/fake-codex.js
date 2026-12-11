@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const readline = require('readline')
-const { execFile, spawnSync } = require('child_process')
+const { execFile, spawn, spawnSync } = require('child_process')
 
 const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
@@ -503,6 +503,39 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const [, tool, rest] = ran
         const command = tool === 'koloft' ? `koloft ${rest.trim()}` : rest.trim()
         runTool(tool, command, () => complete(thread, turn))
+        return
+      }
+      // CODEX§4
+      const leftRunning = /^\/bg (.+)$/s.exec(text)
+      if (leftRunning) {
+        const command = leftRunning[1].trim()
+        const item = {
+          type: 'commandExecution',
+          id: 'bg-' + turn.id,
+          status: 'inProgress',
+          command,
+          cwd: thread.cwd,
+          processId: String(process.pid),
+          source: 'unifiedExecStartup'
+        }
+        event('item/started', { threadId: thread.id, turnId: turn.id, item })
+        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
+        child.stdout.on('data', (d) =>
+          event('item/commandExecution/outputDelta', {
+            threadId: thread.id,
+            turnId: turn.id,
+            itemId: item.id,
+            delta: String(d)
+          })
+        )
+        child.on('exit', (code) =>
+          event('item/completed', {
+            threadId: thread.id,
+            turnId: turn.id,
+            item: { ...item, status: code === 0 ? 'completed' : 'failed', exitCode: code }
+          })
+        )
+        setTimeout(() => complete(thread, turn), 120)
         return
       }
       // CODEX§26
