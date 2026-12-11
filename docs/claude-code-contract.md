@@ -890,6 +890,21 @@ Unless a bullet below says more, it is inferred, not checked.
   "the tool ran" is a `tool_result` that is not that rejection. Checked 2026-10-28: the
   sentence is in the CC 2.1.312 binary (`grep -a`), and a real transcript from
   2026-10-20 holds such a rejected `tool_result`.
+  - **Since 2.1.345 a call skipped after a question did not run either.** 2026-12-11, CC
+    2.1.345 darwin-arm64, the TUI in a python pty, a throwaway `HOME`, a stand-in Messages
+    API whose reply held an `AskUserQuestion` and then a Bash `touch`, the question answered
+    with `2` (3 runs; once with the `PermissionRequest` hook answering it): the file was not
+    made, and the transcript has the Bash call's result in a `user` record of its own, as a
+    `content` array holding one `tool_result` with `is_error: true` and a string `content`,
+    `[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had
+    no effects; re-run it if still needed.]`; the record's `toolUseResult` is that same
+    string, with `toolDenialKind: "cancelled"`, `toolLeftForMove: true` and
+    `interruptedBySendNow: true` beside it (§14). The 2.1.345 binaries for darwin-arm64 and
+    linux-arm64 both hold that sentence, and the darwin one (`rg -a`) three more starting
+    `[Tool call skipped: the turn` (ended to deliver the message that follows; was stopped
+    by the check whose denial is on another call in this batch; was ended by the system),
+    each saying the call did not run; those three were read from the binary, not probed.
+    So "the tool ran" is also a `tool_result` that does not begin `[Tool call skipped:`.
 - **A `-p` turn killed as its reply ends is lost the same way on 2.1.323 and 2.1.325.**
   2026-11-14, CC 2.1.323 and 2.1.325 linux-arm64 in Docker with no network, a stand-in
   Messages API: `claude -p --resume <id>` sent `SIGKILL` as the reply ended lost that
@@ -5441,10 +5456,8 @@ below was one run.
   Nothing refused it and it had no effects; re-run it if still needed.]`; one `Stop` came
   after the stand-in's reply. The same when the `PermissionRequest` hook answered the
   question (`allow` with `answers`). So Koloft's `shell-before` never runs for the skipped
-  call and leaves no unpaired entry; but `turnedDown` in `sessionTracker.ts` matches only
-  "The user doesn't want to proceed", so if the transcript holds the same skipped result
-  (seen in the request, not yet in the transcript), the row reports the skipped call as
-  done.
+  call and leaves no unpaired entry. The transcript holds the same skipped result, so the
+  row does not report the skipped call as done (§2).
 - **On 2.1.345 hooks in `--settings` still answer in auto mode, and a plan draws the same
   screen.**
   2026-12-11, the setup above, one run per line. A `PermissionRequest` hook answering an

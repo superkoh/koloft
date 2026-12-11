@@ -793,4 +793,45 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(info?.lastAction).toBe('Ran npm test')
     expect(did).toEqual(['Ran npm test'])
   })
+
+  // CC§2
+  it('the row line never says a command ran that Claude Code skipped because a question in the same reply paused the turn', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const done: string[] = []
+    const did: string[] = []
+    tracker.on('tool-done', (e: { input: { command?: string } }) =>
+      done.push(e.input.command ?? '')
+    )
+    tracker.on('did', (e: { what: string }) => did.push(e.what))
+    tracker.track('tabSkip', cwd)
+    const sid = '66666666-6666-4666-8666-666666666666'
+    const run = (id: string, command: string, s: number): unknown =>
+      said({ type: 'tool_use', id, name: 'Bash', input: { command } }, s)
+    const result = (id: string, s: number, more: object = {}): unknown => ({
+      type: 'user',
+      isSidechain: false,
+      timestamp: at(s),
+      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', ...more }] }
+    })
+    const file = writeJsonl(cwd, sid, [human('earlier', 1)])
+    tracker.bindSession('tabSkip', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabSkip' && x.title === 'earlier')
+    fs.appendFileSync(file, JSON.stringify(run('t1', 'npm test', 30)) + '\n')
+    fs.appendFileSync(file, JSON.stringify(result('t1', 31)) + '\n')
+    await waitFor(tracker, (x) => x.tabId === 'tabSkip' && x.lastAction === 'Ran npm test')
+    fs.appendFileSync(file, JSON.stringify(run('t2', 'touch x', 32)) + '\n')
+    const skipped = {
+      is_error: true,
+      content:
+        '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]'
+    }
+    fs.appendFileSync(file, JSON.stringify(result('t2', 33, skipped)) + '\n')
+    await expect.poll(() => done).toEqual(['npm test', 'touch x'])
+    const info = (tracker as unknown as { list(): SessionInfo[] })
+      .list()
+      .find((x) => x.tabId === 'tabSkip')
+    expect(info?.lastAction).toBe('Ran npm test')
+    expect(did).toEqual(['Ran npm test'])
+  })
 })
