@@ -678,11 +678,41 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     const cleared = world()
     cleared.state.sessionId.set('t1', 'sid-1')
     cleared.stoppedQuietly('t1')
+    cleared.state.sessionId.set('t1', 'sid-2')
     cleared.nudge.forget('t1', true)
     expect(cleared.state.owed).toEqual([])
   })
 
-  it('does not nudge on wake when the session already has an ask or the owner took over while asleep', () => {
+  it('a live tab whose nudge failed or never started a turn is not nudged again when its status moves to idle', async () => {
+    const { state, told, noted, nudge, after, stoppedQuietly, theTellAnswered } = world()
+    state.sessionId.set('t1', 'sid-1')
+    state.takesWhatItIsTold = false
+    stoppedQuietly('t1')
+    after(QUIET)
+    await theTellAnswered()
+    expect(told).toHaveLength(1)
+
+    state.status.set('t1', 'idle')
+    nudge.becameQuiet('t1')
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
+    expect(noted).not.toContain('woke without having asked')
+  })
+
+  it('switching a tab to another session drops the old owed session and does not mark the new one owed', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    state.sessionId.set('t1', 'sid-1')
+    stoppedQuietly('t1')
+    expect(state.owed).toEqual(['sid-1'])
+
+    state.sessionId.set('t1', 'sid-2')
+    nudge.sessionBound('t1', 'sid-2')
+    expect(state.owed).toEqual([])
+    after(10 * QUIET)
+    expect(told).toEqual([])
+  })
+
+  it('does not nudge on wake when the session already has an ask, is not eligible, or the owner took over while asleep', () => {
     const already = world({ lastRunOwed: ['sid-1'] })
     already.state.sessionId.set('t2', 'sid-1')
     already.state.status.set('t2', 'waiting')
@@ -691,6 +721,16 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     already.after(10 * QUIET)
     expect(already.told).toEqual([])
     expect(already.state.owed).toEqual([])
+
+    const ineligible = world({ lastRunOwed: ['sid-3'] })
+    ineligible.state.sessionId.set('t2', 'sid-3')
+    ineligible.state.status.set('t2', 'waiting')
+    ineligible.state.stopped.koloftsOwn = true
+    ineligible.nudge.sessionBound('t2', 'sid-3')
+    ineligible.after(10 * QUIET)
+    expect(ineligible.told).toEqual([])
+    expect(ineligible.state.owed).toEqual([])
+    expect(ineligible.noted).not.toContain('woke without having asked')
 
     const typed = world({ lastRunOwed: ['sid-2'] })
     typed.state.sessionId.set('t2', 'sid-2')

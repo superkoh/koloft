@@ -1105,6 +1105,7 @@ test.describe(() => {
 })
 
 const A_WAKE_THEN_ASK_CASE_TAKES_MS = 300_000
+const NO_NUDGE_BEFORE_SLEEP_MS = 600_000
 const NO_SLEEP_AFTER_RESTART_MS = 600_000
 
 function savedPendingNudges(env: E2EEnv): string[] {
@@ -1132,7 +1133,7 @@ test.describe(() => {
       const home = kind.remote ? machineHome(env) : env.home
       let sessionId = ''
 
-      nudgesAfter(env, NO_SLEEP_AFTER_RESTART_MS)
+      nudgesAfter(env, NO_NUDGE_BEFORE_SLEEP_MS)
       sleepsSoonFromAQuestion(env)
       const first = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
       try {
