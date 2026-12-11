@@ -683,7 +683,7 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     expect(cleared.state.owed).toEqual([])
   })
 
-  it('a live tab whose nudge failed or never started a turn is not nudged again when its status moves to idle', async () => {
+  it('a live tab whose nudge failed or never started a turn is not nudged again on idle or same-session rebind', async () => {
     const { state, told, noted, nudge, after, stoppedQuietly, theTellAnswered } = world()
     state.sessionId.set('t1', 'sid-1')
     state.takesWhatItIsTold = false
@@ -694,22 +694,42 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
 
     state.status.set('t1', 'idle')
     nudge.becameQuiet('t1')
+    nudge.sessionBound('t1', 'sid-1')
     after(10 * QUIET)
     expect(told).toHaveLength(1)
     expect(noted).not.toContain('woke without having asked')
   })
 
-  it('switching a tab to another session drops the old owed session and does not mark the new one owed', () => {
-    const { state, told, nudge, after, stoppedQuietly } = world()
+  it('switching a tab to another session drops the old owed session, resets prior nudge state, and resumes an owed target session', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world({ lastRunOwed: ['sid-3'] })
     state.sessionId.set('t1', 'sid-1')
     stoppedQuietly('t1')
-    expect(state.owed).toEqual(['sid-1'])
+    after(QUIET)
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    expect(told).toHaveLength(1)
 
     state.sessionId.set('t1', 'sid-2')
     nudge.sessionBound('t1', 'sid-2')
-    expect(state.owed).toEqual([])
+    expect(state.owed).toEqual(['sid-3'])
     after(10 * QUIET)
-    expect(told).toEqual([])
+    expect(told).toHaveLength(1)
+
+    state.sessionId.set('t1', 'sid-3')
+    nudge.sessionBound('t1', 'sid-3')
+    after(QUIET)
+    expect(told).toHaveLength(2)
+  })
+
+  it('a woken tab whose status becomes readable without a status event is picked up on check', () => {
+    const { state, told, nudge, after } = world({ lastRunOwed: ['sid-1'] })
+    state.sessionId.set('t2', 'sid-1')
+    state.status.delete('t2')
+    nudge.sessionBound('t2', 'sid-1')
+    state.status.set('t2', 'idle')
+    after(0)
+    after(QUIET)
+    expect(told).toEqual([['t2', ASK_THE_OWNER]])
   })
 
   it('does not nudge on wake when the session already has an ask, is not eligible, or the owner took over while asleep', () => {

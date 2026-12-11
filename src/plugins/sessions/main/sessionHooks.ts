@@ -30,8 +30,8 @@ export function forgetAsksOfEndedTabs(
   }
 ): void {
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.slash.closed(tabId))
-  moments.listen(plugin.id, TAB_EXITED, ({ tabId, sessionGoesOn, crashed }) =>
-    d.nudge.forget(tabId, !sessionGoesOn && !crashed)
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId, sessionGoesOn, unexpected }) =>
+    d.nudge.forget(tabId, !sessionGoesOn && !unexpected)
   )
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.onlyWaiting.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))

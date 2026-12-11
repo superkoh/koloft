@@ -557,9 +557,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
   sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId || undefined,
   alreadyAsking: (tabId) => attention.asksAgainOnceOpened(tabId) || attention.hasAsk(tabId),
-  onOwedChanged: (sessionIds) => {
-    if (!quitCommitted) savePendingNudges(sessionIds)
-  },
+  onOwedChanged: savePendingNudges,
   lastRunOwed: loadLastRunPendingNudges(),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
@@ -881,6 +879,9 @@ function markedSessionsOf(wsPath: string): string[] {
     .flatMap((e) =>
       e.sessionId && workspaceMgr?.workspaceOf(e.sessionId) === wsPath ? [e.sessionId] : []
     )
+}
+function owedSessionsOf(wsPath: string): string[] {
+  return nudge.owedList().filter((id) => workspaceMgr?.workspaceOf(id) === wsPath)
 }
 function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
@@ -3859,7 +3860,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
-    if (!restarting) sessionCommand.tabClosed(tabId)
+    if (!restarting) {
+      sessionCommand.tabClosed(tabId)
+      nudge.forgetSession(sleeper.sessionId)
+    }
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -5021,25 +5025,23 @@ function registerIpc(): void {
   )
   ipcMain.handle(CH.workspace.remove, (_e, p: string) => {
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
-      for (const id of marked) {
-        attention.clearSession(id)
-        nudge.forgetSession(id)
-      }
+      for (const id of marked) attention.clearSession(id)
+      for (const id of owed) nudge.forgetSession(id)
     }
     return r
   })
   ipcMain.handle(CH.workspace.removeConfirmed, async (_e, p: string) => {
     await sessionBackends.beforeWorkspaceRemoved(p)
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
-    for (const id of marked) {
-      attention.clearSession(id)
-      nudge.forgetSession(id)
-    }
+    for (const id of marked) attention.clearSession(id)
+    for (const id of owed) nudge.forgetSession(id)
   })
   ipcMain.handle(CH.palette.savePicture, (_e, dataUrl: unknown) =>
     typeof dataUrl === 'string' ? savePastedPicture(dataUrl) : null

@@ -143,6 +143,19 @@ export class StoppedNudge {
     this.d.note(tabId, 'woke without having asked')
   }
 
+  private resetTab(tabId: string): void {
+    this.noLongerOnTheList(tabId)
+    this.awaitingQuietOnBind.delete(tabId)
+    this.toldAt.delete(tabId)
+    this.startedByANudge.delete(tabId)
+    this.askedInItsTurn.delete(tabId)
+    this.workedAfterAnyQuestion.delete(tabId)
+    this.toldToReport.delete(tabId)
+    this.itsAskIsANudges.delete(tabId)
+    this.turnSeen.delete(tabId)
+    this.toldToAskItsOwnAgain.delete(tabId)
+  }
+
   turnStarted(tabId: string): void {
     this.noLongerOnTheList(tabId)
     this.awaitingQuietOnBind.delete(tabId)
@@ -267,15 +280,14 @@ export class StoppedNudge {
     const prev = this.sessionByTab.get(tabId)
     this.sessionByTab.set(tabId, sessionId)
     if (prev && prev !== sessionId) {
-      this.noLongerOnTheList(tabId)
-      this.awaitingQuietOnBind.delete(tabId)
+      this.resetTab(tabId)
       this.clearOwed(prev)
       this.resumeOwed(tabId, sessionId)
       return
     }
-    if (this.quietSince.has(tabId)) {
-      if (!prev) this.owe(sessionId)
-    } else this.resumeOwed(tabId, sessionId)
+    if (prev === sessionId) return
+    if (this.quietSince.has(tabId)) this.owe(sessionId)
+    else this.resumeOwed(tabId, sessionId)
   }
 
   becameQuiet(tabId: string): void {
@@ -284,6 +296,7 @@ export class StoppedNudge {
   }
 
   ownerTookOver(tabId: string, sessionId?: string): void {
+    if (sessionId) this.sessionByTab.set(tabId, sessionId)
     this.noLongerOnTheList(tabId)
     this.awaitingQuietOnBind.delete(tabId)
     this.clearOwed(sessionId ?? this.sessionOf(tabId))
@@ -291,6 +304,10 @@ export class StoppedNudge {
 
   forgetSession(sessionId: string): void {
     this.clearOwed(sessionId)
+  }
+
+  owedList(): string[] {
+    return [...this.owedSessions]
   }
 
   forgetLastRunGone(stillThere: (sessionId: string) => boolean): void {
@@ -323,19 +340,8 @@ export class StoppedNudge {
   }
 
   forget(tabId: string, dropOwed = false): void {
-    const sessionId = dropOwed
-      ? (this.sessionByTab.get(tabId) ?? this.d.sessionIdOf(tabId))
-      : undefined
-    this.noLongerOnTheList(tabId)
-    this.awaitingQuietOnBind.delete(tabId)
-    this.toldAt.delete(tabId)
-    this.startedByANudge.delete(tabId)
-    this.askedInItsTurn.delete(tabId)
-    this.workedAfterAnyQuestion.delete(tabId)
-    this.toldToReport.delete(tabId)
-    this.itsAskIsANudges.delete(tabId)
-    this.turnSeen.delete(tabId)
-    this.toldToAskItsOwnAgain.delete(tabId)
+    const sessionId = dropOwed ? this.sessionByTab.get(tabId) : undefined
+    this.resetTab(tabId)
     this.sessionByTab.delete(tabId)
     if (dropOwed) this.clearOwed(sessionId)
   }
@@ -349,6 +355,12 @@ export class StoppedNudge {
   }
 
   check(): void {
+    for (const tabId of [...this.awaitingQuietOnBind]) {
+      const status = this.d.statusOf(tabId)
+      if (status !== 'waiting' && status !== 'idle') continue
+      this.awaitingQuietOnBind.delete(tabId)
+      this.resumeOwed(tabId, this.sessionOf(tabId))
+    }
     const now = this.d.now()
     for (const [tabId, since] of this.quietSince) {
       const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)

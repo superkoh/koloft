@@ -99,11 +99,12 @@ describe('what each plugin lets go of when a tab ends', () => {
     }
   })
 
-  it('the nudger drops an owed nudge only when the tab ended by itself, keeping it for sleep, restart, quit or a crash', () => {
+  it('the nudger drops an owed nudge when a tab is closed (even via SIGHUP), keeping it for sleep, restart, quit or an unexpected crash', () => {
     for (const [over, dropped] of [
       [{}, true],
+      [{ crashed: true }, true],
       [{ sessionGoesOn: true }, false],
-      [{ crashed: true }, false]
+      [{ unexpected: true }, false]
     ] as const) {
       const { moments, calls } = wired()
       void moments.announce(TAB_EXITED, exitOf(over))
