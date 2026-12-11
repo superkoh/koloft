@@ -366,7 +366,13 @@ export class DiscordRelay {
     this.quietTexts.set(tabId, left)
     if (quiet || onlyAnsweredANudge) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (!channelId || !reaches || !turn.reply.trim()) return
+    const copies = this.sending.get(tabId)
+    if (!copies) return this.say(channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      copies.then(() => this.say(channelId, turn.reply))
+    )
   }
 
   askerName(tab: string): string {
