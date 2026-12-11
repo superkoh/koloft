@@ -1261,6 +1261,25 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     expect(posts).toHaveLength(2)
   })
 
+  it('a room opened again while a card for a question already answered still waits behind a copy posts the question open now', async () => {
+    let open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    codexAsked(relay, TAB, open)
+    open = { id: 'q2', questions: [{ question: 'Which 2?', options: [{ label: 'A' }] }] }
+    relay.roomOpened(TAB)
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].text).toContain('Which 2?')
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
