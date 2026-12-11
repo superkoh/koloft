@@ -1418,8 +1418,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.syncWakeupPending(run)
     if (replaying) return
     this.publishBackground(run)
-    if (run.remote && myCommands.some(([, c]) => c.shown && c.item.kind === 'server'))
-      this.askCommands(run)
+    const shownTasks = [...myCommands, ...mySchedules].filter(([, t]) => t.shown).length
+    if (run.remote && taskCount !== undefined && taskCount < shownTasks) this.askCommands(run)
   }
 
   private backgroundTasksOf(
@@ -1428,7 +1428,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { api, remote } = run
     if (api) return (id) => api.backgroundTasks(id)
     if (remote)
-      return (id) => agyBackgroundTasks(this.deps.remote.machine(remote.host), remote.tmuxName, id)
+      return async (id) =>
+        (await agyBackgroundTasks(this.deps.remote.machine(remote.host), remote.tmuxName, id)).map(
+          ({ startTime: _onTheMachinesClock, ...task }) => task
+        )
     return undefined
   }
 
@@ -1447,17 +1450,16 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const conversations = new Set([...asked].map((id) => id.split('/')[0]))
     if (!conversations.size) return
     run.askingCommands = true
-    void Promise.all(
-      [...conversations].map((id) => backgroundTasks(id).then((tasks) => ({ id, tasks })))
-    )
+    const ids = [...conversations]
+    void Promise.allSettled(ids.map((id) => backgroundTasks(id)))
       .then((lists) => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop) return
-        for (const { id, tasks } of lists) this.applyApiTasks(run, id, tasks, false, true, asked)
+        lists.forEach((list, i) => {
+          if (list.status === 'fulfilled')
+            this.applyApiTasks(run, ids[i]!, list.value, false, !run.remote, asked)
+          else if (ids[i] === pruneDeclinedFor) this.pruneUnconfirmedTasksFor(run, ids[i]!)
+        })
         this.publishBackground(run)
-      })
-      .catch(() => {
-        if (!pruneDeclinedFor || this.runs.get(run.tabId) !== run || run.explicitStop) return
-        if (this.pruneUnconfirmedTasksFor(run, pruneDeclinedFor)) this.publishBackground(run)
       })
       .finally(() => {
         run.askingCommands = false
@@ -1537,7 +1539,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
     }
     const canDrop = (id: string, shown: boolean): boolean =>
-      !live.has(id) && (shown || (dropUnshown && (!asked || asked.has(id))))
+      !live.has(id) && (!asked || asked.has(id)) && (shown || dropUnshown)
     const deadCommands = commandsOf(run, conversationId)
       .filter(([id, c]) => canDrop(id, c.shown))
       .map(([id]) => id)

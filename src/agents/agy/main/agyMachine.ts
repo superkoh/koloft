@@ -79,7 +79,8 @@ export async function agyBackgroundTasks(
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
   if (r.code !== 0) throw new Error(problemOf(r))
-  return backgroundTasksIn(JSON.parse(r.stdout.toString('utf8')), conversationId)
+  const lastLine = r.stdout.toString('utf8').trim().split('\n').pop() ?? ''
+  return backgroundTasksIn(JSON.parse(lastLine), conversationId)
 }
 
 export async function agyConversationTitle(
