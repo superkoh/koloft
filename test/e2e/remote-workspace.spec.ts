@@ -1560,6 +1560,46 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  test('a background command on the machine that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it, then is parked with how long it has been quiet, as on a local tab', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS = 6_000
+    const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(
+      2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_HEARTBEAT_MS
+    )
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_CASE_MS)
+      )
+      const peer = path.join(machineHome(env), 'fake-claude-peer.jsonl')
+      const timesTold = (): number =>
+        fs.existsSync(peer)
+          ? fs.readFileSync(peer, 'utf8').split('These background commands').length - 1
+          : 0
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(oneStillRunning(row)).toBeVisible({ timeout: 60_000 })
+      await expect.poll(timesTold, { timeout: 90_000 }).toBe(1)
+      const badge = row.locator('.ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · npm test · quiet <1m')
+      await page.keyboard.press('Escape')
+      expect(timesTold()).toBe(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CC§8
   test('a wakeup Claude on the machine scheduled for itself (a /loop) shows on the row as its schedule and prompt, and goes once a turn-end lists none', async ({
     env

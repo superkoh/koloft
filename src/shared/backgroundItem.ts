@@ -5,6 +5,7 @@ export function idleTeammateCount(item: Pick<BackgroundItem, 'label'>): number {
 }
 
 export function parkedItemName(item: Pick<BackgroundItem, 'kind' | 'label'>): string {
+  if (item.kind === 'waiter') return `waiting · ${item.label}`
   if (item.kind !== 'teammate') return `${item.kind} · ${item.label}`
   const k = idleTeammateCount(item)
   return `${k} teammate${k === 1 ? '' : 's'} idle`
