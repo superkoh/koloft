@@ -202,7 +202,8 @@ export class DiscordRelay {
     this.held.delete(tab)
     const askedIn = this.d.askChannelOf(tab)
     const queued = this.queuedCards.get(tab) ?? []
-    if (queued.some((card) => card.channelId === askedIn && card.stillAsked())) return
+    const queuedStillAsks = queued.some((card) => card.channelId === askedIn && card.stillAsked())
+    if (this.d.asks.askNow(tab) && queuedStillAsks) return
     this.posted.delete(tab)
     this.unreadable.delete(tab)
     this.postOpenAsk(tab)

@@ -1280,6 +1280,20 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     expect(posts[0].text).toContain('Which 2?')
   })
 
+  it('a room opened again after the session stopped waiting drops the card Koloft could not read that still waited behind a copy', async () => {
+    let waits = true
+    const { relay, posts } = setup({}, [], { inRoom: () => true, awaitsInput: () => waits })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.asksUnreadably(TAB)
+    waits = false
+    relay.roomOpened(TAB)
+    sent()
+    const A_STALE_CARD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_STALE_CARD_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
