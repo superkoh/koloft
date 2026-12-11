@@ -3,6 +3,7 @@ import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { str } from '@core/whatItDid'
@@ -262,6 +263,7 @@ interface OpenClaudeAsk {
 
 export interface ClaudeAskDeps {
   regDir(): string
+  permissionClass(tabId: string): ModeClass
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
@@ -504,6 +506,44 @@ export class ClaudeAsks implements AgentAsks {
     if (!drawn) return
     drawn.answeredAt = Date.now()
     if (drawn.hook && this.asks.get(tab)?.hook === drawn.hook) this.answerHook(tab, {})
+  }
+
+  // CC§13 CC§14
+  async closeItsQuestionsForAMessage(
+    tab: string,
+    s: AskServices,
+    from: ModeClass
+  ): Promise<boolean> {
+    if (from !== this.d.permissionClass(tab)) return false
+    const ask = this.openAsk(tab)
+    const untouched =
+      ask?.payload.tool_name === 'AskUserQuestion' &&
+      !ask.typing &&
+      ask.typedAt === undefined &&
+      !s.ownerTouchedSince(ask.at)
+    if (!ask || !untouched) return false
+    if (ask.hook) {
+      this.answerHook(tab, decision({ behavior: 'deny', interrupt: true }))
+      return true
+    }
+    if (s.turnOver() && !s.awaitsInput()) return false
+    const startedAt = Date.now()
+    ask.typedAt = startedAt
+    ask.typing = true
+    try {
+      const pressed = await s.type(
+        [ESC],
+        () => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
+      )
+      if (pressed) ask.keysSent = true
+      else ask.typedAt = undefined
+      return pressed
+    } catch {
+      ask.typedAt = undefined
+      return false
+    } finally {
+      ask.typing = false
+    }
   }
 
   askGone(tab: string, closed: boolean): void {

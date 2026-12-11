@@ -39,6 +39,7 @@ export interface SessionsBridge {
     leftovers(): Promise<Record<string, LeftoverProcess[]>>
     onLeftovers(cb: (leftovers: Record<string, LeftoverProcess[]>) => void): () => void
     stopLeftover(sessionId: string, pid: number): Promise<boolean>
+    stopBackground(tabId: string, itemId: string): Promise<string | null>
     ports(tabId: string): Promise<ListeningPort[] | null>
     search(searchId: number, term: string): void
     onSearchHits(cb: (found: SessionSearchHits) => void): () => void
@@ -87,6 +88,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
     leftovers: () => ipc.invoke(CHANNELS.leftovers),
     onLeftovers: (cb) => ipc.listen(CHANNELS.leftovers, cb),
     stopLeftover: (sessionId, pid) => ipc.invoke(CHANNELS.stopLeftover, sessionId, pid),
+    stopBackground: (tabId, itemId) => ipc.invoke(CHANNELS.stopBackground, tabId, itemId),
     ports: (tabId) => ipc.invoke(CHANNELS.ports, tabId),
     search: (searchId, term) => ipc.send(CHANNELS.search, searchId, term),
     onSearchHits: (cb) => ipc.listen(CHANNELS.searchHits, cb),

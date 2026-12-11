@@ -29,13 +29,16 @@ import {
   IconPin,
   IconPlus
 } from '../icons'
-import type { BackendId, HostId, MachineState, SessionRow } from '@shared/types'
+import type { BackendId, BackgroundItem, HostId, MachineState, SessionRow } from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
   askedBeforeItStopped,
+  backgroundStopKey,
+  stopButtonLabel,
+  type BackgroundStop,
   unreadMarkClass,
   endedTabOf,
   everyWorkspaceRows,
@@ -538,6 +541,7 @@ function SidebarFloating({
   const [parkedPop, setParkedPop] = useState<{ rowId: string; left: number; top: number } | null>(
     null
   )
+  const [backgroundStops, setBackgroundStops] = useState<Record<string, BackgroundStop>>({})
   const freshBusy = useRef(false)
   const setFreshBusy = useCallback((busy: boolean) => {
     freshBusy.current = busy
@@ -571,10 +575,31 @@ function SidebarFloating({
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
 
-  const parkedFor = (row: SessionRow): ReturnType<typeof sessionActivityBadge> => {
+  const parkedFor = (row: SessionRow) => {
     const tabId = rowLookups(sessions, storeTabs, []).tabOf(row)
     const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-    return sessionActivityBadge(sess, leftovers[row.id])
+    return { tabId, badge: sessionActivityBadge(sess, leftovers[row.id]) }
+  }
+
+  useEffect(() => {
+    const listed = new Set(
+      sessions.flatMap((s) => (s.background ?? []).map((b) => backgroundStopKey(s.tabId, b.id)))
+    )
+    setBackgroundStops((all) => {
+      const kept = Object.entries(all).filter(([key]) => listed.has(key))
+      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept)
+    })
+  }, [sessions])
+
+  const stopBackground = (tabId: string, item: BackgroundItem): void => {
+    const key = backgroundStopKey(tabId, item.id)
+    const settle = (stop: BackgroundStop): void =>
+      setBackgroundStops((all) => ({ ...all, [key]: stop }))
+    settle({ state: 'stopping' })
+    window.api.sessions.stopBackground(tabId, item.id).then(
+      (why) => settle(why ? { state: 'failed', why } : { state: 'stopped' }),
+      (error: unknown) => settle({ state: 'failed', why: String(error) })
+    )
   }
 
   const menuItemCount = (t: MenuTarget): number =>
@@ -920,8 +945,10 @@ function SidebarFloating({
   const renderParked = (): JSX.Element | null => {
     if (!parkedPop) return null
     const row = rows.flatMap((w) => w.rows).find((r) => r.id === parkedPop.rowId)
-    const badge = row ? parkedFor(row) : null
-    if (!badge) return null
+    const parked = row ? parkedFor(row) : null
+    const badge = parked?.badge
+    if (!parked || !badge) return null
+    const { tabId } = parked
     return (
       <div
         className="tbu-pop parked"
@@ -940,6 +967,28 @@ function SidebarFloating({
         </div>
         <div className="tbu-sep" />
         <div className="tbu-row parked-hint">{badge.hint}</div>
+        {tabId &&
+          badge.stoppable.map((item) => {
+            const stop = backgroundStops[backgroundStopKey(tabId, item.id)]
+            const stopping = stop?.state === 'stopping' || stop?.state === 'stopped'
+            return (
+              <Fragment key={item.id}>
+                <button
+                  className="tbu-act"
+                  title={item.label}
+                  disabled={stopping}
+                  onClick={() => stopBackground(tabId, item)}
+                >
+                  {stopping ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
+                </button>
+                {stop?.state === 'failed' && (
+                  <div className="tbu-row">
+                    <div className="fx-note warn">{stop.why}</div>
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         {(leftovers[parkedPop.rowId] ?? []).map((p) => (
           <button
             key={p.pid}

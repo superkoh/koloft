@@ -89,6 +89,13 @@ Schema availability is distinguished from behavior actually seen on the wire.
 - The TUI made its own `config/read` and `account/read` requests through the relay.
   Reading history through a different app-server is not evidence that it subscribes
   to a running TUI's events.
+- **On 0.177.1 every turn object carries `clientTurnId`.** 2026-12-11, codex-cli 0.175.0
+  and 0.177.1, a Node client on `app-server --stdio`, a stand-in Responses server: the
+  `turn` in `turn/completed` and in `thread/turns/list` gained the key `clientTurnId`
+  (`null`, as Koloft sends none; openai/codex#65807, #66236). On 0.175.0 the key is not
+  there at all; §7's 0.175.0 entry, which had read the missing key as `null`, now says
+  so. The experimental `thread/turns/list` rows also gained `metadata`.
+  The other turn keys and every notification kind Koloft reads stayed the same (§7).
 - **Checked on 2026-09-25 with the standalone 0.153.4 binary**, in a Python PTY at
   120×40, with a fresh `CODEX_HOME` holding only a trusted folder, a test provider on
   an unused localhost port, and a `version.json` whose `latest_version` was `0.156.1`
@@ -399,6 +406,78 @@ login, 1 run.**
   `failed` with `exitCode: -1`, the process was gone and the list was empty. The binary's
   strings hold "thread/backgroundTerminals/clean failed in TUI", "/ps to view" and
   "/stop to close"; the TUI's `/ps` and `/stop` were not run.
+- **`thread/backgroundTerminals/terminate {threadId, processId}` stops one command and
+  starts no turn.** Measured 2026-12-10 on Codex 0.169.0 (darwin-arm64), `codex
+  app-server --stdio` with a fake Responses provider, `initialize` with `experimentalApi:
+  true`, two background commands in one thread; 1 run. The `processId` on the command's
+  `item/started` (`"61024"`) is the one the list gives. Terminate answered `{terminated:
+  true}`, at once came that item's `item/completed` with `status: "failed"`, `exitCode:
+  -1`, the process was gone, the list held only the other command, which kept running, and
+  the provider got no request after it (no new turn). The same call again answered
+  `{terminated: false}`; a thread id the server does not know answered error `-32600`. The
+  method, like `thread/queue/add` (§17), is in the `--experimental` schema only. Not
+  probed: the call over Koloft's relay or a remote tab, and a command of a child agent's
+  thread.
+
+### A background command's output after its turn, and stopping it
+
+Measured 2026-12-10, codex-cli 0.169.0 on macOS: `codex app-server --stdio` in a temp
+`CODEX_HOME` with an API-key `auth.json`, `sandbox: workspace-write`, an in-process fake
+Responses server that asked for two `exec_command` calls with `yield_time_ms: 1000`
+(`until [ -f <work>/never.flag ]; do sleep 15; done` and `while true; do echo tick; sleep
+20; done`), then ended the turn; 1 short run (40 s) and 1 long run (31 min,
+`thread/backgroundTerminals/list` and `ps` read every 5 min).
+
+- Both commands are direct children of the app-server process, and outlive
+  `turn/completed`: both were alive and listed at 31 min, `ps` pcpu 0.0 each.
+- A command that prints after its turn ended sends
+  `item/commandExecution/outputDelta {threadId, turnId, itemId, delta}` for each print,
+  with the item ID of its `item/started` (`"tick\n"` every 20 s in the long run); the
+  quiet one sends nothing. This is the only per-command sign of life on the wire:
+  `thread/backgroundTerminals/list` answered `osPid: null, cpuPercent: null, rssKb: null`
+  for both on every ask, and its `processId` (e.g. `"88624"`) is the unified-exec session
+  ID, not an OS PID (`ps` showed other PIDs). Not probed: the same list on Linux.
+- A new plain turn on the thread leaves both running and still listed.
+- The model is offered `exec_command`, `write_stdin`, `request_user_input`,
+  `apply_patch`, `view_image`, `get_goal`, `create_goal`, `update_goal`, `tool_search`,
+  `web_search`: no tool that lists or kills background terminals. `write_stdin
+  {session_id: <processId>, chars: "\u0003"}` stops one: the `until` loop ended with exit
+  130 and its item completed `failed`.
+- The same holds over the generated schema (`codex app-server generate-json-schema
+  --experimental`): `CommandExecutionOutputDeltaNotification` is
+  `{threadId, turnId, itemId, delta}`.
+
+### Stopping a background command on 0.177.1
+
+Measured 2026-12-11, codex-cli 0.175.0 and 0.177.1 (darwin-arm64 npm packages), `codex
+app-server --stdio` in a throwaway `CODEX_HOME` with Koloft's server `-c` list, a stand-in
+Responses server whose model ran one `exec_command` with `yield_time_ms: 1000`: `trap 'echo
+TERM >> <file>; exit 7' TERM` (and the same for HUP and INT), then `while true; do echo
+tick; sleep 1; done`; 1 run per cell.
+
+- **Unchanged:** the item starts `inProgress` with `source: "unifiedExecStartup"` and a
+  `processId`, the turn completes while it runs, `item/commandExecution/outputDelta`
+  comes once a second after that with the same `itemId`, and
+  `thread/backgroundTerminals/list` gives the same entry (`osPid`, `cpuPercent`, `rssKb`
+  all `null`).
+- **`terminate` still stops it hard**: on both builds the command was gone in about 20 ms,
+  its trap did not run, and the item completed `failed` with `exitCode: -1`; no new turn.
+- **`clean` now asks first (openai/codex#66235)**: on 0.177.1 the TERM trap ran and the
+  item completed `failed` with the command's own `exitCode: 7`; on 0.175.0 no trap ran
+  and the exit code was `-1`.
+- **When the app-server itself ends** (stdin closed, SIGTERM or SIGHUP) the command was
+  gone in 23–420 ms on both builds and its trap did not run.
+- **The model's note on running commands is shorter (openai/codex#66229).** While a
+  command runs, the next turn's request holds a `developer` message before the prompt:
+  on 0.175.0 a paragraph ending `<id>: running`, on 0.177.1 the one line
+  `<command_sessions>running <id></command_sessions>`.
+
+Koloft's Stop button sends `terminate` (still `-1`) and never `clean`, and drops the row on
+any `failed` item; it reads `exitCode` only in `itemFinished` (a `failed` command with an
+exit code above 0 counts as finished) and never reads that note, so its Stop button sees
+no change. The TUI's own `/stop` (§4 above) may send `clean`; if it does, a stopped
+command now completes `failed` with an exit code above 0 and `itemFinished` counts it as
+finished, where `-1` did not (inferred, not checked: `/stop` was not run in a tab).
 
 ### Schema limits
 
@@ -546,7 +625,7 @@ archived afterwards.
 ## 7. Rechecking a CLI upgrade
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
-0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0 or 0.175.0. Koloft
+0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0 or 0.177.1. Koloft
 keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
 `src/agents/codex/main/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
 treats every version up to that line as verified (`verified` in
@@ -1165,8 +1244,9 @@ six `usage` keys; the same rollout record types and counts for the real turn), 1
 `auth.json` byte-identical after the real turn and after Assist's one-shot; `login
 status` "Logged in using ChatGPT"; Assist's one-shot, there), 16 (there), 17 and 33 (a
 `thread/queue/add` during a turn started the next turn 4 ms after the first ended on both
-builds, `clientId` kept; `turn.clientTurnId` was `null` on both, so openai/codex#65369
-showed nothing on this path; a trusted UserPromptSubmit hook's `additionalContext`,
+builds, `clientId` kept; `turn` had no `clientTurnId` key on 0.175.0 (§1; 0.174.0
+inferred, not checked), so
+openai/codex#65369 showed nothing on this path; a trusted UserPromptSubmit hook's `additionalContext`,
 `developer_instructions` and the `koloft` skill's description from
 `skills/extraRoots/set` reached every model request on both), 19 and 32 (a turn
 interrupted with `turn/interrupt` ends `interrupted`, and the next request still carries
@@ -1219,6 +1299,195 @@ machine passed. The real-Codex Playwright MCP case (§26) passed 1 of 1 with
 `@playwright/mcp@0.0.83`. Nothing here breaks a Koloft tab, but `/status` is still the
 0.174.0 modal, so `TESTED_CODEX_LINE` stays at 0.173 while issue #2926 (`/status`) is
 open.
+
+On 0.177.1 (2026-12-11, against 0.175.0; the app-server, `exec`, hooks and login side.
+0.176.0, 0.176.1 and 0.177.0 were not run on their own: 0.177.1 holds all their changes,
+and 0.176.1 and 0.177.1 add only build fixes, inline-audio token counts and a TUI
+safety-buffer fix (`gh` compare of the tags). One throwaway `CODEX_HOME` and `HOME` per
+probe, the native binary of each npm package (darwin-arm64), a Node client on `codex
+app-server --stdio` with Koloft's `initialize` and Koloft's server `-c` list, a stand-in
+Responses server for most turns (models `gpt-5`, `gpt-6.2-sol` and `gpt-6-luna` by name),
+and, with a copied ChatGPT login holding a dummy refresh token, real `gpt-6-luna` and
+`gpt-6.1-sol` turns at
+effort `low`, Assist's exact one-shot, `model/list` and the account reads; one run per
+cell unless said): **across all 678 `--help` pages one line differs**: `--output-schema`
+gains ". Not supported with review" (openai/codex#65650), on the pages of `exec`, its
+`fork`, `resume` and `review`, and `e`; `codex --help`, `app-server --help`, `resume --help` and `login
+--help` are byte-identical. `features list` adds, `stable true`,
+`defer_async_user_messaging`, `defer_goal_tools`, `hide_model_catalog_in_context` and
+`model_catalog_lookup`, and, `under development false`, `code_mode_schema_composition`,
+`compress_skill_paths`, `config_tools`, `defer_current_time_tool`,
+`defer_environment_context`, `guardian_audio_transcription`,
+`omit_tool_namespace_descriptions` and `tui_dots`; `command_sessions_world_state` goes
+from `removed false` to `stable true`, `model_catalog_in_context` and
+`omit_skill_descriptions` from `under development false` to `stable true`, and
+`tui_multi_backend` from `under development` to `experimental` (still off);
+`default_mode_request_user_input` is still `under development false`. `app-server
+generate-json-schema` keeps every notification and server request (88 and 10) and every
+plain client method (110); the experimental schema adds three client methods (191 to
+194): `thread/environment/attach` (openai/codex#66381), `thread/metadata/list`
+(openai/codex#66420) and `fs/createUniqueDirectory` (openai/codex#66359), none of which
+Koloft calls. Field changes Koloft does not read: `Turn.clientTurnId` (§1), the
+`metadata` of a `thread/turns/list` row, three new `PlanType` values (`hc_consumption`,
+`law`, `finserv`; openai/codex#66340), `McpServerStatus.httpUrl` (openai/codex#65748),
+`ConfigRequirements.allowedModelProviders`, an OTel `gateway` exporter
+(openai/codex#66513) and, experimental, `useSearchMcp` on thread start, resume and fork
+(openai/codex#65815). What changed for Koloft: **the waiting question tool is no longer in
+plain view** for the catalog models (with a real login too). Told to use it, a real
+`gpt-6.1-sol` called the waiting tool on 0.175.0 (1 run) and `request_user_input_async` on
+0.177.1 (1 run), and `gpt-6-luna` on 0.177.1 called `request_user_input_async` 2 of 2; on
+0.177.1 no question reached the client (§20, issue #3333); **the model no longer gets
+skill descriptions** (§17, issue #3334); `thread/backgroundTerminals/clean` now sends SIGTERM first and the
+model's note on running commands is one line (§4); `codex exec` with no login fails in
+0.3 s instead of after 15 s of retries (§15); and `command/exec` with `tty: true` in a
+folder that does not exist now answers "failed to spawn command: No such file or
+directory" where 0.175.0 answered exit code 0 with no output (openai/codex#65872; the
+same request without `tty` failed the same way on both, and `thread/start` in such a
+folder succeeds on both). Measured again, the same on both builds: sections 1
+(`initialize` keys; `thread/start`'s 14 keys and 34 keys per thread; the same set of
+notification kinds for a text turn, a command turn, a command turn whose approval was
+accepted, an `apply_patch` through `exec_command`, a queued message and an interrupted
+turn, every frame read the same, so the one-parse change of openai/codex#65596 showed
+nothing; `thread/list` with Koloft's `archived` and `sourceKinds`, the same four keys and
+34 keys per row), 3 and 11 (`approvalsReviewer` `user` on every `thread/start`, the stand-in
+and the real login alike, as openai/codex#66480 says; `item/commandExecution/requestApproval`
+with the same 12 param keys; a `cancel` answer ends the turn `interrupted` with the command
+`declined`; `turn/interrupt` while the approval is open answers `{}`, then the command's
+`item/completed` `declined`, one `serverRequest/resolved` and the turn `interrupted`, so
+openai/codex#66464 and #66231 showed nothing on these paths; a `requestUserInput` answer
+reached the model on both), 4 (there), 5 (the host killed with
+SIGKILL took the app-server in 52–53 ms and its `command/exec` `sleep` in 71–72 ms;
+SIGTERM ends `--stdio` with code 0 in 3–4 ms, SIGHUP by the signal in 2–3 ms; stdin
+closed ends it with code 0 in about 30 ms; the npm `.bin/codex` still `execve`s into the
+native binary), 13 (`model/list` the same eight models, `gpt-6.2-sol` the default;
+`token_usage_record` the same nine keys and six `usage` keys on 0.177.1's real turn;
+0.175.0's real turn in that probe hit "Selected model is at capacity", so its record was
+not compared), 15 (`account/read` and `account/rateLimits/read` the same keys for a ChatGPT
+login, plan `pro`; `auth.json` byte-identical after every real turn and one-shot; `login
+status` "Logged in using ChatGPT"; `login --with-api-key` the same; Assist's one-shot on
+0.177.1 printed `ROUTED` and no warning on stderr, so
+openai/codex#66514's `never` warning does not show for its `read-only` run and
+openai/codex#65651 and #66219 changed nothing it reads), 17 and 33 (a
+`thread/queue/add` during a turn started the next turn 2–4 ms after
+the first ended, `clientId` kept; `developer_instructions` and a trusted
+UserPromptSubmit hook's `additionalContext` reached every model request on both; skill
+descriptions, there), 19 and 32 (an interrupted turn ends `interrupted`, and the next
+request still carries `<turn_aborted>`), 20 (there), 24 (a rollout copied into an empty
+home, read by a new app-server: `thread/search` found it, while
+`thread/searchOccurrences`, `thread/turns/list {limit: 1}` and `thread/read
+{includeTurns: true}` gave nothing, until a `thread/resume` after which all four found
+it; the same on both builds, so openai/codex#66404 changed nothing Koloft reads; for a
+thread written in the same home, `thread/turns/list {limit: 1}` and `thread/read` gave
+its turns on the live server and on a new one), 26 (an MCP server named in
+`config.toml` got only `HOME`, `LANG`, `PATH`, `__CF_USER_TEXT_ENCODING` and the two
+`env_vars` names Koloft passes, not `KOLOFT_TAB_ID` or `KOLOFT_TAB_PASS`;
+`mcpServerStatus/list` adds `httpUrl` on 0.177.1), 27 (Koloft's hooks list with the same
+18 keys, `timeoutSec` 600 and the same hashes, so a trust Koloft wrote still holds;
+SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, a blocked Stop then a
+second Stop with `stop_hook_active: true`, and SessionEnd when stdin closes, with the same
+stdin keys per event; a command that needed approval and was cancelled or interrupted
+gets a PreToolUse and no PostToolUse on both, so openai/codex#65714 changed nothing for
+Koloft's hooks; the Pre and Post pair of a shell command still share `tool_use_id` and
+the Post hook still gets `tool_response`, so openai/codex#66517, which drops
+hook-controlled arguments from the model's metadata, took nothing Koloft's hooks read; a
+UserPromptSubmit hook's `additionalContext`, `systemMessage` and plain stdout reach
+`hook/completed` and the model the same way on both, so openai/codex#65814 showed
+nothing on the app-server side), and 38 (the model's command
+saw `KOLOFT_TAB_ID`, `KOLOFT_PORT_OFFSET`, `KOLOFT_CODEX_REPLY_LANGUAGE` and the same
+`CODEX_*` names, after openai/codex#66442's shell change too). Not reached: real
+`gpt-6-luna` turns on 0.175.0 (3 tries) and 3 of 4 real `gpt-6.1-sol` tries on 0.177.1, all "Selected model is at capacity" (issue #3277);
+device-code sign-in (openai/codex#66372; it needs a real sign-in, and `login
+--help` did not change); `thread/environment/attach`, `thread/metadata/list` and
+`fs/createUniqueDirectory`; steering during compaction (openai/codex#66531); the `exec
+--json` changes (openai/codex#65606, #66223), as Assist reads plain stdout; a real model
+opening a skill from its name alone; remote hook input in chunks (openai/codex#65892,
+the machine side); MCP servers that reject discovery (openai/codex#65734, #65753,
+#65754, #65755; the probe's MCP server answered `initialize`); long MCP results in
+paged history (openai/codex#66519), the one-query search change (openai/codex#65662,
+whose answers were the same) and rollout compression after an interruption
+(openai/codex#66215) beyond the reads above; a TUI answer routed to one of several
+prompts (openai/codex#66197, #66206; the TUI side); per-step tool limits and
+notification filters, which Koloft does not send (openai/codex#66530, #65730); the
+project-instruction timeout (openai/codex#66435, #66604); `apply_patch` working-folder
+checks (openai/codex#66440; the stand-in model got no `apply_patch` tool); and 0.161.0
+(the minimum). Not
+re-run: `config/read`. The four real-CLI e2e specs (`agent-tools-real-smoke`,
+`cron-real-smoke`, `conductor-ssh-lab`, `remote-ssh-lab`) ran with 0.177.1 on the Mac,
+`--workers=1`: every case that runs Codex against a stand-in model passed (E-SSH-24 and
+E-SSH-58 on the Linux lab machine among them), and none of the 12 cases that need a real
+OpenAI turn passed: the two rollouts read stalled after a prompt, and a `codex exec` run
+beside them logged `retrying response stream … error_kind="server_overloaded"` (issue
+#3277). So the real-model e2e cases did not run on this build. 0.177.1 breaks a Koloft
+tab's questions (issue #3333), so `TESTED_CODEX_LINE` stays 0.173.
+
+TUI and remote, on 0.177.1 (2026-12-11, against 0.175.0; the native binary of
+each npm package, a throwaway `HOME` and `CODEX_HOME` per run; the TUI in a python pty
+with `pyte` running Koloft's TUI argv as in the 0.175.0 entry, but on Koloft's own shape
+of server: a Node relay listening on a unix socket under `/tmp` in front of `app-server
+--stdio` of the same build with Koloft's server `-c` list (the status line,
+`sandbox_workspace_write.network_access=true`, `developer_instructions`,
+`features.default_mode_request_user_input=true`; no hooks), logging every frame; a
+stand-in Responses server, model `gpt-6.2-sol`; the pty answering as xterm.js does and
+leaving `?u` unanswered; the workspace a git repository with a staged, an unstaged and an
+untracked change; 120×40 unless said; one run per cell): no key, byte or screen a Koloft
+tab reads or sends changed (the server side's question and skill changes are above). **`--help` is byte-identical** for `codex`, `resume`, `fork`,
+`app-server`, `app-server proxy` and `exec-server`, as above. So Koloft's lists of
+subcommands without a TUI and of flags that take a value (§18) still match. **Every `-c`
+key Koloft gives the TUI is still accepted** (the TUI started with all of them), and
+`codex -c koloft_made_up_key=true features list` still stops with "unknown configuration
+field" (§18). `tui_workspace` stays `stable true` (Koloft turns it off) and
+`default_mode_request_user_input` stays under development `false` (Koloft turns it on).
+`tui.vim_mode_default` defaults to `false` (read from `codex-rs/config/src/types.rs` at
+`rust-v0.177.1`), so the Vim counts and bindings of openai/codex#66562 and #66588 do
+not reach a tab, and Koloft sets no `tui.keymap`, so the row-scroll keys of
+openai/codex#65774, unbound by default, do not either. Measured again, the same on both
+builds: sections 8 (the footer the same but the version at 100×30, 120×40 and 160×40,
+`probe-branch` from the repository, a long folder path wrapped onto more rows the same
+way on both, openai/codex#66479 not seen), 18 (above), 20 and 37 (a question from the
+stand-in's `request_user_input` call drew "Which color?", wrote
+`state=blocked:app=codex:kind=question`, and a typed `2` answered it; the same on
+`resume <id>`; whether a real model still calls that tool is the change above, §20),
+21 (Koloft's Ctrl-E Ctrl-U, text, Esc, CR ran `/status` and `/diff` as
+typed and sent nothing to the model; `/status` is still the three-tab modal (Overview,
+Configuration, Session) with Limits "not available for this account"; `/diff` draws
+`Staged` then `Unstaged and untracked` and closes with `q`, not Esc; after them `/stat`
+with Esc before CR drew "Unrecognized command"; Tab completion changed, there), 23 and
+36 (a bracketed paste then two LF and a note, and a lone LF, wait for CR and go as one
+message; text and CR in one write, and `first` CR `second`, send at once with the key,
+`second` left in the composer; a typed letter shows in about 5 ms with Koloft's
+`disable_paste_burst=true`; without it, changed, there), 25 (raw Ctrl+C clears a composer
+with text and quits an empty one; Ctrl+D does nothing with text and quits an empty one,
+exit code 0), 34 (a TUI whose `app-server --listen` was SIGKILLed drew "Reconnecting to
+server… (0s)", and with a new app-server on the same socket path it rejoined 0.94 s after
+the restart on 0.177.1 and 0.93 s on 0.175.0, and sent the next prompt), 35 (the same
+seven OSC 8 links for three markdown links and a bare address; `app.ts
+(src/app.ts:42:5)` drawn the same; the same on `resume <id>`), 37 (the mode and question
+bytes at start identical; every question over a whole run the same in kind and count: at start `?u`,
+`8$p`, `?1007$p`, DA1, `6n`, OSC 10 and 11, then `6n` once per resize and DA1 at exit;
+OSC 7501 `idle`, `working`, `done`, `blocked:…:kind=question` and `clear` the same and
+in the same order; the escape bytes at exit identical, the text after them changed,
+there; no OSC 7577 in Koloft's shape, there) and 42 (a one-row shrink and the size put
+back sent only `?2026h/l` and `?25h/l` and asked `6n` twice, 8,746 bytes on both, no
+terminal mode again).
+The number of synchronized redraws (`?2026h`) per step differed by at most three either
+way, so the coalesced frames of openai/codex#66061 were not told apart here. `/new`
+sent `thread/start` then `thread/unsubscribe` of the old thread in the same order on
+both; 0.177.1's `thread/start` from the TUI adds `useSearchMcp: null`, which Koloft
+passes through unread. On the remote side (§16) a Mac TUI of each build reached a Linux
+app-server of the same build in the e2e lab image and ran a stand-in turn. Not reached
+on 0.177.1: pasting several copied image files (openai/codex#66122; Codex reads the Mac
+clipboard itself on Ctrl+V, which a Koloft tab passes through as a plain key, and the
+probe touched no real clipboard); the transcript image pager (#66189); thread
+switching inside one TUI beyond `/new` (openai/codex#65646, #66086, #66145, #66239,
+#66510, #66555, #66565, #66586, #66599: Koloft never switches the TUI's thread
+itself); archived chats in the Agents overview (#65659, #66184, #66274, #66360);
+Cloud (#65816, #66115, #66558, #66567, #66589); Dot conversations; `config_tools`
+(#65897 and the rest, off by default); the large patch preview of #66060; the remote
+environment and exec-server changes (#65679, #65695, #65688, #66496: Koloft starts no
+`exec-server`, read from `src`, it is only in `codexShim.ts`'s list of subcommands
+without a TUI); a click on a link; `blocked:…:kind=permission`; an Esc that interrupts a
+turn; the exit with DA1 unanswered; the startup screen for Koloft's hooks and the hook
+tables on the machine (no hooks were given); and 0.161.0 (the minimum).
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
@@ -2629,6 +2898,23 @@ below), `--json` added to read `turn.completed.usage`.
   `reasoning effort: low`, printed `ROUTED`, exited 0 and used 2,264 tokens. Their stderr
   was the same except the version line, and neither printed a warning about `-c`.
   `auth.json` was byte-identical afterwards.
+- **On 0.177.1 the one-shot still answers, and a home with no login fails at once.**
+  2026-12-11, codex-cli 0.175.0 and 0.177.1, one run each:
+  - Assist's exact argv with `-m gpt-6-luna -c model_reasoning_effort="low"`, a throwaway
+    `CODEX_HOME` holding a copied login with a dummy refresh token: 0.177.1 printed
+    `ROUTED` and exited 0 in 36 s, `auth.json` byte-identical afterwards. 0.175.0 got
+    "Selected model is at capacity" and was stopped at 120 s (issue #3277), so it was
+    not compared.
+  - The same argv plus `-c openai_base_url="http://127.0.0.1:<port>/v1" -c
+    features.responses_websockets=false`, an API-key login pointed at a stand-in: both
+    printed `ROUTED` and exited 0. (`OPENAI_BASE_URL` in the environment is not read:
+    such a run went to the real API.)
+  - The same argv in a home with no `auth.json` (openai/codex#65604): 0.175.0 retried
+    for about 15 s and exited 1; 0.177.1 exited 1 in 0.3 s with "Error: Not logged in.
+    Run \`codex login\` or set CODEX_API_KEY." on stderr. Koloft runs the one-shot only
+    in a signed-in home, and a failed one-shot is a failed one-shot either way.
+  - `codex login --with-api-key` (key on stdin) and `codex login status` printed and
+    wrote the same on both builds.
 
 **A ChatGPT login refreshes only within 5 minutes of its access token's expiry, and a
 refresh token works once.** Read 2026-11-19 from the 0.169.0 source
@@ -2908,6 +3194,30 @@ the probe wrote no trusted hashes. `-c koloft_made_up_key=true` added to the 0.1
 `--listen` server was logged as ignored and the server started (no TUI joined it); added
 to `app-server --stdio -c check_for_update_on_startup=false` it was logged as ignored on
 both builds, which ended when their stdin closed.
+
+**Rechecked in part on 0.177.1** (2026-12-11, the newest lab sshd image as `kuser`, one
+`--network none` container of its own, removed after, against 0.175.0 in its own prefix;
+the `@openai/codex@<v>-linux-arm64` packages from `npm pack`, installed offline with `npm
+install -g --offline --prefix`, the native binary run directly): `codex --version` printed
+`codex-cli 0.177.1`. A start script shaped as `codexTabScript` (its own `CODEX_HOME`
+holding a stand-in provider that answered inside the container, the folder trusted)
+started `codex app-server --listen "unix://<servers>/tab.sock"` under `setsid nohup`
+with Koloft's remote `-c` list without the hook tables (the status line,
+`sandbox_workspace_write.network_access=true`, `developer_instructions`,
+`features.default_mode_request_user_input=true`, `allow_login_shell=false`,
+`cli_auth_credentials_store="ephemeral"`,
+`sandbox_workspace_write.writable_roots=["/home/kuser/.koloft/hook-sessions"]`); its log
+held only the missing-bubblewrap ERROR and no "ignored" line, read before any TUI joined
+on 0.177.1 and after the turn on 0.175.0. The same
+build's Mac TUI with Koloft's TUI argv and `-C /home/kuser/proj`, reaching it through
+`codex app-server proxy --sock` in the container (a Mac unix socket piped to `docker exec
+-i`, in place of Koloft's relay), drew `Context 0% used · <version> · GPT-6.2-Sol high ·
+/home/kuser/proj` and ran a stand-in turn on both builds; the request carried
+`reasoning.effort: "high"` and the developer text, and text and CR in one write was sent at
+once. `-c koloft_made_up_key=true` on `app-server --stdio` was logged as ignored on both
+builds. Koloft starts no `exec-server` (it appears in `src` only in `codexShim.ts`'s list
+of subcommands without a TUI), so the remote-environment changes of openai/codex#65679,
+#65695, #65688 and #66496 are not on its path.
 
 **Ending.** A SIGTERM to the ssh client of an idle `--stdio` app-server ended the remote
 process within 0.3 s. Mid-turn: not probed.
@@ -3255,6 +3565,18 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   `.claude-plugin/plugin.json` named `koloft`), a real 0.162.0 TUI started by Koloft
   listed the skill as `- koloft:koloft: …` with that folder as `r1`, and the model read
   the file (`agent-tools-real-smoke.spec.ts`, same day).
+- **Between 0.175.0 and 0.177.1 the model stopped getting each skill's description; it
+  gets the name and path.**
+  2026-12-11, codex-cli 0.175.0 and 0.177.1, Koloft's server `-c` list, a `koloft` skill
+  given by `skills/extraRoots/set` whose description held a marker, a stand-in Responses
+  server, models `gpt-5` and `gpt-6.2-sol`, one run each: the `<skills_instructions>`
+  line read `- koloft: <description> (file: r1/koloft/SKILL.md)` on 0.175.0 and `-
+  koloft: (file: r1/koloft/SKILL.md)` on 0.177.1, the same for every other skill.
+  `features list` now shows `omit_skill_descriptions` stable and on (openai/codex#65812).
+  `-c features.omit_skill_descriptions=false` on the app-server brought the descriptions
+  back on 0.177.1 for both models. So a skill Koloft adds this way (the `koloft` skill
+  and the docs-writing skill) is now offered by its name alone; whether a real model
+  still opens it when it should is not probed yet (issue #3334).
 - **Subagent roles are read from `.codex/agents/` in a trusted project and from
   `$CODEX_HOME/agents/`, not from `.agents/agents/`.** 2026-12-02, codex-cli 0.169.0 on
   macOS, `codex exec --skip-git-repo-check "hi"` in a throwaway `CODEX_HOME` with a fake
@@ -3815,6 +4137,52 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     (0.169.0: "enter to submit | esc to cancel"); the approval form's footer has no F6.
   So the relay leaves `mcpServer/elicitation/request` as it is
   (`questionThatWaitsForTheOwner` rewrites only `item/tool/requestUserInput`).
+- **Between 0.175.0 and 0.177.1 the waiting question went behind a lookup for the
+  code-mode (catalog) models, and only the non-waiting one is in plain view there**
+  (openai/codex#65952: "Move `request_user_input` into
+  the `message_user` namespace and make it discoverable through Code Mode's `exec` or
+  native `tool_search`"). 2026-12-11, codex-cli 0.175.0 and 0.177.1, Koloft's server
+  `-c` list (with `features.default_mode_request_user_input=true`), a stand-in Responses
+  server that logged each request's tools:
+  - Models `gpt-6.2-sol` and `gpt-6-luna` (both run in code mode: the tools come as an
+    `additional_tools` input item, not `tools`): on 0.175.0 the `functions` namespace
+    held `exec`, `wait`, `request_user_input` and `request_user_input_async` (and
+    `send_message_to_user_async` for `gpt-6.2-sol`); on 0.177.1 it held `exec`, `wait`,
+    `request_user_input_async` and `list_agent_models` (and the same extra), and no
+    `request_user_input`. The waiting tool is still there, as
+    `tools.message_user__request_user_input` inside `exec`; the model is told only
+    "Deferred tool namespaces: … message_user: Ask the user questions."
+  - Model `gpt-5` (not code mode): 0.175.0 listed `request_user_input` on its own,
+    0.177.1 inside a `message_user` namespace.
+  - However the model calls it on 0.177.1 (the old name, the namespaced name, or from
+    `exec`'s JavaScript), the client gets the same `item/tool/requestUserInput` as before
+    (`isBlocking: false`, `waitingOnUserInput`), and the answer reaches the model. On
+    0.175.0 the namespaced and `exec` routes failed ("unsupported call").
+  - `request_user_input_async` still answers `{"accepted":true}` and sends the client
+    nothing, on both builds.
+  - With a copied ChatGPT login the rollout's `additional_tools` showed the same lists
+    for `gpt-6-luna` and `gpt-6.1-sol`: `functions{exec, wait, request_user_input,
+    request_user_input_async}` on 0.175.0 (3 rollouts), `functions{exec, wait,
+    request_user_input_async, list_agent_models}` on 0.177.1 (3 rollouts).
+  - Real turns, effort `low`, the prompt "Use your request_user_input tool to ask me one
+    multiple-choice question: do I prefer Red or Green? Wait for my answer, then reply
+    with only the colour I picked.": on 0.177.1, `gpt-6-luna` 2 of 2 called
+    `request_user_input_async`, no question reached the client, and the turn completed
+    with the question written as plain text; on 0.175.0, `gpt-6.1-sol` called
+    `request_user_input`, the client got `item/tool/requestUserInput`, and the turn
+    ended "Green" after the answer; on 0.177.1, `gpt-6.1-sol` (1 run) also called
+    `request_user_input_async`, after writing the question as plain text ("Which colour
+    do you prefer?\n- Red\n- Green"), then called `sleep` and `wait_agent`; no question
+    reached the client and the turn had not ended at 120 s. The other cells (`gpt-6-luna`
+    on 0.175.0, 3 tries; `gpt-6.1-sol` on 0.177.1, 3 of 4 tries) got "Selected model is
+    at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft
+    names the tool `request_user_input` in the words it gives the model
+    (`questionToolName`, read by `WAITING_QUESTION_TOOL`, `nudgeWords` and
+    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; issue #3333.
+  - None of these brought the waiting tool back into the visible list on 0.177.1 (one
+    run per model each): `features.defer_async_user_messaging=false` (new, stable, on),
+    `features.code_mode_host=false`, `features.code_mode=false`,
+    `features.code_mode_tool_search=true`.
 - Not probed: `isSecret`, a form with several fields or a field that is not an enum, an
   elicitation `mode` other than `form`, a form left open longer than 150 s, and what the
   default MCP tool timeout (`tool_timeout_sec` unset) is.
@@ -4129,6 +4497,12 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   `/skills` on 0.173.0. With Koloft's Esc before CR both builds ran exactly the typed
   text: `/d` and `/stat` after `/diff`, `/status` and `/mcp` showed "Unrecognized
   command", and `/model gpt-6-astra`, `/mcp lo` and `/mcp verbose` ran the same on both.
+- **On 0.177.1 Tab completes `/quit` too** (openai/codex#66111, listed in 0.176.0's notes;
+  2026-12-11, 0.175.0 and
+  0.177.1, Koloft's launch shape, one run each). Ctrl-E Ctrl-U, `/qui`, Tab left `/quit`
+  in the composer on 0.177.1 and `/qui` on 0.175.0; `/ex` and Tab gave `/experimental`
+  on both. Koloft types no Tab when it runs a command (Ctrl-E Ctrl-U, text, Esc, CR), so
+  what it runs does not change.
 
 ## 22. `codex update`
 
@@ -5644,6 +6018,12 @@ and once with `-c disable_paste_burst=true` on the TUI's command line, in a fres
   key and the TUI started through `taskpolicy -a` (PLATFORM§59); `taskpolicy -a` alone
   gave 26.8 / 66.0 and 26.0 / 52.8. Other work ran on the same Mac meanwhile (load
   average 4–8 before the 12 processes), one run per cell.
+- **On 0.177.1 a typed key shows early without the key too, but text and CR in one write
+  still wait** (openai/codex#65667, listed in 0.176.0's notes; 2026-12-11, 0.175.0 and 0.177.1, Koloft's launch shape
+  with `disable_paste_burst=true` left out, one run each; 12 letters 150 ms apart, the time
+  from the write to the letter in the composer). Without the key: 4.5–7.2 ms on 0.177.1,
+  15.3–19.8 ms on 0.175.0; with it: 4.2–5.7 ms on both. Without the key `hello there` and
+  CR in one write stayed unsent on both builds, so the key still decides that case.
 
 Koloft dependents: `EVERY_KEY_SHOWS_AT_ONCE` in `src/agents/codex/main/codexLaunchConfig.ts`,
 passed to the TUI of every Codex tab; a remote tab's TUI runs on the Mac too (§16).
@@ -5707,6 +6087,33 @@ to 100×30, `/clear`, a second prompt, Ctrl+C twice. An earlier round with `?u` 
   though the binary names `?2031` from 0.175.0. Colour replies held back 1 s and 2.5 s
   (openai/codex#65159) left no stray text: `abc` typed before them and `x` after showed
   `abcx` on both.
+- **On 0.177.1 the TUI can write OSC 7577 to tell the terminal how to reopen a saved chat,
+  and in Koloft's launch shape it writes none** (openai/codex#66383, listed in 0.176.0's
+  notes; 2026-12-11, 0.177.1 only, one run each). It does so only when the variable
+  `OSC7577_TOKEN` (22–64 letters, digits, `-` or `_`) is set, the terminal is local and
+  not tmux or screen, `CODEX_HOME` is `~/.codex`, the binary is in no folder the session
+  may write, and a plain `resume` could start the same way (read from the PR's text and,
+  at `rust-v0.177.1`, `codex-rs/tui/src/app/terminal_resume.rs`,
+  `codex-rs/tui/src/terminal_capabilities.rs`, `codex-rs/arg0/src/lib.rs` and
+  `codex-rs/cli/src/main.rs`). The probe's binary sat under `/private/tmp`, which a
+  `workspace-write` sandbox may write, so only `read-only` runs count. With a token set,
+  `CODEX_HOME=$HOME/.codex` and `sandbox_mode = "read-only"` in `config.toml`, a bare
+  `codex` wrote `ESC]7577;pid=…:time=…:argv=<base64>…ESC\` during its first turn and
+  `ESC]7577;pid=…:time=…:clear=1:mac=…ESC\` at exit; Koloft's launch shape with the same
+  token and home and `-s read-only` wrote none (which of `--remote` or the `-c` flags stops
+  it was not told apart). The bare run left a managed app-server daemon running in its
+  throwaway home, which Koloft's `--remote` launch does not start. Koloft neither sets nor
+  removes `OSC7577_TOKEN` (no line of `src` names it, and no agent's list of misleading
+  variables holds it), so a Koloft started from a terminal that sets it hands it on;
+  that xterm.js ignores an OSC it does not know is inferred, not checked, as none reached
+  it.
+- **On 0.177.1 the text after the exit bytes changed** (openai/codex#65945, listed in
+  0.176.0's notes; same runs). With
+  no turn running, 0.177.1 prints "Disconnected. No turn is running.", "To reconnect,
+  run:" and the `codex --remote … resume <id>` line, then "Token usage: …"; 0.175.0 printed
+  "Disconnected from this task. Any running work continues.", the same two lines, a "Stop
+  the current turn: …" line and "Token usage so far: …". The escape bytes before the text
+  are identical. Koloft reads none of these words (no line of `src` holds them).
 
 A remote tab's TUI runs on the Mac (§16), so it asks the same.
 
@@ -5771,3 +6178,46 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
 Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
+
+## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
+
+2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §37 (the
+sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
+it asked after a small task 0/5 and after only talking 0/6 (0/5 and 0/6 without it); a
+harder wording asked 4/5 and 4/6. The final sentence was not measured: on 2026-12-10,
+for two hours, nearly every run ended with the model at capacity.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
+is false, so a Codex session is not given the sentence and relies on Koloft's nudge.
+
+## 41. A scheduled run told in its first message to ask what the owner must decide: not probed yet, the model was at capacity
+
+2026-12-10, Codex 0.169.0, `gpt-6.2-astra`, the bench of the Claude Code ledger §38 over
+`codex app-server --stdio`: each of its four tasks once without the sentence, and once
+more with it, 30 minutes later. All eight timed out. After `turn/started`,
+`turn/moderationMetadata` and `account/rateLimits/updated` (2 % used, credits left) the
+app-server sent nothing for the bench's 240–300 s, no error notification either; the
+session file's only `token_count` has `info: null`, then the bench's stop wrote
+`turn_aborted` with reason `interrupted`. Codex's own log (`logs_2.sqlite` in its
+`CODEX_HOME`, target `codex_core::responses_retry`, level WARN) says why, once per turn:
+`stream disconnected - retrying sampling request (1/5 in 301.996998916s)...
+sampling_error=Selected model is at capacity. Please try a different model.` The first
+retry waited 302–374 s in all eight, so a client sees a turn that says nothing for five
+minutes or more.
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/codex/agent.ts` is false, so a Codex "Close it" run's first message does not
+end with `askOnlyWhatTheOwnerMustDecide` (`src/shared/cronHistory.ts`).
+
+## 42. A resize redraws the screen and sends none of its terminal modes again
+
+2026-12-08 and 12-09, Codex 0.169.0, the real binary against a local stand-in model
+server, on the Mac and with its app-server on the e2e Docker lab machine; Koloft's main
+process wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach probe,
+outside the repo), re-read 2026-12-10. At start Codex sets `?2004h ?1004h ?1049h ?1000h
+?1002h ?1003h ?1006h`. After a one-row shrink and the size put back (ADR-0007) it redraws
+and sends only `?25l ?25h`: a terminal that starts empty then shows Codex on the main
+screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
+ledger §39 says.

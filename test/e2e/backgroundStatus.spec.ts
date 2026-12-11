@@ -1,10 +1,26 @@
 import fs from 'fs'
+import { spawnSync } from 'child_process'
+import path from 'path'
 import type { Page, TestInfo } from '@playwright/test'
-import { test, expect, pendingAttention } from './helpers/app'
+import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { centerTerm, oneStillRunning, runIn, startSessionIn, waitBooted } from './helpers/p1'
 
 const SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS = 20_000
 const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
+const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
+const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
+const OUTLASTS_THE_CASE_MS = 150_000
+
+function pidsStillWritingTheBackgroundCommand(home: string): string {
+  const root = path.join(home, '.claude-tmp')
+  const outputs = fs
+    .readdirSync(root)
+    .map((sid) => path.join(root, sid, 'tasks', 'bash_e2e.output'))
+    .filter((f) => fs.existsSync(f))
+  expect(outputs).not.toHaveLength(0)
+  return spawnSync('lsof', ['-t', ...outputs], { encoding: 'utf8' }).stdout.trim()
+}
 
 interface Step {
   name: string
@@ -150,6 +166,54 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
+  })
+
+  test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
+    const peer = path.join(env.home, 'fake-claude-peer.jsonl')
+    const timesTold = (): number =>
+      fs.existsSync(peer)
+        ? fs.readFileSync(peer, 'utf8').split('These background commands').length - 1
+        : 0
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
+
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+      expect(timesTold()).toBe(0)
+
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
+      expect(fs.readFileSync(peer, 'utf8')).toContain('- bash_e2e · npm test')
+      const badge = page.locator('.ws .ws-tab .ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('waiting · npm test · quiet <1m')
+      await expect(card).toContainText('These commands only wait. Stop any you no longer need.')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(timesTold()).toBe(1)
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
+
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).not.toBe('')
+      await badge.click()
+      await card.getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 15_000 })
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
+    } finally {
+      await quitAndClose(app)
+    }
   })
 
   // CC§8

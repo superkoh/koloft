@@ -47,6 +47,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ...over
   })
   const text = (t: string): unknown => ({ type: 'text', text: t })
+  const UPDATES = { thinkingDisplay: 'updates' }
   const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
   const toolResult = (s: number): unknown => ({
     type: 'user',
@@ -124,6 +125,31 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect((await transcriptTurns(file, 1)).map((t) => t.said[0].text)).toEqual([
       'Run exactly this bash command: sleep 15; echo DONE2'
     ])
+  })
+
+  // CC§36
+  it('the words Claude writes into a thinking block shown as updates are its reply; an empty one, or one holding a summary of its reasoning, says nothing', async () => {
+    const cwd = makeWorkspace({})
+    const ask = { type: 'tool_use', id: 'toolu_2', name: 'AskUserQuestion', input: {} }
+    const file = writeJsonl(cwd, '35353535-3535-4353-8353-353535353535', [
+      human('Make hello.txt and tell me what you did.', 1),
+      said({ type: 'thinking', thinking: '', signature: 'sig' }, 2, UPDATES),
+      said({ type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }, 3),
+      toolResult(4),
+      said(
+        { type: 'thinking', thinking: 'I made hello.txt with one line.\n', signature: 'sig' },
+        5,
+        UPDATES
+      ),
+      said(ask, 6),
+      human('Which is larger, 17^3 or 4^7?', 7),
+      said({ type: 'thinking', thinking: 'I am working out 17^3 = 4913.', signature: 'sig' }, 8, {
+        thinkingDisplay: 'summarized'
+      }),
+      said(text('4^7 is larger.'), 9)
+    ])
+    const turns = await transcriptTurns(file, 2)
+    expect(turns.map((t) => t.reply)).toEqual(['I made hello.txt with one line.', '4^7 is larger.'])
   })
 
   // CC§2
@@ -297,6 +323,76 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
   })
 
+  const whatComesWhileATurnWaitsForItsLastWords: [
+    string,
+    (t: SessionTracker, append: (...lines: unknown[]) => void) => void,
+    boolean
+  ][] = [
+    ['the next prompt’s line opens a turn', (_, append) => append(human('hold on', 33)), true],
+    [
+      'only the next prompt’s hook comes before the wait runs out',
+      (t) => t.receive('tabLate', { type: 'prompt' }),
+      true
+    ],
+    [
+      'a bash-mode line, which starts no turn, comes',
+      (_, append) =>
+        append({ type: 'user', message: { role: 'user', content: '<bash-input>ls</bash-input>' } }),
+      false
+    ]
+  ]
+  whatComesWhileATurnWaitsForItsLastWords.forEach(([what, comes, late], n) =>
+    it(`a turn that waits for its last words ${late ? 'says' : 'does not say'} it ended after the next began when ${what}; a turn that ends at its own Stop never says it`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const ended: (boolean | undefined)[] = []
+      tracker.on('turn-ended', (e) => ended.push(e.endedAfterTheNextBegan))
+      tracker.track('tabLate', cwd)
+      const sid = `68300000-000${n}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession('tabLate', file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === 'tabLate' && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+      append(human('Set up the notes', 30), said(text('Creating NOTES.md.'), 31), said(bash, 32))
+      tracker.receive('tabLate', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS / 3))
+      comes(tracker, append)
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(1)
+      append(human('next task', 40), said(text('Done.'), 41))
+      tracker.receive('tabLate', { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(2)
+      expect(ended.map(Boolean)).toEqual([late, false])
+    })
+  )
+
+  // CC§36
+  it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended: string[] = []
+    tracker.on('turn-ended', (e) => ended.push(e.turn.reply))
+    tracker.track('tabThink', cwd)
+    const sid = '35353535-3535-4353-8353-000000000036'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabThink', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabThink' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+    append(human('fix the login', 30), said(bash, 31), toolResult(32))
+    tracker.receive('tabThink', { type: 'stop' })
+    setTimeout(
+      () =>
+        append(said({ type: 'thinking', thinking: 'Summing up.', signature: 's' }, 33, UPDATES)),
+      TURN_TEXT_WAIT_SHORTENED_MS / 4
+    )
+    setTimeout(() => append(said(text('Fixed.'), 34)), TURN_TEXT_WAIT_SHORTENED_MS / 2)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 3))
+    expect(ended).toEqual(['Summing up.\n\nFixed.'])
+  })
+
   const askTool = { type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input: {} }
   const promptsThatOpenNoLine: [string, unknown][] = [
     [
@@ -339,7 +435,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
 
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
-    const ended: { turn: { said: { text: string }[]; reply: string } }[] = []
+    const ended: {
+      turn: { said: { text: string }[]; reply: string }
+      endedAfterTheNextBegan?: boolean
+    }[] = []
     let file = ''
 
     async function remoteTurnTab(sid: string): Promise<SessionTracker> {
@@ -487,7 +586,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(replies()).toEqual(['Picked: Green'])
     })
 
-    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one', async () => {
+    it('when the early-stopped turn and the next turn’s prompt arrive together, the early Stop ends the first turn, not the new one, and the first says it ended after the next began', async () => {
       const tracker = await remoteTurnTab('99999999-9999-4999-8999-999999999999')
       await stopBeforeAnyLine(tracker)
       append(human('pick a colour', 30), said(text('Picked: Green'), 31), human('pick a size', 40))
@@ -501,6 +600,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small'])
       expect(ended[1].turn.said.map((l) => l.text)).toEqual(['pick a size'])
+      expect(ended.map((e) => !!e.endedAfterTheNextBegan)).toEqual([true, false])
     })
 
     it('two turns whose Stops both come before any of their lines each end on their own, in order', async () => {
@@ -654,43 +754,70 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(did).toEqual([{ tabId: 'tabAsk', what: 'Ran sleep 15' }])
   })
 
+  const PAUSED_BY_A_QUESTION =
+    '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]'
+
   // CC§2
-  it('the row line says a command the session ran once its result lands, and never one the person turned down, which is not something the session did either', async () => {
-    const cwd = makeWorkspace({})
-    const tracker = newTracker()
-    const done: string[] = []
-    const did: string[] = []
-    tracker.on('tool-done', (e: { input: { command?: string } }) =>
-      done.push(e.input.command ?? '')
-    )
-    tracker.on('did', (e: { what: string }) => did.push(e.what))
-    tracker.track('tabDid', cwd)
-    const sid = '55555555-5555-4555-8555-555555555555'
-    const run = (id: string, command: string, s: number): unknown =>
-      said({ type: 'tool_use', id, name: 'Bash', input: { command } }, s)
-    const result = (id: string, s: number, more: object = {}): unknown => ({
-      type: 'user',
-      isSidechain: false,
-      timestamp: at(s),
-      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', ...more }] }
-    })
-    const file = writeJsonl(cwd, sid, [human('earlier', 1)])
-    tracker.bindSession('tabDid', file, sid, cwd)
-    await waitFor(tracker, (x) => x.tabId === 'tabDid' && x.title === 'earlier')
-    fs.appendFileSync(file, JSON.stringify(run('t1', 'npm test', 30)) + '\n')
-    fs.appendFileSync(file, JSON.stringify(result('t1', 31)) + '\n')
-    await waitFor(tracker, (x) => x.tabId === 'tabDid' && x.lastAction === 'Ran npm test')
-    fs.appendFileSync(file, JSON.stringify(run('t2', 'rm -rf build', 32)) + '\n')
-    const turnedDown = {
-      is_error: true,
-      content: "The user doesn't want to proceed with this tool use. The tool use was rejected."
+  it.each([
+    {
+      neverRan: 'the person turned down',
+      tabId: 'tabDid',
+      sid: '55555555-5555-4555-8555-555555555555',
+      command: 'rm -rf build',
+      content: "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+      record: { toolUseResult: 'User rejected tool use' }
+    },
+    {
+      neverRan: 'Claude Code skipped because a question in the same reply paused the turn',
+      tabId: 'tabSkip',
+      sid: '66666666-6666-4666-8666-666666666666',
+      command: 'touch x',
+      content: PAUSED_BY_A_QUESTION,
+      record: {
+        toolUseResult: PAUSED_BY_A_QUESTION,
+        toolDenialKind: 'cancelled',
+        toolLeftForMove: true,
+        interruptedBySendNow: true
+      }
     }
-    fs.appendFileSync(file, JSON.stringify(result('t2', 33, turnedDown)) + '\n')
-    await expect.poll(() => done).toEqual(['npm test', 'rm -rf build'])
-    const info = (tracker as unknown as { list(): SessionInfo[] })
-      .list()
-      .find((x) => x.tabId === 'tabDid')
-    expect(info?.lastAction).toBe('Ran npm test')
-    expect(did).toEqual(['Ran npm test'])
-  })
+  ])(
+    'the row line says a command the session ran once its result lands, and never one $neverRan, which the session did not do',
+    async ({ tabId, sid, command, content, record }) => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const done: string[] = []
+      const did: string[] = []
+      tracker.on('tool-done', (e: { input: { command?: string } }) =>
+        done.push(e.input.command ?? '')
+      )
+      tracker.on('did', (e: { what: string }) => did.push(e.what))
+      tracker.track(tabId, cwd)
+      const run = (id: string, cmd: string, s: number): unknown =>
+        said({ type: 'tool_use', id, name: 'Bash', input: { command: cmd } }, s)
+      const result = (id: string, s: number, more: object = {}, extra: object = {}): unknown => ({
+        type: 'user',
+        isSidechain: false,
+        timestamp: at(s),
+        message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', ...more }] },
+        ...extra
+      })
+      const file = writeJsonl(cwd, sid, [human('earlier', 1)])
+      tracker.bindSession(tabId, file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === tabId && x.title === 'earlier')
+      fs.appendFileSync(file, JSON.stringify(run('t1', 'npm test', 30)) + '\n')
+      fs.appendFileSync(file, JSON.stringify(result('t1', 31)) + '\n')
+      await waitFor(tracker, (x) => x.tabId === tabId && x.lastAction === 'Ran npm test')
+      fs.appendFileSync(file, JSON.stringify(run('t2', command, 32)) + '\n')
+      fs.appendFileSync(
+        file,
+        JSON.stringify(result('t2', 33, { is_error: true, content }, record)) + '\n'
+      )
+      await expect.poll(() => done).toEqual(['npm test', command])
+      const info = (tracker as unknown as { list(): SessionInfo[] })
+        .list()
+        .find((x) => x.tabId === tabId)
+      expect(info?.lastAction).toBe('Ran npm test')
+      expect(did).toEqual(['Ran npm test'])
+    }
+  )
 })

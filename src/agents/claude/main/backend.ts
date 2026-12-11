@@ -162,6 +162,8 @@ import {
   type ResumeProbes
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
+import { STOP_DEADLINE_MS, STOP_TOOL_SHELL, stopToolShellHere, whyNotStopped } from './stopShell'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import {
   holdingTheFolder,
   preparedKeyOf,
@@ -302,6 +304,7 @@ export class ClaudeBackend implements SessionBackend {
   constructor(private d: ClaudeBackendDeps) {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
+      permissionClass: (tabId) => this.permissionClass(tabId),
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
       onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
       onScreenNoSoonerThan: (tabId) => {
@@ -335,6 +338,10 @@ export class ClaudeBackend implements SessionBackend {
 
   takesAReplyNow(tabId: string, s: AskServices): boolean {
     return this.asks.takesAReplyNow(tabId, s)
+  }
+
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean> {
+    return this.asks.closeItsQuestionsForAMessage(tabId, s, from)
   }
 
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean {
@@ -673,6 +680,26 @@ export class ClaudeBackend implements SessionBackend {
     }
     this.d.pty.kill(tabId)
     this.d.tracker.untrack(tabId)
+  }
+
+  // CC§8
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const shell = this.d.tracker.shellOfTask(tabId, itemId)
+    if (!shell) return COMMAND_ALREADY_ENDED
+    const args = [String(shell.pid), shell.sessionId, itemId]
+    const remote = this.d.tracker.remoteOf(tabId)
+    const code = remote
+      ? await this.d.hosts
+          .machine(remote.host)
+          .sh(STOP_TOOL_SHELL, args, { timeoutMs: STOP_DEADLINE_MS })
+          .then(
+            (r) => r.code,
+            () => null
+          )
+      : await stopToolShellHere(args)
+    const why = whyNotStopped(code)
+    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    return why
   }
 
   private rememberClosedClaude(sessionId: string): void {
@@ -1253,6 +1280,7 @@ export class ClaudeBackend implements SessionBackend {
       role: opts.role,
       ownerText: opts.ownerText,
       conductor: opts.conductor,
+      quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
   }
@@ -1336,6 +1364,7 @@ export class ClaudeBackend implements SessionBackend {
       rows: req.rows,
       role: req.role,
       conductor: req.conductor,
+      quietTurnEnds: req.quietTurnEnds,
       permission: req.permission,
       trustFolder: req.trustFolder,
       model: req.model,
