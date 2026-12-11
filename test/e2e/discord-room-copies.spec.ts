@@ -334,18 +334,22 @@ test.describe('Discord rooms: what a session shows the owner at the Mac also rea
           timeout: STARTS_AND_ANSWERS_MS
         })
         .toBe(true)
-      const pageLoads = site.requestsFor('/slow').length
       fake.say(
         OWNER,
         `/koloft open ${site.url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)}`,
         { channelId: room.id }
       )
+      const stillSending = unwrapped("Koloft is still sending a copy to this session's room")
       await expect
-        .poll(() => site.requestsFor('/slow').length, { timeout: STARTS_AND_ANSWERS_MS })
-        .toBeGreaterThan(pageLoads)
-      fake.say(OWNER, '/answer see the picture above', { channelId: room.id })
+        .poll(async () => unwrapped(await said()).split(stillSending).length - 1, {
+          timeout: STARTS_AND_ANSWERS_MS
+        })
+        .toBe(2)
+      fake.say(OWNER, 'see the picture above', { channelId: room.id })
       const wordsAt = (): number =>
-        inRoom().findIndex((p) => p.content.includes('Answer to: see the picture above'))
+        inRoom().findIndex(
+          (p) => p.content.startsWith('Peer said:') && p.content.includes('see the picture above')
+        )
       await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
       const uploads = inRoom().filter((p) => p.files.length)
       expect(uploads).toHaveLength(2)
