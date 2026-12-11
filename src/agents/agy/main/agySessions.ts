@@ -303,6 +303,7 @@ interface AgyRun extends StoredRun {
     key: string
     onScreenNoSoonerThan: number
   }
+  questionEndSeenAt?: number
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
   children?: Map<string, AgyChild>
@@ -2567,7 +2568,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           args,
           key,
           onScreenNoSoonerThan: run.remote
-            ? this.deps.remote.newInTheMirrorSince(run.remote.host)
+            ? Math.max(
+                this.deps.remote.newInTheMirrorSince(run.remote.host),
+                run.questionEndSeenAt ?? 0
+              )
             : Date.now()
         }
         if (name === 'send_message') {
@@ -2579,7 +2583,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
       case 'PostToolUse':
         // AGY§13
-        if (run.lastTool?.key === callKey(hook)) run.lastTool = undefined
+        if (run.lastTool?.key === callKey(hook)) {
+          if (run.lastTool.name === 'ask_question') run.questionEndSeenAt = Date.now()
+          run.lastTool = undefined
+        }
         if (this.applySubagentPostToolUse(run, hook, true)) changed = true
         break
       case 'Stop':
