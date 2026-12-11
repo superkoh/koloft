@@ -787,10 +787,11 @@ export interface ListeningPort {
 
 export interface BackgroundItem {
   id: string
-  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate'
+  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate' | 'waiter'
   label: string
   state: 'working' | 'waiting' | 'unknown'
   ageMs?: number
+  quietMs?: number
 }
 
 export interface SessionUsage {

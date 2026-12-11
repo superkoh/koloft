@@ -44,7 +44,9 @@ import {
   commandUseRec,
   writeTeammateJsonl,
   parked,
-  useRunStateTrackers
+  useRunStateTrackers,
+  ONLY_WAITS_MS,
+  SERVER_QUIET_MS
 } from './helpers/sessionStatusBackground'
 
 useRunStateTrackers()
@@ -239,6 +241,59 @@ describe('run-state from the typed task list: each task judged by what it is, an
       stop()
     }
   }, 12_000)
+
+  it('on a remote tab, a reported shell quiet past the only-waiting mark holds the turn until the session is told to check it, then is parked as waiting, as on a local tab, and stays parked through a spell the machine cannot be reached and after it answers again', async () => {
+    const tracker = await remoteTabWithAShell('tabR4', 'until [ -f done ]; do sleep 15; done')
+    let reachable = true
+    const stop = heartbeats(tracker, () =>
+      reachable ? machineSaid([machineShell('btoolu_r')]) : null
+    )
+    try {
+      await sleep(PROCS_SCAN_MS)
+      tracker.setStatus('tabR4', 'working')
+      await tracker.reportTurnEnd('tabR4', [{ id: 'btoolu_r', type: 'shell' }])
+      await sleep(ONLY_WAITS_MS + SERVER_QUIET_MS * 2 + SCAN_MS * 2)
+      expect(status(tracker, 'tabR4')).toBe('working')
+      expect(parked(tracker, 'tabR4')).toEqual([
+        {
+          id: 'btoolu_r',
+          kind: 'command',
+          label: 'until [ -f done ]; do sleep 15; done',
+          state: 'working',
+          quietMs: 0
+        }
+      ])
+      runtimeOf(tracker).toldToCheck('tabR4', ['btoolu_r'])
+      await waitFor(tracker, (s) => s.tabId === 'tabR4' && s.status === 'waiting', SILENCE_MS)
+      expect(parked(tracker, 'tabR4')).toEqual([
+        {
+          id: 'btoolu_r',
+          kind: 'waiter',
+          label: 'until [ -f done ]; do sleep 15; done',
+          state: 'waiting',
+          quietMs: 0
+        }
+      ])
+      const keptWaiting = [
+        {
+          id: 'btoolu_r',
+          kind: 'waiter',
+          label: 'until [ -f done ]; do sleep 15; done',
+          state: 'waiting'
+        }
+      ]
+      reachable = false
+      await sleep(MACHINE_ANSWER_TRUSTED_MS + SCAN_MS * 2)
+      expect(status(tracker, 'tabR4')).not.toBe('working')
+      expect(parked(tracker, 'tabR4')).toEqual(keptWaiting)
+      reachable = true
+      await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
+      expect(status(tracker, 'tabR4')).not.toBe('working')
+      expect(parked(tracker, 'tabR4')).toMatchObject([{ id: 'btoolu_r', kind: 'waiter' }])
+    } finally {
+      stop()
+    }
+  }, 30_000)
 
   it("on a remote tab, heartbeats that could not reach the machine keep the machine's last answer, even past the silence cap, and only once that answer is too old to trust is a reported shell held no longer than the silence cap, as before the machine could be asked", async () => {
     const tracker = await remoteTabWithAShell('tabR3', 'npm test')

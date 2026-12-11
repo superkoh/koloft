@@ -338,7 +338,12 @@ import {
 import type { MainIpc } from '@core/ipc'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { NUDGED_AFTER_QUIET_MS, koloftPrompt, nudgeWords } from '@plugins/sessions/api'
+import {
+  NUDGED_AFTER_QUIET_MS,
+  ONLY_WAITING_CHECKED_EVERY_MS,
+  koloftPrompt,
+  nudgeWords
+} from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
@@ -566,6 +571,19 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
       nudgeWords(told, agentManifest(backend).questionToolName)
     )
   }
+}
+
+const onlyWaitingDeps: PluginStartDeps['sessions']['onlyWaiting'] = {
+  now: Date.now,
+  tabs: () => allSessions().filter((s) => s.alive),
+  heldOnlyByItsBackground: (tabId) =>
+    runtime.isHeldByBackground(tabId) && runtime.statusOf(tabId) === 'working',
+  ownerHasUnsentWords: nudgeDeps.ownerHasUnsentWords,
+  aMessageIsOnItsWay: nudgeDeps.aMessageIsOnItsWay,
+  wasToldToCheck: (tabId, id) => runtime.wasToldToCheck(tabId, id),
+  toldToCheck: (tabId, ids) => runtime.toldToCheck(tabId, ids),
+  tell: (tabId, text) => sessionCommand.tellFromKoloft(tabId, text),
+  note: nudgeDeps.note
 }
 
 // CC§14
@@ -3167,6 +3185,7 @@ app.whenReady().then(() => {
     () => nudge.check(),
     nudgeDeps.quietMs / QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE
   ).unref()
+  setInterval(() => onlyWaiting.check(), ONLY_WAITING_CHECKED_EVERY_MS).unref()
   const pruneAttachments = (): void => pruneStale(attachmentsDir, ATTACHMENTS_KEPT_MS, true)
   pruneAttachments()
   setInterval(pruneAttachments, ATTACHMENTS_PRUNED_EVERY_MS).unref()
@@ -5138,6 +5157,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       backendHooks,
       startedSessionsFile,
       nudge: nudgeDeps,
+      onlyWaiting: onlyWaitingDeps,
       slash: slashDeps,
       sleepers: sleepersDeps,
       sessionSync: sessionSyncDeps,
@@ -5435,6 +5455,7 @@ const {
   subscribeTabSubsystems,
   startedSessions,
   nudge,
+  onlyWaiting,
   slash,
   tabLifecycle,
   sleepers,

@@ -490,13 +490,19 @@ describe('parkedBadge', () => {
     const b = parkedBadge([
       { kind: 'server', label: 'python3 -m http.server 4179', ageMs: 3 * 3600_000 },
       { kind: 'monitor', label: 'tail -f bot.log' },
-      { kind: 'teammate', label: '12 idle' }
+      { kind: 'teammate', label: '12 idle' },
+      {
+        kind: 'waiter',
+        label: "until grep -q 'RUN COMPLETE' run.log; do sleep 15; done",
+        quietMs: 13 * 3600_000
+      }
     ])
-    expect(b.text).toBe('⏸ 14')
+    expect(b.text).toBe('⏸ 15')
     expect(b.lines).toEqual([
       'server · python3 -m http.server 4179 · running 3h',
       'monitor · tail -f bot.log',
-      '12 teammates idle'
+      '12 teammates idle',
+      "waiting · until grep -q 'RUN COMPLETE' run.log; do sleep 15; done · quiet 13h"
     ])
     expect(b.hint).toMatch(/ctrl\+b/)
   })

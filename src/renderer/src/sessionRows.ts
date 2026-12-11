@@ -51,10 +51,15 @@ export function leftoverLabel(p: LeftoverProcess): string {
   return p.command.replace(/^\S*\//, '')
 }
 
-const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set(['server', 'monitor', 'teammate'])
+const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set([
+  'server',
+  'monitor',
+  'teammate',
+  'waiter'
+])
 
 export function parkedBadge(
-  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs'>[],
+  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs'>[],
   backend?: SessionBackend,
   leftovers: LeftoverProcess[] = []
 ): { text: string; lines: string[]; hint: string } {
@@ -67,6 +72,10 @@ export function parkedBadge(
     }
     n += 1
     if (p.kind === 'monitor') return `monitor · ${p.label}`
+    if (p.kind === 'waiter')
+      return (
+        `waiting · ${p.label}` + (p.quietMs === undefined ? '' : ` · quiet ${shortDur(p.quietMs)}`)
+      )
     return `server · ${p.label}` + (p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`)
   })
   lines.push(...leftovers.map((p) => `left running · ${leftoverLabel(p)}`))

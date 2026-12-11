@@ -16,6 +16,7 @@ import {
 import { plugin } from '../plugin'
 import type { SessionAsks } from './sessionAsks'
 import type { SlashCommands } from './slashCommands'
+import type { OnlyWaiting } from './onlyWaiting'
 import type { StoppedNudge } from './stoppedNudge'
 
 export function forgetAsksOfEndedTabs(
@@ -23,12 +24,14 @@ export function forgetAsksOfEndedTabs(
   d: {
     slash: { closed(tabId: string): void }
     nudge: Pick<StoppedNudge, 'forget'>
+    onlyWaiting: Pick<OnlyWaiting, 'forget'>
     asks: MadeLater<{ forget(tabId: string): void }>
     instructionAsks: MadeLater<{ forget(tabId: string): void }>
   }
 ): void {
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.slash.closed(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.nudge.forget(tabId))
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.onlyWaiting.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))
 }

@@ -17,6 +17,7 @@ import { SleepingTabs, type SleepingTabsDeps } from './sleepingTabs'
 import { StartedSessions } from './startedSessions'
 import { TabLifecycle, subscribeTabSubsystems, type TabSubsystems } from './tabLifecycle'
 import { StoppedNudge, type StoppedNudgeDeps } from './stoppedNudge'
+import { OnlyWaiting, type OnlyWaitingDeps } from './onlyWaiting'
 import { WorkspaceManager, type WorkspaceManagerDeps } from './workspaces'
 
 type ChannelDeps = Parameters<typeof registerChannels>[1]
@@ -50,6 +51,7 @@ export interface SessionsStartDeps {
   backendHooks: BackendHooks
   startedSessionsFile: ConstructorParameters<typeof StartedSessions>[0]
   nudge: StoppedNudgeDeps
+  onlyWaiting: OnlyWaitingDeps
   slash: SlashDeps
   sleepers: SleepingTabsDeps
   sessionSync: SessionSyncDeps
@@ -72,6 +74,7 @@ export const start: PluginStart<
       subscribeTabSubsystems: BuildLater<Omit<TabSubsystems, 'attention' | 'backends'>>
       startedSessions: StartedSessions
       nudge: StoppedNudge
+      onlyWaiting: OnlyWaiting
       slash: SlashCommands
       tabLifecycle: TabLifecycle
       sleepers: SleepingTabs
@@ -88,6 +91,7 @@ export const start: PluginStart<
   wireRunState(runtime, sessionBackends)
   const startedSessions = new StartedSessions(d.startedSessionsFile)
   const nudge = new StoppedNudge(d.nudge)
+  const onlyWaiting = new OnlyWaiting(d.onlyWaiting)
   const slash = new SlashCommands(d.slash)
   const tabLifecycle = new TabLifecycle()
   const sleepers = new SleepingTabs(d.sleepers)
@@ -113,6 +117,7 @@ export const start: PluginStart<
   forgetAsksOfEndedTabs(moments, {
     slash,
     nudge,
+    onlyWaiting,
     asks: asksBuilt,
     instructionAsks: instructionAsksBuilt
   })
@@ -137,6 +142,7 @@ export const start: PluginStart<
       }),
     startedSessions,
     nudge,
+    onlyWaiting,
     slash,
     tabLifecycle,
     sleepers,
