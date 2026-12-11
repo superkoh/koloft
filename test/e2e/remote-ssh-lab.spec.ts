@@ -30,6 +30,7 @@ import {
   claudePromptsIn,
   claudeRepliesIn,
   claudeSkillListingsIn,
+  claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
   declineEachQuestionThatEndsATurn,
   layoutState,
@@ -2137,76 +2138,80 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
         const stopDeclining = declineEachQuestionThatEndsATurn(page)
-        const session = await newRealSessionOnKtKey(page, lab)
-        const { transcript } = session
-        const prompts = (): string[] => claudePromptsIn(transcript())
-        const ghButton = page.locator('.wb-gh')
-        await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
+        try {
+          const session = await newRealSessionOnKtKey(page, lab)
+          const { transcript } = session
+          const prompts = (): string[] => claudePromptsIn(transcript())
+          const ghButton = page.locator('.wb-gh')
+          await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
 
-        runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
-        const gitButton = page.locator('.wb-git')
-        await expect(gitButton).toHaveText(branch)
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
-        const dialog = page.locator('.modal', { hasText: 'Commit changes' })
-        await dialog.getByLabel('Commit message').fill(message)
-        await dialog.getByLabel('Commit message').press('Enter')
-        await expect(dialog).toHaveCount(0, { timeout: 60_000 })
-        expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
-        expect(runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')).toContain(
-          'ssh12.txt'
-        )
+          runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
+          const gitButton = page.locator('.wb-git')
+          await expect(gitButton).toHaveText(branch)
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
+          const dialog = page.locator('.modal', { hasText: 'Commit changes' })
+          await dialog.getByLabel('Commit message').fill(message)
+          await dialog.getByLabel('Commit message').press('Enter')
+          await expect(dialog).toHaveCount(0, { timeout: 60_000 })
+          expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')
+          ).toContain('ssh12.txt')
 
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
-        const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
-        await expect
-          .poll(
-            () =>
-              runOnTarget(
-                lab,
-                'kuser',
-                `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
-              ).trim(),
-            { timeout: 60_000 }
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
+          const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
+          await expect
+            .poll(
+              () =>
+                runOnTarget(
+                  lab,
+                  'kuser',
+                  `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
+                ).trim(),
+              { timeout: 60_000 }
+            )
+            .toBe(head)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
+          ).toBe(`origin/${branch}`)
+
+          const promptsBefore = prompts().length
+          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+          const endedBefore = endedTurns().length
+          await ghButton.click({ button: 'right' })
+          await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
+          await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
+          const screen = (): Promise<string> =>
+            page.locator('.term-island .term-wrap:visible').innerText()
+          // CC§18
+          await expect
+            .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
+          await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
+          await test.info().attach('screen-before-the-question', { body: await screen() })
+          expect(prompts()).toHaveLength(promptsBefore)
+
+          await typeAndSubmit(page, session, question)
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+          const sent = prompts().at(-1)!
+          await test.info().attach('the-one-message', { body: sent })
+          expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
+          expect(sent).toContain(PR_3_NPM_ERROR)
+          expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
+          expect(outsideThePaste(sent)).toContain(question)
+          await expect
+            .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toBeGreaterThan(endedBefore)
+          console.log(
+            `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(endedTurns().at(-1))}`
           )
-          .toBe(head)
-        expect(
-          runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
-        ).toBe(`origin/${branch}`)
-
-        const promptsBefore = prompts().length
-        await ghButton.click({ button: 'right' })
-        await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
-        await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
-        const screen = (): Promise<string> =>
-          page.locator('.term-island .term-wrap:visible').innerText()
-        // CC§18
-        await expect
-          .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
-        await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
-        await test.info().attach('screen-before-the-question', { body: await screen() })
-        expect(prompts()).toHaveLength(promptsBefore)
-
-        await typeAndSubmit(page, session, question)
-        expect(prompts()).toHaveLength(promptsBefore + 1)
-        const sent = prompts().at(-1)!
-        await test.info().attach('the-one-message', { body: sent })
-        expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
-        expect(sent).toContain(PR_3_NPM_ERROR)
-        expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
-        expect(outsideThePaste(sent)).toContain(question)
-        const replies = (): string[] => claudeRepliesIn(transcript())
-        await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        console.log(
-          `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(replies().at(-1))}`
-        )
-        expect(replies().at(-1)?.trim()).toBe('ERESOLVE')
-        expect(prompts()).toHaveLength(promptsBefore + 1)
-        stopDeclining()
+          expect(endedTurns().at(-1)?.trim()).toBe('ERESOLVE')
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+        } finally {
+          stopDeclining()
+        }
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
