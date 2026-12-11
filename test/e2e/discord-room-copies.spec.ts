@@ -306,7 +306,7 @@ test.describe('Discord rooms: what a session shows the owner at the Mac also rea
       )
     })
 
-  test('a page whose picture takes longer than koloft open waits, shown in the turn that asks the owner away, reaches its room before the question card', async ({
+  test('a page whose picture takes longer than koloft open waits, shown in the turn that asks the owner away, reaches its room before the question card; shown in a turn that ends with words and no question, it reaches the room before those words', async ({
     env
   }) => {
     seedButler(env)
@@ -325,6 +325,31 @@ test.describe('Discord rooms: what a session shows the owner at the Mac also rea
         .poll(async () => unwrapped(await said()), { timeout: STARTS_AND_ANSWERS_MS })
         .toContain(unwrapped("Koloft is still sending a copy to this session's room"))
       await onePictureThenTheCard(fake, room)
+
+      const inRoom = (): FakePost[] => fake.posted.filter((p) => p.channelId === room.id)
+      const card = inRoom().find((p) => /is waiting for you/.test(p.content))!
+      fake.press(OWNER, card.buttons![0], room.id)
+      await expect
+        .poll(() => inRoom().some((p) => p.content.includes('Picked: Yes')), {
+          timeout: STARTS_AND_ANSWERS_MS
+        })
+        .toBe(true)
+      const pageLoads = site.requestsFor('/slow').length
+      fake.say(
+        OWNER,
+        `/koloft open ${site.url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)}`,
+        { channelId: room.id }
+      )
+      await expect
+        .poll(() => site.requestsFor('/slow').length, { timeout: STARTS_AND_ANSWERS_MS })
+        .toBeGreaterThan(pageLoads)
+      fake.say(OWNER, '/answer see the picture above', { channelId: room.id })
+      const wordsAt = (): number =>
+        inRoom().findIndex((p) => p.content.includes('Answer to: see the picture above'))
+      await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
+      const uploads = inRoom().filter((p) => p.files.length)
+      expect(uploads).toHaveLength(2)
+      expect(inRoom().indexOf(uploads[1])).toBeLessThan(wordsAt())
     } finally {
       await quitAndClose(app)
       await fake.close()

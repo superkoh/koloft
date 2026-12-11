@@ -1237,6 +1237,34 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     ])
   })
 
+  it('a turn’s reply that ends while a copy koloft open reported as still sending is on its way is posted after that copy, and a card asked next comes after the reply', async () => {
+    const open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(
+      TAB,
+      new Promise<void>((done) => (sent = done)).then(() => void posts.push({ text: 'page.png' }))
+    )
+    relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    codexAsked(relay, TAB, open)
+    const A_REPLY_NOT_HELD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_REPLY_NOT_HELD_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(3))
+    expect(posts.map((p) => p.text.split('\n').slice(0, 2).join(' '))).toEqual([
+      'page.png',
+      'See the picture above.',
+      `${butlerAsks('Assist')} Which 1?`
+    ])
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
