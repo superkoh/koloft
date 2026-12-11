@@ -19,7 +19,13 @@ import { agyBackend } from '../../../../src/agents/agy/main/backend'
 import type { AgySessions } from '../../../../src/agents/agy/main/agySessions'
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { KEEPS_NO_WORKTREE_RECORDS } from '../../../../src/core/agent/worktreeRecords'
-import type { BackendId, BackendSessionInfo, BackendSessionRow } from '@shared/types'
+import type {
+  BackendId,
+  BackendSessionInfo,
+  BackendSessionRow,
+  CreateTabOptions,
+  SessionResumeRequest
+} from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { agentManifest } from '@core/agent/registry'
 import { coversTerminalWhileResuming } from '../../../../src/renderer/src/agentUi'
@@ -218,6 +224,24 @@ describe('session backend boundary', () => {
     await expect(
       registry.create({ kind: 'codex', cwd: '/repo', resumeSessionId: 'thread' })
     ).resolves.toMatchObject({ ok: true })
+  })
+
+  it('a session another session or a scheduled task started comes back without being told to end its turns asking, however it is resumed', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const started = { ok: true as const, id: 'tab', cwd: '/repo' }
+    const create = vi.fn(async (_: CreateTabOptions) => started)
+    const resume = vi.fn(async (_: SessionResumeRequest) => started)
+    registry.register({ ...stubBackend('agy'), create, resume })
+    const helper = sessionKey({ backendId: 'agy', sourceId: 'local', nativeSessionId: 'helper' })
+    const owners = sessionKey({ backendId: 'agy', sourceId: 'local', nativeSessionId: 'owners' })
+    registry.endsItsTurnsQuietly = (id) => id === helper
+    await registry.resume({ sessionId: helper, cwd: '/repo' })
+    await registry.resume({ sessionId: owners, cwd: '/repo' })
+    await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: helper })
+    await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: owners })
+    await registry.create({ kind: 'agy', cwd: '/repo', quietTurnEnds: true })
+    expect(resume.mock.calls.map(([r]) => r.quietTurnEnds)).toEqual([true, false])
+    expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true])
   })
 
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {

@@ -26,6 +26,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
   forgetAsksOfEndedTabs(moments, {
     slash: { closed: say('slash.closed') },
     nudge: { forget: say('nudge.forget') },
+    onlyWaiting: { forget: say('onlyWaiting.forget') },
     asks: () => ({ forget: say('asks.forget') }),
     instructionAsks: () => ({ forget: say('instructionAsks.forget') })
   })
@@ -74,6 +75,7 @@ describe('what each plugin lets go of when a tab ends', () => {
     expect(calls).toEqual([
       'slash.closed t1',
       'nudge.forget t1',
+      'onlyWaiting.forget t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
       'digest.forget t1',

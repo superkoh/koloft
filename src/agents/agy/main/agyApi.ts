@@ -264,6 +264,11 @@ export class AgyApi {
     return true
   }
 
+  // AGY§13
+  async cancelStep(conversationId: string, stepIndex: number): Promise<void> {
+    await this.call('CancelCascadeSteps', { cascadeId: conversationId, stepIndices: [stepIndex] })
+  }
+
   // AGY§16
   async rename(conversationId: string, title: string): Promise<void> {
     await this.call('UpdateConversationAnnotations', {

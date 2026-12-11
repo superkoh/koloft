@@ -1393,6 +1393,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
       askWentUnanswered: () => false,
       watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
       asksStill: () => false
@@ -1743,8 +1744,13 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 2 }
     ])
     expect(background(counting)).toEqual([
-      { id: `${A}/task-2`, kind: 'server', label: 'npm run dev', state: 'waiting' },
-      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working' }
+      {
+        id: `${A}/task-2`,
+        kind: 'server',
+        label: 'npm run dev',
+        state: 'waiting'
+      },
+      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working', stoppable: true }
     ])
     mirrored(counting, [{ conversation_id: A, agent_state: 'idle' }])
     expect(background(counting)).toBeUndefined()
@@ -1785,7 +1791,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() =>
       expect(sessions.list()[0]?.background).toEqual([
-        { id: `${A}/task-6`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-6`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
   })
@@ -2366,7 +2377,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 1 }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -2407,7 +2418,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { event: 'Stop', input: { conversationId: A, fullyIdle: false } }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -2484,7 +2495,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 

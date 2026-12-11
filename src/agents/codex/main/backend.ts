@@ -32,10 +32,12 @@ export function codexBackend(
       worktreeExitWatch: () => undefined,
       showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
       queueDrained: (tabId) => sessions.queueDrained(tabId),
+      stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...storedAgentAsks({
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: CODEX_ANSWER_KEYS,
         answerInPlace: async () => false,
+        closeQuestionsInPlace: async () => false,
         // CODEX§20
         askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId),
         watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
