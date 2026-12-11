@@ -315,14 +315,14 @@ function closesTheSessionItStarted(
 }
 
 const A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS = 1_000
-const AN_ESC_THE_QUESTION_OUTLIVES_IS_SENT_AGAIN_AFTER_MS = 5_000
 const A_QUESTION_LINE = 'Asks: '
+const A_QUESTION_WITH_NO_TEXT_LINE = 'Asks you a question'
 const A_PLAN_LINE = 'Asks: Approve this plan?'
 
 // CC§14 CC§37
 function declineEachQuestionThatEndsATurn(page: Page): () => void {
   let looking = true
-  const escSentAt = new Map<string, number>()
+  const escSent = new Set<string>()
   void (async () => {
     while (looking) {
       const asking = await page
@@ -334,19 +334,16 @@ function declineEachQuestionThatEndsATurn(page: Page): () => void {
         .catch((): string[][] => [])
       if (page.isClosed()) return
       const questions = asking.filter(
-        ([, line]) => line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE
+        ([, line]) =>
+          (line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE) ||
+          line === A_QUESTION_WITH_NO_TEXT_LINE
       )
       const open = new Set(questions.map(([tabId, line]) => `${tabId}\n${line}`))
-      for (const key of escSentAt.keys()) if (!open.has(key)) escSentAt.delete(key)
+      for (const key of escSent) if (!open.has(key)) escSent.delete(key)
       for (const [tabId, line] of questions) {
         const key = `${tabId}\n${line}`
-        const sentAt = escSentAt.get(key)
-        if (
-          sentAt !== undefined &&
-          Date.now() - sentAt < AN_ESC_THE_QUESTION_OUTLIVES_IS_SENT_AGAIN_AFTER_MS
-        )
-          continue
-        escSentAt.set(key, Date.now())
+        if (escSent.has(key)) continue
+        escSent.add(key)
         await page
           .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
           .catch(() => undefined)

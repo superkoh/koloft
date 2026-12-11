@@ -640,15 +640,15 @@ export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
       declinedBeforeItsInterrupt = declined
       continue
     }
-    const questionWasDeclined = declinedBeforeItsInterrupt
-    declinedBeforeItsInterrupt = undefined
-    if (questionWasDeclined !== undefined && isToolInterrupt(record)) {
-      ended.push(lastReply || questionWasDeclined)
+    if (declinedBeforeItsInterrupt !== undefined && isToolInterrupt(record)) {
+      ended.push(lastReply || declinedBeforeItsInterrupt)
+      declinedBeforeItsInterrupt = undefined
       continue
     }
-    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string')
+    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string') {
       lastReply = ''
-    else if (
+      declinedBeforeItsInterrupt = undefined
+    } else if (
       record.attachment?.type === 'hook_blocking_error' &&
       record.attachment.hookEvent === 'Stop'
     )
@@ -656,6 +656,7 @@ export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
     else if (record.type === 'system' && record.subtype === 'stop_hook_summary') {
       if (!stopWasBlocked) ended.push(lastReply)
       stopWasBlocked = false
+      declinedBeforeItsInterrupt = undefined
     } else lastReply = replyTextsOf(record).at(-1) ?? lastReply
   }
   return ended
