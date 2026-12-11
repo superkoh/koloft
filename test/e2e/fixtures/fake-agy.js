@@ -1820,7 +1820,16 @@ const SCENARIOS = {
   '/plan': planScenario,
   '/busy': busyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
-  '/compact': compactScenario
+  '/compact': compactScenario,
+  '/koloft': async (turn, argument) => {
+    const ran = await runShell(
+      modelShell(),
+      `koloft ${argument}`,
+      runCommandEnv(turn.conv, 0, null)
+    )
+    say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
+    return finishTurn(turn, `Ran koloft ${argument}`)
+  }
 }
 
 async function runTurn(said, origin = {}) {
