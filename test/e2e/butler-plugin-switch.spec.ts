@@ -19,7 +19,6 @@ import {
 } from './helpers/p1'
 import { openPluginPage, switchPlugin } from './helpers/extensions'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { agyReady } from './helpers/remote'
 import { GUIDE_MOVED_NEWS } from '../../src/plugins/butler/api'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
@@ -49,13 +48,14 @@ function butlerCalls(env: E2EEnv): ReturnType<typeof readAllCalls> {
   )
 }
 
+const AGY_BUTLER_STARTS_AND_ENDS_ITS_FIRST_TURN_MS = 60_000
+
 async function sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(
   page: Page,
   tab: string
 ): Promise<void> {
-  await agyReady(page)
   await runIn(page, centerTerm(page), 'hello')
-  await agyConversationOnceFirstTurnEnded(page, tab)
+  await agyConversationOnceFirstTurnEnded(page, tab, AGY_BUTLER_STARTS_AND_ENDS_ITS_FIRST_TURN_MS)
 }
 
 function fileText(env: E2EEnv, name: string): string {
