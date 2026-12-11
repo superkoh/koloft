@@ -209,12 +209,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   // AGY§16
-  it('a launch given a name keeps it over the title agy makes up, and renames the conversation in agy to it once agy has listed its own', async () => {
+  it('a launch given a name keeps it over the title agy makes up, even once agy tells its title script that title, and renames the conversation in agy to it once agy has listed its own', async () => {
     fake.apiAnswers = true
     const { id } = await launch({ name: 'Docs pass' })
     title(id, { conversation_id: A })
     say(id, state('idle'))
     say(id, state('working'))
+    title(id, { conversation_id: A, agent_state: 'working', conversation_title: 'Tidy the readme' })
     say(id, state('done'))
     const listed = (rowTitle: string): void =>
       writeSummaries(gemini, [
@@ -240,6 +241,34 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     say(id, state('done'))
     await sessions.refreshHistory()
     await vi.waitFor(() => expect(sessions.rows(repo)[0].title).toBe('Docs pass'))
+    expect(sessions.list()[0].title).toBe('Docs pass')
+  })
+
+  it('a launch given a name keeps it when agy first tells its title script the title it made up on the input that ends its first turn', async () => {
+    fake.apiAnswers = true
+    const { id } = await launch({ name: 'Docs pass' })
+    title(id, { conversation_id: A })
+    say(id, state('idle'))
+    say(id, state('working'))
+    title(id, { conversation_id: A, agent_state: 'working' })
+    title(id, { conversation_id: A, conversation_title: 'Tidy the readme' })
+    writeSummaries(gemini, [
+      {
+        conversation_id: A,
+        title: 'Tidy the readme',
+        workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+      }
+    ])
+    say(id, state('done'))
+    await vi.waitFor(
+      () =>
+        expect(sent('UpdateConversationAnnotations')).toContainEqual({
+          cascadeId: A,
+          annotations: { title: 'Docs pass' },
+          mergeAnnotations: true
+        }),
+      { timeout: 3000 }
+    )
     expect(sessions.list()[0].title).toBe('Docs pass')
   })
 
@@ -483,7 +512,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 45; echo done',
+          state: 'working',
+          stoppable: true
+        }
       ])
     )
     hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
@@ -532,7 +567,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           label: 'python3 -m http.server 8077',
           state: 'waiting'
         },
-        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-4`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
     expect(runtime.statusOf(id)).toBe('waiting')
@@ -628,7 +668,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
         { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 30',
+          state: 'working',
+          stoppable: true
+        },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
       ])
     )

@@ -58,6 +58,7 @@ const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   runningElsewhere: () => false,
   worktreeExitWatch: () => undefined,
   showsAPanel: async () => undefined,
+  stopBackground: async () => null,
   send: async () => 'taken',
   mightNotTakeAMessageNow: async () => false,
   ...ASKS_NOTHING,

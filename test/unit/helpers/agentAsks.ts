@@ -67,6 +67,7 @@ export function agentsAsking(
   }
   const claude = new ClaudeAsks({
     regDir: () => regDir,
+    permissionClass: () => 'prompting',
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
     onThisMac: () => true,
     onScreenNoSoonerThan: () => Date.now()
@@ -92,6 +93,7 @@ export function agentsAsking(
         const sent = await side.answerInPlace(t, reply)
         return sent && takenInPlace(sent)
       },
+      closeQuestionsInPlace: async () => false,
       askWentUnanswered: () => false
     })
   const byAgent: Record<BackendId, AgentWithAsks> = {
