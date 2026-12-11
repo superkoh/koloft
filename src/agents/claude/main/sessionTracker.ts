@@ -211,13 +211,14 @@ const TASK_LABEL_FIELD: Record<string, string> = {
 const UNACKED_TOOL_CAP = 64
 
 // CC§2
-const TURNED_DOWN = "The user doesn't want to proceed with this tool use"
+const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
-function turnedDown(result: ToolResultBlock): boolean {
+function neverRan(result: ToolResultBlock): boolean {
+  const content = result.content
   return (
     result.is_error === true &&
-    typeof result.content === 'string' &&
-    result.content.startsWith(TURNED_DOWN)
+    typeof content === 'string' &&
+    NEVER_RAN.some((start) => content.startsWith(start))
   )
 }
 
@@ -1738,7 +1739,7 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      const did = main && !turnedDown(b) ? claudeToolDid(call.name, call.input) : undefined
+      const did = main && !neverRan(b) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction
       if (!t.caughtUp) continue
       if (did) this.emit('did', { tabId: t.info.tabId, what: did })
