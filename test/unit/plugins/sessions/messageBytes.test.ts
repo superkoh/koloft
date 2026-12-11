@@ -619,85 +619,87 @@ async function stage(kind: Kind): Promise<Stage> {
   })
 
   const started = new StartedSessions(() => path.join(world.home, 'started-sessions.json'))
-  const verbs = sessionVerb({
-    workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
-    allSessions: everyone,
-    tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
-    pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
-    peerNames: () => async () => null,
-    turnedOff: () => null,
-    projectRules: async () => undefined,
-    pickFacts: async () => ({ standInForTheStrongestModel: null }),
-    launch: async () => null,
-    handOverLaunch: () => {
-      throw new Error('no session is started in this bench')
+  const verbs = sessionVerb(
+    {
+      workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
+      allSessions: everyone,
+      tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
+      pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
+      peerNames: () => async () => null,
+      turnedOff: () => null,
+      projectRules: async () => undefined,
+      pickFacts: async () => ({ standInForTheStrongestModel: null }),
+      launch: async () => null,
+      handOverLaunch: () => {
+        throw new Error('no session is started in this bench')
+      },
+      assist: async () => null,
+      startedSessions: started,
+      closable: () => [],
+      whatIsLeft: async () => [],
+      closeSoon: () => {},
+      overseer: {
+        is: (tab) => tab === BUTLER_TAB,
+        target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
+        folder: () => path.join(world.home, 'butler'),
+        ...butlersWords
+      },
+      speaksForTheOwner: (tab) => tab === BUTLER_TAB,
+      sidebar: () => [
+        {
+          workspace: { path: cwd, missing: false, isGit: true, hasHistory: true },
+          rows: [
+            {
+              id: TARGET_SESSION,
+              nativeSessionId: TARGET_SESSION,
+              title: 'Target',
+              cwd,
+              worktree: 'main',
+              running: open.now,
+              invalidCwd: false,
+              mtime: 1,
+              backendId: kind.backend,
+              host: kind.remote ? 'ssh' : 'local'
+            } as SessionRow
+          ]
+        }
+      ],
+      worktrees: async () => [],
+      readTurns: async () => [],
+      transcriptPlaces: () => undefined,
+      ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
+      resume: tracked(async () => {
+        open.now = true
+        return TARGET_TAB
+      }),
+      ready: tracked(async (tab, ms, turnEnded) => {
+        if (tab !== TARGET_TAB || !turnEnded || !turn.busy) return true
+        if (ms <= 0 || turn.dies) return false
+        inFlight--
+        await new Promise<void>((wake) => turn.waiting.push(wake))
+        return true
+      }),
+      bound: async (tab) => tab !== TARGET_TAB || conversation.started,
+      asking: () => false,
+      closeTheQuestionOfANudge: async () => false,
+      nothingCameAfterItsQuestionClosed: () => {},
+      send: tracked(messaging.forSessionVerbs.send),
+      mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,
+      press: tracked(messaging.forSessionVerbs.press),
+      modeOf: messaging.forSessionVerbs.modeOf,
+      opensAsOnlyKoloftSends: messaging.forSessionVerbs.opensAsOnlyKoloftSends,
+      stop: () => {},
+      answer: async () => undefined,
+      undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
+      command: async () => '',
+      screen: async () => ({ error: 'no screen' }),
+      rowNote: () => undefined,
+      announceStarting: async () => [],
+      announceStarted: async () => [],
+      ownersWords: withoutTheRelayTag
     },
-    assist: async () => null,
-    startedSessions: started,
-    closable: () => [],
-    whatIsLeft: async () => [],
-    closeSoon: () => {},
-    overseer: {
-      is: (tab) => tab === BUTLER_TAB,
-      target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
-      folder: () => path.join(world.home, 'butler'),
-      ...butlersWords
-    },
-    speaksForTheOwner: (tab) => tab === BUTLER_TAB,
-    sidebar: () => [
-      {
-        workspace: { path: cwd, missing: false, isGit: true, hasHistory: true },
-        rows: [
-          {
-            id: TARGET_SESSION,
-            nativeSessionId: TARGET_SESSION,
-            title: 'Target',
-            cwd,
-            worktree: 'main',
-            running: open.now,
-            invalidCwd: false,
-            mtime: 1,
-            backendId: kind.backend,
-            host: kind.remote ? 'ssh' : 'local'
-          } as SessionRow
-        ]
-      }
-    ],
-    worktrees: async () => [],
-    readTurns: async () => [],
-    transcriptPlaces: () => undefined,
-    ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
-    resume: tracked(async () => {
-      open.now = true
-      return TARGET_TAB
-    }),
-    ready: tracked(async (tab, ms, turnEnded) => {
-      if (tab !== TARGET_TAB || !turnEnded || !turn.busy) return true
-      if (ms <= 0 || turn.dies) return false
-      inFlight--
-      await new Promise<void>((wake) => turn.waiting.push(wake))
-      return true
-    }),
-    bound: async (tab) => tab !== TARGET_TAB || conversation.started,
-    asking: () => false,
-    closeTheQuestionOfANudge: async () => false,
-    nothingCameAfterItsQuestionClosed: () => {},
-    reportedToStarter: () => {},
-    send: tracked(messaging.forSessionVerbs.send),
-    mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,
-    press: tracked(messaging.forSessionVerbs.press),
-    modeOf: messaging.forSessionVerbs.modeOf,
-    opensAsOnlyKoloftSends: messaging.forSessionVerbs.opensAsOnlyKoloftSends,
-    stop: () => {},
-    answer: async () => undefined,
-    undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
-    command: async () => '',
-    screen: async () => ({ error: 'no screen' }),
-    rowNote: () => undefined,
-    announceStarting: async () => [],
-    announceStarted: async () => [],
-    ownersWords: withoutTheRelayTag
-  })
+    () => {}
+  )
   const commands = new Commands(PLUGINS)
   commands.register({ session: verbs.verb })
 

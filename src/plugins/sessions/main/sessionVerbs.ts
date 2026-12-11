@@ -385,7 +385,6 @@ export interface SessionVerbDeps extends Pick<
   asking(tabId: string): boolean
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
-  reportedToStarter(tabId: string): void
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -989,7 +988,10 @@ function isMe(
   )
 }
 
-export function sessionVerb(d: SessionVerbDeps): {
+export function sessionVerb(
+  d: SessionVerbDeps,
+  reportedToStarter: (tabId: string) => void
+): {
   verb: AgentVerb
   turnEnded(tabId: string, turn: Turn): boolean
   owesItsReply(tabId: string): boolean
@@ -1057,7 +1059,7 @@ export function sessionVerb(d: SessionVerbDeps): {
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
     const sender = markSentItself(toTab, fromSessionId)
-    if (sender) d.reportedToStarter(sender.tabId)
+    if (sender) reportedToStarter(sender.tabId)
   }
 
   // ADR-0031
@@ -1490,7 +1492,7 @@ export function sessionVerb(d: SessionVerbDeps): {
         const reply = await deliver('send', to, said, caller, false, () => {
           if (toTab) markSentItself(toTab, caller.session.sessionId)
         })
-        if (reply.exit === 0 && isOpenStarter(caller.tabId, to)) d.reportedToStarter(caller.tabId)
+        if (reply.exit === 0 && isOpenStarter(caller.tabId, to)) reportedToStarter(caller.tabId)
         return reply
       }
       if (forTheOwner || matchOpen(open, ref) === null)
@@ -1502,7 +1504,7 @@ export function sessionVerb(d: SessionVerbDeps): {
       const reply = await deliver('send', sibling, said, caller, false, () => {
         if (toStarter) markSentItself(target.value.tabId, caller.session.sessionId)
       })
-      if (toStarter && reply.exit === 0) d.reportedToStarter(caller.tabId)
+      if (toStarter && reply.exit === 0) reportedToStarter(caller.tabId)
       return reply
     }
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)

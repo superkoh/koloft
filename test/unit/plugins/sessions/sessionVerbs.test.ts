@@ -193,127 +193,129 @@ function harness(
     roomFor: async ({ by, tabId }) =>
       conducting.answeringDiscord?.includes(by) ? `<#room-${tabId}>` : undefined
   })
-  const inner = sessionVerb({
-    workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
-    allSessions: () => sessions,
-    tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
-    pinnedWorkspaces: () => PINNED,
-    peerNames:
-      () =>
-      async ({ sessionId }) =>
-        peerNames[sessionId] ?? null,
-    turnedOff: (backend) =>
-      conducting.turnedOff?.includes(backend) ? turnedOffLine(backend) : null,
-    projectRules: async (workspace) => conducting.rules?.[workspace],
-    pickFacts: async () =>
-      conducting.pickFacts ?? {
-        standInForTheStrongestModel: null,
-        listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
+  const inner = sessionVerb(
+    {
+      workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
+      allSessions: () => sessions,
+      tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
+      pinnedWorkspaces: () => PINNED,
+      peerNames:
+        () =>
+        async ({ sessionId }) =>
+          peerNames[sessionId] ?? null,
+      turnedOff: (backend) =>
+        conducting.turnedOff?.includes(backend) ? turnedOffLine(backend) : null,
+      projectRules: async (workspace) => conducting.rules?.[workspace],
+      pickFacts: async () =>
+        conducting.pickFacts ?? {
+          standInForTheStrongestModel: null,
+          listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
+        },
+      launch: async (spec) => {
+        launched.push(spec)
+        openTabs.add('new-tab')
+        return 'new-tab'
       },
-    launch: async (spec) => {
-      launched.push(spec)
-      openTabs.add('new-tab')
-      return 'new-tab'
-    },
-    handOverLaunch: (backend, handOver, task) =>
-      backend === 'codex'
-        ? { role: handOver, firstPrompt: task }
-        : { firstPrompt: withHandover(handOver, task) },
-    assist: async (job) =>
-      (job.system === 'You translate.'
-        ? conducting.translation
-        : job.system === 'You name git worktrees.'
-          ? conducting.worktreeNameReply
-          : conducting.titleReply) ?? null,
-    startedSessions,
-    closable: () => [...sessions, ...cold],
-    whatIsLeft: async (target, waitUntil) => {
-      if (conducting.removalsNeverEnd)
-        await new Promise((done) => setTimeout(done, waitUntil - Date.now()))
-      return conducting.leftOf?.[target.sessionId] ?? left
-    },
-    closeSoon: (inOrder, tellStarter) => {
-      closed.push(...inOrder.map((target) => target.sessionId))
-      closeFails.push((text) => tellStarter(inOrder[0], text))
-    },
-    overseer: {
-      is: (tabId) => !!conducting.scopes?.[tabId],
-      target: (ref) => conducting.conductors?.[ref],
-      folder: () => BUTLER_FOLDER,
-      ...butlersWords
-    },
-    speaksForTheOwner: (tabId) =>
-      !!conducting.scopes?.[tabId] ||
-      sessions.find((s) => s.tabId === tabId)?.cwd === BUTLER_FOLDER,
-    sidebar: () => conducting.sidebar ?? [],
-    worktrees: async () => (conducting.worktrees ?? []).map((name) => ({ name, dir: name })),
-    readTurns: async (key, n) => {
-      reads.push({ key, n })
-      return (conducting.turns?.[key] ?? []).slice(-n)
-    },
-    transcriptPlaces: (key) => conducting.transcripts?.[key],
-    ownerWordsItQuotes: (backend, tabId) =>
-      backend === 'claude'
-        ? { words: tabId ? conducting.quotedPrompts?.[tabId] : undefined }
-        : null,
-    resume: async (r) => {
-      resumed.push(r.id)
-      return `${r.id}-tab`
-    },
-    ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
-    bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
-    asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
-    closeTheQuestionOfANudge: async (tabId, _until, from) => {
-      const asked = conducting.asksANudgesQuestion ?? []
-      if (!asked.includes(tabId)) return false
-      closedFrom.push(from)
-      conducting.asksANudgesQuestion = asked.filter((t) => t !== tabId)
-      conducting.asking = conducting.asking?.filter((t) => t !== tabId)
-      questionsClosed.push(tabId)
-      return true
-    },
-    nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
-    reportedToStarter: (tabId) => void reportedToStarter.push(tabId),
-    ...everyAgentsMessages({
-      sendLine: async (tabId, line) => {
-        if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
-        lines.push({ tabId, line })
+      handOverLaunch: (backend, handOver, task) =>
+        backend === 'codex'
+          ? { role: handOver, firstPrompt: task }
+          : { firstPrompt: withHandover(handOver, task) },
+      assist: async (job) =>
+        (job.system === 'You translate.'
+          ? conducting.translation
+          : job.system === 'You name git worktrees.'
+            ? conducting.worktreeNameReply
+            : conducting.titleReply) ?? null,
+      startedSessions,
+      closable: () => [...sessions, ...cold],
+      whatIsLeft: async (target, waitUntil) => {
+        if (conducting.removalsNeverEnd)
+          await new Promise((done) => setTimeout(done, waitUntil - Date.now()))
+        return conducting.leftOf?.[target.sessionId] ?? left
       },
-      queue: async (tabId, text, clientId) => {
-        queued.push({ tabId, text, clientId })
+      closeSoon: (inOrder, tellStarter) => {
+        closed.push(...inOrder.map((target) => target.sessionId))
+        closeFails.push((text) => tellStarter(inOrder[0], text))
       },
-      throughItsApi: async () => false,
-      noteKoloftSent: async (tabId, note) => void noted.push({ tabId, note })
-    }),
-    press: async (tabId, keys) => {
-      pressed.push({ tabId, keys })
+      overseer: {
+        is: (tabId) => !!conducting.scopes?.[tabId],
+        target: (ref) => conducting.conductors?.[ref],
+        folder: () => BUTLER_FOLDER,
+        ...butlersWords
+      },
+      speaksForTheOwner: (tabId) =>
+        !!conducting.scopes?.[tabId] ||
+        sessions.find((s) => s.tabId === tabId)?.cwd === BUTLER_FOLDER,
+      sidebar: () => conducting.sidebar ?? [],
+      worktrees: async () => (conducting.worktrees ?? []).map((name) => ({ name, dir: name })),
+      readTurns: async (key, n) => {
+        reads.push({ key, n })
+        return (conducting.turns?.[key] ?? []).slice(-n)
+      },
+      transcriptPlaces: (key) => conducting.transcripts?.[key],
+      ownerWordsItQuotes: (backend, tabId) =>
+        backend === 'claude'
+          ? { words: tabId ? conducting.quotedPrompts?.[tabId] : undefined }
+          : null,
+      resume: async (r) => {
+        resumed.push(r.id)
+        return `${r.id}-tab`
+      },
+      ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
+      bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
+      asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
+      closeTheQuestionOfANudge: async (tabId, _until, from) => {
+        const asked = conducting.asksANudgesQuestion ?? []
+        if (!asked.includes(tabId)) return false
+        closedFrom.push(from)
+        conducting.asksANudgesQuestion = asked.filter((t) => t !== tabId)
+        conducting.asking = conducting.asking?.filter((t) => t !== tabId)
+        questionsClosed.push(tabId)
+        return true
+      },
+      nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+      ...everyAgentsMessages({
+        sendLine: async (tabId, line) => {
+          if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
+          lines.push({ tabId, line })
+        },
+        queue: async (tabId, text, clientId) => {
+          queued.push({ tabId, text, clientId })
+        },
+        throughItsApi: async () => false,
+        noteKoloftSent: async (tabId, note) => void noted.push({ tabId, note })
+      }),
+      press: async (tabId, keys) => {
+        pressed.push({ tabId, keys })
+      },
+      opensAsOnlyKoloftSends,
+      modeOf: (tabId) => (conducting.bypass?.includes(tabId) ? 'bypass' : 'prompting'),
+      stop: (tabId) => {
+        stopped.push(tabId)
+      },
+      answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
+        answers.push({ tabId, reply, byTheOverseer })
+        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
+      },
+      undelivered: (callerTab, target, why) => {
+        undelivered.push({ callerTab, name: target.name, why })
+      },
+      command: async (callerTab, target, text, tellCaller) => {
+        commands.push({ callerTab, key: target.key, text })
+        tells.push(tellCaller)
+        return `Typing ${text} into ${target.name}.`
+      },
+      screen: async (tabId) =>
+        tabId === 'fix'
+          ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
+          : { error: 'no window' },
+      rowNote: (key) => conducting.rooms?.[key],
+      announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
+      announceStarted: (started) => moments.announce(SESSION_STARTED, started),
+      ownersWords: withoutTheRelayTag
     },
-    opensAsOnlyKoloftSends,
-    modeOf: (tabId) => (conducting.bypass?.includes(tabId) ? 'bypass' : 'prompting'),
-    stop: (tabId) => {
-      stopped.push(tabId)
-    },
-    answer: async (tabId, reply, byTheOverseer, sayAsItsOwnMessage) => {
-      answers.push({ tabId, reply, byTheOverseer })
-      return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
-    },
-    undelivered: (callerTab, target, why) => {
-      undelivered.push({ callerTab, name: target.name, why })
-    },
-    command: async (callerTab, target, text, tellCaller) => {
-      commands.push({ callerTab, key: target.key, text })
-      tells.push(tellCaller)
-      return `Typing ${text} into ${target.name}.`
-    },
-    screen: async (tabId) =>
-      tabId === 'fix'
-        ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
-        : { error: 'no window' },
-    rowNote: (key) => conducting.rooms?.[key],
-    announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
-    announceStarted: (started) => moments.announce(SESSION_STARTED, started),
-    ownersWords: withoutTheRelayTag
-  })
+    (tabId) => void reportedToStarter.push(tabId)
+  )
   const verb = async (args: string[], from: { tabId: string; cwd: string }): Promise<AgentReply> =>
     inner.verb(args, { ...from, session: sessions.find((s) => s.tabId === from.tabId)! })
   return {

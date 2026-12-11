@@ -56,7 +56,7 @@ export interface SessionsStartDeps {
   sleepers: SleepingTabsDeps
   sessionSync: SessionSyncDeps
   attention: AttentionDeps
-  session: Omit<SessionVerbDeps, 'reportedToStarter'>
+  session: SessionVerbDeps
   eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies'>
   commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session'>
   eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge'>
@@ -104,10 +104,7 @@ export const start: PluginStart<
   const instructionAsksBuilt: MadeLater<InstructionAsks> = () => instructionAsks
   const instructionAsksOrNone: ChannelDeps['instructionAsks'] = () =>
     instructionAsks ?? { views: () => [], answer: () => undefined }
-  const sessionCommand = sessionVerb({
-    ...d.session,
-    reportedToStarter: (tabId) => nudge.reportedToStarter(tabId)
-  })
+  const sessionCommand = sessionVerb(d.session, (tabId) => nudge.reportedToStarter(tabId))
   attention.turnIsItsStarters = sessionCommand.turnIsItsStarters
   attention.onlyAnsweredANudge = (tabId) => nudge.onlyAnswersANudge(tabId)
   const turnsTaken = followEachTurn(moments, {
