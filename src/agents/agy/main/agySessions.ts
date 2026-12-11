@@ -1491,7 +1491,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   ): void {
     const live = new Set(tasks.map((t) => t.taskId))
     const endedWhileAsked = (id: string): boolean =>
-      !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
+      !!run.remote && !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
     for (const task of tasks) {
       if (endedWhileAsked(task.taskId)) continue
       const richLabel = (task.description || task.toolSummary || '').slice(
@@ -1553,7 +1553,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
     }
     const canDrop = (id: string, shown: boolean): boolean =>
-      !live.has(id) && (!asked || asked.has(id)) && (shown || dropUnshown)
+      !live.has(id) &&
+      (run.remote
+        ? (!asked || asked.has(id)) && (shown || dropUnshown)
+        : shown || (dropUnshown && (!asked || asked.has(id))))
     const deadCommands = commandsOf(run, conversationId)
       .filter(([id, c]) => canDrop(id, c.shown))
       .map(([id]) => id)
