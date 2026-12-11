@@ -46,9 +46,14 @@ function histBase(h: HistoryLine): string {
       ? `Missed ${n} times — Koloft was closed or asleep`
       : 'Missed — Koloft was closed or asleep'
   }
-  return n > 1
-    ? `Skipped ${n} times — the last run was still open`
-    : 'Skipped — the last run was still open'
+  const why = h.runsStillWaiting
+    ? runsStillWaitingOnWorkTheyLeft(h.runsStillWaiting)
+    : 'the last run was still open'
+  return n > 1 ? `Skipped ${n} times — ${why}` : `Skipped — ${why}`
+}
+
+export function runsStillWaitingOnWorkTheyLeft(n: number): string {
+  return `${n} runs are still waiting on work they left`
 }
 
 export function histFolder(h: HistoryLine): string {
@@ -96,12 +101,17 @@ export function sessionsItStartedStillOpen(count: number): string {
     : `${count} sessions it started are still open`
 }
 
+export function stillWaitingOn(what: string): string {
+  return `still waiting on ${what}`
+}
+
 export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string {
   if (run.state !== 'done' || !job.autoClose || !run.closing || run.kept) {
     return LIVE_WORDS[run.state]
   }
   if (run.closing === 'after-sessions-it-started')
     return `done — ${sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)}`
+  if (run.closing === 'after-parked-work') return `done — ${stillWaitingOn(run.waitsOn ?? '')}`
   return run.closing === 'after-background-work' ? 'done — still finishing' : 'done — closing'
 }
 
