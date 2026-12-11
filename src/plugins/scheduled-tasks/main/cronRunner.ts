@@ -338,6 +338,7 @@ export class CronRunner {
   private foldersRound = 0
   private live = new Map<string, LiveRun>()
   private lastNotedKept = new Map<string, string>()
+  private awaitingCloseCheck = new Set<string>()
   private killedRuns = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
@@ -421,6 +422,7 @@ export class CronRunner {
   private dropRun(run: LiveRun): void {
     this.live.delete(run.tabId)
     this.lastNotedKept.delete(run.tabId)
+    this.awaitingCloseCheck.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
     if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
@@ -780,9 +782,11 @@ export class CronRunner {
       run.state === 'running'
     ) {
       run.state = 'done'
+      this.awaitingCloseCheck.add(tabId)
       changed = true
     } else if (next === 'working' && run.state === 'done') {
       run.state = 'running'
+      this.awaitingCloseCheck.delete(tabId)
       delete run.kept
       if (holdsTheNextRun(run)) this.stopClosing(run)
       this.clearTimer(tabId)
@@ -816,7 +820,9 @@ export class CronRunner {
     const held = await this.whatHoldsItOpen(run, job).catch(() => null)
     if (!this.isStillDone(run)) return
     if (!held) return this.checkAgainLater(run)
+    this.awaitingCloseCheck.delete(tabId)
     const { busy, left, open, waitsOn } = held
+    if (left.length === 0) this.lastNotedKept.delete(tabId)
     if (open > 0)
       return this.letTheNextRunGoWhile(
         run,
@@ -961,7 +967,13 @@ export class CronRunner {
 
   whyNotClosed(tabId: string): string | undefined {
     const run = this.live.get(tabId)
-    if (!run || run.state !== 'done' || !this.byId(run.jobId)?.autoClose) return undefined
+    if (
+      !run ||
+      run.state !== 'done' ||
+      this.awaitingCloseCheck.has(tabId) ||
+      !this.byId(run.jobId)?.autoClose
+    )
+      return undefined
     if (run.closing === 'after-background-work') return undefined
     if (run.kept) return run.kept
     if (run.closing === 'after-sessions-it-started')

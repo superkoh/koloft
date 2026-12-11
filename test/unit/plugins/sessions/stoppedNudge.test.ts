@@ -183,7 +183,10 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(nudge.willNudge('t1')).toBe(true)
     after(QUIET)
     expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
-    expect(noted).toEqual(['not told: closes-itself-when-done', 'told to ask the owner'])
+    expect(noted).toEqual([
+      'not told: closes-itself-when-done',
+      'told to ask the owner about not closing: Changes not committed'
+    ])
     after(5 * QUIET)
     expect(told).toHaveLength(1)
   })

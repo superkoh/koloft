@@ -49,8 +49,12 @@ function nudgeFor(s: StoppedSession, alreadyToldNotClosed?: string): Nudge {
   return { ask: 'the-owner' }
 }
 
-const whatWasTold = (nudge: Nudge): string =>
-  'ask' in nudge ? 'told to ask the owner' : 'told to report to its starter'
+const whatWasTold = (nudge: Nudge): string => {
+  if (!('ask' in nudge)) return 'told to report to its starter'
+  if (nudge.ask === 'about-not-closing')
+    return `told to ask the owner about not closing: ${nudge.why}`
+  return 'told to ask the owner'
+}
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)

@@ -1391,13 +1391,26 @@ describe('CronRunner — a live run growing up', () => {
     h.flags.left = []
     h.flags.startedOpen = 2
     h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
     await flush()
     expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
     expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
 
+    h.runner.onStatus('tab-1', 'waiting', 'working')
     h.flags.startedOpen = 0
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, whyNotClosed names parked work and drops once autoClose is switched off', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
     h.flags.parked = ['server · npm run dev']
-    await h.fireTimers(T0 + 3 * MIN)
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
     expect(h.runner.whyNotClosed('tab-1')).toBe('still waiting on server · npm run dev')
 
     delete h.jobs[0].autoClose
