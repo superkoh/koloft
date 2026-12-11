@@ -1381,6 +1381,7 @@ export interface HistoryLine {
   liveState?: 'running' | 'done'
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
+  runsStillWaiting?: number
 }
 
 export interface CronFile {
@@ -1400,8 +1401,9 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started' | 'after-parked-work'
   sessionsItStartedOpen?: number
+  waitsOn?: string
   letTheNextRunGo?: true
   note?: string
 }

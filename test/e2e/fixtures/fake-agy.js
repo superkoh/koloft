@@ -1585,7 +1585,7 @@ async function askScenario(turn, spec) {
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-function backgroundCommand(c, cmd, whenItEnds) {
+function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
   return {
     name: 'run_command',
     args: {
@@ -1593,7 +1593,8 @@ function backgroundCommand(c, cmd, whenItEnds) {
       Cwd: process.cwd(),
       WaitMsBeforeAsync: 0,
       toolAction: 'Running command',
-      toolSummary: cmd
+      toolSummary: cmd,
+      ...(daemon ? { IsDaemon: true } : {})
     },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
@@ -1603,7 +1604,13 @@ function backgroundCommand(c, cmd, whenItEnds) {
       const taskId = `${c.id}/task-${stepIdx}`
       backgroundTasks.set(taskId, {
         conversationId: c.id,
-        task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
+        task: {
+          taskId,
+          toolName: 'run_command',
+          description: cmd,
+          stepIndex: stepIdx,
+          ...(daemon ? { isDaemon: true } : {})
+        }
       })
       runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
         backgroundChildren.set(taskId, child)
@@ -1620,14 +1627,16 @@ function backgroundCommand(c, cmd, whenItEnds) {
     }
   }
 }
-async function backgroundScenario(turn, command) {
+// AGY§13
+async function backgroundScenario(turn, command, daemon = false) {
   const c = turn.conv
   const cmd = command || 'sleep 2'
   const result = await useTool(
     turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
   )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
 }
 const CARRY_ON_GATE = 'fake-agy-carry-on-go'
@@ -1806,6 +1815,7 @@ const SCENARIOS = {
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,

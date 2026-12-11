@@ -17,6 +17,7 @@ import {
   sessionsAskingTheOwner
 } from '@shared/types'
 import { basename } from '@shared/preview'
+import { idleTeammateCount, parkedItemName } from '@shared/backgroundItem'
 import { NOTES_HEIGHT_FLOOR } from '@shared/settingsOps'
 import { statusUnavailable } from '@shared/sessionBackend'
 import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
@@ -80,18 +81,13 @@ export function parkedBadge(
 ): { text: string; lines: string[]; hint: string } {
   let n = leftovers.length
   const lines = items.map((p) => {
-    if (p.kind === 'teammate') {
-      const k = parseInt(p.label, 10) || 1
-      n += k
-      return `${k} teammate${k === 1 ? '' : 's'} idle`
-    }
-    n += 1
-    if (p.kind === 'monitor') return `monitor · ${p.label}`
+    n += p.kind === 'teammate' ? idleTeammateCount(p) : 1
+    const line = parkedItemName(p)
     if (p.kind === 'waiter')
-      return (
-        `waiting · ${p.label}` + (p.quietMs === undefined ? '' : ` · quiet ${shortDur(p.quietMs)}`)
-      )
-    return `server · ${p.label}` + (p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`)
+      return p.quietMs === undefined ? line : `${line} · quiet ${shortDur(p.quietMs)}`
+    return p.kind === 'server' && p.ageMs !== undefined
+      ? `${line} · running ${shortDur(p.ageMs)}`
+      : line
   })
   lines.push(...leftovers.map((p) => `left running · ${leftoverLabel(p)}`))
   const agent = backend ?? AGENT_OF_UNNAMED_OLD_DATA

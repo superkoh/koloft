@@ -188,6 +188,13 @@ export class SessionRuntime extends EventEmitter<{
     return this.workStillRunning(tabId).catch(() => true)
   }
 
+  parkedWork(tabId: string): BackgroundItem[] {
+    const e = this.entries.get(tabId)
+    if (!e || e.restingSince === undefined || e.background.some((item) => item.state !== 'waiting'))
+      return []
+    return e.background
+  }
+
   private holdsWork(e: RuntimeEntry): boolean {
     return e.wakeupPending || e.background.length > 0
   }

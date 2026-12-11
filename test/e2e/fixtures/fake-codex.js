@@ -285,6 +285,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let active
     let activeTurn
     let pendingApproval
+    const spawnedChildren = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame))
@@ -603,6 +604,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text.includes('spawn child')) {
         // CODEX§4
         const childId = crypto.randomUUID()
+        spawnedChildren.set(thread.id, childId)
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -622,6 +624,24 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
           Number(read('fake-codex-child-ms', '4000'))
         )
+      } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
+        const childId = spawnedChildren.get(thread.id)
+        // CODEX§4
+        event('item/completed', {
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'collabAgentToolCall',
+            id: 'close-' + turn.id,
+            tool: 'closeAgent',
+            status: 'completed',
+            senderThreadId: thread.id,
+            receiverThreadIds: [childId],
+            agentsStates: { [childId]: { status: 'shutdown' } }
+          }
+        })
+        spawnedChildren.delete(thread.id)
+        setTimeout(() => complete(thread, turn), 120)
       } else if (text.startsWith('spawn task ')) {
         // CODEX§4
         const childId = crypto.randomUUID()
