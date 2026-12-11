@@ -13,8 +13,16 @@ export function useWatchSecretAsks(on: boolean): void {
   useEffect(() => {
     if (!on) return undefined
     const set = (asks: SecretAskView[]): void => useSecretAsks.setState({ asks })
-    const off = window.api.secret.onAsks(set)
-    void window.api.secret.list().then(set)
-    return off
+    let listedTooLate = false
+    const off = window.api.secret.onAsks((asks) => {
+      listedTooLate = true
+      set(asks)
+    })
+    void window.api.secret.list().then((asks) => listedTooLate || set(asks))
+    return () => {
+      listedTooLate = true
+      off()
+      set([])
+    }
   }, [on])
 }
