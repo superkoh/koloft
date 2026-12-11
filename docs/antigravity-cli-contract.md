@@ -116,7 +116,7 @@ only downloaded the public release.
   `storage.googleapis.com/antigravity-public/antigravity-cli/<ver>-<build>/…`, checks
   its sha512, unpacks it in `~/.cache/antigravity/staging` (left empty), copies the
   binary to `~/.local/bin/agy` (or `--dir`), then runs `agy install`. It installs the
-  current release (1.4.0 when run on macOS). If `~/.local/bin/agy` already exists it
+  current release (1.4.0 on macOS in October 2026, 1.5.29 on 2026-12-11). If `~/.local/bin/agy` already exists it
   exits 0 and does nothing.
 - The binary is one 207 MB file, no launcher script (Linux 1.3.6). On 1.5.16 the
   arm64 tarball, `…/linux-arm/cli_linux_arm64.tar.gz`, is 93 MB (92,724,848 bytes) and
@@ -183,6 +183,9 @@ only downloaded the public release.
     left `~/.cache/antigravity/staging` empty, wrote the two lines to the `.zshrc` and
     `.zprofile` that were there, and exited 0; run again it printed `Notice: 'agy' is
     already installed at …` and exited 0, and a second `agy install` added nothing;
+  - the installer for a zsh user with no start-up file at all wrote none and exited 0,
+    and printed no `echo 'export PATH=…'` hint; `command -v agy` then failed in
+    `zsh -l -c`, `zsh -l -i -c`, `zsh -c`, `zsh -i -c` and `bash -l -c`, as on 1.4.0;
   - `agy --version` printed only `1.5.29`; `agy version` exited 2 (`Error: unexpected
     argument "version".`);
   - 1.5.24 (build `1.5.24-5270640559783936`, the darwin tarball, its sha512 not
@@ -196,7 +199,8 @@ only downloaded the public release.
   - 1.5.24 in a folder of the user's own set to mode 555: `agy update` printed
     `Error: directory <folder> is not fully accessible (readable: true, writable:
     false)`, exited 1 and stayed 1.5.24.
-  - not probed on 1.5.x: the 15-minute background check, and two data folders
+  - not probed on 1.5.x: the 15-minute gap between background checks (the
+    `--bg-updater` process itself was seen on 1.5.16, above), and two data folders
     updating at once.
 
 ## §4 Where agy keeps its data and what moves it
