@@ -20,8 +20,6 @@ export interface AssistDeps {
   onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
 }
 
-const ONE_SHOT_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
-
 type OneRun = (signal: AbortSignal | undefined, timeoutMs: number) => Promise<string | null>
 
 interface WhatItSaid {
@@ -46,13 +44,7 @@ function runOnce(
     const child = execFile(
       target.binary,
       argv,
-      {
-        env: target.env,
-        cwd: os.tmpdir(),
-        timeout: timeoutMs,
-        signal,
-        maxBuffer: ONE_SHOT_OUTPUT_LIMIT_BYTES
-      },
+      { env: target.env, cwd: os.tmpdir(), timeout: timeoutMs, signal },
       (err, stdout, stderr) => {
         if (err && !signal.aborted && !atCapacity) {
           console.error(
@@ -64,7 +56,7 @@ function runOnce(
         }
         if (err && !err.killed && typeof err.code === 'number')
           said.modelRefused ||= shot.saysItHasNoSuchModel.test(stdout + stderr)
-        resolve(err ? null : stdout)
+        resolve(err || atCapacity ? null : stdout)
       }
     )
     child.stdout?.on('data', (chunk: string) => {
