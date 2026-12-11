@@ -133,6 +133,7 @@ only downloaded the public release.
   network on, one run).
 - `agy install` (flags `--dir`, `--skip-path`, `--skip-aliases`) appends
   `# Added by Antigravity CLI installer` and `export PATH="$HOME/.local/bin:$PATH"`
+  (on 1.5.29 macOS the line holds the home folder spelled out, not `$HOME`)
   only to shell start-up files that already exist: `.bashrc` and `.profile` for a bash
   user, `.zshrc` and `.zprofile` for a zsh user who had both. A second run adds
   nothing. With none of them it writes nothing, exits 0 and prints an
@@ -173,6 +174,30 @@ only downloaded the public release.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
+- **The same on 1.5.x, macOS.** 2026-12-11, darwin arm64 on macOS 27.2, each run in
+  its own scratch `HOME` with `PATH` cut to `<home>/.local/bin` and the system folders,
+  stdin closed, network on, one run each:
+  - the installer, read before it ran, took the manifest's 1.5.29 (build
+    `1.5.29-4984632496750592`, `…/darwin-arm/cli_mac_arm64.tar.gz`), checked its
+    sha512 with `shasum -a 512`, put a 275,538,896-byte `~/.local/bin/agy` in 4.6 s,
+    left `~/.cache/antigravity/staging` empty, wrote the two lines to the `.zshrc` and
+    `.zprofile` that were there, and exited 0; run again it printed `Notice: 'agy' is
+    already installed at …` and exited 0, and a second `agy install` added nothing;
+  - `agy --version` printed only `1.5.29`; `agy version` exited 2 (`Error: unexpected
+    argument "version".`);
+  - 1.5.24 (build `1.5.24-5270640559783936`, the darwin tarball, its sha512 not
+    checked as the manifest names only the current release) at `~/.local/bin/agy`:
+    `agy update`, run by its name from `PATH`, printed `Checking for updates… (current
+    version 1.5.24)` through `Update successful! Please restart agy.` in 2.5 s, exited
+    0 and asked nothing; the next `--version` printed `1.5.29`, the old binary stayed as
+    `agy.<unixnanos>.old`, and `~/.gemini/antigravity-cli/updater/update_status.json`
+    held the success line above. With `AGY_CLI_DISABLE_AUTO_UPDATE=true` it updated
+    just the same;
+  - 1.5.24 in a folder of the user's own set to mode 555: `agy update` printed
+    `Error: directory <folder> is not fully accessible (readable: true, writable:
+    false)`, exited 1 and stayed 1.5.24.
+  - not probed on 1.5.x: the 15-minute background check, and two data folders
+    updating at once.
 
 ## §4 Where agy keeps its data and what moves it
 
