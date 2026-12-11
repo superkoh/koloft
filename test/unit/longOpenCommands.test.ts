@@ -78,7 +78,7 @@ describe('LongOpenCommands — a background command still open long after its tu
 
   it('once its session was told to check it and kept it, it rests as a waiting command that says how long it has run, and works again only while it prints', () => {
     const w = world()
-    w.commands.given(TAB, [cmd('c1', 'working')])
+    w.commands.given(TAB, [cmd('c1')])
     w.commands.turn(TAB, 'ended')
     w.pass(OPEN_PAST_ITS_TURN_MS + 5 * MIN)
     w.told.add('c1')

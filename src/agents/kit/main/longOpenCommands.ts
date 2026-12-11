@@ -108,7 +108,8 @@ export class LongOpenCommands {
             state: 'waiting',
             ageMs: wholeMinutes(now - clock.seenAt)
           }
-        if (kept || clock.quietFrom === undefined || clock.openFrom === undefined) return item
+        if (kept) return { ...item, state: 'working' }
+        if (clock.quietFrom === undefined || clock.openFrom === undefined) return item
         return now - clock.quietFrom < OPEN_PAST_ITS_TURN_MS
           ? item
           : { ...item, ageMs: wholeMinutes(now - clock.openFrom) }

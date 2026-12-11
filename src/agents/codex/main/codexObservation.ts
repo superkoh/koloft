@@ -171,7 +171,7 @@ const SERVER_METHODS_OBSERVED = [
 
 // CODEX§4
 const COMMAND_PRINTED = 'item/commandExecution/outputDelta'
-const A_PRINT_IS_NOTED_ONCE_PER_MS = 10_000
+const A_PRINT_IS_NOTED_ONCE_PER_MS = 2_000
 
 // CODEX§3
 function asksTheOwner(method: string): boolean {
@@ -367,6 +367,7 @@ export class CodexObservation {
 
   wants(direction: 'client' | 'server', { method, replyTo }: CodexFrameHead): boolean {
     if (method === COMMAND_PRINTED && direction === 'server') {
+      if (this.liveTurns.size) return false
       const now = Date.now()
       return [...this.activities].some(
         ([id, a]) =>
@@ -806,6 +807,8 @@ export class CodexObservation {
         now - (this.printNoted.get(id) ?? -Infinity) < A_PRINT_IS_NOTED_ONCE_PER_MS
       )
         return
+      for (const noted of this.printNoted.keys())
+        if (!this.activities.has(noted)) this.printNoted.delete(noted)
       this.printNoted.set(id, now)
       this.emit({ type: 'background-printed', ids: [id] })
       return
