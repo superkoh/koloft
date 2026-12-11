@@ -151,6 +151,8 @@ const MACHINE_HISTORY_FRESH_MS = 15_000
 
 const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
+// CODEX§4
+const THREAD_GONE = /^thread not found\b/
 const MESSAGE_SHOWN_IN_A_NOTICE_CHARS = 120
 
 // CODEX§35
@@ -1417,7 +1419,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       run.observer.processEnded(itemId)
       return COMMAND_ALREADY_ENDED
     } catch (error) {
-      return `Codex could not stop that command: ${errorText(error)}`
+      if (!THREAD_GONE.test(errorText(error)))
+        return `Codex could not stop that command: ${errorText(error)}`
+      run.observer.processEnded(itemId)
+      return COMMAND_ALREADY_ENDED
     }
   }
 

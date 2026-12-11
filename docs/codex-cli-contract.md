@@ -517,8 +517,9 @@ then end its turn. 1 run per version and spawn kind, plus one 150 s idle run per
   turn's start, and no `item/completed` came for it. `list` and `terminate` on the child
   then answered error `-32600` "thread not found".
 
-Not probed: the same over a remote machine's app-server; `interrupt_agent` on a
-`multi_agent_v2` child.
+Not probed: the same over a remote machine's app-server; what `interrupt_agent` on a
+`multi_agent_v2` child, or a child reported `shutdown` or `notFound`, does to its
+commands; a `multi_agent_v2` child given a follow-up task after it ended.
 
 ### Schema limits
 
