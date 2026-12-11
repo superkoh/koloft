@@ -11,9 +11,11 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { agyReady } from './helpers/remote'
 import {
   type AgentName,
   agentShell,
+  agyConversationOnceFirstTurnEnded,
   centerTerm,
   clickAppMenuItem,
   focusOwner,
@@ -71,7 +73,7 @@ async function agentOpen(page: Page, target: string): Promise<void> {
 }
 
 const leaveTimeToCollapseBeforeOpenLands = 'sleep 3; '
-const WAITING_TO_IDLE_OUTLASTING_AGYS_TITLE_REREAD_MS = 5000
+const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 
 const serverWithPidFile = (env: E2EEnv, port: number, pidFile: string): string =>
@@ -762,11 +764,9 @@ async function startAServerIn(
   const row = wsRows(page, 'ws-a').first()
   if (agent.label === 'Antigravity') {
     await newSessionInWith(page, 'ws-a', agent.label)
+    await agyReady(page)
     await runIn(page, centerTerm(page), AN_AGY_TAB_BINDS_AT_ITS_FIRST_PROMPT)
-    await expect(row.filter({ hasText: AN_AGY_TAB_BINDS_AT_ITS_FIRST_PROMPT })).toHaveClass(
-      /\bst-waiting\b/,
-      { timeout: 30_000 }
-    )
+    await agyConversationOnceFirstTurnEnded(page, (await row.getAttribute('data-tab-id'))!)
   } else await startSessionIn(page, 'ws-a', newSessionMenuItem(agent.label, agent.label))
   const tabId = (await row.getAttribute('data-tab-id'))!
   const server = serverWithPidFile(env, port, serverPidFile(env))
@@ -955,7 +955,7 @@ test.describe('Workbench + menu: the ports a session’s processes listen on', (
       test.setTimeout(RESTART_WITH_SERVER_UP_MS)
       installAgentFor(env, agent.label, env.workspaces.a)
       seedSettings(env, { hintsOff: true })
-      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_OUTLASTING_AGYS_TITLE_REREAD_MS)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
       env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
       const port = await portFreeOnTheMac()
       const app = await launchApp(env)
