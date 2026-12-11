@@ -18,7 +18,10 @@ export function useWatchSecretAsks(on: boolean): void {
       listedTooLate = true
       set(asks)
     })
-    void window.api.secret.list().then((asks) => listedTooLate || set(asks))
+    window.api.secret
+      .list()
+      .then((asks) => listedTooLate || set(asks))
+      .catch(() => undefined)
     return () => {
       listedTooLate = true
       off()
