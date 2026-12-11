@@ -1504,6 +1504,78 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   })
 
+  // AGY§11 AGY§29
+  it.each([
+    ['once Koloft showed the first', true],
+    ['in the pull that also brought the first', false]
+  ])(
+    'a second question agy asks there, in the same mirror pull that ends the first one the owner answered in the terminal, %s, still takes an outside answer, as the keys on the first came before it',
+    async (_when, firstShown) => {
+      const asks = storedAgentAsks({
+        openAsk: (tabId) => sessions.openAsk(tabId),
+        keys: AGY_ANSWER_KEYS,
+        answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+        closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
+        askWentUnanswered: () => false,
+        watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
+        asksStill: () => false
+      })
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const ask = (stepIdx: number, question: string) => ({
+        event: 'PreToolUse',
+        input: {
+          conversationId: A,
+          stepIdx,
+          toolCall: {
+            name: 'ask_question',
+            args: { questions: [{ question, options: ['Red', 'Green'] }] }
+          }
+        }
+      })
+      fake.mirrorLookedBefore = Date.now() - 2000
+      const first = [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        ask(1, 'Which colour?'),
+        { conversation_id: A, agent_state: 'tool_use' }
+      ]
+      if (firstShown) {
+        mirrored(id, first)
+        await vi.waitFor(() =>
+          expect(sessions.openQuestion(id)?.questions).toMatchObject([
+            { question: 'Which colour?' }
+          ])
+        )
+      }
+      const keyOnTheFirstAt = Date.now() - 10
+      mirrored(id, [
+        ...(firstShown ? [] : first),
+        { conversation_id: A, agent_state: 'working' },
+        {
+          event: 'PostToolUse',
+          input: { conversationId: A, stepIdx: 1, toolCall: { name: 'ask_question', args: {} } }
+        },
+        ask(2, 'Which shape?'),
+        { conversation_id: A, agent_state: 'tool_use' }
+      ])
+      await vi.waitFor(() =>
+        expect(sessions.openQuestion(id)?.questions).toMatchObject([{ question: 'Which shape?' }])
+      )
+      const typed: string[] = []
+      const outcome = await asks.answer(id, undefined, 'Green', {
+        status: () => runtime.statusOf(id),
+        awaitsInput: () => runtime.awaitsInput(id),
+        turnOver: () => runtime.turnOver(id),
+        type: async (keys) => (typed.push(...keys), true),
+        ownerTouchedSince: (at) => keyOnTheFirstAt >= at,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      expect(outcome).toEqual({ taken: 'watch' })
+      expect(typed).toEqual(['2'])
+    }
+  )
+
   // AGY§11 AGY§13
   it('a question agy asks there stays a question when an earlier call ends while it is open, as a schedule ends when its timer fires', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
