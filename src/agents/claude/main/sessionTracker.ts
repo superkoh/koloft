@@ -525,6 +525,7 @@ interface Tracked {
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
   promptedSinceBind: boolean
+  fresh: boolean
   historyTurnAwaitsItsStop: boolean
   inode?: number
   swept?: boolean
@@ -646,6 +647,7 @@ export class SessionTracker extends EventEmitter<{
       stopsBeforeTheirLines: [],
       promptSinceLastStop: false,
       promptedSinceBind: false,
+      fresh: false,
       historyTurnAwaitsItsStop: false,
       remote
     }
@@ -833,7 +835,7 @@ export class SessionTracker extends EventEmitter<{
   private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): boolean {
     return (
       this.aStopAwaitsItsLines(t) &&
-      turn.at >= t.bindMs &&
+      (t.fresh || turn.at >= t.bindMs) &&
       t.stopsBeforeTheirLines.shift() !== undefined
     )
   }
@@ -1345,6 +1347,7 @@ export class SessionTracker extends EventEmitter<{
     if (!keepBindMs) {
       t.bindMs = Date.now()
       t.promptedSinceBind = false
+      t.fresh = false
       t.historyTurnAwaitsItsStop = false
     }
     t.resetMs = Date.now()
@@ -1386,7 +1389,7 @@ export class SessionTracker extends EventEmitter<{
     t.info.relocated = undefined
     t.info.scratchpadDir = this.scratchpadOf(t, file)
     this.resetParseState(t)
-    if (fresh) t.bindMs = 0
+    t.fresh = fresh
     t.swept = false
     try {
       const st = fs.statSync(file)
@@ -1605,7 +1608,7 @@ export class SessionTracker extends EventEmitter<{
       this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
     if (!t.caughtUp) {
       const history = t.turns.open()
-      if (history && history.at < t.bindMs) {
+      if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
       }

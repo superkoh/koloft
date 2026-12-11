@@ -112,4 +112,38 @@ describe('a remote tab whose Stop reaches the Mac before its turn’s lines', ()
       tracker.untrack('tabFresh')
     }
   })
+
+  it('a freshly started remote session whose first turn is already in the mirror before SessionStart binds still emits turn-ended when Stop arrives', async () => {
+    const sid = '16161616-1616-4161-8161-161616161616'
+    const cwd = '/home/koh/app'
+    const mirror = path.join(home, 'remote', 'devbox', 'projects')
+    const file = path.join(mirror, encodeCwd(cwd), sid + '.jsonl')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const slightlyBeforeBind = new Date(Date.now() - 2_000).toISOString()
+    fs.writeFileSync(
+      file,
+      record('user', 'run the nightly job', slightlyBeforeBind) +
+        record('assistant', [{ type: 'text', text: 'Done.' }], slightlyBeforeBind)
+    )
+    const tracker = trackerWiredAsTheAppWiresIt()
+    const replies: string[] = []
+    tracker.on('turn-ended', (e) => replies.push(e.turn.reply))
+    try {
+      tracker.track('tabFreshEarly', cwd, {
+        host: 'devbox',
+        projectsRoot: mirror,
+        tmuxName: `k-${sid}`
+      })
+      tracker.bindSession('tabFreshEarly', file, sid, cwd, '', 'startup')
+      tracker.receive('tabFreshEarly', { type: 'prompt' })
+      await new Promise((r) => setTimeout(r, 50))
+      tracker.receive('tabFreshEarly', { type: 'stop' })
+
+      await expect
+        .poll(() => replies, { timeout: TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS * 4 })
+        .toEqual(['Done.'])
+    } finally {
+      tracker.untrack('tabFreshEarly')
+    }
+  })
 })
