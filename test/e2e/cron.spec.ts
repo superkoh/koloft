@@ -27,7 +27,7 @@ import {
   trustInAgy,
   type E2EEnv
 } from './helpers/env'
-import { codexCalls, codexPromptsSent, type CodexWireLine } from './helpers/codex'
+import { codexCalls, codexPromptsSent, fakeCodexLog, type CodexWireLine } from './helpers/codex'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   auxIcon,
@@ -1472,7 +1472,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
   const ASKING_RUNS: {
     agent?: NonNullable<JobSpec['agent']>
+    remote?: true
     setUp: (env: E2EEnv) => void
+    task?: string
   }[] = [
     { setUp: (env) => gitInit(env.workspaces.a) },
     {
@@ -1482,30 +1484,51 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installAgy(env)
         trustInAgy(env, env.workspaces.a)
       }
+    },
+    {
+      remote: true,
+      setUp: (env) => {
+        installFakeRemote(env)
+        gitInit(remoteDir(env))
+        trustClaudeOnTheMachine(env)
+      }
+    },
+    { agent: 'Codex', remote: true, setUp: installCodexOnFakeRemote, task: 'ask me a colour' },
+    {
+      agent: 'Antigravity',
+      remote: true,
+      setUp: (env) => {
+        installAgy(env)
+        installRemoteAgy(env)
+      }
     }
   ]
-  for (const { agent, setUp } of ASKING_RUNS) {
-    test(`BB-M33${agent ? ` in ${agent}` : ''}: with "Close it" on, a run that asks you stays open asking through several close checks; once you pick an answer and its turn ends, it closes`, async ({
+  for (const { agent, remote, setUp, task } of ASKING_RUNS) {
+    test(`BB-M33${agent ? ` in ${agent}` : ''}${remote ? ' on a remote workspace' : ''}: with "Close it" on, a run that asks you stays open asking through several close checks; once you pick an answer and its turn ends, it closes`, async ({
       env
     }) => {
-      test.setTimeout(180_000)
+      test.setTimeout(remote ? 300_000 : 180_000)
       setUp(env)
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
-      const app = await launchApp(env)
+      const { app, page } = remote
+        ? await launchWithRemote(env)
+        : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      const settles = remote ? 90_000 : 30_000
       try {
-        const page = await app.firstWindow()
         await waitBooted(page)
+        if (remote) await addRemoteWorkspace(page, env)
 
-        const dlg = await openCron(page, 'ws-a')
+        const dlg = await openCron(page, wsName)
         await createClosingJob(dlg, {
           agent,
           name: 'Colour check',
-          task: '/ask Which colour?|Red|Blue'
+          task: task ?? '/ask Which colour?|Red|Blue'
         })
         await clickRunNow(page, 'Colour check')
 
-        const row = cronRows(page, 'ws-a')
-        await expect(row).toHaveClass(/st-approval/, { timeout: 60_000 })
+        const row = cronRows(page, wsName)
+        await expect(row).toHaveClass(/st-approval/, { timeout: remote ? 120_000 : 60_000 })
         await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
         await expect(row).toHaveClass(/st-approval/)
         expect((await histLines(page)).some((line) => line.state.startsWith('Done'))).toBe(false)
@@ -1515,13 +1538,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await closeCron(page)
         await row.click()
         await page.evaluate((t) => window.api.terminal.write(t!, '1'), tabId)
-        await openCron(page, 'ws-a')
+        await openCron(page, wsName)
         await expect
-          .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+          .poll(async () => (await histLines(page))[0]?.state, { timeout: settles })
           .toBe('Done — closed itself')
-        await expect(row).toHaveCount(0, { timeout: 30_000 })
+        await expect(row).toHaveCount(0, { timeout: settles })
       } finally {
         await quitAndClose(app)
+        if (remote) killFakeRemote(env)
       }
     })
   }
@@ -2845,6 +2869,82 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         }
       } finally {
         killFakeRemote(env)
+      }
+    })
+  }
+
+  type AgyInjected = { event: string; systemMessages?: string[]; ephemeralMessages?: string[] }
+  const toldOnEachAgyModelCall = (log: AgyInjected[]): string[] =>
+    log
+      .filter((r) => r.event === 'request')
+      .map((r) => [...(r.systemMessages ?? []), ...(r.ephemeralMessages ?? [])].join('\n'))
+  const QUIET_RUNS: {
+    agent?: NonNullable<JobSpec['agent']>
+    remote?: true
+    setUp: (env: E2EEnv) => void
+    told: (env: E2EEnv) => string[]
+  }[] = [
+    {
+      agent: 'Antigravity',
+      setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree,
+      told: (env) => toldOnEachAgyModelCall(fakeCodexLog(env, 'fake-agy-injected.jsonl'))
+    },
+    {
+      remote: true,
+      setUp: trustRemoteDirInClaude,
+      told: (env) => readCalls(env).map(promptOf)
+    },
+    {
+      agent: 'Antigravity',
+      remote: true,
+      setUp: (env) => {
+        installAgy(env)
+        installRemoteAgy(env)
+      },
+      told: (env) => toldOnEachAgyModelCall(machineCodexLog(env, 'fake-agy-injected.jsonl'))
+    }
+  ]
+  // CC§37 AGY§36 AGY§12
+  for (const { agent, remote, setUp, told } of QUIET_RUNS) {
+    test(`in ${agent ?? 'Claude'}${remote ? ' on a remote workspace' : ''}: a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      if (remote) installFakeRemote(env)
+      setUp(env)
+      const { app, page } = remote
+        ? await launchWithRemote(env)
+        : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      const toldAfter = async (before: number): Promise<void> => {
+        await expect.poll(() => told(env).length, { timeout: 120_000 }).toBeGreaterThan(before)
+        expect(told(env).at(-1)).toContain('HELPERS')
+        expect(told(env).at(-1)).not.toContain('ENDING A TURN')
+      }
+      try {
+        await waitBooted(page)
+        if (remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
+        await createJob(page, dlg, { agent, name: 'Nightly report', task: 'look around' })
+        await clickRunNow(page, 'Nightly report')
+        await toldAfter(0)
+
+        const row = wsRows(page, wsName)
+        await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Nightly report', row)
+        await closeCron(page)
+        await row.click()
+        await expect(row).toHaveClass(/\bactive\b/)
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        const beforeTheResume = told(env).length
+        await row.click()
+        await waitRunStateBound(row)
+        const tabId = await row.getAttribute('data-tab-id')
+        await page.evaluate((t) => window.api.terminal.write(t!, 'look again\r'), tabId)
+        await toldAfter(beforeTheResume)
+      } finally {
+        await quitAndClose(app)
+        if (remote) killFakeRemote(env)
       }
     })
   }
