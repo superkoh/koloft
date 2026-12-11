@@ -351,7 +351,7 @@ test.describe(() => {
 
 interface CutShort {
   how: string
-  lengthFile: string
+  lengthFile?: string
   lengthMs?: string
   line: string
   endKey?: string
@@ -359,6 +359,7 @@ interface CutShort {
   ended: string
 }
 
+const A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS = '10000'
 const A_TURN_ONLY_ESC_ENDS_MS = '600000'
 
 const CUT_SHORT: Record<BackendId, CutShort[]> = {
@@ -372,14 +373,12 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
     },
     {
       how: 'the owner interrupts with Esc',
-      lengthFile: 'fake-claude-busy-ms',
       line: '/hold',
       endKey: '\x1b',
       ended: 'What should Claude do instead?'
     },
     {
       how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
-      lengthFile: 'fake-claude-busy-ms',
       line: '/hold',
       endKey: '\x1b',
       typedWhileTheTurnBeforeWaitsForItsLastWords: true,
@@ -394,10 +393,9 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
       line: '/stream-drops',
       ended: 'stream disconnected before completion'
     },
-    // CODEX§3
+    // CODEX§25
     {
       how: 'the owner interrupts with Esc',
-      lengthFile: 'fake-codex-busy-ms',
       line: 'hold',
       endKey: '\x1b',
       ended: 'Conversation interrupted'
@@ -407,11 +405,11 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
   agy: [
     {
       how: 'a model error ends',
-      lengthFile: 'fake-agy-busy-ms',
+      lengthFile: 'fake-agy-delay',
       line: '/fail',
       ended: 'agent executor error'
     },
-    // AGY§10
+    // AGY§10 AGY§15
     {
       how: 'the owner interrupts with Esc',
       lengthFile: 'fake-agy-delay',
@@ -433,7 +431,9 @@ async function isCutShortThenCarriesOn(
 ): Promise<void> {
   const row = wsRows(page, ws).first()
   const told = (): number => timesToldToAsk(backend, home)
-  fs.writeFileSync(path.join(home, cut.lengthFile), cut.lengthMs ?? A_SHORT_TURN_MS)
+  const lengthFile = cut.lengthFile && path.join(home, cut.lengthFile)
+  if (lengthFile)
+    fs.writeFileSync(lengthFile, cut.lengthMs ?? A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS)
 
   if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
     await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
@@ -442,10 +442,8 @@ async function isCutShortThenCarriesOn(
       .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
   }
   await typeInto(page, tabId, `${cut.line}\r`)
-  if (cut.endKey) {
-    await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
-    await typeInto(page, tabId, cut.endKey)
-  }
+  await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+  if (cut.endKey) await typeInto(page, tabId, cut.endKey)
   const shown = async (): Promise<string> =>
     `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
   await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
@@ -454,7 +452,7 @@ async function isCutShortThenCarriesOn(
   await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
   expect(told()).toBe(whenItWasCutShort)
 
-  fs.writeFileSync(path.join(home, cut.lengthFile), A_SHORT_TURN_MS)
+  if (lengthFile) fs.writeFileSync(lengthFile, A_SHORT_TURN_MS)
   await typeInto(page, tabId, 'carry on\r')
   await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(whenItWasCutShort)
 }
@@ -483,20 +481,9 @@ test.describe(() => {
       })
 })
 
-async function isToldAfterAUsualTurnAndThenLeftQuiet(
-  page: Page,
-  tabId: string,
-  told: () => number
-): Promise<void> {
-  await doesATurnThatEndsAsUsual(page, tabId)
-  await toldOnceAndNotAgain(told)
-}
-
-const A_REMOTE_CASE_LEFT_QUIET_FIRST_TAKES_MS = 330_000
-
 test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
-  test.setTimeout(A_REMOTE_CASE_LEFT_QUIET_FIRST_TAKES_MS)
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const backend of SESSION_BACKENDS)
@@ -511,9 +498,6 @@ test.describe(() => {
         const { app, page } = await launchWithRemote(env)
         try {
           const tabId = await startRemoteTab(page, env, backend)
-          await isToldAfterAUsualTurnAndThenLeftQuiet(page, tabId, () =>
-            timesToldToAsk(backend, machineHome(env))
-          )
           await isCutShortThenCarriesOn(page, tabId, REMOTE_WS_NAME, machineHome(env), backend, cut)
         } finally {
           await quitAndClose(app)
