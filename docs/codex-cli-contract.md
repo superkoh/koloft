@@ -416,8 +416,8 @@ login, 1 run.**
   the provider got no request after it (no new turn). The same call again answered
   `{terminated: false}`; a thread id the server does not know answered error `-32600`. The
   method, like `thread/queue/add` (§17), is in the `--experimental` schema only. Not
-  probed: the call over Koloft's relay or a remote tab, and a command of a child agent's
-  thread.
+  probed: the call over Koloft's relay or a remote tab. A child agent's command: "A
+  child agent's background command" below.
 
 ### A background command's output after its turn, and stopping it
 
@@ -478,6 +478,47 @@ exit code above 0 counts as finished) and never reads that note, so its Stop but
 no change. The TUI's own `/stop` (§4 above) may send `clean`; if it does, a stopped
 command now completes `failed` with an exit code above 0 and `itemFinished` counts it as
 finished, where `-1` did not (inferred, not checked: `/stop` was not run in a tab).
+
+### A child agent's background command, stopping it, and closing the child
+
+Measured 2026-12-11, codex-cli 0.169.0 (Homebrew) and 0.177.1 (darwin-arm64 npm
+package), a bare `codex app-server --stdio` (no Koloft `-c` list) in a throwaway
+`CODEX_HOME` whose model was a fake Responses provider on localhost, `initialize` with
+`experimentalApi: true`, `sandbox: danger-full-access`. The fake model had the parent
+call `spawn_agent` (the `multi_agent_v1` namespace by default; `collaboration`, with
+`task_name`, under `[features] multi_agent_v2 = true`) and the child run one
+`exec_command {cmd: "while true; do echo tick; sleep 1; done", yield_time_ms: 1000}`,
+then end its turn. 1 run per version and spawn kind, plus one 150 s idle run per kind on
+0.177.1 and one close run per version.
+
+- **The command is the child's.** `item/started` of the `commandExecution` carries the
+  child's `threadId`, `status: "inProgress"`, `source: "unifiedExecStartup"` and a
+  `processId`; its `outputDelta` comes on the child's thread, and
+  `thread/backgroundTerminals/list` lists it under the child's thread only (the parent's
+  list is empty).
+- **It outlives the child's turn and the child's end.** It ran on after the child's
+  `turn/completed`, and on the spawn through `multi_agent_v2` after the parent's
+  `subAgentActivity` `kind: "completed"`. Left 150 s, neither child's thread unloaded, no
+  frame but the command's `outputDelta` came, and it was still listed.
+- **With `multi_agent_v2` the parent says the child ended before the child's last turn
+  ends**: on both versions the parent's `item/started` `subAgentActivity`
+  `kind: "completed"` came before the child's `idle` and `turn/completed`, then the
+  parent's `item/completed` of it. The command's `item/started` came before both.
+- **`terminate` stops it only with the child's thread ID.**
+  `{threadId: <parent>, processId}` answered `{terminated: false}` and the command ran
+  on; `{threadId: <child>, processId}` answered `{terminated: true}`, the command was
+  gone in 16–22 ms, its `item/completed` came on the child's thread with
+  `status: "failed"`, `exitCode: -1`, and no model request followed, on both versions,
+  both spawn kinds, also after the 150 s.
+- **`close_agent` ends the child's commands without a word** (`multi_agent_v1`, both
+  versions). The parent's `closeAgent` `collabAgentToolCall` came with
+  `agentsStates[<child>].status: "completed"` (not `shutdown`), just after the child's
+  `thread/status/changed` to `notLoaded`; the command was gone within 60 ms of the
+  turn's start, and no `item/completed` came for it. `list` and `terminate` on the child
+  then answered error `-32600` "thread not found".
+
+Not probed: the same over a remote machine's app-server; `interrupt_agent` on a
+`multi_agent_v2` child.
 
 ### Schema limits
 

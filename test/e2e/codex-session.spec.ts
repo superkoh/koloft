@@ -1251,7 +1251,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background is stopped from its row's card: Koloft asks Codex to end it, Codex says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card: Koloft asks Codex to end it in the thread that ran it, Codex says it did, and the row's badge goes", async ({
     env
   }) => {
     installCodex(env)
@@ -1266,9 +1266,15 @@ test.describe('Codex sessions through the real method chooser, process transport
       await badge.click()
       await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
       await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      await runIn(page, centerTerm(page), '/helper-bg sleep 700')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
       expect(
         backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true])
+      ).toEqual([true, true])
     } finally {
       await quitAndClose(app)
     }
