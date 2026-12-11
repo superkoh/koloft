@@ -371,7 +371,9 @@ export class DiscordRelay {
     if (!copies) return this.say(channelId, turn.reply)
     this.cardsWaitFor(
       tabId,
-      copies.then(() => this.say(channelId, turn.reply))
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+      })
     )
   }
 

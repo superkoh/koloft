@@ -306,7 +306,7 @@ test.describe('Discord rooms: what a session shows the owner at the Mac also rea
       )
     })
 
-  test('a page whose picture takes longer than koloft open waits, shown in the turn that asks the owner away, reaches its room before the question card; shown in a turn that ends with words and no question, it reaches the room before those words', async ({
+  test('a page whose picture takes longer than koloft open waits, shown in the turn that asks the owner away, reaches its room before the question card; shown while no question is open, it reaches the room before the words of a turn that ends while it is still sending', async ({
     env
   }) => {
     seedButler(env)

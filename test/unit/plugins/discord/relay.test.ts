@@ -1265,6 +1265,18 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     ])
   })
 
+  it('a turn’s reply held for a copy still sending is dropped once its tab is gone', async () => {
+    const { relay, posts } = setup()
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    relay.forget(TAB)
+    sent()
+    const A_HELD_REPLY_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_HELD_REPLY_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
