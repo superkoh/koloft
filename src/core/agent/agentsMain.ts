@@ -32,6 +32,7 @@ export interface AgentOneShot {
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
   saysItHasNoSuchModel: RegExp
+  saysItsModelIsAtCapacity: RegExp
 }
 
 export interface AgentCatalog {

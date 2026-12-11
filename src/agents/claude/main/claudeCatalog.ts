@@ -1,7 +1,7 @@
 import path from 'path'
 import type { McpServer } from '@shared/types'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
-import type { ModelAndEffort } from '@core/assistModels'
+import { WORDS_NOT_PROBED, type ModelAndEffort } from '@core/assistModels'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 import {
   asRecord,
@@ -93,7 +93,8 @@ export const claudeOneShot: AgentOneShot = {
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
   // CC§9
-  saysItHasNoSuchModel: /issue with the selected model/
+  saysItHasNoSuchModel: /issue with the selected model/,
+  saysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 export const claudeCatalog: AgentCatalog = {

@@ -6,9 +6,10 @@ import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { textOrNull } from '../../../main/mcpServers'
 
-// CODEX§15
+// CODEX§15 CODEX§43
 const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   'exec',
+  '--json',
   '--skip-git-repo-check',
   '--ephemeral',
   '--ignore-user-config',
@@ -24,12 +25,36 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   '-'
 ]
 
+// CODEX§43
+function lastAgentMessage(stdout: string): string | null {
+  let text: string | null = null
+  for (const line of stdout.split('\n')) {
+    try {
+      const event = JSON.parse(line) as {
+        type?: unknown
+        item?: { type?: unknown; text?: unknown }
+      }
+      if (
+        event.type === 'item.completed' &&
+        event.item?.type === 'agent_message' &&
+        typeof event.item.text === 'string'
+      )
+        text = event.item.text
+    } catch {
+      continue
+    }
+  }
+  return text
+}
+
 // CODEX§15
 export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
-  answerFrom: (stdout) => stdout,
-  saysItHasNoSuchModel: /model is not supported/
+  answerFrom: lastAgentMessage,
+  saysItHasNoSuchModel: /model is not supported/,
+  // CODEX§43
+  saysItsModelIsAtCapacity: /^\{"type":"error","message":"[^\n]*Selected model is at capacity/m
 }
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm
