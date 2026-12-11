@@ -399,6 +399,18 @@ login, 1 run.**
   `failed` with `exitCode: -1`, the process was gone and the list was empty. The binary's
   strings hold "thread/backgroundTerminals/clean failed in TUI", "/ps to view" and
   "/stop to close"; the TUI's `/ps` and `/stop` were not run.
+- **`thread/backgroundTerminals/terminate {threadId, processId}` stops one command and
+  starts no turn.** Measured 2026-12-10 on Codex 0.169.0 (darwin-arm64), `codex
+  app-server --stdio` with a fake Responses provider, `initialize` with `experimentalApi:
+  true`, two background commands in one thread; 1 run. The `processId` on the command's
+  `item/started` (`"61024"`) is the one the list gives. Terminate answered `{terminated:
+  true}`, at once came that item's `item/completed` with `status: "failed"`, `exitCode:
+  -1`, the process was gone, the list held only the other command, which kept running, and
+  the provider got no request after it (no new turn). The same call again answered
+  `{terminated: false}`; a thread id the server does not know answered error `-32600`. The
+  method, like `thread/queue/add` (§17), is in the `--experimental` schema only. Not
+  probed: the call over Koloft's relay or a remote tab, and a command of a child agent's
+  thread.
 
 ### A background command's output after its turn, and stopping it
 

@@ -101,7 +101,8 @@ export class LongOpenCommands {
                 kind: 'waiter',
                 label: item.label,
                 state: 'waiting',
-                ageMs: wholeMinutes(now - clock.seenAt)
+                ageMs: wholeMinutes(now - clock.seenAt),
+                ...(item.stoppable && { stoppable: true })
               }
         if (tab.endedAt === undefined) return item
         const openFrom = Math.max(clock.seenAt, tab.endedAt)

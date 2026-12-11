@@ -286,6 +286,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
+    const backgroundTerminals = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame))
@@ -510,17 +511,24 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       const leftRunning = /^\/bg (.+)$/s.exec(text)
       if (leftRunning) {
         const command = leftRunning[1].trim()
+        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
         const item = {
           type: 'commandExecution',
           id: 'bg-' + turn.id,
           status: 'inProgress',
           command,
           cwd: thread.cwd,
-          processId: String(process.pid),
+          processId: String(child.pid),
           source: 'unifiedExecStartup'
         }
+        const ended = (status, exitCode) =>
+          event('item/completed', {
+            threadId: thread.id,
+            turnId: turn.id,
+            item: { ...item, status, exitCode }
+          })
+        backgroundTerminals.set(item.processId, { child, threadId: thread.id, ended })
         event('item/started', { threadId: thread.id, turnId: turn.id, item })
-        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
         child.stdout.on('data', (d) =>
           event('item/commandExecution/outputDelta', {
             threadId: thread.id,
@@ -529,13 +537,10 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             delta: String(d)
           })
         )
-        child.on('exit', (code) =>
-          event('item/completed', {
-            threadId: thread.id,
-            turnId: turn.id,
-            item: { ...item, status: code === 0 ? 'completed' : 'failed', exitCode: code }
-          })
-        )
+        child.on('exit', (code) => {
+          if (backgroundTerminals.delete(item.processId))
+            ended(code === 0 ? 'completed' : 'failed', code)
+        })
         setTimeout(() => complete(thread, turn), 120)
         return
       }
@@ -898,6 +903,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           event('turn/completed', { threadId: thread.id, turn })
           queued.shift()?.()
         }, 120)
+        return
+      }
+      // CODEX§4
+      if (method === 'thread/backgroundTerminals/terminate') {
+        const running = backgroundTerminals.get(p.processId)
+        const terminated = running?.threadId === p.threadId
+        if (terminated) {
+          backgroundTerminals.delete(p.processId)
+          running.child.kill()
+        }
+        result(id, { terminated })
+        if (terminated) running.ended('failed', -1)
         return
       }
       if (method === 'turn/interrupt') {

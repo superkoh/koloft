@@ -862,8 +862,20 @@ export class SessionTracker extends EventEmitter<{
     const run = (task: ReportedTask, kind: BackgroundItem['kind'], label: string): void => {
       running.push({ id: task.id, kind, label, state: 'working' })
     }
-    const parkWaiter = (task: ReportedTask, label: string, quietMs?: number): void => {
-      parked.push({ id: task.id, kind: 'waiter', label, state: 'waiting', quietMs })
+    const parkWaiter = (
+      task: ReportedTask,
+      label: string,
+      quietMs?: number,
+      stoppable = false
+    ): void => {
+      parked.push({
+        id: task.id,
+        kind: 'waiter',
+        label,
+        state: 'waiting',
+        quietMs,
+        ...(stoppable && { stoppable })
+      })
     }
     let observed = false
     let trusted = false
@@ -908,10 +920,11 @@ export class SessionTracker extends EventEmitter<{
               kind: 'server',
               label,
               state: 'waiting',
-              ageMs: wholeMinutes(sh.ageMs)
+              ageMs: wholeMinutes(sh.ageMs),
+              stoppable: true
             })
           } else if (kept && !activity?.worked) {
-            parkWaiter(task, label, quietMsOf(activity))
+            parkWaiter(task, label, quietMsOf(activity), true)
           } else {
             observed = true
             running.push({
@@ -919,6 +932,7 @@ export class SessionTracker extends EventEmitter<{
               kind: 'command',
               label,
               state: 'working',
+              stoppable: true,
               ...(!kept && onlyWaits(activity) && { quietMs: quietMsOf(activity) })
             })
           }
@@ -1167,6 +1181,21 @@ export class SessionTracker extends EventEmitter<{
 
   remoteOf(tabId: string): RemoteTab | undefined {
     return this.tracked.get(tabId)?.remote
+  }
+
+  shellOfTask(tabId: string, taskId: string): { pid: number; sessionId: string } | undefined {
+    const t = this.tracked.get(tabId)
+    const pid = t?.procs?.shells.get(taskId)?.pid
+    return t?.info.sessionId && pid ? { pid, sessionId: t.info.sessionId } : undefined
+  }
+
+  shellEnded(tabId: string, taskId: string): void {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    t.procs?.shells.delete(taskId)
+    t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
+    this.setBackgroundItems(t, t.info.background?.filter((item) => item.id !== taskId) ?? [])
+    this.reconcileBackground(t)
   }
 
   infoOf(tabId: string): SessionInfo | undefined {

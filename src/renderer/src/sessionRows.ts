@@ -59,8 +59,23 @@ const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set([
   'waiter'
 ])
 
+export type BackgroundStop = { state: 'stopping' | 'stopped' } | { state: 'failed'; why: string }
+
+export const backgroundStopKey = (tabId: string, itemId: string): string => `${tabId}\n${itemId}`
+
+const STOP_BUTTON_LABEL_CHARS = 36
+
+export function stopButtonLabel(label: string): string {
+  const chars = Array.from(label)
+  return chars.length > STOP_BUTTON_LABEL_CHARS
+    ? `${chars.slice(0, STOP_BUTTON_LABEL_CHARS).join('').trimEnd()} …`
+    : label
+}
+
+const STOP_ANY = 'Stop any you no longer need.'
+
 export function parkedBadge(
-  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs'>[],
+  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs' | 'stoppable'>[],
   backend?: SessionBackend,
   leftovers: LeftoverProcess[] = []
 ): { text: string; lines: string[]; hint: string } {
@@ -82,22 +97,34 @@ export function parkedBadge(
     hint:
       leftovers.length || !agent
         ? 'Programs this session started keep running on their own. Stop any you no longer need.'
-        : agentManifest(agent).howToStopItsBackgroundTasks
+        : !items.length || !items.every((p) => p.stoppable)
+          ? agentManifest(agent).howToStopItsBackgroundTasks
+          : items.every((p) => p.kind === 'waiter')
+            ? `These commands only wait. ${STOP_ANY}`
+            : STOP_ANY
   }
 }
 
 export function sessionActivityBadge(
   session?: Pick<SessionInfo, 'background' | 'backendId' | 'details' | 'turnOver'>,
   leftovers: LeftoverProcess[] = []
-): (ReturnType<typeof parkedBadge> & { heading: string; running?: boolean }) | null {
+):
+  | (ReturnType<typeof parkedBadge> & {
+      heading: string
+      running?: boolean
+      stoppable: BackgroundItem[]
+    })
+  | null {
   if (statusUnavailable(session))
     return {
       text: '?',
       heading: 'Status unavailable',
       lines: ['Live status is unavailable; the session may still be running.'],
-      hint: 'Check the terminal for its current state.'
+      hint: 'Check the terminal for its current state.',
+      stoppable: []
     }
   const all = session?.background ?? []
+  const stoppable = all.filter((item) => item.stoppable)
   const parkedItems = all.filter((item) => PARKED_KINDS.has(item.kind))
   const background = all.filter((item) => !PARKED_KINDS.has(item.kind))
   const parked =
@@ -105,7 +132,7 @@ export function sessionActivityBadge(
       ? parkedBadge(parkedItems, session?.backendId, leftovers)
       : null
   if (!background.length)
-    return parked ? { ...parked, heading: `${parked.text} parked · not working` } : null
+    return parked ? { ...parked, heading: `${parked.text} parked · not working`, stoppable } : null
   const unknown = background.some((item) => item.state === 'unknown')
   const working = background.some((item) => item.state === 'working')
   const lines = background.map(
@@ -117,12 +144,16 @@ export function sessionActivityBadge(
     text: `${working ? '↻' : unknown ? '?' : '⏸'} ${background.length}${parked ? ` ${parked.text}` : ''}`,
     heading: afterTurn ? 'Turn done · still running' : 'Background activity',
     lines: [...lines, ...(parked?.lines ?? [])],
-    hint: unknown
-      ? 'Unknown activity may still be running. Check the session before stopping it.'
-      : afterTurn
-        ? 'This turn is over and you can type. The work above keeps going.'
-        : 'Manage these tasks in the session.',
-    running: working
+    hint:
+      stoppable.length === all.length && !leftovers.length
+        ? STOP_ANY
+        : unknown
+          ? 'Unknown activity may still be running. Check the session before stopping it.'
+          : afterTurn
+            ? 'This turn is over and you can type. The work above keeps going.'
+            : 'Manage these tasks in the session.',
+    running: working,
+    stoppable
   }
 }
 

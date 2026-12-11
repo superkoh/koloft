@@ -5229,6 +5229,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           await refreshLeftovers()
           return stopped
         },
+        stopBackground: (tabId, itemId) => sessionBackends.stopBackground(tabId, itemId),
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),

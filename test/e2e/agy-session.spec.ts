@@ -668,6 +668,14 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 20_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
 
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await oneStillRunning(row).click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
+      expect(apiCalls(env).filter((c) => c.method === 'CancelCascadeSteps')).toHaveLength(1)
+
       await runIn(page, centerTerm(page), '/subagent Check auth flow')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
       await expect(row).toHaveClass(/st-working/)
@@ -691,7 +699,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§13
-  test('a command agy leaves running past the mark after its turn holds the row working until Koloft names it once to the session to check; what the session keeps rests parked, the dot resting, with how long it has run', async ({
+  test('a command agy leaves running past the mark after its turn holds the row working until Koloft names it once to the session to check; what the session keeps rests parked, the dot resting, with how long it has run, and the Stop on its card ends it', async ({
     env
   }) => {
     test.setTimeout(150_000)
@@ -726,6 +734,10 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
       expect(told()).toHaveLength(1)
       await expect(row).toHaveClass(/st-waiting/)
+
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
     } finally {
       await quitAndClose(app)
     }

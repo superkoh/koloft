@@ -1107,6 +1107,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     "enter View output  k Kill Task  x Remove Task From List"). `k` killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
+  - From outside agy, one background command stops with the Connect API's
+    `CancelCascadeSteps {cascadeId, stepIndices: [<the task's stepIndex>]}`, which
+    answered `{}`: that command's process was gone, a second background command kept
+    running and stayed in `ListBackgroundTasks`, the status line went `state=done` then
+    idle, and the model got no request (no new turn). A `kill -TERM -<pgid>` of the
+    command's own process group (its `bash -c` leads a session of its own; the group of
+    its parent is agy's, and killing that ends agy) does the same: process gone,
+    `ListBackgroundTasks` `{}`, no request. 2026-12-10, agy 1.5.27 on macOS, a fake Gemini
+    server (`GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`), `WSL_INTEROP=koloft`, `run_command`
+    with `sleep 902` and `sleep 903`; 1 run each. The same on agy 1.5.28 linux-arm64 in
+    the e2e Docker ssh lab image (no network, agy in `tmux -L koloft`, the token on its
+    command line): the script Koloft runs over SSH (`agyApiCmd(…, 'cancel-step')`, built
+    from the source) exited 0, `sleep 902` was gone, `sleep 903` ran on and stayed listed,
+    no model request; 2 runs. Not probed: whether a `PostToolUse` follows the cancel.
   - After `/clear` the footer showed no task while the daemon kept running, and
     `ListBackgroundTasks` with the old conversation id still listed it. Ending agy
     (Ctrl+C twice) ended it.

@@ -216,3 +216,45 @@ describe('WorkspaceSidebar (C2): sessions whose tools give way while memory is c
     expect(sub()).toContain('≈1.1 GB')
   })
 })
+
+describe('WorkspaceSidebar (C2): stopping a background command from its row’s card', () => {
+  it('the button turns to Stopping at once, and when the stop fails the card says why and offers it again', async () => {
+    let answer: (why: string | null) => void = () => {}
+    const stopBackground = vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve)))
+    Object.assign(window, {
+      api: { ...window.api, sessions: { ...window.api?.sessions, stopBackground } }
+    })
+    useStore.setState({
+      workspaceRows: [workspace('/repo', [row('claude-row', 'claude', true)])],
+      sessions: [
+        {
+          ...claudeOn('waiting'),
+          background: [
+            { id: 'b1', kind: 'waiter', label: 'npm test', state: 'waiting', stoppable: true }
+          ]
+        }
+      ],
+      tabs: [],
+      attention: [],
+      machine: roomy
+    })
+    const container = renderSidebar()
+    fireEvent.click(container.querySelector('[data-tab-id="pty-claude"] .ws-tab-parked')!)
+    const button = (): HTMLButtonElement =>
+      [...document.querySelectorAll<HTMLButtonElement>('.tbu-pop.parked .tbu-act')].find((b) =>
+        b.textContent?.endsWith('npm test')
+      )!
+
+    fireEvent.click(button())
+    expect(stopBackground).toHaveBeenCalledWith('pty-claude', 'b1')
+    expect(button().textContent).toBe('Stopping npm test')
+    expect(button().disabled).toBe(true)
+
+    await act(async () => answer('That command did not stop when Koloft asked it to.'))
+    expect(document.querySelector('.tbu-pop.parked')?.textContent).toContain(
+      'That command did not stop when Koloft asked it to.'
+    )
+    expect(button().textContent).toBe('Stop npm test')
+    expect(button().disabled).toBe(false)
+  })
+})

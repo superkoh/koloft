@@ -512,7 +512,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 45; echo done',
+          state: 'working',
+          stoppable: true
+        }
       ])
     )
     hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
@@ -561,7 +567,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           label: 'python3 -m http.server 8077',
           state: 'waiting'
         },
-        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-4`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
     expect(runtime.statusOf(id)).toBe('waiting')
@@ -657,7 +668,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
         { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 30',
+          state: 'working',
+          stoppable: true
+        },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
       ])
     )

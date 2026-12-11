@@ -63,6 +63,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   pickOnItsInboxCard,
@@ -1249,6 +1250,30 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // CODEX§4
+  test("a command Codex leaves running in the background is stopped from its row's card: Koloft asks Codex to end it, Codex says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const badge = codexRows(page).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      expect(
+        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a Codex turn that ends while its child agent still runs shows the working lamp with ↻, and turn-done — its mark and its OS notification — waits for the child; a child Codex gave a task name is named by it; the row says Last: Started a helper', async ({
     env
   }) => {
@@ -1300,7 +1325,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§4
-  test('a command Codex leaves running past the mark after its turn, printing nothing, is named once to the session to check; what the session keeps rests parked with how long it has run, while one that keeps printing is never named', async ({
+  test('a command Codex leaves running past the mark after its turn, printing nothing, is named once to the session to check; what the session keeps rests parked with how long it has run, and the Stop on its card ends it, while one that keeps printing is never named', async ({
     env
   }) => {
     test.setTimeout(150_000)
@@ -1335,6 +1360,10 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
       expect(timesTold()).toBe(1)
+
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
     } finally {
       await quitAndClose(app)
     }

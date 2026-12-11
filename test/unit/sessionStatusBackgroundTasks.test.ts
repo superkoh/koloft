@@ -207,7 +207,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       await sleep(SILENCE_MS + SCAN_MS * 2 + 200)
       expect(status(tracker, 'tabR1')).toBe('working')
       expect(parked(tracker, 'tabR1')).toEqual([
-        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working' }
+        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
       ])
       running = false
       await waitFor(tracker, (s) => s.tabId === 'tabR1' && s.status === 'waiting', 6000)
@@ -232,6 +232,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
         {
           id: 'btoolu_r',
           kind: 'server',
+          stoppable: true,
           label: 'python3 -m http.server 4179',
           state: 'waiting',
           ageMs: 0
@@ -258,6 +259,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
         {
           id: 'btoolu_r',
           kind: 'command',
+          stoppable: true,
           label: 'until [ -f done ]; do sleep 15; done',
           state: 'working',
           quietMs: 0
@@ -269,6 +271,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
         {
           id: 'btoolu_r',
           kind: 'waiter',
+          stoppable: true,
           label: 'until [ -f done ]; do sleep 15; done',
           state: 'waiting',
           quietMs: 0
@@ -289,7 +292,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
       reachable = true
       await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
       expect(status(tracker, 'tabR4')).not.toBe('working')
-      expect(parked(tracker, 'tabR4')).toMatchObject([{ id: 'btoolu_r', kind: 'waiter' }])
+      expect(parked(tracker, 'tabR4')).toMatchObject([
+        { id: 'btoolu_r', kind: 'waiter', stoppable: true }
+      ])
     } finally {
       stop()
     }

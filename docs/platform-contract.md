@@ -4793,3 +4793,21 @@ Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch chec
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
 `ESC >`, which are not `?N` modes.
+
+## §84 Signalling a process group from `sh`: only `kill -TERM -<pgid>` works in dash too
+
+- **dash takes `kill -TERM -<pgid>` and refuses the other spellings**: on Debian, whose `sh`
+  is dash, `kill -TERM -- -<pgid>` fails with `Illegal number: -` and
+  `kill -s TERM -<pgid>` fails with `Illegal option -1`; `kill -TERM -<pgid>` signals the
+  group. macOS `/bin/sh` (bash 3.2 as sh) takes `kill -TERM -<pgid>` the same way.
+  (2026-12-10, the e2e Docker ssh lab image `koloft-e2e-sshd`, user `node`, and macOS
+  27.2; each spelling run once against a `sleep` that led its own group.)
+- **A group can hold only zombies, and `kill -0 -<pgid>` still answers yes**: in a
+  container whose PID 1 never waits (the lab image run with `sleep` as its entrypoint), the
+  program left when its group leader died (`perl` under Claude Code's tool shell) stays
+  `Z <defunct>` in that group, and `kill -0 -<pgid>` succeeds for as long as it does. To
+  ask whether anything in a group still runs, read `ps -A -o pgid= -o stat=` and skip
+  `Z`. (2026-12-10, the same image, CC 2.1.345's tool shell, 2 runs.)
+
+Koloft dependents: the script that stops a Claude Code background command
+(`src/agents/claude/main/stopShell.ts`) runs on the Mac and over SSH.

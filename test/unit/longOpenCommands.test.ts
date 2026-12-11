@@ -100,6 +100,16 @@ describe('LongOpenCommands — a background command still open long after its tu
     expect(w.shown()[0]).toMatchObject({ kind: 'waiter', state: 'waiting' })
   })
 
+  it('a command Koloft can stop can still be stopped once it rests as a waiting command', () => {
+    const w = world()
+    w.commands.given(TAB, [{ ...cmd('c1'), stoppable: true }])
+    w.commands.turn(TAB, 'ended')
+    w.pass(ONLY_WAITS_AFTER_MS + MIN)
+    w.told.add('c1')
+    w.pass(MIN)
+    expect(w.shown()[0]).toMatchObject({ kind: 'waiter', stoppable: true })
+  })
+
   it('a command that ended is gone, and one started later in the same tab counts from when it showed up', () => {
     const w = world()
     w.commands.given(TAB, [cmd('c1')])

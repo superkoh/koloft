@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { spawnSync } from 'child_process'
 import path from 'path'
 import type { Page, TestInfo } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
@@ -10,6 +11,16 @@ const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
 const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
 const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
 const OUTLASTS_THE_CASE_MS = 150_000
+
+function pidsStillWritingTheBackgroundCommand(home: string): string {
+  const root = path.join(home, '.claude-tmp')
+  const outputs = fs
+    .readdirSync(root)
+    .map((sid) => path.join(root, sid, 'tasks', 'bash_e2e.output'))
+    .filter((f) => fs.existsSync(f))
+  expect(outputs).not.toHaveLength(0)
+  return spawnSync('lsof', ['-t', ...outputs], { encoding: 'utf8' }).stdout.trim()
+}
 
 interface Step {
   name: string
@@ -186,12 +197,20 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
       await badge.click()
-      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · npm test · quiet <1m')
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('waiting · npm test · quiet <1m')
+      await expect(card).toContainText('These commands only wait. Stop any you no longer need.')
       await page.keyboard.press('Escape')
 
       await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
       expect(timesTold()).toBe(1)
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
+
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).not.toBe('')
+      await badge.click()
+      await card.getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 15_000 })
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
     } finally {
       await quitAndClose(app)
     }
