@@ -1103,3 +1103,85 @@ test.describe(() => {
       }
     })
 })
+
+const A_WAKE_THEN_ASK_CASE_TAKES_MS = 300_000
+const NO_SLEEP_AFTER_RESTART_MS = 600_000
+
+function savedPendingNudges(env: E2EEnv): string[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(env.userData, 'pending-nudges.json'), 'utf8'))
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_WAKE_THEN_ASK_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session that finished without asking before going to sleep stays quiet across a Koloft restart while asleep, and is told to ask once woken`, async ({
+      env
+    }) => {
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const ws = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const otherWs = kind.remote ? 'ws-a' : 'ws-b'
+      const home = kind.remote ? machineHome(env) : env.home
+      let sessionId = ''
+
+      nudgesAfter(env, NO_SLEEP_AFTER_RESTART_MS)
+      sleepsSoonFromAQuestion(env)
+      const first = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
+      try {
+        const page = 'page' in first ? first.page : await first.app.firstWindow()
+        if (!kind.remote) await waitBooted(page)
+        const tabId = kind.remote
+          ? await startRemoteTab(page, env, kind.backend)
+          : await startLocalTab(page, kind.backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect
+          .poll(async () => (await sessionAsMainSeesIt(page, tabId))?.sessionId, {
+            timeout: 60_000
+          })
+          .toBeTruthy()
+        sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        await expect.poll(() => savedPendingNudges(env), { timeout: 60_000 }).toContain(sessionId)
+
+        await startSessionIn(page, otherWs, kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const otherTab = (await wsRows(page, otherWs).first().getAttribute('data-tab-id'))!
+        await typeInto(page, otherTab, '/need-approval\r')
+        await expect(wsRows(page, otherWs).first()).toHaveClass(/\bst-approval\b/, {
+          timeout: 30_000
+        })
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      fs.writeFileSync(path.join(home, 'fake-claude-resume-runs-no-turn'), '')
+      nudgesAfter(env)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_AFTER_RESTART_MS)
+      const second = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
+      try {
+        const page = 'page' in second ? second.page : await second.app.firstWindow()
+        if (!kind.remote) await waitBooted(page)
+        const row = wsRows(page, ws).first()
+        await expect(row).toHaveClass(/\bst-idle\b/, { timeout: 60_000 })
+        await expect(row).not.toHaveClass(/\b(active|cold)\b/)
+        await page.waitForTimeout(2 * LEFT_ALONE_FOR_MS)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+        expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(0)
+
+        await row.click()
+        await toldOnceAndNotAgain(() => timesToldToAsk(kind.backend, home))
+        expect(timesNoted(env, sessionId, 'woke without having asked')).toBe(1)
+        expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(1)
+      } finally {
+        await quitAndClose(second.app)
+      }
+    })
+})
