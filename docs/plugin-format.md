@@ -949,10 +949,11 @@ The window reads slots in four ways, in `src/renderer/src/pluginUi.tsx`:
 - `useFillsOf(slot, (fill, on) => …)` is for a slot whose fills are React hooks and that an
   optional plugin fills: `row-extras`, `owner-asks`, `worktree-items` and `workbench-part`.
   It calls every fill's hook on each draw, so a switch never changes how many hooks run. For
-  a fill of a plugin that is off, `on` is false and its result is dropped. Two callers also
-  give such a hook empty input, so it reads nothing: the Workbench passes `visible: false`
+  a fill of a plugin that is off, `on` is false and its result is dropped. Each caller also
+  gives such a hook input that makes it read nothing: the Workbench passes `visible: false`
   for `workbench-part`, and the New Worktree Session dialog `isGit: false` for
-  `worktree-items`. The callers of `row-extras` and `owner-asks` run the hook as usual.
+  `worktree-items`; `row-extras`' `useExtras` and every `owner-asks` hook take `on` as an
+  argument and read nothing while it is false.
 
 When the owner turns a plugin on or off, the butler is told once, in a message put together
 from `butler-plugins-changed`. That message also gives the sentences a plugin turned on adds

@@ -43,8 +43,8 @@ function useButlerFolderRows(): JSX.Element[] | null {
 }
 
 export function ButlerRow(): JSX.Element {
-  const fills = useFillsOf(ROW_EXTRAS, (f) =>
-    f.row === BUTLER_ROW_PART ? f.useExtras() : undefined
+  const fills = useFillsOf(ROW_EXTRAS, (f, on) =>
+    f.row === BUTLER_ROW_PART ? f.useExtras(on) : undefined
   ).filter((f): f is RowExtras => !!f)
   const moreMenu = fills.flatMap((f) => f.menu)
   const where = fills.map((f) => f.where).join('')
