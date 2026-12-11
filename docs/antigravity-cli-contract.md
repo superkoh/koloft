@@ -1262,9 +1262,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
     each one, both straight to the local port and through the script Koloft runs over SSH
     (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
-    the four kinds across the runs: the process was gone 4 s later (both processes of a
-    `fork`), it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and
-    the model got no request.
+    the three (the parent's daemon, the subagent's plain command, the subagent's daemon)
+    across the runs: the process was gone 4 s later (both processes of a `fork`, stopped
+    through the local port; not tried through the script), it left `ListBackgroundTasks`,
+    every other command ran on, agy stayed up, and the model got no request.
   - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
     'toolSummary' not allowed").
   - Not probed: the macOS build (the same API, `AgyApi.cancelStep`), a step of an old
