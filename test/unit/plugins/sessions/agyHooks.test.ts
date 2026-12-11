@@ -54,7 +54,7 @@ function run(command: string, input: string, env: Record<string, string> = {}): 
   const res = spawnSync('/bin/sh', ['-c', command], {
     input,
     encoding: 'utf8',
-    env: { ...BASE_ENV, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
+    env: { ...BASE_ENV, TMPDIR: dir, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
     timeout: CHILD_TIMEOUT_MS
   })
   if (res.error)

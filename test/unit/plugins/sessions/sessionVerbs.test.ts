@@ -18,7 +18,7 @@ import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
 import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
 import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
-import type { SentNote } from '../../../../src/core/agent/sessionBackends'
+import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { INBOX_SENDER } from '../../../../src/plugins/inbox/main/inbox'
@@ -121,6 +121,8 @@ interface Conducting {
   rules?: Record<string, string>
   rooms?: Record<string, string>
   answeringDiscord?: string[]
+  asksANudgesQuestion?: string[]
+  unreachable?: string[]
 }
 
 function harness(
@@ -150,6 +152,9 @@ function harness(
   pressed: { tabId: string; keys: string[] }[]
   resumed: string[]
   stopped: string[]
+  questionsClosed: string[]
+  closedFrom: ModeClass[]
+  leftWithoutItsQuestion: string[]
   answers: { tabId: string; reply: string; byTheOverseer: boolean }[]
   commands: { callerTab: string; key: string; text: string }[]
   tells: ((said: string) => void)[]
@@ -173,6 +178,9 @@ function harness(
   const pressed: { tabId: string; keys: string[] }[] = []
   const resumed: string[] = []
   const stopped: string[] = []
+  const questionsClosed: string[] = []
+  const closedFrom: ModeClass[] = []
+  const leftWithoutItsQuestion: string[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-started-'))
   const startedSessions = new StartedSessions(() => path.join(dir, 'started-sessions.json'))
   const moments = new Moments(PLUGINS)
@@ -253,8 +261,19 @@ function harness(
     ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
     bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
     asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
+    closeTheQuestionOfANudge: async (tabId, _until, from) => {
+      const asked = conducting.asksANudgesQuestion ?? []
+      if (!asked.includes(tabId)) return false
+      closedFrom.push(from)
+      conducting.asksANudgesQuestion = asked.filter((t) => t !== tabId)
+      conducting.asking = conducting.asking?.filter((t) => t !== tabId)
+      questionsClosed.push(tabId)
+      return true
+    },
+    nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
     ...everyAgentsMessages({
       sendLine: async (tabId, line) => {
+        if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
         lines.push({ tabId, line })
       },
       queue: async (tabId, text, clientId) => {
@@ -321,6 +340,9 @@ function harness(
     pressed,
     resumed,
     stopped,
+    questionsClosed,
+    closedFrom,
+    leftWithoutItsQuestion,
     answers,
     commands,
     tells,
@@ -1893,6 +1915,41 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(lines).toHaveLength(1)
     expect(queued).toHaveLength(1)
     expect((await verb(['send', 'api-fix', 'hi'], from('butler'))).text).toBe('Sent to api-fix.')
+  })
+
+  it('a message for a session showing the question a nudge had it ask closes that question before it goes in, and its answer no longer says it waits for one; when it then cannot be delivered, the session is put back to be told to ask', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        asking: ['fix', 'api'],
+        asksANudgesQuestion: ['fix', 'api'],
+        unreachable: ['api']
+      })
+    )
+    expect((await h.verb(['send', 'fix-login', 'go on'], from('butler'))).text).toBe(
+      'Sent to fix-login.'
+    )
+    expect(h.questionsClosed).toEqual(['fix'])
+    expect(h.lines.map((l) => l.tabId)).toEqual(['fix'])
+    expect(h.leftWithoutItsQuestion).toEqual([])
+    expect((await h.sendFromInbox('api', 'hi', false)).ok).toBe(false)
+    expect(h.questionsClosed).toEqual(['fix', 'api'])
+    expect(h.leftWithoutItsQuestion).toEqual(['api'])
+  })
+
+  it('a message one Claude session sent another itself closes the question a nudge had the receiver ask, saying the sender’s permission class, which decides whether the receiver takes it', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ bypass: ['butler'], asksANudgesQuestion: ['fix', 'api'] })
+    )
+    h.sentItself('fix', 'cond-id')
+    h.sentItself('api', 'fix-id')
+    await vi.waitFor(() => expect(h.questionsClosed).toEqual(['fix', 'api']))
+    expect(h.closedFrom).toEqual(['bypass', 'prompting'])
   })
 
   it('send to a Claude session on another machine goes to its message socket like a local one, at once even while its turn runs, and types nothing into its terminal', async () => {

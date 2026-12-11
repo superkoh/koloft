@@ -239,7 +239,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 2 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toMatchObject([
-        { id: `${A}/task-2`, kind: 'server', label: 'vite dev server', state: 'waiting' },
+        {
+          id: `${A}/task-2`,
+          kind: 'server',
+          label: 'vite dev server',
+          state: 'waiting'
+        },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Standing monitor', state: 'waiting' }
       ])
     )
@@ -542,7 +547,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: true })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'server', label: 'npm run dev', state: 'waiting' }
+        {
+          id: `${A}/task-1`,
+          kind: 'server',
+          label: 'npm run dev',
+          state: 'waiting'
+        }
       ])
     )
 
@@ -568,8 +578,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'server', label: 'npm run dev', state: 'waiting' },
-        { id: `${A}/task-4`, kind: 'command', label: 'sleep 5', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'server',
+          label: 'npm run dev',
+          state: 'waiting'
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'sleep 5', state: 'working', stoppable: true }
       ])
     )
   })
@@ -707,7 +722,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
 
@@ -727,8 +742,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
   })
@@ -761,7 +782,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
 
@@ -785,8 +806,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
 
@@ -809,8 +836,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
   })
@@ -933,7 +966,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
 
@@ -965,8 +998,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
   })
@@ -992,7 +1031,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
 
@@ -1018,8 +1057,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-4`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
   })
@@ -1052,7 +1097,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
 
@@ -1071,7 +1116,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     say(id, state('idle'))
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
       ])
     )
     expect(sessions['runs'].get(id)?.exitedAskToIdle).toBe(true)
@@ -1091,8 +1136,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     hook(id, 'Stop', { fullyIdle: false })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' },
-        { id: `${A}/task-3`, kind: 'command', label: 'echo ok', state: 'working' }
+        {
+          id: `${A}/task-1`,
+          kind: 'command',
+          label: 'sleep 60',
+          state: 'working',
+          stoppable: true
+        },
+        { id: `${A}/task-3`, kind: 'command', label: 'echo ok', state: 'working', stoppable: true }
       ])
     )
   })
@@ -1260,7 +1311,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-9`, kind: 'command', label: 'sleep 25', state: 'working' }
+        { id: `${A}/task-9`, kind: 'command', label: 'sleep 25', state: 'working', stoppable: true }
       ])
     )
     expect(runtime.statusOf(id)).toBe('working')
@@ -1295,5 +1346,60 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(sessions.openApproval(id)?.plan).toBe(true)
     expect(runtime.statusOf(id)).toBe('approval')
+  })
+
+  // AGY§13
+  it('a local tab shows a subagent and a background command started in one reply side by side, and the subagent leaves the row when it ends, even with the title input still saying it runs', async () => {
+    fake.apiAnswers = true
+    fake.backgroundTasks = {}
+    const id = await boundTab()
+    const helper = {
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Role: 'Check the logs', Prompt: 'Read the logs and report' }
+    }
+    const titleSays = (status: string): void =>
+      title(id, {
+        conversation_id: A,
+        task_count: 1,
+        subagents: [{ name: 'self', role: 'Read the logs and report', status }]
+      })
+    const sleeping = {
+      id: `${A}/task-3`,
+      kind: 'command',
+      label: 'sleep 60',
+      state: 'working',
+      stoppable: true
+    }
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'PreToolUse', { stepIdx: 2, toolCall: helper })
+    hook(id, 'PostToolUse', { stepIdx: 2, toolCall: helper })
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'PreToolUse', { stepIdx: 3, toolCall: command('sleep 60') })
+    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 0 })
+    fake.backgroundTasks = {
+      tasks: [
+        {
+          conversationId: A,
+          task: { taskId: `${A}/task-3`, toolName: 'run_command', description: 'sleep 60' }
+        }
+      ]
+    }
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'Stop', { fullyIdle: false })
+    titleSays('running')
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'Check the logs', state: 'working' },
+        sleeping
+      ])
+    )
+
+    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+    titleSays('running')
+    await hooksTaken(id)
+    await vi.waitFor(() => expect(sessions.list()[0].background).toEqual([sleeping]))
+    titleSays('completed')
+    await hooksTaken(id)
+    expect(sessions.list()[0].background).toEqual([sleeping])
   })
 })

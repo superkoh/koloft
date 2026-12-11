@@ -1393,6 +1393,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       openAsk: (tabId) => sessions.openAsk(tabId),
       keys: AGY_ANSWER_KEYS,
       answerInPlace: (tabId, reply) => sessions.answer(tabId, reply),
+      closeQuestionsInPlace: (tabId) => sessions.closeQuestions(tabId),
       askWentUnanswered: () => false,
       watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),
       asksStill: () => false
@@ -1743,8 +1744,13 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 2 }
     ])
     expect(background(counting)).toEqual([
-      { id: `${A}/task-2`, kind: 'server', label: 'npm run dev', state: 'waiting' },
-      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working' }
+      {
+        id: `${A}/task-2`,
+        kind: 'server',
+        label: 'npm run dev',
+        state: 'waiting'
+      },
+      { id: `${A}/task-4`, kind: 'command', label: 'sleep 45', state: 'working', stoppable: true }
     ])
     mirrored(counting, [{ conversation_id: A, agent_state: 'idle' }])
     expect(background(counting)).toBeUndefined()
@@ -1785,7 +1791,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() =>
       expect(sessions.list()[0]?.background).toEqual([
-        { id: `${A}/task-6`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-6`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
   })
@@ -2020,6 +2031,118 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
     expect(runtime.statusOf(reattached.id)).toBe('working')
     expect(runtime.turnOver(reattached.id)).toBe(true)
+  })
+
+  // AGY§13
+  it.each(['subagent', 'command'])(
+    'a remote tab shows a subagent and a background command started in one reply side by side after the turn, and when the %s ends first each leaves the row as it ends, even with the title input still saying the subagent runs',
+    async (first) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const helper = {
+        name: 'invoke_subagent',
+        args: { TypeName: 'self', Role: 'Check the logs', Prompt: 'Read the logs and report' }
+      }
+      const sleep = { conversationId: A, stepIdx: 3, toolCall: command('sleep 60') }
+      const titleSays = (status: string, commands: number): Record<string, unknown> => ({
+        conversation_id: A,
+        agent_state: 'idle',
+        ...(commands ? { task_count: commands } : {}),
+        subagents: [{ name: 'self', role: 'Read the logs and report', status }]
+      })
+      const shown = (): unknown => sessions.list()[0].background
+      const sleeping = {
+        id: `${A}/task-3`,
+        kind: 'command',
+        label: 'sleep 60',
+        state: 'working',
+        stoppable: true
+      }
+      const helping = { id: CHILD, kind: 'agent', label: 'Check the logs', state: 'working' }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+        { event: 'PostToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+        { event: 'SessionStart', input: { conversationId: CHILD } },
+        { event: 'PreToolUse', input: sleep },
+        { event: 'PreInvocation', input: { conversationId: CHILD, invocationNum: 0 } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 1 } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+        titleSays('running', 1)
+      ])
+      expect(shown()).toEqual([helping, sleeping])
+      expect(runtime.statusOf(id)).toBe('working')
+      expect(runtime.turnOver(id)).toBe(true)
+
+      if (first === 'subagent') {
+        mirrored(id, [
+          { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+          titleSays('running', 1)
+        ])
+        expect(shown()).toEqual([sleeping])
+        mirrored(id, [titleSays('completed', 1)])
+        expect(shown()).toEqual([sleeping])
+        expect(runtime.statusOf(id)).toBe('working')
+        mirrored(id, [
+          { event: 'PostToolUse', input: sleep },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+          titleSays('completed', 0)
+        ])
+      } else {
+        mirrored(id, [
+          { event: 'PostToolUse', input: sleep },
+          titleSays('running', 0),
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+          titleSays('running', 0)
+        ])
+        expect(shown()).toEqual([helping])
+        expect(runtime.statusOf(id)).toBe('working')
+        mirrored(id, [
+          { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+          { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+          { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+          titleSays('running', 0)
+        ])
+        expect(shown()).toBeUndefined()
+        mirrored(id, [titleSays('completed', 0)])
+      }
+      expect(shown()).toBeUndefined()
+      expect(runtime.statusOf(id)).toBe('waiting')
+    }
+  )
+
+  // AGY§11 AGY§13
+  it('a remote tab shows from the title input alone a subagent its hooks have not named yet, after an earlier subagent ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'SessionStart', input: { conversationId: CHILD } },
+      { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [{ name: 'self', role: 'First look', status: 'completed' }]
+      }
+    ])
+    expect(sessions.list()[0].background).toBeUndefined()
+    mirrored(id, [
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [
+          { name: 'self', role: 'First look', status: 'completed' },
+          { name: 'self', role: 'Second look', status: 'running' }
+        ]
+      }
+    ])
+    expect(sessions.list()[0].background).toEqual([
+      { id: 'title-subagent:1', kind: 'agent', label: 'Second look', state: 'working' }
+    ])
   })
 
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
@@ -2366,7 +2489,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { conversation_id: A, agent_state: 'idle', task_count: 1 }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -2407,7 +2530,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { event: 'Stop', input: { conversationId: A, fullyIdle: false } }
     ])
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 
@@ -2484,7 +2607,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
     expect(sessions.list()[0].background).toEqual([
-      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working' }
+      { id: `${A}/task-1`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     ])
   })
 

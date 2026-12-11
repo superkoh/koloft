@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   CronRunner,
+  RUNS_LEFT_WAITING_AT_MOST,
   worktreeNameFor,
   type CarryOn,
   type LaunchRequest,
@@ -12,7 +13,11 @@ import {
   sanitizeCron
 } from '../../../../src/plugins/scheduled-tasks/main/cronStore'
 import type { TidyResult } from '../../../../src/core/worktree'
-import { lastRunOf } from '../../../../src/shared/cronHistory'
+import {
+  askOnlyWhatTheOwnerMustDecide,
+  histText,
+  lastRunOf
+} from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { turnedOffLine } from '../../../../src/shared/sessionBackend'
@@ -67,6 +72,7 @@ function makeHarness(
     folders: string[]
     branches: string[] | null
     busy: boolean
+    parked: string[]
     turnUnderWay: boolean
     left: string[]
     startedOpen: number
@@ -103,6 +109,7 @@ function makeHarness(
     folders: [] as string[],
     branches: null as string[] | null,
     busy: false,
+    parked: [] as string[],
     turnUnderWay: false,
     left: [] as string[],
     startedOpen: 0,
@@ -153,6 +160,7 @@ function makeHarness(
     launch,
     killTab,
     stillWorking: async () => flags.busy,
+    parkedWork: () => flags.parked,
     whatIsLeft: async () => flags.left,
     sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
@@ -324,7 +332,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches.map((l) => l.worktree)).toEqual(['nightly-report-260902-1000-2'])
   })
 
-  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill", async () => {
+  it("a run opens its first message with when its agent's last run that started a session was due and that session's own id, never on a run with none before it or a task that opens with a slash command or a Codex $skill; a \"Close it\" run's ends by telling it to ask with its own question tool only what the owner must decide, when its agent is known to follow that, but not one that opens with a command", async () => {
     const TASK = 'Look at the issues'
     const lastLine = (id: string): RegExp =>
       new RegExp(
@@ -350,15 +358,28 @@ describe('CronRunner — starting one run', () => {
         task: '$release-notes patch',
         backend: 'codex',
         history: switchedToCodex
-      })
+      }),
+      makeJob({ id: 'j7', task: TASK, history, autoClose: true }),
+      makeJob({ id: 'j8', task: TASK, backend: 'agy', autoClose: true }),
+      makeJob({ id: 'j9', autoClose: true }),
+      makeJob({ id: 'j10', task: TASK, backend: 'codex', autoClose: true })
     ])
-    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6']) await h.runner.runNow(id)
+    for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8', 'j9', 'j10'])
+      await h.runner.runNow(id)
     expect(h.launches[0].firstPrompt).toMatch(lastLine('s-last'))
     expect(h.launches[1].firstPrompt).toBe(TASK)
     expect(h.launches[2].firstPrompt).toBe('/koloft.release-dmg patch')
     expect(h.launches[3].firstPrompt).toMatch(lastLine('019a-thread'))
     expect(h.launches[4].firstPrompt).toBe(TASK)
     expect(h.launches[5].firstPrompt).toBe('$release-notes patch')
+    const closesItself = (tool: string): string => `\n\n${askOnlyWhatTheOwnerMustDecide(tool)}`
+    expect(h.launches[6].firstPrompt).toMatch(
+      new RegExp(`^Last run of this task: .*, session s-last\\.\\n\\n${TASK}\\n\\n`)
+    )
+    expect(h.launches[6].firstPrompt.endsWith(closesItself('AskUserQuestion'))).toBe(true)
+    expect(h.launches[7].firstPrompt).toBe(`${TASK}${closesItself('ask_question')}`)
+    expect(h.launches[8].firstPrompt).toBe('/koloft.release-dmg patch')
+    expect(h.launches[9].firstPrompt).toBe(TASK)
   })
 
   it('BB-E22: a folder whose .git is not a directory runs in place, with no worktree', async () => {
@@ -1115,6 +1136,87 @@ describe('CronRunner — a live run growing up', () => {
       ['finished', 'sess-1']
     ])
     expect(h.runner.state().live).toEqual([])
+  })
+
+  it('with "Close it" on, a finished run whose background holds only work that waits stays open, says once what it waits on, lets the next run start, and closes for good once that work is gone', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.busy = true
+    h.flags.parked = ['monitor · tail -f bot.log']
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    await h.fireTimers(T0 + 1 * MIN)
+
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still waiting on monitor · tail -f bot.log'
+    )
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — still waiting on monitor · tail -f bot.log']
+    ])
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound('tab-2', 'sess-2')
+
+    h.flags.parked = ['monitor · tail -f bot.log', 'server · npm run dev']
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.runner.state().live.find((l) => l.tabId === 'tab-1')).toMatchObject({
+      closing: 'after-parked-work',
+      waitsOn: 'monitor · tail -f bot.log and 1 more'
+    })
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    h.flags.parked = []
+    h.flags.busy = false
+    await h.fireTimers(T0 + 3 * MIN)
+    expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual(['tab-1'])
+    expect(h.jobs[0].history[0]).toMatchObject({ state: 'finished', sessionId: 'sess-1' })
+  })
+
+  it(`with "Close it" on, once ${RUNS_LEFT_WAITING_AT_MOST} runs of a job are left waiting on work they left, every later tick is skipped and told to the owner, each time; one of them ending lets the next run start again`, async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.notify.mockClear()
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    const skipped = `Skipped — ${RUNS_LEFT_WAITING_AT_MOST} runs are still waiting on work they left`
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', skipped],
+      ['Nightly report', skipped]
+    ])
+    expect(histText(h.jobs[0].history[0])).toBe(
+      `Skipped 2 times — ${RUNS_LEFT_WAITING_AT_MOST} runs are still waiting on work they left`
+    )
+
+    h.runner.onPtyExit('tab-1')
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+  })
+
+  it('with "Close it" on, a finished run that left work waiting and a session it started still open names the open session first, as the one the owner may have to close', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    h.flags.startedOpen = 1
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — 1 session it started is still open']
+    ])
+    h.flags.startedOpen = 0
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still waiting on monitor · tail -f bot.log'
+    )
+    expect(h.notify).toHaveBeenCalledTimes(1)
   })
 
   it('a run still working stays the last run when a later tick was skipped, missed or could not start, as those ticks never ran', () => {
