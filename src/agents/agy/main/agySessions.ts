@@ -120,6 +120,7 @@ import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
 import {
+  agyBackgroundTasks,
   agyConversations,
   agyConversationTitle,
   agyHeldElsewhere,
@@ -1415,11 +1416,26 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     for (const [, command] of myCommands) command.shown ||= !!command.ran
     for (const [, schedule] of mySchedules) schedule.shown ||= !!schedule.ran
     this.syncWakeupPending(run)
-    if (!replaying) this.publishBackground(run)
+    if (replaying) return
+    this.publishBackground(run)
+    if (run.remote && myCommands.some(([, c]) => c.shown && c.item.kind === 'server'))
+      this.askCommands(run)
+  }
+
+  private backgroundTasksOf(
+    run: AgyRun
+  ): ((conversationId: string) => Promise<AgyBackgroundTask[]>) | undefined {
+    const { api, remote } = run
+    if (api) return (id) => api.backgroundTasks(id)
+    if (remote)
+      return (id) => agyBackgroundTasks(this.deps.remote.machine(remote.host), remote.tmuxName, id)
+    return undefined
   }
 
   // AGY§13 AGY§16
   private askCommands(run: AgyRun, pruneDeclinedFor?: string): void {
+    const backgroundTasks = this.backgroundTasksOf(run)
+    if (!backgroundTasks) return
     if (run.askingCommands) {
       run.askCommandsAgain = {
         run: true,
@@ -1432,7 +1448,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (!conversations.size) return
     run.askingCommands = true
     void Promise.all(
-      [...conversations].map((id) => run.api!.backgroundTasks(id).then((tasks) => ({ id, tasks })))
+      [...conversations].map((id) => backgroundTasks(id).then((tasks) => ({ id, tasks })))
     )
       .then((lists) => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop) return
