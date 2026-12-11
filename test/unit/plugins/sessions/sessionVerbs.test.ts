@@ -155,6 +155,7 @@ function harness(
   questionsClosed: string[]
   closedFrom: ModeClass[]
   leftWithoutItsQuestion: string[]
+  reportedToStarter: string[]
   answers: { tabId: string; reply: string; byTheOverseer: boolean }[]
   commands: { callerTab: string; key: string; text: string }[]
   tells: ((said: string) => void)[]
@@ -181,6 +182,7 @@ function harness(
   const questionsClosed: string[] = []
   const closedFrom: ModeClass[] = []
   const leftWithoutItsQuestion: string[] = []
+  const reportedToStarter: string[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-started-'))
   const startedSessions = new StartedSessions(() => path.join(dir, 'started-sessions.json'))
   const moments = new Moments(PLUGINS)
@@ -271,6 +273,7 @@ function harness(
       return true
     },
     nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+    reportedToStarter: (tabId) => void reportedToStarter.push(tabId),
     ...everyAgentsMessages({
       sendLine: async (tabId, line) => {
         if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
@@ -343,6 +346,7 @@ function harness(
     questionsClosed,
     closedFrom,
     leftWithoutItsQuestion,
+    reportedToStarter,
     answers,
     commands,
     tells,
@@ -1309,6 +1313,39 @@ describe('koloft session send', () => {
       /Will deliver/
     )
     expect(h.turnEnded('new-tab', 'All done.')).toBe(true)
+    expect(h.reportedToStarter).toEqual(['new-tab'])
+  })
+
+  it('reporting to an open starter marks the child as having reported whether sent via koloft session send or SendMessage, while sending to another session or failing validation does not', async () => {
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('other', 'codex', { title: 'Other' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('me-session', { running: true }),
+            row('other-session', { backendId: 'codex', running: true })
+          ]
+        ]
+      ])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+
+    expect((await h.verb(['send', 'other-session', 'hi'], from('new-tab'))).exit).toBe(0)
+    expect((await h.verb(['send', 'me-session'], from('new-tab'))).exit).not.toBe(0)
+    h.sentItself('other', 'new-tab-session')
+    expect(h.reportedToStarter).toEqual([])
+
+    expect((await h.verb(['send', 'me-session', 'result'], from('new-tab'))).exit).toBe(0)
+    expect(h.reportedToStarter).toContain('new-tab')
+
+    h.reportedToStarter.length = 0
+    h.sentItself('me', 'new-tab-session')
+    expect(h.reportedToStarter).toEqual(['new-tab'])
   })
 
   it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {
