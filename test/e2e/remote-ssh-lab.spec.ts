@@ -31,6 +31,7 @@ import {
   claudeRepliesIn,
   claudeSkillListingsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   layoutState,
   outsideThePaste,
   putCommentOnFirstHunkInSession,
@@ -2135,6 +2136,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ' && git init -q && git add -A && git commit -qm base' +
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
+        const stopDeclining = declineEachQuestionThatEndsATurn(page)
         const session = await newRealSessionOnKtKey(page, lab)
         const { transcript } = session
         const prompts = (): string[] => claudePromptsIn(transcript())
@@ -2204,6 +2206,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         )
         expect(replies().at(-1)?.trim()).toBe('ERESOLVE')
         expect(prompts()).toHaveLength(promptsBefore + 1)
+        stopDeclining()
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
