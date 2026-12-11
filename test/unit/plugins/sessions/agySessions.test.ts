@@ -1288,6 +1288,53 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   )
 
+  // AGY§13
+  it('a remote tab declining the next command of a reply while its ask is open shows the background command before it and drops the declined one', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: first },
+      titleSays('tool_use'),
+      titleSays('working'),
+      {
+        event: 'PreToolUse',
+        input: { conversationId: A, stepIdx: 3, toolCall: command('echo declined-one') }
+      },
+      titleSays('tool_use', 1)
+    ])
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
+    mirrored(id, [titleSays('idle', 1)])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+    mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+    expect(sessions.list()[0].background).toBeUndefined()
+  })
+
+  // AGY§13
+  it('a remote tab shows only the background commands of a reply before its declined command, even when the title input still counts a task that just ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const step = (stepIdx: number, line: string): Record<string, unknown> => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: command(line)
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: step(2, 'sleep 3') },
+      { event: 'PreToolUse', input: step(3, 'sleep 60') },
+      { event: 'PreToolUse', input: step(4, 'echo declined-one') },
+      titleSays('tool_use', 2),
+      titleSays('working', 2),
+      { event: 'PostToolUse', input: step(2, 'sleep 3') },
+      titleSays('idle', 2)
+    ])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+    mirrored(id, [titleSays('idle', 1)])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+  })
+
   // AGY§8
   it('a remembered conversation on that machine stays while its list cannot be read, and leaves once the machine lists without it', async () => {
     remoteMember(A)

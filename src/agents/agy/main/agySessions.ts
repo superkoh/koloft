@@ -631,8 +631,9 @@ function commandsOf(run: AgyRun, conversationId: string): [string, AgyCommand][]
   return [...(run.commands ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
 
-function stepOfTask(taskId: string): number {
-  return Number(taskId.slice(taskId.lastIndexOf('/task-') + '/task-'.length))
+function stepOfTask(taskId: string): number | undefined {
+  const step = Number(taskId.slice(taskId.lastIndexOf('/task-') + '/task-'.length))
+  return Number.isInteger(step) ? step : undefined
 }
 
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
@@ -1415,7 +1416,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (changed && !dropped && !replaying) this.publishBackground(run)
       return
     }
-    if (taskCount) this.takeTaskCount(run, myCommands, mySchedules, taskCount)
+    if (taskCount)
+      this.takeTasksBeforeTheCutOne(run, myCommands, mySchedules, taskCount, declinedConfirm)
     for (const [, command] of myCommands) command.shown ||= !!command.ran
     for (const [, schedule] of mySchedules) schedule.shown ||= !!schedule.ran
     this.syncWakeupPending(run)
@@ -1423,21 +1425,20 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§13
-  private takeTaskCount(
+  private takeTasksBeforeTheCutOne(
     run: AgyRun,
     myCommands: [string, AgyCommand][],
     mySchedules: [string, AgySchedule][],
-    taskCount: number
+    taskCount: number,
+    declined: boolean
   ): void {
-    const all: [string, AgyCommand | AgySchedule][] = [...myCommands, ...mySchedules]
-    const unconfirmed = all
+    const replyOrder = (id: string): number => stepOfTask(id) ?? Number.MAX_SAFE_INTEGER
+    const unconfirmed = [...myCommands, ...mySchedules]
       .filter(([, task]) => !task.ran && !task.shown)
-      .sort(([a], [b]) => stepOfTask(a) - stepOfTask(b))
-    let notYetCounted = taskCount - (all.length - unconfirmed.length)
-    for (const [id, task] of unconfirmed) {
-      if (notYetCounted-- > 0) task.ran = true
-      else if (!run.commands?.delete(id)) run.schedules?.delete(id)
-    }
+      .sort(([a], [b]) => replyOrder(a) - replyOrder(b))
+    const cut = unconfirmed.pop()
+    for (const [, task] of unconfirmed.slice(0, taskCount)) task.ran = true
+    if (declined && cut && !run.commands?.delete(cut[0])) run.schedules?.delete(cut[0])
   }
 
   // AGY§13 AGY§16
@@ -3465,13 +3466,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private stoppableStep(run: AgyRun, itemId: string): number | undefined {
-    const prefix = `${run.info?.nativeSessionId}/task-`
-    const step = Number(itemId.slice(prefix.length))
     return (run.remote || run.api) &&
       run.commands?.get(itemId)?.item.kind === 'command' &&
-      itemId.startsWith(prefix) &&
-      Number.isInteger(step)
-      ? step
+      itemId.startsWith(`${run.info?.nativeSessionId}/task-`)
+      ? stepOfTask(itemId)
       : undefined
   }
 
