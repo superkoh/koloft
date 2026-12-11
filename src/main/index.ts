@@ -17,7 +17,7 @@ import fs from 'fs'
 import os from 'os'
 import { pathToFileURL } from 'url'
 import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } from './ptyManager'
-import { adoptableTabs } from './tabInventory'
+import { adoptableTabs, shellsComingBack } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
@@ -2314,7 +2314,14 @@ function hostPreload(): string {
 // PLATFORM§5
 const teardownKilledPtys = new Set<string>()
 
-function rendererTeardown(): void {
+function endShellsNobodyShows(ids: string[]): void {
+  for (const id of ids) {
+    teardownKilledPtys.add(id)
+    ptyMgr.kill(id)
+  }
+}
+
+function rendererTeardown(shellsWaitForTheReload = false): void {
   rendererReady = false
   cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
@@ -2329,8 +2336,8 @@ function rendererTeardown(): void {
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
   uiActiveTabId = null
   dirtyTabIds.clear()
-  for (const h of ptyMgr.list()) if (h.util) teardownKilledPtys.add(h.id)
-  ptyMgr.killUtilOrphans()
+  if (!shellsWaitForTheReload)
+    endShellsNobodyShows(ptyMgr.list().flatMap((h) => (h.util ? [h.id] : [])))
   ptyMgr.reapDead()
 }
 
@@ -2386,7 +2393,7 @@ function createWindow(): void {
   // PLATFORM§5
   mainWindow.webContents.on('did-start-navigation', (details) => {
     if (!details.isMainFrame || details.isSameDocument) return
-    rendererTeardown()
+    rendererTeardown(true)
   })
   const win = mainWindow
   win.on('close', (e) => {
@@ -4678,6 +4685,7 @@ function registerIpc(): void {
         kind: 'shell',
         koloftShim: PLAIN_KOLOFT_SHIM,
         cwd: launch.spawnCwd,
+        shownCwd: launch.cwd,
         cols: opts.cols,
         rows: opts.rows,
         setupCommand: setupLine(),
@@ -4689,6 +4697,7 @@ function registerIpc(): void {
         ownerTabId: typeof opts.ownerTabId === 'string' ? opts.ownerTabId : undefined
       })
       if (handle.utilMachine) remoteSync?.typedInto(handle.utilMachine)
+      if (handle.util) terminalOutput.keepForAReload(handle.id)
       writeRelayEnv(ptyTabIds())
       return { ok: true, id: handle.id, cwd: launch.cwd }
     }
@@ -4778,7 +4787,10 @@ function registerIpc(): void {
     cronRunner?.onRendererReady()
     const active = activeAsleep ?? activeTabBeforeReload
     activeTabBeforeReload = null
-    if (process.env.KOLOFT_TEST_NO_ADOPT === '1') return { tabs: [], activeTabBeforeReload: null }
+    if (process.env.KOLOFT_TEST_NO_ADOPT === '1') {
+      endShellsNobodyShows(shellsComingBack(ptyMgr.list(), new Set()).nobodyShows)
+      return { tabs: [], shells: [], activeTabBeforeReload: null }
+    }
     // CC§7
     const ptys = ptyMgr
       .list()
@@ -4796,7 +4808,10 @@ function registerIpc(): void {
     // ADR-0007
     shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs)
     const asleep = [...sleepers].map(([id, t]): AdoptableTab => ({ id, ...t, asleep: true }))
-    return { tabs: [...tabs, ...asleep], activeTabBeforeReload: active }
+    const all = [...tabs, ...asleep]
+    const shells = shellsComingBack(ptyMgr.list(), new Set(all.map((t) => t.id)))
+    endShellsNobodyShows(shells.nobodyShows)
+    return { tabs: all, shells: shells.back, activeTabBeforeReload: active }
   })
 
   ipcMain.handle(CH.update.check, () => checkForUpdates())
