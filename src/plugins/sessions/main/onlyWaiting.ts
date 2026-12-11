@@ -31,26 +31,22 @@ const openLong = (item: BackgroundItem): item is BackgroundItem & { ageMs: numbe
 
 const minutesOf = (ms: number[]): number => Math.min(...ms) / 60_000
 
-interface Due {
-  items: BackgroundItem[]
-  words: string
-  mayTell(tabId: string): boolean
-}
-
-function dueOf(items: BackgroundItem[], d: OnlyWaitingDeps): Due | undefined {
+function dueOf(
+  tabId: string,
+  items: BackgroundItem[],
+  d: OnlyWaitingDeps
+): { items: BackgroundItem[]; words: string } | undefined {
   const quiet = items.filter(quietLong)
-  if (quiet.length)
+  if (quiet.length && d.heldOnlyByItsBackground(tabId))
     return {
       items: quiet,
-      words: checkYourWaitingCommands(quiet, minutesOf(quiet.map((item) => item.quietMs))),
-      mayTell: d.heldOnlyByItsBackground
+      words: checkYourWaitingCommands(quiet, minutesOf(quiet.map((item) => item.quietMs)))
     }
   const open = items.filter(openLong)
-  if (open.length)
+  if (open.length && d.turnOverAndNotAsking(tabId))
     return {
       items: open,
-      words: checkYourLongOpenCommands(open, minutesOf(open.map((item) => item.ageMs))),
-      mayTell: d.turnOverAndNotAsking
+      words: checkYourLongOpenCommands(open, minutesOf(open.map((item) => item.ageMs)))
     }
   return undefined
 }
@@ -72,10 +68,11 @@ export class OnlyWaiting {
       )
         continue
       const due = dueOf(
+        tabId,
         (background ?? []).filter((item) => !this.d.wasToldToCheck(tabId, item.id)),
         this.d
       )
-      if (!due || !due.mayTell(tabId)) continue
+      if (!due) continue
       if (this.d.ownerHasUnsentWords(tabId) || this.d.aMessageIsOnItsWay(tabId)) continue
       this.telling.add(tabId)
       const ids = due.items.map((item) => item.id)

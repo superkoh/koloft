@@ -1124,14 +1124,16 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
   `run_command` calls with `WaitMsBeforeAsync: 1000` and no `IsDaemon`
   (`until [ -f /tmp/never.flag ]; do sleep 15; done` and `while true; do echo tick;
-  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run
-  (AGY_LONG_RESULT).
-  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn:
-    `Stop` says `fullyIdle:false` and the status line's `task_count` is 2. A new plain
-    turn leaves both running.
-  - Nothing on the hooks or the status line tells a quiet command from a printing one:
-    the printing one only grows its `brain/<conv>/.system_generated/tasks/task-N.log`
-    (12, 18, 24 bytes at one tick a time). `ps` reads each one's CPU.
+  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run (35 min, `ps`
+  and the task logs read every 5 min).
+  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn: both
+    were alive at 35 min (`ps` pcpu 0.0 each), `Stop` says `fullyIdle:false` and the
+    status line's `task_count` is 2. A new plain turn after 35 min left both running.
+  - Nothing on the hooks tells a quiet command from a printing one: no hook came in the
+    35 min. The printing one grows its `brain/<conv>/.system_generated/tasks/task-N.log`
+    (642 bytes at 35 min); the quiet one's stays 0 bytes. The status line script ran
+    every 20 s the whole time, the tick's own period; whether a print starts it was not
+    probed.
   - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
     process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
     `manage_task`, no `PostToolUse` for the `run_command`.

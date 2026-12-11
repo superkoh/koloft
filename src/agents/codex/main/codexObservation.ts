@@ -365,16 +365,21 @@ export class CodexObservation {
     return undefined
   }
 
+  private printMayBeNoted(id: string, now: number): boolean {
+    const activity = this.activities.get(id)
+    return (
+      activity?.kind === 'command' &&
+      activity.visible === true &&
+      now - (this.printNoted.get(id) ?? -Infinity) >= A_PRINT_IS_NOTED_ONCE_PER_MS
+    )
+  }
+
   wants(direction: 'client' | 'server', { method, replyTo }: CodexFrameHead): boolean {
     if (method === COMMAND_PRINTED && direction === 'server') {
       if (this.liveTurns.size) return false
       const now = Date.now()
-      return [...this.activities].some(
-        ([id, a]) =>
-          a.kind === 'command' &&
-          a.visible &&
-          now - (this.printNoted.get(id) ?? -Infinity) >= A_PRINT_IS_NOTED_ONCE_PER_MS
-      )
+      for (const id of this.activities.keys()) if (this.printMayBeNoted(id, now)) return true
+      return false
     }
     if (method !== undefined)
       return direction === 'client'
@@ -801,12 +806,7 @@ export class CodexObservation {
       // CODEX§4
       const id = `command:${owner}:${String(params.itemId)}`
       const now = Date.now()
-      if (
-        root !== this.threadId ||
-        !this.activities.get(id)?.visible ||
-        now - (this.printNoted.get(id) ?? -Infinity) < A_PRINT_IS_NOTED_ONCE_PER_MS
-      )
-        return
+      if (root !== this.threadId || !this.printMayBeNoted(id, now)) return
       for (const noted of this.printNoted.keys())
         if (!this.activities.has(noted)) this.printNoted.delete(noted)
       this.printNoted.set(id, now)

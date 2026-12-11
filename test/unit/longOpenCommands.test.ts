@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   A_KEPT_COMMAND_WORKS_FOR_MS_AFTER_IT_PRINTS,
   LongOpenCommands,
-  OPEN_PAST_ITS_TURN_MS
+  ONLY_WAITS_AFTER_MS
 } from '../../src/agents/kit/main/longOpenCommands'
 import type { BackgroundItem } from '../../src/shared/types'
 
@@ -44,23 +44,23 @@ describe('LongOpenCommands — a background command still open long after its tu
     const server: BackgroundItem = { id: 's', kind: 'server', label: 'http', state: 'waiting' }
     w.commands.given(TAB, [cmd('c1'), server])
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS - MIN)
+    w.pass(ONLY_WAITS_AFTER_MS - MIN)
     expect(w.shown()[0].ageMs).toBeUndefined()
     w.pass(2 * MIN)
-    expect(w.shown()).toEqual([{ ...cmd('c1'), ageMs: OPEN_PAST_ITS_TURN_MS + MIN }, server])
+    expect(w.shown()).toEqual([{ ...cmd('c1'), ageMs: ONLY_WAITS_AFTER_MS + MIN }, server])
   })
 
   it('counts only from the end of the turn: time it ran while the turn went on does not count, and a new turn starts the count over', () => {
     const w = world()
     w.commands.given(TAB, [cmd('c1', 'working')])
     w.commands.turn(TAB, 'working')
-    w.pass(OPEN_PAST_ITS_TURN_MS * 2)
+    w.pass(ONLY_WAITS_AFTER_MS * 2)
     expect(w.shown()[0].ageMs).toBeUndefined()
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS / 2)
+    w.pass(ONLY_WAITS_AFTER_MS / 2)
     w.commands.turn(TAB, 'working')
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS / 2 + MIN)
+    w.pass(ONLY_WAITS_AFTER_MS / 2 + MIN)
     expect(w.shown()[0].ageMs).toBeUndefined()
   })
 
@@ -68,19 +68,19 @@ describe('LongOpenCommands — a background command still open long after its tu
     const w = world()
     w.commands.given(TAB, [cmd('c1')])
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS - MIN)
+    w.pass(ONLY_WAITS_AFTER_MS - MIN)
     w.commands.printed(TAB, ['c1'])
     w.pass(2 * MIN)
     expect(w.shown()[0].ageMs).toBeUndefined()
-    w.pass(OPEN_PAST_ITS_TURN_MS)
-    expect(w.shown()[0].ageMs).toBe(2 * OPEN_PAST_ITS_TURN_MS + MIN)
+    w.pass(ONLY_WAITS_AFTER_MS)
+    expect(w.shown()[0].ageMs).toBe(2 * ONLY_WAITS_AFTER_MS + MIN)
   })
 
   it('once its session was told to check it and kept it, it rests as a waiting command that says how long it has run, and works again only while it prints', () => {
     const w = world()
     w.commands.given(TAB, [cmd('c1')])
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS + 5 * MIN)
+    w.pass(ONLY_WAITS_AFTER_MS + 5 * MIN)
     w.told.add('c1')
     w.commands.turn(TAB, 'working')
     w.commands.turn(TAB, 'ended')
@@ -91,7 +91,7 @@ describe('LongOpenCommands — a background command still open long after its tu
         kind: 'waiter',
         label: cmd('c1').label,
         state: 'waiting',
-        ageMs: OPEN_PAST_ITS_TURN_MS + 6 * MIN
+        ageMs: ONLY_WAITS_AFTER_MS + 6 * MIN
       }
     ])
     w.commands.printed(TAB, ['c1'])
@@ -104,7 +104,7 @@ describe('LongOpenCommands — a background command still open long after its tu
     const w = world()
     w.commands.given(TAB, [cmd('c1')])
     w.commands.turn(TAB, 'ended')
-    w.pass(OPEN_PAST_ITS_TURN_MS - MIN)
+    w.pass(ONLY_WAITS_AFTER_MS - MIN)
     w.commands.given(TAB, [cmd('c2')])
     w.pass(2 * MIN)
     expect(w.shown()).toEqual([cmd('c2')])
