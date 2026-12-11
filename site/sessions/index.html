@@ -208,11 +208,12 @@
             they were. Click the row, or let something send it a message, and the same session wakes
             in that tab. It stays awake while you look at it, while it waits for your answer or your
             OK, or while a shell tab or an unsaved file is open in it. One exception: when the only
-            thing it waits on is the question Koloft's <a href="#what-next">one-minute note</a> had
-            it ask, it may still sleep. It keeps its red dot and its <code>Asks: …</code> line, and
-            once you open it, it asks that question again (type in it first, and it does not). The
-            mark it had stays on it while it sleeps. A session marked Keep running never sleeps (see
-            <a href="#keep-running">below</a>).
+            thing it waits on is a question it asked you with its question box (such as the
+            <a href="#what-next">"what next?" question</a> at the end of a turn), not an OK, a plan,
+            a password or a code, it may still sleep. It keeps its red dot and its
+            <code>Asks: …</code> line, and once you open it, it asks that question again (type in it
+            first, and it does not). The mark it had stays on it while it sleeps. A session marked
+            Keep running never sleeps (see <a href="#keep-running">below</a>).
           </li>
           <li>
             Quit Koloft and open it again, and every session comes back the way it was: the ones
@@ -401,8 +402,7 @@
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
             when Koloft quit, or its tab restarted, while it was asking, or when it went to
-            <a href="#sleep">sleep</a> on the question Koloft's
-            <a href="#what-next">one-minute note</a> had it ask: what it asked, in amber, until it
+            <a href="#sleep">sleep</a> while asking a question: what it asked, in amber, until it
             works again
           </li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
@@ -467,15 +467,26 @@
           </li>
         </ul>
 
-        <h2 id="what-next">When a session stops and nobody answers</h2>
+        <h2 id="what-next">When a turn ends: what comes next?</h2>
         <p>
-          A session whose turn is done does not just sit there. After a minute in which you neither
-          look at it nor write to it, Koloft sends it a short note, starting with
-          <code>(From Koloft:)</code>, that tells it to ask you what comes next with its own
-          question box: <code>AskUserQuestion</code> in Claude Code,
-          <code>request_user_input</code> in Codex, <code>ask_question</code> in Antigravity.
+          A session whose turn is done does not just sit there: it asks you what comes next, with
+          its own question box (<code>AskUserQuestion</code> in Claude Code,
+          <code>request_user_input</code> in Codex, <code>ask_question</code> in Antigravity).
         </p>
         <ul class="dash">
+          <li>
+            Claude Code and Antigravity sessions are told, in the text Koloft gives them when they
+            start, to end every turn that way, also a turn where they only answered a question. They
+            do not ask when the turn's message came from Koloft or from another session, or while a
+            session they started or a background command they ran is still working. Codex sessions
+            are not told this. Nor are a session another session started, a
+            <a href="../scheduled/">scheduled</a> run, and your butler.
+          </li>
+          <li>
+            When a turn ends and the session asks nothing, Koloft sends it a short note five seconds
+            later, starting with <code>(From Koloft:)</code>, that tells it to ask you, even while
+            you are looking at it.
+          </li>
           <li>
             It usually opens that box, and you see what any question brings: the box in its tab, a
             <a href="#red-dots">red dot</a> and <code>Asks: …</code> on its row, the bell, and a
@@ -487,14 +498,23 @@
             itself.
           </li>
           <li>
-            Answer its question and it goes on. If it then does some work and stops again, it is
-            told again after another quiet minute.
+            Answer its question and it goes on. If it then does some work and stops again without
+            asking, it is told again five seconds later.
           </li>
           <li>
-            The minute keeps starting over while you look at its tab, while you have typed words in
-            its box and not sent them, or while it waits on other work Koloft can see, such as a
-            session it started that is still busy. Write to it, or let it start working by itself,
-            and nothing is sent until its next turn ends.
+            The five seconds start over each time you write to it or Koloft types a message into it.
+            Nothing is sent while you have typed words in its box and not sent them, while you are
+            picking a word in an input method in its tab, while a message is on its way to it, or
+            while it waits on other work Koloft can see, such as a session it started that is still
+            busy, or background work, even work that only waits. Write to it, or let it start
+            working by itself, and nothing is sent until its next turn ends.
+          </li>
+          <li>
+            When a message from another session comes in while the session shows the question the
+            note had it ask (a helper's report, <code>koloft session send</code>, or Claude's own
+            SendMessage), Koloft closes that question and lets the message in at once. The session
+            works on it, then asks again. A question it asked by itself, an OK or a plan still keeps
+            the message waiting until you answer.
           </li>
           <li>
             Never told: a turn that ended with a model error, or that you stopped with
@@ -504,14 +524,15 @@
             it.
           </li>
           <li>
-            A session another session started is not told while its turns go back to its starter.
+            A session another session started is not told while its turns go back to its starter and
+            the starter's tab is open or asleep; once that tab is closed, it is told to ask you.
             Once you have typed into it yourself, and while its starter is still open, it is told to
             send its result to its starter (with <code>koloft session send</code>) instead of asking
             you.
           </li>
           <li>
-            The note starts a short turn, paid by the session's own account like any turn. While it
-            waits on the question the note had it ask, it may still go to
+            The note starts a short turn, paid by the session's own account like any turn. While a
+            session waits on a question it asked you, from the note or by itself, it may still go to
             <a href="#sleep">sleep</a>.
           </li>
         </ul>
@@ -604,9 +625,8 @@
           <li>
             If you quit Koloft while a session on your Mac asks, restart a session's tab
             (<kbd>⇧⌘R</kbd>) while it asks, on your Mac or on a remote folder, or a session on your
-            Mac goes to <a href="#sleep">sleep</a> with the question the
-            <a href="#what-next">one-minute note</a> had it ask, the question leaves its tab. But
-            the card keeps its buttons: the options with a box for your own words, or
+            Mac goes to <a href="#sleep">sleep</a> while asking a question, the question leaves its
+            tab. But the card keeps its buttons: the options with a box for your own words, or
             <code>Allow</code> and <code>Deny</code>. It says
             <code
               >Its session stopped after asking, so its tab no longer shows this. Your answer
@@ -637,9 +657,9 @@
             again.
           </li>
           <li>
-            A finished turn gets no card. If a session is then told to ask you what comes next (see
-            <a href="#what-next">above</a>), its question is a card like any other. Questions from
-            your butler and its helpers get cards too.
+            A finished turn gets no card. When a session ends its turn asking you what comes next
+            (see <a href="#what-next">above</a>), its question is a card like any other. Questions
+            from your butler and its helpers get cards too.
           </li>
           <li>
             The page has three tabs: <code>Needs you</code>, <code>In progress</code> and
