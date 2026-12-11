@@ -74,7 +74,7 @@ describe('what each plugin lets go of when a tab ends', () => {
     void moments.announce(TAB_EXITED, exitOf())
     expect(calls).toEqual([
       'slash.closed t1',
-      'nudge.forget t1',
+      'nudge.forget t1 true',
       'onlyWaiting.forget t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
@@ -96,6 +96,19 @@ describe('what each plugin lets go of when a tab ends', () => {
       const { moments, calls } = wired()
       void moments.announce(TAB_EXITED, exitOf(over))
       expect(calls.filter((c) => c.startsWith('rooms.'))).toEqual([room])
+    }
+  })
+
+  it('the nudger drops an owed nudge when a tab is closed (even via SIGHUP), keeping it for sleep, restart, quit or an unexpected crash', () => {
+    for (const [over, dropped] of [
+      [{}, true],
+      [{ crashed: true }, true],
+      [{ sessionGoesOn: true }, false],
+      [{ unexpected: true }, false]
+    ] as const) {
+      const { moments, calls } = wired()
+      void moments.announce(TAB_EXITED, exitOf(over))
+      expect(calls.filter((c) => c.startsWith('nudge.'))).toEqual([`nudge.forget t1 ${dropped}`])
     }
   })
 
