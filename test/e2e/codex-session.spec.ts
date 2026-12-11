@@ -63,6 +63,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   pickOnItsInboxCard,
@@ -1239,6 +1240,30 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), '/new')
       await expect(row).toHaveClass(/st-waiting/)
       await expect(badge).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background is stopped from its row's card: Koloft asks Codex to end it, Codex says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const badge = codexRows(page).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      expect(
+        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true])
     } finally {
       await quitAndClose(app)
     }

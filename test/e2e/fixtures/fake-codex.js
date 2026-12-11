@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const readline = require('readline')
-const { execFile, spawnSync } = require('child_process')
+const { execFile, spawn, spawnSync } = require('child_process')
 
 const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
@@ -286,6 +286,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
+    const backgroundTerminals = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame))
@@ -504,6 +505,36 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const [, tool, rest] = ran
         const command = tool === 'koloft' ? `koloft ${rest.trim()}` : rest.trim()
         runTool(tool, command, () => complete(thread, turn))
+        return
+      }
+      // CODEX§4
+      if (text.startsWith('/bg ')) {
+        const command = text.slice('/bg '.length).trim()
+        const child = spawn(SHELL, [SHELL_FLAG, command], { ...inThread(thread), stdio: 'ignore' })
+        const item = {
+          type: 'commandExecution',
+          id: `bg-${turn.id}`,
+          command,
+          cwd: thread.cwd,
+          processId: String(child.pid),
+          commandActions: [{ type: 'unknown', command }]
+        }
+        const ended = (status, exitCode) =>
+          event('item/completed', {
+            threadId: thread.id,
+            turnId: turn.id,
+            item: { ...item, status, exitCode }
+          })
+        backgroundTerminals.set(item.processId, { child, threadId: thread.id, ended })
+        child.on('exit', (code) => {
+          if (backgroundTerminals.delete(item.processId)) ended('completed', code ?? 0)
+        })
+        event('item/started', {
+          threadId: thread.id,
+          turnId: turn.id,
+          item: { ...item, status: 'inProgress' }
+        })
+        complete(thread, turn)
         return
       }
       // CODEX§26
@@ -865,6 +896,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           event('turn/completed', { threadId: thread.id, turn })
           queued.shift()?.()
         }, 120)
+        return
+      }
+      // CODEX§4
+      if (method === 'thread/backgroundTerminals/terminate') {
+        const running = backgroundTerminals.get(p.processId)
+        const terminated = running?.threadId === p.threadId
+        if (terminated) {
+          backgroundTerminals.delete(p.processId)
+          running.child.kill()
+        }
+        result(id, { terminated })
+        if (terminated) running.ended('failed', -1)
         return
       }
       if (method === 'turn/interrupt') {

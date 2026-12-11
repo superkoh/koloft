@@ -1626,7 +1626,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
             }
           : c.item
       if (item.state === 'working') hasExplainedNonIdle = true
-      items.push({ ...item, stoppable: true })
+      items.push(
+        item.id.startsWith(`${run.info?.nativeSessionId}/`) ? { ...item, stoppable: true } : item
+      )
     }
     for (const s of run.schedules?.values() ?? []) {
       if (!s.shown) continue

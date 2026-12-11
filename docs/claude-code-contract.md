@@ -2612,9 +2612,12 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   "[SYSTEM NOTIFICATION - NOT USER INPUT]", then one turn whose Stop listed `[]`. A helper's
   (a background Agent's) command: the helper got that notice after ~50 ms, its SubagentStop
   listed only `subagent:<a…>:running`, then the main session got the helper's
-  `<status>completed</status>` notification and took one turn, Stop `[]`. The same kill run
-  as a separate process (the script Koloft runs) gave the same, Mac and Linux. Not probed:
-  whether a real model starts the command again after reading "exit code 144".
+  `<status>completed</status>` notification and took one turn, Stop `[]`. A helper's tool
+  shell is a child of `claude` too and writes `<main session id>/tasks/<task id>.output`, the
+  main session's folder, with the task id the main Stop lists. The script Koloft runs
+  (`STOP_TOOL_SHELL`, taken from the source as built) given that pid, the main session id
+  and the task id answered 0 and gave the same, main and helper, Mac and Linux (1 run each).
+  Not probed: whether a real model starts the command again after reading "exit code 144".
 - **CC's own "check-in" on a quiet background command is not on in a normal session.** The
   2.1.341 binary holds the text "This is a check-in, not a completion. The command may be
   working quietly, or it may be hung …" with `task_local_shell_quiet_checkin` and the flag

@@ -787,7 +787,10 @@ export class CodexObservation {
           owner,
           root,
           visible,
-          processId: typeof item.processId === 'string' ? item.processId : previous?.processId
+          processId:
+            owner === this.threadId && typeof item.processId === 'string'
+              ? item.processId
+              : previous?.processId
         })
         changed = true
       }

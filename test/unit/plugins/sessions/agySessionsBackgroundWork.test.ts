@@ -518,13 +518,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
         { id: CHILD, kind: 'agent', label: 'Subagent', state: 'working' },
-        {
-          id: `${CHILD}/task-3`,
-          kind: 'command',
-          label: 'sleep 30',
-          state: 'working',
-          stoppable: true
-        }
+        { id: `${CHILD}/task-3`, kind: 'command', label: 'sleep 30', state: 'working' }
       ])
     )
     pushStream({

@@ -14,7 +14,7 @@ set -- $(ps -o pgid= -o command= -p "$p" 2>/dev/null)
 case "$*" in *shell-snapshots*) ;; *) exit ${STILL_THE_SHELL_OF_THAT_TASK} ;; esac
 if [ -d "/proc/$p/fd" ]; then ls -l "/proc/$p/fd" 2>/dev/null; else lsof -n -P -a -p "$p" -Fn 2>/dev/null; fi | grep -qF "$f" || exit ${STILL_THE_SHELL_OF_THAT_TASK}
 kill -TERM -"$p" || exit ${KILL_REFUSED}
-for i in 1 2 3 4 5 6; do kill -0 -"$p" 2>/dev/null || exit 0; sleep 0.5; done
+for i in 1 2 3 4 5 6; do ps -A -o pgid= -o stat= | grep -Eq "^ *$p +[^Z]" || exit 0; sleep 0.5; done
 exit ${LIVED_ON}`
 
 export function whyNotStopped(code: number | null): string | null {
