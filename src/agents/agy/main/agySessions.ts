@@ -631,9 +631,18 @@ function commandsOf(run: AgyRun, conversationId: string): [string, AgyCommand][]
   return [...(run.commands ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
 
+const TASK_OF_STEP = '/task-'
+
 function stepOfTask(taskId: string): number | undefined {
-  const step = Number(taskId.slice(taskId.lastIndexOf('/task-') + '/task-'.length))
+  const at = taskId.lastIndexOf(TASK_OF_STEP)
+  const rest = at < 0 ? '' : taskId.slice(at + TASK_OF_STEP.length)
+  const step = rest ? Number(rest) : NaN
   return Number.isInteger(step) ? step : undefined
+}
+
+function taskIdOfCall(callKey: string): string {
+  const at = callKey.lastIndexOf(':')
+  return `${callKey.slice(0, at)}${TASK_OF_STEP}${callKey.slice(at + 1)}`
 }
 
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
@@ -1432,12 +1441,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     taskCount: number,
     declined: boolean
   ): void {
+    const cutId = run.lastTool && taskIdOfCall(run.lastTool.key)
     const replyOrder = (id: string): number => stepOfTask(id) ?? Number.MAX_SAFE_INTEGER
     const unconfirmed = [...myCommands, ...mySchedules]
       .filter(([, task]) => !task.ran && !task.shown)
       .sort(([a], [b]) => replyOrder(a) - replyOrder(b))
-    const cut = unconfirmed.pop()
-    for (const [, task] of unconfirmed.slice(0, taskCount)) task.ran = true
+    const cut = unconfirmed.find(([id]) => id === cutId)
+    for (const [, task] of unconfirmed.filter((t) => t !== cut).slice(0, taskCount))
+      task.ran = true
     if (declined && cut && !run.commands?.delete(cut[0])) run.schedules?.delete(cut[0])
   }
 

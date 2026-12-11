@@ -1252,7 +1252,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       first: 'command',
       call: command('sleep 60'),
       before: [titleSays('tool_use'), titleSays('working')],
-      after: [titleSays('tool_use', 1)],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
       item: { kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
     },
     {
@@ -1288,28 +1288,34 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   )
 
-  // AGY§13
-  it('a remote tab declining the next command of a reply while its ask is open shows the background command before it and drops the declined one', async () => {
-    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-    const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
-    mirrored(id, [
-      { event: 'SessionStart', input: { conversationId: A } },
-      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
-      { event: 'PreToolUse', input: first },
-      titleSays('tool_use'),
-      titleSays('working'),
-      {
-        event: 'PreToolUse',
-        input: { conversationId: A, stepIdx: 3, toolCall: command('echo declined-one') }
-      },
-      titleSays('tool_use', 1)
-    ])
-    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
-    mirrored(id, [titleSays('idle', 1)])
-    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
-    mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
-    expect(sessions.list()[0].background).toBeUndefined()
-  })
+  // AGY§13 AGY§26
+  it.each([
+    { declined: 'command', call: command('echo declined-one') },
+    {
+      declined: 'file write',
+      call: { name: 'write_to_file', args: { TargetFile: '/home/me/proj/a.txt' } }
+    }
+  ])(
+    'a remote tab declining a $declined after a background command of the same reply, while its ask is open, shows the background command and never the declined call',
+    async ({ call }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        titleSays('tool_use'),
+        titleSays('working'),
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 3, toolCall: call } },
+        titleSays('tool_use', 1)
+      ])
+      await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
+      mirrored(id, [titleSays('idle', 1)])
+      expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
 
   // AGY§13
   it('a remote tab shows only the background commands of a reply before its declined command, even when the title input still counts a task that just ended', async () => {
