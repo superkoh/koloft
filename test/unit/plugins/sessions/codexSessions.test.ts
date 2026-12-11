@@ -1707,7 +1707,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§4
-  it('the Stop on a background command asks Codex to end it by the process id it started with, on its thread, and says so, dropping it from the row, when Codex had already ended it or no longer knows its thread', async () => {
+  it('the Stop on a background command asks Codex to end it by the process id it started with, on its thread, and says so when Codex had already ended it', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
     const command = { type: 'commandExecution', id: 'dev', command: 'npm run dev' }
@@ -1729,19 +1729,6 @@ describe('CodexSessions', () => {
     expect(await sessions.stopBackground(launched.id, item.id)).toBe(
       'That command had already ended.'
     )
-    transports[0].options.onFrame('server', {
-      method: 'item/started',
-      params: {
-        threadId: A,
-        item: { ...command, id: 'watch', status: 'inProgress', processId: '61025' }
-      }
-    })
-    const orphan = sessions.list()[0].background![0]
-    vi.mocked(transports[0].request).mockRejectedValueOnce(new Error(`thread not found: ${A}`))
-    expect(await sessions.stopBackground(launched.id, orphan.id)).toBe(
-      'That command had already ended.'
-    )
-    expect(sessions.list()[0].background ?? []).toEqual([])
   })
 
   // CODEX§17

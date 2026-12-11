@@ -810,11 +810,7 @@ export class CodexObservation {
         changed = this.activities.delete(key)
       } else if (item.status === 'inProgress') {
         const previous = this.activities.get(key)
-        const visible =
-          previous?.visible ??
-          (this.roots.has(owner)
-            ? owner === this.threadId && !this.liveTurns.size
-            : !this.childTurns.has(owner))
+        const visible = previous?.visible ?? (owner === this.threadId && !this.liveTurns.size)
         this.activities.set(key, {
           id: key,
           kind: 'command',
