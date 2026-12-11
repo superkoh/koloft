@@ -289,6 +289,16 @@ method. A recheck adds its date, version and command to the bullet.
   `PATH` is not run by that same shell until `hash -r`: in one script the stub exited 1,
   then 1 again after Homebrew's `python3` was in place, then 0 after `hash -r`
   (2026-11-09, a macOS 26.6 VM over ssh, the Command Line Tools moved aside).
+- **A process may hold at most 305,834 Mach ports; at that count the kernel kills it.**
+  WindowServer died this way on the development Mac on 2026-12-10 (macOS 27.2): its
+  exit code in the launchd log, split by `kern/exc_resource.h`, read type 6
+  (`RESOURCE_TYPE_PORTS`), flavor 1 (`FLAVOR_PORT_SPACE_FULL`), 305,834 ports, and the
+  whole login session ended with it. Apple's developer forum (thread 801464) shows the
+  same code from another Mac as "Limit 305834 ports". A freshly started WindowServer held
+  about 4,500–5,300. **`top -l 1 -pid <pid> -stats ports` reads any same-user or system
+  process's port count without root** in about 0.3 s, as a `#PORTS` line followed by a
+  line of plain digits: a Python process that allocated 250,000 receive rights read
+  `250015`, not `250K` (2026-12-10, macOS 27.2, `pgrep -x WindowServer` for its pid).
 
 ## §4 Electron: app identity, packaging and opening things
 
