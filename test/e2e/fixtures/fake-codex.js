@@ -508,16 +508,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       // CODEX§4
-      if (text.startsWith('/bg ')) {
-        const command = text.slice('/bg '.length).trim()
-        const child = spawn(SHELL, [SHELL_FLAG, command], { ...inThread(thread), stdio: 'ignore' })
+      const leftRunning = /^\/bg (.+)$/s.exec(text)
+      if (leftRunning) {
+        const command = leftRunning[1].trim()
+        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
         const item = {
           type: 'commandExecution',
-          id: `bg-${turn.id}`,
+          id: 'bg-' + turn.id,
+          status: 'inProgress',
           command,
           cwd: thread.cwd,
           processId: String(child.pid),
-          commandActions: [{ type: 'unknown', command }]
+          source: 'unifiedExecStartup'
         }
         const ended = (status, exitCode) =>
           event('item/completed', {
@@ -526,15 +528,20 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             item: { ...item, status, exitCode }
           })
         backgroundTerminals.set(item.processId, { child, threadId: thread.id, ended })
+        event('item/started', { threadId: thread.id, turnId: turn.id, item })
+        child.stdout.on('data', (d) =>
+          event('item/commandExecution/outputDelta', {
+            threadId: thread.id,
+            turnId: turn.id,
+            itemId: item.id,
+            delta: String(d)
+          })
+        )
         child.on('exit', (code) => {
-          if (backgroundTerminals.delete(item.processId)) ended('completed', code ?? 0)
+          if (backgroundTerminals.delete(item.processId))
+            ended(code === 0 ? 'completed' : 'failed', code)
         })
-        event('item/started', {
-          threadId: thread.id,
-          turnId: turn.id,
-          item: { ...item, status: 'inProgress' }
-        })
-        complete(thread, turn)
+        setTimeout(() => complete(thread, turn), 120)
         return
       }
       // CODEX§26

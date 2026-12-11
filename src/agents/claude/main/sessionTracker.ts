@@ -45,6 +45,7 @@ import {
   type ToolResultBlock,
   type TranscriptRecord
 } from '../../../main/transcriptRecord'
+import { ONLY_WAITS_AFTER_MS, wholeMinutes } from '@agents/kit/main/longOpenCommands'
 
 export const PROJECTS_ROOT = path.join(os.homedir(), '.claude', 'projects')
 const TMP_ROOT = ((): string => {
@@ -62,7 +63,6 @@ const BG_SILENCE_MAX_MS = envMs('KOLOFT_BG_SILENCE_MS', 10 * 60_000)
 // CC§8
 const SERVER_QUIET_WINDOW_MS = envMs('KOLOFT_SERVER_QUIET_MS', 2 * 60_000)
 const IDLE_SERVER_CPU_MS_PER_MINUTE = 3000
-const ONLY_WAITS_AFTER_QUIET_MS = envMs('KOLOFT_ONLY_WAITS_MS', 30 * 60_000)
 // CC§8
 const LONGEST_PAUSE_INSIDE_A_JOB_MS = envMs('KOLOFT_JOB_PAUSE_MS', 5 * 60_000)
 const PROGRAM_STARTS_SEEN_BY_A_JOB = 3
@@ -470,13 +470,11 @@ interface ShellActivity {
 const startsProgramsLikeAJob = (activity: ShellActivity): boolean =>
   activity.programStartsSeenAt.length >= PROGRAM_STARTS_SEEN_BY_A_JOB
 
-const wholeMinutes = (ms: number): number => Math.floor(ms / 60_000) * 60_000
-
 const quietFor = (activity: ShellActivity | undefined): number =>
   activity?.quietSince === undefined ? 0 : activity.at - activity.quietSince
 
 const onlyWaits = (activity: ShellActivity | undefined): boolean =>
-  quietFor(activity) >= ONLY_WAITS_AFTER_QUIET_MS
+  quietFor(activity) >= ONLY_WAITS_AFTER_MS
 
 const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
   activity?.quietSince === undefined ? undefined : wholeMinutes(quietFor(activity))

@@ -496,14 +496,16 @@ describe('parkedBadge', () => {
         kind: 'waiter',
         label: "until grep -q 'RUN COMPLETE' run.log; do sleep 15; done",
         quietMs: 13 * 3600_000
-      }
+      },
+      { kind: 'waiter', label: 'sleep 9999', ageMs: 2 * 3600_000 }
     ])
-    expect(b.text).toBe('⏸ 15')
+    expect(b.text).toBe('⏸ 16')
     expect(b.lines).toEqual([
       'server · python3 -m http.server 4179 · running 3h',
       'monitor · tail -f bot.log',
       '12 teammates idle',
-      "waiting · until grep -q 'RUN COMPLETE' run.log; do sleep 15; done · quiet 13h"
+      "waiting · until grep -q 'RUN COMPLETE' run.log; do sleep 15; done · quiet 13h",
+      'waiting · sleep 9999 · running 2h'
     ])
     expect(b.hint).toMatch(/ctrl\+b/)
   })

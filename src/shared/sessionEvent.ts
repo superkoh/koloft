@@ -22,6 +22,7 @@ export type SessionEvent =
   | { type: 'stop'; reported?: ReportedTask[] }
   | { type: 'notify'; need: 'approval' | 'input' }
   | { type: 'background-changed'; items: BackgroundItem[] }
+  | { type: 'background-printed'; ids: string[] }
   | { type: 'usage'; usage: SessionUsage }
   | { type: 'title'; title: string }
   | { type: 'degraded'; message: string }

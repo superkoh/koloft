@@ -654,6 +654,23 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(1)
   })
 
+  it('says a background command printed only once its turn is over, so output inside the turn never counts as a sign of life', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    const command = { type: 'commandExecution', id: 'tick', command: 'tick', status: 'inProgress' }
+    f.server('item/started', { item: command, turnId: 'main' })
+    const delta = () =>
+      f.server('item/commandExecution/outputDelta', { turnId: 'main', itemId: 'tick', delta: 'x' })
+    const printed = () => f.events.filter((e) => e.type === 'background-printed')
+    delta()
+    expect(printed()).toEqual([])
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    const [shown] = f.background() ?? []
+    delta()
+    expect(printed()).toEqual([{ type: 'background-printed', ids: [shown.id] }])
+  })
+
   it('does not import arbitrary system-thread activity as a child or block completion', () => {
     const f = fixture()
     f.bind()
