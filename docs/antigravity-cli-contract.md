@@ -1247,6 +1247,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Picture:` line, and the `<SKILL>` block in the same user part; `$ARGUMENTS` stays as
   written. `/nosuch do X` went as plain text, the `Picture:` line in `<USER_REQUEST>`. No
   request held `inlineData`, `fileData` or `image/png`.
+- **`CancelCascadeSteps` stops a daemon command and a subagent's command too, sent with the
+  task's own conversation id** (a plain command of the conversation itself: "Daemon
+  commands, and no Monitor" above). Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the
+  manifest, sha512 checked), the e2e Docker ssh lab image with `--network none`, agy in
+  `tmux -L koloft` with `--csrf_token` and `--dangerously-skip-permissions`, a fake Gemini
+  server whose first reply held `run_command` `perl -e 'sleep 901'` and `perl -e 'fork;
+  sleep 902'` with `IsDaemon: true`, a plain `perl -e 'sleep 903'`, and `invoke_subagent
+  {TypeName:"self", Role, Prompt}`, the subagent's first reply a plain `perl -e 'sleep 911'`
+  and a daemon `perl -e 'fork; sleep 912'`; `WaitMsBeforeAsync: 1000` each; 3 runs (the
+  first without the subagent).
+  - `ListBackgroundTasks` answered the same five tasks for the parent's id and for the
+    subagent's: the subagent's as `taskId` `<subagent id>/task-N` with its own
+    `conversationId`, and its step numbers 2 and 3 the same as two of the parent's. The
+    subagent itself is not a task (as in the subagent bullet above); its commands are.
+  - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
+    each one, both straight to the local port and through the script Koloft runs over SSH
+    (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
+    the three across the runs: the parent's daemon (3 runs), the subagent's plain command
+    and the subagent's daemon (2 runs each). The process was gone 4 s later (both
+    processes of a `fork`, stopped through the local port; not tried through the script),
+    it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and the fake
+    server got no request from either conversation. The parent's plain command was left
+    running each time.
+  - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
+    'toolSummary' not allowed").
+  - Not probed: a daemon or a subagent's command on the macOS build (a plain command
+    there: "Daemon commands, and no Monitor" above), a step of an old conversation after
+    `/clear`, and whether a `PostToolUse` follows.
 
 ## §14 Asks in the terminal and the keys that answer them
 
