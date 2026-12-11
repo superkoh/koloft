@@ -930,7 +930,10 @@ export class SshHost implements Host, Machine {
     const kill = this.deps.run(killSessionCmd(tmuxName, renamingTo, tabId)).then((r) => {
       for (const name of namesItMayHave) if (this.kills.get(name) === kill) this.kills.delete(name)
       if (!sshLinkBroke(r)) {
-        const killedOnTheMachine = sessionIdOfTmux(r.stdout.toString().trim())
+        const nameKilled = r.stdout.toString().trim()
+        const killedOnTheMachine = sessionIdOfTmux(nameKilled)
+        if (killedOnTheMachine && !namesItMayHave.includes(nameKilled))
+          for (const id of killedIds) this.killedSessions.delete(id)
         if (killedOnTheMachine) this.killedSessions.add(killedOnTheMachine)
         return undefined
       }

@@ -752,6 +752,20 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
       expect(fs.readFileSync(killed, 'utf8')).toBe(`k-${cleared}\n`)
     })
 
+    it("a kill that left the name before the /clear alone, as another tab's session holds it now, and ended the cleared one, leaves the other tab's conversation to be attached to", async () => {
+      const host = machine(
+        (cmd, opts) =>
+          cmd === killSessionCmd(tmux, undefined, 'pty-1')
+            ? Promise.resolve({ code: 0, stdout: Buffer.from(`k-${cleared}`), stderr: '' })
+            : runOnMachine(cmd, opts),
+        { alive: () => new Set([live, cleared]) }
+      )
+
+      expect(await host.tmux.end(tmux, 'pty-1')).toBeUndefined()
+      expect(await openedNext(host, live)).toBe('attach')
+      expect(await openedNext(host, cleared)).toBe('start')
+    })
+
     it("an empty name file, caught mid-write, never sends tmux a kill with no name, which would end a session tmux picks: another tab's", async () => {
       const killed = tmuxWhoseOnlySessionIs(`k-${cleared}`)
       tabNameFile('pty-1', '')

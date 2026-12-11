@@ -1633,6 +1633,17 @@ cat "$p" >> "$L/prompt"
     expect(sessionsLeft(b)).toEqual(['k-sess1'])
   })
 
+  // ADR-0044
+  it('closing a tab taken back after a Koloft restart, before it ever reconnected, ends the session its agent runs in under the tab id it had before', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    const kill = killThere(b, 'k-sess1')
+    expect(kill.status).toBe(0)
+    expect(kill.stdout).toMatch(/k-sess1$/)
+    expect(sessionsLeft(b)).toEqual([])
+  })
+
   // PLATFORM§35 ADR-0044 AGY§11
   it('an Antigravity tab taken back after a Koloft restart, whose agent then moved to a new conversation, reconnects to the tmux session its agent runs in', () => {
     const agyTabOf = (tabId: string, tmuxName: string): TabSpec => {

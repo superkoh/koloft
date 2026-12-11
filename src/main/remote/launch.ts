@@ -451,18 +451,16 @@ export function killSessionCmd(
   const tries = tabWhoseNameFileToTryLast
     ? [
         `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
-        ...names.map((name) => `${anotherTabsSession(name, '"$1"')} || { ${kill(name)}; }`)
+        ...names.map((name) => `${anotherTabsSession(name, '"$1"')} || { ${kill(name)}; }`),
+        `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
+        `n="$(cat "$f.tmux" 2>/dev/null)"`,
+        `case "$n" in k-?*) ;; *) continue ;; esac`,
+        `${anotherTabsSession('$n', '"$1"')} && continue`,
+        `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
+        'done',
+        ...names.map((name) => `[ -n "$b" ] || { ${kill(name)}; }`)
       ]
     : names.map(kill)
-  if (tabWhoseNameFileToTryLast)
-    tries.push(
-      `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
-      `n="$(cat "$f.tmux" 2>/dev/null)"`,
-      `case "$n" in k-?*) ;; *) continue ;; esac`,
-      `${anotherTabsSession('$n', '"$1"')} && continue`,
-      `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
-      'done'
-    )
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),
     tabWhoseNameFileToTryLast ? [tabWhoseNameFileToTryLast] : []
