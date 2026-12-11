@@ -347,61 +347,120 @@ test.describe(() => {
       await quitAndClose(app)
     }
   })
+})
 
-  const CUT_SHORT: Record<
-    BackendId,
+interface CutShort {
+  how: string
+  lengthFile: string
+  lengthMs?: string
+  line: string
+  endKey?: string
+  typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
+  ended: string
+}
+
+const A_TURN_ONLY_ESC_ENDS_MS = '600000'
+
+const CUT_SHORT: Record<BackendId, CutShort[]> = {
+  // CC§34
+  claude: [
     {
-      how: string
-      lengthFile: string
-      line: string
-      endKey?: string
-      typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
-      ended: string
-    }[]
-  > = {
-    // CC§34
-    claude: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-claude-busy-ms',
-        line: '/rate-limited',
-        ended: 'API Error: Request rejected (429)'
-      },
-      {
-        how: 'the owner interrupts with Esc',
-        lengthFile: 'fake-claude-busy-ms',
-        line: '/hold',
-        endKey: '\x1b',
-        ended: 'What should Claude do instead?'
-      },
-      {
-        how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
-        lengthFile: 'fake-claude-busy-ms',
-        line: '/hold',
-        endKey: '\x1b',
-        typedWhileTheTurnBeforeWaitsForItsLastWords: true,
-        ended: 'What should Claude do instead?'
-      }
-    ],
-    // CODEX§39
-    codex: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-codex-busy-ms',
-        line: '/stream-drops',
-        ended: 'stream disconnected before completion'
-      }
-    ],
-    // AGY§22
-    agy: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-agy-busy-ms',
-        line: '/fail',
-        ended: 'agent executor error'
-      }
-    ]
+      how: 'a model error ends',
+      lengthFile: 'fake-claude-busy-ms',
+      line: '/rate-limited',
+      ended: 'API Error: Request rejected (429)'
+    },
+    {
+      how: 'the owner interrupts with Esc',
+      lengthFile: 'fake-claude-busy-ms',
+      line: '/hold',
+      endKey: '\x1b',
+      ended: 'What should Claude do instead?'
+    },
+    {
+      how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
+      lengthFile: 'fake-claude-busy-ms',
+      line: '/hold',
+      endKey: '\x1b',
+      typedWhileTheTurnBeforeWaitsForItsLastWords: true,
+      ended: 'What should Claude do instead?'
+    }
+  ],
+  // CODEX§39
+  codex: [
+    {
+      how: 'a model error ends',
+      lengthFile: 'fake-codex-busy-ms',
+      line: '/stream-drops',
+      ended: 'stream disconnected before completion'
+    },
+    // CODEX§3
+    {
+      how: 'the owner interrupts with Esc',
+      lengthFile: 'fake-codex-busy-ms',
+      line: 'hold',
+      endKey: '\x1b',
+      ended: 'Conversation interrupted'
+    }
+  ],
+  // AGY§22
+  agy: [
+    {
+      how: 'a model error ends',
+      lengthFile: 'fake-agy-busy-ms',
+      line: '/fail',
+      ended: 'agent executor error'
+    },
+    // AGY§10
+    {
+      how: 'the owner interrupts with Esc',
+      lengthFile: 'fake-agy-delay',
+      lengthMs: A_TURN_ONLY_ESC_ENDS_MS,
+      line: 'a long turn',
+      endKey: '\x1b',
+      ended: 'Interrupted · What should Antigravity'
+    }
+  ]
+}
+
+async function isCutShortThenCarriesOn(
+  page: Page,
+  tabId: string,
+  ws: string,
+  home: string,
+  backend: BackendId,
+  cut: CutShort
+): Promise<void> {
+  const row = wsRows(page, ws).first()
+  const told = (): number => timesToldToAsk(backend, home)
+  fs.writeFileSync(path.join(home, cut.lengthFile), cut.lengthMs ?? A_SHORT_TURN_MS)
+
+  if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
+    await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+      .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
   }
+  await typeInto(page, tabId, `${cut.line}\r`)
+  if (cut.endKey) {
+    await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+    await typeInto(page, tabId, cut.endKey)
+  }
+  const shown = async (): Promise<string> =>
+    `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
+  await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  const whenItWasCutShort = told()
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  expect(told()).toBe(whenItWasCutShort)
+
+  fs.writeFileSync(path.join(home, cut.lengthFile), A_SHORT_TURN_MS)
+  await typeInto(page, tabId, 'carry on\r')
+  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(whenItWasCutShort)
+}
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
   for (const backend of SESSION_BACKENDS)
     for (const cut of CUT_SHORT[backend])
@@ -417,35 +476,45 @@ test.describe(() => {
           const page = await app.firstWindow()
           await waitBooted(page)
           const tabId = await startLocalTab(page, backend)
-          const row = wsRows(page, 'ws-a').first()
-          const told = (): number => timesToldToAsk(backend, env.home)
-          fs.writeFileSync(path.join(env.home, cut.lengthFile), A_SHORT_TURN_MS)
+          await isCutShortThenCarriesOn(page, tabId, 'ws-a', env.home, backend, cut)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+})
 
-          if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
-            await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
-            await expect
-              .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-              .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
-          }
-          await typeInto(page, tabId, `${cut.line}\r`)
-          if (cut.endKey) {
-            await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
-            await typeInto(page, tabId, cut.endKey)
-          }
-          const shown = async (): Promise<string> =>
-            `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
-          await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
-          await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-          const whenItWasCutShort = told()
-          await new Promise((r) =>
-            setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+async function isToldAfterAUsualTurnAndThenLeftQuiet(
+  page: Page,
+  tabId: string,
+  told: () => number
+): Promise<void> {
+  await doesATurnThatEndsAsUsual(page, tabId)
+  await toldOnceAndNotAgain(told)
+}
+
+const A_REMOTE_CASE_LEFT_QUIET_FIRST_TAKES_MS = 330_000
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_LEFT_QUIET_FIRST_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const backend of SESSION_BACKENDS)
+    for (const cut of CUT_SHORT[backend].filter(
+      (c) => !c.typedWhileTheTurnBeforeWaitsForItsLastWords
+    ))
+      test(`a ${backend} session on another machine whose turn ${cut.how} is not told to ask, and is told again after its next turn ends as usual`, async ({
+        env
+      }) => {
+        nudgesAfter(env)
+        installOnTheMachine(env, backend)
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const tabId = await startRemoteTab(page, env, backend)
+          await isToldAfterAUsualTurnAndThenLeftQuiet(page, tabId, () =>
+            timesToldToAsk(backend, machineHome(env))
           )
-          expect(told()).toBe(whenItWasCutShort)
-
-          await typeInto(page, tabId, 'carry on\r')
-          await expect
-            .poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
-            .toBeGreaterThan(whenItWasCutShort)
+          await isCutShortThenCarriesOn(page, tabId, REMOTE_WS_NAME, machineHome(env), backend, cut)
         } finally {
           await quitAndClose(app)
         }
