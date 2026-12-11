@@ -579,6 +579,8 @@ const onlyWaitingDeps: PluginStartDeps['sessions']['onlyWaiting'] = {
   tabs: () => allSessions().filter((s) => s.alive),
   heldOnlyByItsBackground: (tabId) =>
     runtime.isHeldByBackground(tabId) && runtime.statusOf(tabId) === 'working',
+  turnOverAndNotAsking: (tabId) =>
+    runtime.turn(tabId) === 'ended' && runtime.statusOf(tabId) !== 'approval',
   ownerHasUnsentWords: nudgeDeps.ownerHasUnsentWords,
   aMessageIsOnItsWay: nudgeDeps.aMessageIsOnItsWay,
   wasToldToCheck: (tabId, id) => runtime.wasToldToCheck(tabId, id),

@@ -1,5 +1,5 @@
 import type { BackgroundItem } from '@shared/types'
-import { checkYourWaitingCommands } from '../shared/nudgeWords'
+import { checkYourLongOpenCommands, checkYourWaitingCommands } from '../shared/nudgeWords'
 
 export const ONLY_WAITING_CHECKED_EVERY_MS = 5_000
 export const TOLD_AGAIN_AFTER_A_FAILED_TELL_MS = 10 * 60_000
@@ -14,6 +14,7 @@ export interface OnlyWaitingDeps {
   now(): number
   tabs(): WaitingTab[]
   heldOnlyByItsBackground(tabId: string): boolean
+  turnOverAndNotAsking(tabId: string): boolean
   ownerHasUnsentWords(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
   wasToldToCheck(tabId: string, id: string): boolean
@@ -22,8 +23,33 @@ export interface OnlyWaitingDeps {
   note(tabId: string, what: string): void
 }
 
-const onlyWaits = (item: BackgroundItem): item is BackgroundItem & { quietMs: number } =>
+const quietLong = (item: BackgroundItem): item is BackgroundItem & { quietMs: number } =>
   item.kind === 'command' && item.state === 'working' && item.quietMs !== undefined
+
+const openLong = (item: BackgroundItem): item is BackgroundItem & { ageMs: number } =>
+  item.kind === 'command' && item.state !== 'waiting' && item.ageMs !== undefined
+
+const minutesOf = (ms: number[]): number => Math.min(...ms) / 60_000
+
+function dueOf(
+  tabId: string,
+  items: BackgroundItem[],
+  d: OnlyWaitingDeps
+): { items: BackgroundItem[]; words: string } | undefined {
+  const quiet = items.filter(quietLong)
+  if (quiet.length && d.heldOnlyByItsBackground(tabId))
+    return {
+      items: quiet,
+      words: checkYourWaitingCommands(quiet, minutesOf(quiet.map((item) => item.quietMs)))
+    }
+  const open = items.filter(openLong)
+  if (open.length && d.turnOverAndNotAsking(tabId))
+    return {
+      items: open,
+      words: checkYourLongOpenCommands(open, minutesOf(open.map((item) => item.ageMs)))
+    }
+  return undefined
+}
 
 export class OnlyWaiting {
   private telling = new Set<string>()
@@ -41,18 +67,17 @@ export class OnlyWaiting {
           this.d.now() - failed.at < TOLD_AGAIN_AFTER_A_FAILED_TELL_MS)
       )
         continue
-      const items = (background ?? [])
-        .filter(onlyWaits)
-        .filter((item) => !this.d.wasToldToCheck(tabId, item.id))
-      if (!items.length || !this.d.heldOnlyByItsBackground(tabId)) continue
+      const due = dueOf(
+        tabId,
+        (background ?? []).filter((item) => !this.d.wasToldToCheck(tabId, item.id)),
+        this.d
+      )
+      if (!due) continue
       if (this.d.ownerHasUnsentWords(tabId) || this.d.aMessageIsOnItsWay(tabId)) continue
       this.telling.add(tabId)
-      const ids = items.map((item) => item.id)
+      const ids = due.items.map((item) => item.id)
       void this.d
-        .tell(
-          tabId,
-          checkYourWaitingCommands(items, Math.min(...items.map((item) => item.quietMs)) / 60_000)
-        )
+        .tell(tabId, due.words)
         .catch(() => false)
         .then((told) => {
           this.telling.delete(tabId)

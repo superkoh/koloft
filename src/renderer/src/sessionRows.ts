@@ -68,9 +68,9 @@ export function parkedBadge(
   const lines = items.map((p) => {
     n += p.kind === 'teammate' ? idleTeammateCount(p) : 1
     const line = parkedItemName(p)
-    if (p.kind === 'waiter')
-      return p.quietMs === undefined ? line : `${line} · quiet ${shortDur(p.quietMs)}`
-    return p.kind === 'server' && p.ageMs !== undefined
+    if (p.kind === 'waiter' && p.quietMs !== undefined)
+      return `${line} · quiet ${shortDur(p.quietMs)}`
+    return (p.kind === 'server' || p.kind === 'waiter') && p.ageMs !== undefined
       ? `${line} · running ${shortDur(p.ageMs)}`
       : line
   })

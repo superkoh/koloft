@@ -131,6 +131,7 @@ import type { Machine } from '../../../main/host/machine'
 import { seedAssistMemory } from '../../../main/assistMemory'
 import { NOTICE_ENV, noticeFile } from '../../../main/hookFiles'
 import { SHELL_WROTE_FIELD } from '@agents/kit/main/hookScriptParts'
+import { wholeMinutes } from '@agents/kit/main/longOpenCommands'
 import { formatRemoteKey, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import { identityOf } from '@shared/sessionBackend'
 import { AGY_ARTIFACT_SIDECAR } from '../shared/agyBrain'
@@ -1621,7 +1622,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         c.item.kind === 'server' && c.startTime !== undefined
           ? {
               ...c.item,
-              ageMs: Math.floor(Math.max(0, now - c.startTime) / 60_000) * 60_000
+              ageMs: wholeMinutes(Math.max(0, now - c.startTime))
             }
           : c.item
       if (item.state === 'working') hasExplainedNonIdle = true

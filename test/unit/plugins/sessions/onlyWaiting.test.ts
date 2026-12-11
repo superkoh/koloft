@@ -25,6 +25,7 @@ function world(background: BackgroundItem[]) {
     now: 1_000,
     background,
     held: true,
+    turnOver: true,
     unsentWords: false,
     messageOnItsWay: false,
     takesWhatItIsTold: true
@@ -36,6 +37,7 @@ function world(background: BackgroundItem[]) {
     now: () => state.now,
     tabs: () => [{ tabId: 't1', background: state.background }],
     heldOnlyByItsBackground: () => state.held,
+    turnOverAndNotAsking: () => state.turnOver,
     ownerHasUnsentWords: () => state.unsentWords,
     aMessageIsOnItsWay: () => state.messageOnItsWay,
     wasToldToCheck: (tabId, id) => toldToCheck.has(`${tabId}:${id}`),
@@ -139,6 +141,31 @@ describe('OnlyWaiting — a session held only by commands that just wait is told
     onlyWaiting.forget('t1')
     onlyWaiting.check()
     expect(told).toHaveLength(TRIES_BEFORE_IT_GIVES_UP + 1)
+  })
+
+  it('a quiet command is named only while it alone holds the session working, even once the turn is over', () => {
+    const { state, told, onlyWaiting } = world([waits('b1')])
+    state.held = false
+    onlyWaiting.check()
+    expect(told).toHaveLength(0)
+  })
+
+  it('a command known only to be open long after its turn, its state unknown, is named once the turn is over and nothing is asked, with how long it has run past the turn, never as quiet', async () => {
+    const { state, told, onlyWaiting } = world([
+      { id: 'c1', kind: 'command', label: 'sleep 9999', state: 'unknown', ageMs: 47 * 60_000 },
+      { id: 'c2', kind: 'command', label: 'npm test', state: 'unknown' }
+    ])
+    state.held = false
+    state.turnOver = false
+    onlyWaiting.check()
+    expect(told).toHaveLength(0)
+    state.turnOver = true
+    onlyWaiting.check()
+    expect(told).toHaveLength(1)
+    expect(told[0][1]).toContain('still running 47 minutes after your turn ended')
+    expect(told[0][1]).toContain('- c1 · sleep 9999')
+    expect(told[0][1]).not.toContain('c2')
+    expect(told[0][1]).not.toContain('CPU')
   })
 
   it('a command written over several lines is named on one line', async () => {

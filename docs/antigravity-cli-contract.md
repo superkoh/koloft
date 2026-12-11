@@ -1119,6 +1119,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     title input is `idle` with no `task_count`, and no other hook comes (no
     `PostToolUse`, no `Stop`). Allowed with `1`: `working` with no `task_count`, then
     `Stop`, then `idle` with `task_count:1`; the count came only after the turn ended.
+- **A plain backgrounded command stays open past its turn, with no sign of life on the
+  hooks, and the model can kill it.** Measured 2026-12-10, agy 1.5.28 (linux-arm64),
+  Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
+  `run_command` calls with `WaitMsBeforeAsync: 1000` and no `IsDaemon`
+  (`until [ -f /tmp/never.flag ]; do sleep 15; done` and `while true; do echo tick;
+  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run (35 min, `ps`
+  and the task logs read every 5 min).
+  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn: both
+    were alive at 35 min (`ps` pcpu 0.0 each), `Stop` says `fullyIdle:false` and the
+    status line's `task_count` is 2. A new plain turn after 35 min left both running.
+  - Nothing on the hooks tells a quiet command from a printing one: no hook came in the
+    35 min. The printing one grows its `brain/<conv>/.system_generated/tasks/task-N.log`
+    (642 bytes at 35 min); the quiet one's stays 0 bytes. The status line script ran
+    every 20 s the whole time, the tick's own period; whether a print starts it was not
+    probed.
+  - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
+    process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
+    `manage_task`, no `PostToolUse` for the `run_command`.
 - **Plain background commands, one after another, and a decline between them.** 1.4.7
   Linux arm64 in Docker with no network, a fake Gemini server, the TUI in tmux in the
   default approval mode (every command asked, `1` to allow, `4` to decline), every hook

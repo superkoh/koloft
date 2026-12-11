@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -73,6 +74,7 @@ import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
 test.setTimeout(120_000)
 
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
+const OPEN_PAST_ITS_TURN_MS = 6_000
 const TURN_LONG_ENOUGH_TO_SEE_WORKING_MS = '1500'
 const MODEL_CALL_THAT_NEVER_ANSWERS_ON_ITS_OWN_MS = '600000'
 const COMPACTION_LONGER_THAN_THE_HALF_SECOND_BEFORE_IT_SHOWS_MS = '3000'
@@ -683,6 +685,47 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const { id } = await boundAgy(page)
       expect(transcriptOf(env, id)).toContain('Resuming from a compaction')
       expect(apiCalls(env).some((c) => c.method === 'StreamAgentStateUpdates')).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§13
+  test('a command agy leaves running past the mark after its turn holds the row working until Koloft names it once to the session to check; what the session keeps rests parked, the dot resting, with how long it has run', async ({
+    env
+  }) => {
+    test.setTimeout(150_000)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(OPEN_PAST_ITS_TURN_MS)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true })
+    const told = (): Record<string, unknown>[] =>
+      apiCalls(env).filter((c) =>
+        JSON.stringify(c.body).includes('These background commands are still running')
+      )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgy(page, env)
+      const row = agyRows(page)
+      await runIn(page, centerTerm(page), '/bg sleep 120')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await expect(row).toHaveClass(/st-working/)
+      expect(told()).toHaveLength(0)
+
+      await expect.poll(() => told().length, { timeout: 60_000 }).toBe(1)
+      expect(JSON.stringify(told()[0].body)).toContain(' · sleep 120')
+      const badge = row.locator('.ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 20_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 20_000 })
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · sleep 120 · running')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(told()).toHaveLength(1)
+      await expect(row).toHaveClass(/st-waiting/)
     } finally {
       await quitAndClose(app)
     }
