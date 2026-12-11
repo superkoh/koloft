@@ -126,8 +126,8 @@ export class KeyAnswers {
       s.answered(reply)
       const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
       const stillWanted = (): boolean => openAsk()?.id === ask.id
-      const pressed = await this.pressOnce(tab, () => this.press(s, [key], stillWanted))
-      if (pressed || stillWanted()) return takenAfterTheNoKey(reply)
+      if (await this.pressOnce(tab, () => this.press(s, [key], stillWanted)))
+        return takenAfterTheNoKey(reply)
       s.answered('')
       return { refused: 'not-this-ask' }
     }
