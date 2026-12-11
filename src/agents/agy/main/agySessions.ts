@@ -1447,8 +1447,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       .filter(([, task]) => !task.ran && !task.shown)
       .sort(([a], [b]) => replyOrder(a) - replyOrder(b))
     const cut = unconfirmed.find(([id]) => id === cutId)
-    for (const [, task] of unconfirmed.filter((t) => t !== cut).slice(0, taskCount))
-      task.ran = true
+    for (const [, task] of unconfirmed.filter((t) => t !== cut).slice(0, taskCount)) task.ran = true
     if (declined && cut && !run.commands?.delete(cut[0])) run.schedules?.delete(cut[0])
   }
 
