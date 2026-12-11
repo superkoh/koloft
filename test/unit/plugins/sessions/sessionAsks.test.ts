@@ -450,6 +450,29 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', '\x1b'])
   })
 
+  // CODEX§3
+  it('a key for a Codex approval that waits to be typed while the owner answers that approval in the terminal, with a second approval now open, is not pressed', async () => {
+    let approval = { id: 7 }
+    const typed: string[] = []
+    let typeNow: (() => void) | undefined
+    const { asks } = setup({
+      backendOf: () => 'codex',
+      pendingApproval: () => approval,
+      type: async (_t, keys, stillWanted) => {
+        await new Promise<void>((go) => (typeNow = go))
+        if (stillWanted && !stillWanted()) return false
+        typed.push(...keys)
+        return true
+      }
+    })
+    const answering = asks.answerSession(MANAGED, 'yes', { askId: '7' })
+    await vi.waitFor(() => expect(typeNow).toBeDefined())
+    approval = { id: 8 }
+    typeNow!()
+    expect(await answering).toBe(NO_LONGER_OPEN)
+    expect(typed).toEqual([])
+  })
+
   it('an answer to a Codex approval that went away while Koloft tried it in place, with the same approval asked again, is refused and presses nothing', async () => {
     let approval = { id: 7 }
     const { asks, writes } = setup({
