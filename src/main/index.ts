@@ -61,6 +61,11 @@ import {
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
 import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
+import {
+  flushPendingNudges,
+  loadLastRunPendingNudges,
+  savePendingNudges
+} from './pendingNudgesFile'
 import { route, dockBadgeText, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
@@ -472,12 +477,11 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
-  turnEnded: (tabId, turn, endedAfterTheNextBegan) =>
-    announceNow(TURN_ENDED, {
-      tabId,
-      turn,
-      ...nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
-    }),
+  turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    const res = nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
+    announceNow(TURN_ENDED, { tabId, turn, ...res })
+    nudge.settleOwed(tabId)
+  },
   prompted: (tabId) => {
     consumeOutletDedupe(tabId)
     nudge.turnStarted(tabId)
@@ -488,8 +492,11 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
-    if (startedOver) nudge.forget(tabId)
+    if (startedOver) nudge.forget(tabId, true)
     followItsAsk(tabId)
+    const sleepingTab = sleepers.tabOf(key)
+    if (sleepingTab && keyPressedAt.has(sleepingTab)) nudge.ownerTookOver(tabId, key)
+    else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
@@ -548,6 +555,10 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
+  sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId || undefined,
+  alreadyAsking: (tabId) => attention.asksAgainOnceOpened(tabId) || attention.hasAsk(tabId),
+  onOwedChanged: savePendingNudges,
+  lastRunOwed: loadLastRunPendingNudges(),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
   ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
@@ -847,7 +858,10 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (keyPressedAt.has(oldId)) attention.askedAgain(newId)
+    if (keyPressedAt.has(oldId)) {
+      attention.askedAgain(newId)
+      nudge.ownerTookOver(newId, tab.sessionId)
+    }
     if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
     void askAgainIfKoloftClosedItsQuestion(newId)
   }
@@ -865,6 +879,9 @@ function markedSessionsOf(wsPath: string): string[] {
     .flatMap((e) =>
       e.sessionId && workspaceMgr?.workspaceOf(e.sessionId) === wsPath ? [e.sessionId] : []
     )
+}
+function owedSessionsOf(wsPath: string): string[] {
+  return nudge.owedList().filter((id) => workspaceMgr?.workspaceOf(id) === wsPath)
 }
 function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
@@ -2745,7 +2762,10 @@ app.whenReady().then(() => {
   runtime.on('status', (t: StateChanged) => {
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
-    if (t.next === 'waiting' || t.next === 'idle') void askAgainIfKoloftClosedItsQuestion(t.tabId)
+    if (t.next === 'waiting' || t.next === 'idle') {
+      void askAgainIfKoloftClosedItsQuestion(t.tabId)
+      nudge.becameQuiet(t.tabId)
+    }
   })
 
   const userData = app.getPath('userData')
@@ -2906,6 +2926,7 @@ app.whenReady().then(() => {
         const stillThere = (key: string): boolean => sessionBackends.sessionStillThere(key, ids)
         butler?.forgetGone(stillThere)
         attention.forgetLastRunGone(stillThere)
+        nudge.forgetLastRunGone(stillThere)
       },
       memberDropped: (sessionId, why) => droppedSessionsLog(`${sessionId} ${why}`)
     })
@@ -3471,6 +3492,7 @@ app.on('before-quit', (e) => {
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
+  flushPendingNudges()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -3838,7 +3860,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
-    if (!restarting) sessionCommand.tabClosed(tabId)
+    if (!restarting) {
+      sessionCommand.tabClosed(tabId)
+      nudge.forgetSession(sleeper.sessionId)
+    }
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -3876,6 +3901,7 @@ function archiveSession(id: string): boolean {
   if (archived) {
     koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
+    nudge.forgetSession(id)
     startedSessions.forget(id)
     readerDocs.forget(id)
   }
@@ -4999,19 +5025,23 @@ function registerIpc(): void {
   )
   ipcMain.handle(CH.workspace.remove, (_e, p: string) => {
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
       for (const id of marked) attention.clearSession(id)
+      for (const id of owed) nudge.forgetSession(id)
     }
     return r
   })
   ipcMain.handle(CH.workspace.removeConfirmed, async (_e, p: string) => {
     await sessionBackends.beforeWorkspaceRemoved(p)
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
     for (const id of marked) attention.clearSession(id)
+    for (const id of owed) nudge.forgetSession(id)
   })
   ipcMain.handle(CH.palette.savePicture, (_e, dataUrl: unknown) =>
     typeof dataUrl === 'string' ? savePastedPicture(dataUrl) : null
