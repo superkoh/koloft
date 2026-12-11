@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
 import {
   addRemoteWorkspace,
   installCodexOnFakeRemote,
@@ -434,6 +434,58 @@ async function theRunWaitsForTheSessionItStartedThenClosesItself(
     .poll(() => histStates(page), { timeout: 90_000 })
     .toEqual(['Done — closed itself', 'Done — closed itself'])
   await expect(cronRows(page, wsName)).toHaveCount(0)
+}
+
+const THE_RUN_WAITING_ON_WHAT_IT_LEFT =
+  'with "Close it" on, a run whose turn ended leaving only background work that waits stays open and says once what it waits on, does not hold the next run, and closes for good once that work is gone'
+
+type EndWhatItLeft = (page: Page, env: E2EEnv, tabs: string[]) => Promise<void>
+
+const stopEverythingItLeftWaiting: EndWhatItLeft = async (page, _env, tabs) => {
+  for (const tab of tabs)
+    await page.evaluate((id) => window.api.terminal.write(id, '/loop-stop\r'), tab)
+}
+
+async function theRunWaitingOnWhatItLeftLetsTheNextRunGo(
+  app: ElectronApplication,
+  page: Page,
+  env: E2EEnv,
+  wsName: string,
+  job: string,
+  left: { waits: string; endIt?: EndWhatItLeft }
+): Promise<void> {
+  await clickRunNow(page, job)
+  const stillWaiting = expect.stringMatching(new RegExp(`^Done — still waiting on ${left.waits}`))
+  await expect.poll(() => histStates(page), { timeout: 120_000 }).toEqual([stillWaiting])
+  await expect(card(page, job).locator('.job-last')).toContainText('done — still waiting on ')
+
+  await clickRunNow(page, job)
+  await expect
+    .poll(() => histStates(page), { timeout: 120_000 })
+    .toEqual([stillWaiting, stillWaiting])
+  const notClosed = (await osOutlets(app)).notifications.filter((n) =>
+    n.body.startsWith('Finished, but not closed')
+  )
+  const oncePerRun = {
+    title: job,
+    body: expect.stringMatching(
+      new RegExp(`^Finished, but not closed — still waiting on ${left.waits}`)
+    )
+  }
+  expect(notClosed).toEqual([oncePerRun, oncePerRun])
+  const tabs = await page.evaluate(async () =>
+    (await window.api.cron.list()).live.map((l) => l.tabId)
+  )
+  expect(tabs).toHaveLength(2)
+  if (!left.endIt) return
+
+  await closeCron(page)
+  await left.endIt(page, env, tabs)
+  await expect(cronRows(page, wsName)).toHaveCount(0, { timeout: 120_000 })
+  await openCron(page, wsName)
+  await expect
+    .poll(() => histStates(page), { timeout: 30_000 })
+    .toEqual(['Done — closed itself', 'Done — closed itself'])
 }
 
 function readIfThere(file: string): string {
@@ -1122,6 +1174,183 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       })
       await clickRunNow(page, 'Nightly report')
       await theRunWaitsForTheSessionItStartedThenClosesItself(page, env, 'ws-a', 'Nightly report')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  const closeTheHelperAgent: EndWhatItLeft = async (page, _env, tabs) => {
+    for (const tab of tabs)
+      await page.evaluate((id) => window.api.terminal.write(id, 'close child\r'), tab)
+  }
+  const stopTheDaemon: EndWhatItLeft = async (_page, env) =>
+    fs.writeFileSync(path.join(env.home, 'stop-daemon'), '')
+  const LEFT_WAITING: {
+    agent?: JobSpec['agent']
+    remote?: true
+    what: string
+    setUp: (env: E2EEnv) => void
+    task: (env: E2EEnv) => string
+    waits: string
+    endIt?: EndWhatItLeft
+  }[] = [
+    {
+      what: 'a monitor',
+      setUp: (env) => gitInit(env.workspaces.a),
+      task: () => '/bg-monitor 2.1.329',
+      waits: 'monitor · tail -f bot\\.log$',
+      endIt: stopEverythingItLeftWaiting
+    },
+    {
+      what: 'a wakeup',
+      setUp: (env) => gitInit(env.workspaces.a),
+      task: () => '/loop check the build',
+      waits: 'monitor · .+',
+      endIt: stopEverythingItLeftWaiting
+    },
+    {
+      agent: 'Codex',
+      what: 'a helper agent that finished its turn',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+      },
+      task: () => 'spawn child',
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
+    },
+    {
+      agent: 'Antigravity',
+      what: 'a daemon',
+      setUp: (env) => {
+        installAgy(env)
+        trustInAgy(env, env.workspaces.a)
+        gitInit(env.workspaces.a)
+      },
+      task: (env) => `/bg-daemon ${untilThere(env, 'stop-daemon')}`,
+      waits: 'server · while \\[ ! -f ',
+      endIt: stopTheDaemon
+    },
+    {
+      remote: true,
+      what: 'a monitor',
+      setUp: (env) => {
+        installFakeRemote(env)
+        gitInit(remoteDir(env))
+        trustClaudeOnTheMachine(env)
+      },
+      task: () => '/bg-monitor 2.1.329',
+      waits: 'monitor · (tail -f bot\\.log|bmon_e2e)$',
+      endIt: stopEverythingItLeftWaiting
+    },
+    {
+      agent: 'Codex',
+      remote: true,
+      what: 'a helper agent that finished its turn',
+      setUp: installCodexOnFakeRemote,
+      task: () => 'spawn child',
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
+    },
+    {
+      agent: 'Antigravity',
+      remote: true,
+      what: 'a daemon',
+      setUp: (env) => {
+        installAgy(env)
+        installRemoteAgy(env)
+      },
+      task: (env) => `/bg-daemon ${untilThere(env, 'stop-daemon')}`,
+      waits: 'server · while \\[ ! -f ',
+      endIt: stopTheDaemon
+    }
+  ]
+  for (const left of LEFT_WAITING) {
+    test(`${THE_RUN_WAITING_ON_WHAT_IT_LEFT}${left.agent ? ` in ${left.agent}` : ''}${left.remote ? ' on a remote workspace' : ''}: ${left.what}`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      left.setUp(env)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const { app, page } = left.remote
+        ? await launchWithRemote(env)
+        : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
+      const wsName = left.remote ? REMOTE_WS_NAME : 'ws-a'
+      try {
+        await waitBooted(page)
+        if (left.remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
+        await createClosingJob(dlg, {
+          agent: left.agent,
+          name: 'Nightly report',
+          task: left.task(env)
+        })
+        await theRunWaitingOnWhatItLeftLetsTheNextRunGo(
+          app,
+          page,
+          env,
+          wsName,
+          'Nightly report',
+          left
+        )
+      } finally {
+        await quitAndClose(app)
+        if (left.remote) killFakeRemote(env)
+      }
+    })
+  }
+
+  test('with "Close it" on, once 3 runs of a job are left waiting on work they left, the next run is skipped and the owner told each time; one of them ending lets the next run start again', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Nightly report', task: '/bg-monitor 2.1.329' })
+      const stillWaiting = expect.stringMatching(/^Done — still waiting on monitor · /)
+      const waitingRuns: unknown[] = []
+      for (let i = 0; i < 3; i++) {
+        await clickRunNow(page, 'Nightly report')
+        waitingRuns.push(stillWaiting)
+        await expect
+          .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+          .toEqual(waitingRuns)
+      }
+
+      const skipped = 'Skipped — 3 runs are still waiting on work they left'
+      const SKIPPED_TWICE = 'Skipped 2 times — 3 runs are still waiting on work they left'
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 30_000 })
+        .toEqual([...waitingRuns, skipped])
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 30_000 })
+        .toEqual([...waitingRuns, SKIPPED_TWICE])
+      const toldSkipped = (await osOutlets(app)).notifications.filter((n) =>
+        n.body.startsWith('Skipped')
+      )
+      expect(toldSkipped).toEqual([
+        { title: 'Nightly report', body: skipped },
+        { title: 'Nightly report', body: skipped }
+      ])
+
+      const [oldest] = await page.evaluate(async () =>
+        (await window.api.cron.list()).live.sort((a, b) => a.dueAt - b.dueAt).map((l) => l.tabId)
+      )
+      await stopEverythingItLeftWaiting(page, env, [oldest])
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+        .toEqual(['Done — closed itself', stillWaiting, stillWaiting, SKIPPED_TWICE])
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(async () => (await histStates(page)).sort(), { timeout: 120_000 })
+        .toEqual(['Done — closed itself', stillWaiting, stillWaiting, stillWaiting, SKIPPED_TWICE])
     } finally {
       await quitAndClose(app)
     }
