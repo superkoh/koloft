@@ -2726,10 +2726,14 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           expect(openedMixed).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedAfterTheMixedOpen).toContain(title)
 
-          const threadOfTheTab = async (): Promise<string> =>
+          const sessionOfTheTab = async () =>
             (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
-              ?.sessionId ?? ''
+          const threadOfTheTab = async (): Promise<string> =>
+            (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
+          await expect
+            .poll(async () => (await sessionOfTheTab())?.turnOver, { timeout: 60_000 })
+            .toBe(true)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
