@@ -567,13 +567,15 @@ describe('attention — the question a nudge had a session ask outlives its proc
     return t
   }
 
-  it("only a nudge's question lets its tab sleep, and once asleep it still asks with the same sentence, through every edge its ending process sends", () => {
-    const own = makeTracker().t
-    own.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Ship it?' })
-    expect(own.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
+  it("only a question lets its tab sleep, a nudge's or the session's own, never an ask to approve something, and once asleep it still asks with the same sentence, through every edge its ending process sends", () => {
+    const approval = makeTracker().t
+    approval.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Run echo hi?' }, false)
+    expect(approval.asksOnlyAQuestion('tab-A')).toBe(false)
+    approval.sleepsAsking('tab-A')
+    expect(approval.list()[0]).toMatchObject({ kind: 'approval' })
 
     const t = askingForANudge()
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
     asleep.add('tab-A')
     t.sleepsAsking('tab-A')
     t.asking('tab-A', false)
@@ -593,6 +595,35 @@ describe('attention — the question a nudge had a session ask outlives its proc
     asleep.delete('tab-A')
   })
 
+  it("a session's own question lets its tab sleep, and the woken tab asks that question again, word for word, once", () => {
+    const { t } = makeTracker()
+    t.asleep = (tabId) => asleep.has(tabId)
+    const question = 'Which fix next?\n1. Retry\n2. Revert'
+    t.asking(
+      'tab-A',
+      true,
+      { sessionId: 'sid-A', asked: 'Which fix next?', questionInFull: question },
+      false
+    )
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
+    asleep.add('tab-A')
+    t.sleepsAsking('tab-A')
+    t.asking('tab-A', false)
+    t.tabStopping('tab-A', false)
+    expect(t.list()[0]).toMatchObject({
+      kind: 'turn-done',
+      wasAsking: true,
+      questionInFull: question
+    })
+    asleep.delete('tab-A')
+    t.rehome('tab-A', 'tab-B')
+    t.bound('tab-B', 'sid-A')
+    expect(t.asksAgainOnceOpened('tab-B')).toBe(true)
+    expect(t.questionToAskAgain('tab-B')).toEqual({ question, itsOwn: true })
+    expect(t.askedAgain('tab-B')).toBe(true)
+    expect(t.asksAgainOnceOpened('tab-B')).toBe(false)
+  })
+
   it('a woken tab is asked again once, its mark kept through the clear its own session binding again sends: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
     const t = askingForANudge()
     asleep.add('tab-A')
@@ -606,7 +637,7 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(t.askedAgain('tab-B')).toBe(false)
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-B', wasAsking: true })
     t.asking('tab-B', true, { asked: 'Next step?' }, true)
-    expect(t.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-B')).toBe(true)
   })
 
   it("after a relaunch the nudge's question of last run still asks and is still to be asked again", () => {
@@ -632,9 +663,9 @@ describe('attention — the question a nudge had a session ask outlives its proc
   it('the nudge’s question mark goes once the ask on screen is something else, and stays while what is shown is not known', () => {
     const t = askingForANudge()
     t.asking('tab-A', true, { asked: 'Next step?' })
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
     t.asking('tab-A', true, { asked: 'Run echo hi?' }, false)
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(false)
   })
 
   it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {
@@ -643,6 +674,6 @@ describe('attention — the question a nudge had a session ask outlives its proc
     next.asking('tab-B', true, { sessionId: 'sid-A', asked: 'Next step?' })
     next.bound('tab-B', 'sid-A')
     expect(next.asksAgainOnceOpened('tab-B')).toBe(false)
-    expect(next.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+    expect(next.asksOnlyAQuestion('tab-B')).toBe(true)
   })
 })

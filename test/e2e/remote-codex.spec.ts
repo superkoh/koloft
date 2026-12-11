@@ -65,6 +65,7 @@ import {
   AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
+  backgroundTerminalsEnded,
   codexPromptsSent,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -299,6 +300,29 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .toEqual([
           { type: 'chatgptAuthTokens', accessToken: 'roomy-access-token', accountId: 'roomy' }
         ])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background on the machine is stopped from its row's card: Koloft asks the app-server there to end it, it says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const badge = wsRows(page, REMOTE_WS_NAME).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 30_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+      expect(
+        backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true])
     } finally {
       await quitAndClose(app)
     }

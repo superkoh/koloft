@@ -308,7 +308,8 @@
                 <td>orange with <code>↻ N</code></td>
                 <td>
                   its turn is done and you can type, but N things it started still run in the
-                  background, so the light stays orange until they end. Hover the mark to see them.
+                  background, so the light stays orange until they end. Hover the mark to see them,
+                  or click it for a card (see <a href="#background">below</a>).
                 </td>
               </tr>
               <tr>
@@ -317,7 +318,8 @@
                   N things it started sit in the background, not working right now: a server, a
                   watcher or a timer, a helper or a command with nothing to do yet, or a program it
                   left running. The mark can come twice, as in <code>⏸ 1 ⏸ 2</code>: first the
-                  helpers and commands, then the rest. Hover the mark to see them.
+                  helpers and commands, then the rest. Hover the mark to see them, or click it for a
+                  card (see <a href="#background">below</a>).
                 </td>
               </tr>
               <tr>
@@ -331,6 +333,58 @@
             </tbody>
           </table>
         </div>
+        <p id="background">
+          Click the mark (<code>↻</code>, <code>⏸</code> or <code>?</code>) and a card lists that
+          work. A <code>?</code> means Koloft cannot tell whether the work is busy, as with a Codex
+          command after its turn; when Koloft cannot read the session's state at all, the
+          <code>?</code> card only says so. A command the session runs in the background has its own
+          button, such as <code>Stop npm test</code>; for Claude Code, so does a server it left
+          listening. One click ends that one command, and nothing else. The button reads
+          <code>Stopping …</code> until the command is gone; if it cannot be stopped, a note under
+          it says why.
+        </p>
+        <ul class="dash">
+          <li>
+            A helper agent, a monitor or a teammate gets no button; stop those in the session.
+          </li>
+          <li>
+            For Codex and Antigravity, only the session's own commands have a button, not those of a
+            helper it started.
+          </li>
+          <li>A command whose program Koloft cannot see gets no button.</li>
+        </ul>
+        <p>
+          Some background commands only wait, say for a file that may never come. When the session's
+          turn is over and such a command has gone on like that for 30 minutes, Koloft sends the
+          session one message. It starts with <code>(From Koloft:)</code>, lists the commands, and
+          asks the session to check whether what each one waits for can still happen. The session
+          decides which to stop. From then on, each command named in the message that is still there
+          shows under <code>⏸</code> as <code>waiting · …</code>, so the row no longer looks busy.
+          While Koloft stays open, it does not ask again about that command. How each agent counts
+          the 30 minutes:
+        </p>
+        <ul class="dash">
+          <li>
+            Claude Code: the command has used almost no CPU and printed nothing for 30 minutes. Once
+            it is named, its card line says how long it has been quiet, such as
+            <code>waiting · … · quiet 35m</code>. If the command works again, it shows as work
+            again, under <code>↻</code>.
+          </li>
+          <li>
+            Codex: 30 minutes since its turn ended; each time the command prints, the count starts
+            over. Once it is named, its card line says how long it has run, such as
+            <code>waiting · … · running 31m</code>. If it prints after that, it shows as work for
+            two minutes.
+          </li>
+          <li>
+            Antigravity: 30 minutes since its turn ended, even if the command still prints. Once it
+            is named, its card line says how long it has run.
+          </li>
+        </ul>
+        <p>
+          The Stop button and this check both work for every agent, as above, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
+        </p>
         <p id="last-step">
           An open row can have one more short line under it, about what the agent is doing:
         </p>

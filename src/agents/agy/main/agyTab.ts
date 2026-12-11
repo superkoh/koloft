@@ -291,7 +291,8 @@ export const AGY_HELD_ELSEWHERE_EXIT = 1
 
 const AGY_SEND = 'send'
 const AGY_RENAME = 'rename'
-export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME
+const AGY_CANCEL_STEP = 'cancel-step'
+export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -380,15 +381,18 @@ const post = async (port, method, body) => {
   if (r.status !== 200) throw new Error(t)
   return t ? JSON.parse(t) : {}
 }
+const oneCall = {
+  '${AGY_RENAME}': () => [
+    'UpdateConversationAnnotations',
+    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
+  ],
+  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }]
+}[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
-  if (action === '${AGY_RENAME}') {
+  if (oneCall) {
     try {
       await post(port, 'GetStatus', {})
-      await post(port, 'UpdateConversationAnnotations', {
-        cascadeId,
-        annotations: { title: text },
-        mergeAnnotations: true
-      })
+      await post(port, ...oneCall())
       process.exit(0)
     } catch {
       continue
