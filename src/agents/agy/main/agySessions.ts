@@ -318,6 +318,7 @@ interface AgyRun extends StoredRun {
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
   askCommandsAgain?: { run: boolean; pruneFor?: string }
+  remoteCountAskedAbout?: string
   countsTasks?: boolean
   waiting?: AgyAsk
   stream?: { conversationId: string; close(): void }
@@ -1419,7 +1420,16 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (replaying) return
     this.publishBackground(run)
     const shownTasks = [...myCommands, ...mySchedules].filter(([, t]) => t.shown).length
-    if (run.remote && taskCount !== undefined && taskCount < shownTasks) this.askCommands(run)
+    const countAskedAbout = `${conversationId}:${taskCount}:${shownTasks}`
+    if (
+      run.remote &&
+      taskCount !== undefined &&
+      taskCount < shownTasks &&
+      run.remoteCountAskedAbout !== countAskedAbout
+    ) {
+      run.remoteCountAskedAbout = countAskedAbout
+      this.askCommands(run)
+    }
   }
 
   private backgroundTasksOf(
@@ -1461,6 +1471,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         })
         this.publishBackground(run)
       })
+      .catch(() => undefined)
       .finally(() => {
         run.askingCommands = false
         const next = run.askCommandsAgain
@@ -1479,7 +1490,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     asked?: ReadonlySet<string>
   ): void {
     const live = new Set(tasks.map((t) => t.taskId))
+    const endedWhileAsked = (id: string): boolean =>
+      !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
     for (const task of tasks) {
+      if (endedWhileAsked(task.taskId)) continue
       const richLabel = (task.description || task.toolSummary || '').slice(
         0,
         BACKGROUND_LABEL_CHARS
