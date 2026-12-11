@@ -5456,8 +5456,7 @@ below was one run.
   Nothing refused it and it had no effects; re-run it if still needed.]`; one `Stop` came
   after the stand-in's reply. The same when the `PermissionRequest` hook answered the
   question (`allow` with `answers`). So Koloft's `shell-before` never runs for the skipped
-  call and leaves no unpaired entry. The transcript holds the same skipped result, so the
-  row does not report the skipped call as done (§2).
+  call and leaves no unpaired entry. The transcript holds the same skipped result (§2).
 - **On 2.1.345 hooks in `--settings` still answer in auto mode, and a plan draws the same
   screen.**
   2026-12-11, the setup above, one run per line. A `PermissionRequest` hook answering an
