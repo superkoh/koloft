@@ -93,8 +93,8 @@ Schema availability is distinguished from behavior actually seen on the wire.
   and 0.177.1, a Node client on `app-server --stdio`, a stand-in Responses server: the
   `turn` in `turn/completed` and in `thread/turns/list` gained the key `clientTurnId`
   (`null`, as Koloft sends none; openai/codex#65807, #66236). On 0.175.0 the key is not
-  there at all; the "`turn.clientTurnId` was `null`" of §7's 0.175.0 entry was a missing
-  key read as empty. The experimental `thread/turns/list` rows also gained `metadata`.
+  there at all; §7's 0.175.0 entry, which had read the missing key as `null`, now says
+  so. The experimental `thread/turns/list` rows also gained `metadata`.
   The other turn keys and every notification kind Koloft reads stayed the same (§7).
 - **Checked on 2026-09-25 with the standalone 0.153.4 binary**, in a Python PTY at
   120×40, with a fresh `CODEX_HOME` holding only a trusted folder, a test provider on
@@ -474,8 +474,10 @@ tick; sleep 1; done`; 1 run per cell.
 
 Koloft's Stop button sends `terminate` (still `-1`) and never `clean`, and drops the row on
 any `failed` item; it reads `exitCode` only in `itemFinished` (a `failed` command with an
-exit code above 0 counts as finished) and never reads that note, so a Koloft tab sees no
-change.
+exit code above 0 counts as finished) and never reads that note, so its Stop button sees
+no change. The TUI's own `/stop` (§4 above) may send `clean`; if it does, a stopped
+command now completes `failed` with an exit code above 0 and `itemFinished` counts it as
+finished, where `-1` did not (inferred, not checked: `/stop` was not run in a tab).
 
 ### Schema limits
 
@@ -1242,7 +1244,8 @@ six `usage` keys; the same rollout record types and counts for the real turn), 1
 `auth.json` byte-identical after the real turn and after Assist's one-shot; `login
 status` "Logged in using ChatGPT"; Assist's one-shot, there), 16 (there), 17 and 33 (a
 `thread/queue/add` during a turn started the next turn 4 ms after the first ended on both
-builds, `clientId` kept; `turn` had no `clientTurnId` key on either (§1), so
+builds, `clientId` kept; `turn` had no `clientTurnId` key on 0.175.0 (§1; 0.174.0
+inferred, not checked), so
 openai/codex#65369 showed nothing on this path; a trusted UserPromptSubmit hook's `additionalContext`,
 `developer_instructions` and the `koloft` skill's description from
 `skills/extraRoots/set` reached every model request on both), 19 and 32 (a turn
@@ -1304,7 +1307,8 @@ safety-buffer fix (`gh` compare of the tags). One throwaway `CODEX_HOME` and `HO
 probe, the native binary of each npm package (darwin-arm64), a Node client on `codex
 app-server --stdio` with Koloft's `initialize` and Koloft's server `-c` list, a stand-in
 Responses server for most turns (models `gpt-5`, `gpt-6.2-sol` and `gpt-6-luna` by name),
-and, with a copied ChatGPT login holding a dummy refresh token, real `gpt-6-luna` turns at
+and, with a copied ChatGPT login holding a dummy refresh token, real `gpt-6-luna` and
+`gpt-6.1-sol` turns at
 effort `low`, Assist's exact one-shot, `model/list` and the account reads; one run per
 cell unless said): **across all 678 `--help` pages one line differs**: `--output-schema`
 gains ". Not supported with review" (openai/codex#65650), on the pages of `exec`, its
@@ -4133,8 +4137,9 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     (0.169.0: "enter to submit | esc to cancel"); the approval form's footer has no F6.
   So the relay leaves `mcpServer/elicitation/request` as it is
   (`questionThatWaitsForTheOwner` rewrites only `item/tool/requestUserInput`).
-- **Between 0.175.0 and 0.177.1 the waiting question went behind a lookup, and only the
-  non-waiting one is in plain view** (openai/codex#65952: "Move `request_user_input` into
+- **Between 0.175.0 and 0.177.1 the waiting question went behind a lookup for the
+  code-mode (catalog) models, and only the non-waiting one is in plain view there**
+  (openai/codex#65952: "Move `request_user_input` into
   the `message_user` namespace and make it discoverable through Code Mode's `exec` or
   native `tool_search`"). 2026-12-11, codex-cli 0.175.0 and 0.177.1, Koloft's server
   `-c` list (with `features.default_mode_request_user_input=true`), a stand-in Responses
@@ -4170,8 +4175,10 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     do you prefer?\n- Red\n- Green"), then called `sleep` and `wait_agent`; no question
     reached the client and the turn had not ended at 120 s. The other cells (`gpt-6-luna`
     on 0.175.0, 3 tries; `gpt-6.1-sol` on 0.177.1, 3 of 4 tries) got "Selected model is
-    at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft's
-    questions from a Codex tab are tracked in issue #3333.
+    at capacity" (issue #3277), so each build has one run on `gpt-6.1-sol`. Koloft
+    names the tool `request_user_input` in the words it gives the model
+    (`questionToolName`, read by `WAITING_QUESTION_TOOL`, `nudgeWords` and
+    `askOnlyWhatTheOwnerMustDecide`), a name these models no longer see; issue #3333.
   - None of these brought the waiting tool back into the visible list on 0.177.1 (one
     run per model each): `features.defer_async_user_messaging=false` (new, stable, on),
     `features.code_mode_host=false`, `features.code_mode=false`,

@@ -418,7 +418,7 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   the TUI in a python pty with `pyte`, a throwaway `HOME`, a stand-in Messages API, a
   logging hook on 16 events next to Koloft's own `hookSettings()` and hook script (the
   `record-only` kind), one run per line. On 2.1.345 `PreToolUse`, `PermissionRequest`,
-  `PermissionDenied`, `PostToolUse` and `Stop` carry `"model": "claude-opus-5-5"` (a plain
+  `PostToolUse` and `Stop` carry `"model": "claude-opus-5-5"` (a plain
   string) and `"context_window": {"context_window_size": 1000000}`; 2.1.341 sends neither
   there. `SessionStart` with `source: "startup"` carries `model` on both builds, and
   `SessionStart` `clear`, `UserPromptSubmit` and `SessionEnd` carry neither on both. The
@@ -4351,7 +4351,10 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   `macOptionClickForcesSelection` on (`shouldForceSelection`; Shift only off the Mac);
   Koloft never sets that option (off by default), so with Koloft's options both a
   Shift-click and an Option-click are sent to claude, as the mouse bullet above says
-  (read from xterm.js's source, not run in a tab). Not run:
+  (read from xterm.js's source, not run in a tab). In a tab on another machine claude
+  copies only through OSC 52, which Koloft's xterm.js does not handle
+  (`docs/platform-contract.md`), so there the copy is inferred to reach no clipboard (not
+  checked). Not run:
   linux-arm64.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
@@ -5425,7 +5428,8 @@ below was one run.
   answers by these keys on a tab on another machine (`dialogs: 'record-only'`,
   `machineHookSettings`) and on a local tab whose hook turned `ask` into `asked` (no
   `<tab>.answerable`, or a `<tab>.typed` there); a local tab the hook answers is not
-  touched (read from the code, not run in Koloft). Not run: linux-arm64.
+  touched (read from the code, not run in Koloft). The keys for these rows are open PR
+  #3165; typed text left in the field is issue #3158. Not run: linux-arm64.
 - **Since 2.1.345 a question stops the other tool calls of the same reply, and the turn
   goes on with the answer.** 2026-12-11, the setup above, `--dangerously-skip-permissions`,
   a reply holding an `AskUserQuestion` and then a Bash `touch`, one run per line. On
@@ -5437,8 +5441,12 @@ below was one run.
   Nothing refused it and it had no effects; re-run it if still needed.]`; one `Stop` came
   after the stand-in's reply. The same when the `PermissionRequest` hook answered the
   question (`allow` with `answers`). So Koloft's `shell-before` never runs for the skipped
-  call and leaves no unpaired entry.
-- **On 2.1.345 hooks in `--settings` still answer in auto mode and plan mode.**
+  call and leaves no unpaired entry; but `turnedDown` in `sessionTracker.ts` matches only
+  "The user doesn't want to proceed", so if the transcript holds the same skipped result
+  (seen in the request, not yet in the transcript), the row reports the skipped call as
+  done.
+- **On 2.1.345 hooks in `--settings` still answer in auto mode, and a plan draws the same
+  screen.**
   2026-12-11, the setup above, one run per line. A `PermissionRequest` hook answering an
   `AskUserQuestion` with `allow` and `answers` gave `Your questions have been answered:
   "Which colour do you prefer?"="Green". …` in `--permission-mode auto`. A plan
