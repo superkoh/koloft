@@ -231,14 +231,15 @@
                 <td>
                   Pick a wait, in minutes or hours. The wait starts when the last run is over (it
                   closed itself, you closed it, it could not start, or its agent quit with an
-                  error), or, with When done set to Close it, when its turn is done and only a
-                  session it started, or background work that only waits (see
-                  <a href="#when-done">below</a>), keeps it open; then the next run starts. While a
-                  run is open for any other reason, nothing new starts, Run now included. A run that
-                  has let the next one go never holds the job up again, even if it starts working
-                  again later. Saving the job or turning it on starts the wait again. It is never
-                  missed: if the wait ran out while Koloft was closed or asleep, the run starts as
-                  soon as Koloft is back.
+                  error); then the next run starts. With When done set to Close it, the wait also
+                  starts once the turn is done and all that keeps the run open is a session it
+                  started, or background work that only waits (see <a href="#when-done">below</a>).
+                  While a run is open for any other reason, nothing new starts, Run now included. A
+                  run that has let the next one go never holds the job up again, even if it starts
+                  working again later; the one limit is that at most three runs left open by work
+                  that only waits can be open at once. Saving the job or turning it on starts the
+                  wait again. It is never missed: if the wait ran out while Koloft was closed or
+                  asleep, the run starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
@@ -340,8 +341,9 @@
           <li>
             it still has work running in the background. When all that is left only waits, such as a
             quiet server, a monitor, a timer, a helper with nothing to do, or a command its session
-            chose to keep (see <a href="../sessions/#background">sessions</a>), the run does not
-            hold up the job: its next run still starts. A program it left running still holds it
+            was already asked to check (see <a href="../sessions/#background">sessions</a>), the run
+            does not hold up the job: its next run still starts, as long as fewer than three such
+            runs of the job are open. But a program it left running still holds up the job.
           </li>
           <li>
             a session it started (or one that session started) is still in the sidebar, even one
@@ -389,9 +391,9 @@
                   The run's turn is over, and all that is left is background work that only waits,
                   such as <code>monitor · tail -f bot.log</code> (with more than one, the line adds
                   <code>and N more</code>). A message pops up once: "⏰ <i>name</i> finished but was
-                  not closed: still waiting on …". The next run still starts on time. Once that work
-                  is stopped or ends, and if nothing else keeps the run open, it cleans up within
-                  about a minute.
+                  not closed: still waiting on …". The next run still starts on time (see the limit
+                  of three below). Once that work stops or ends and nothing else keeps the run open,
+                  the run cleans up within about a minute.
                 </td>
               </tr>
               <tr>
@@ -465,9 +467,10 @@
               <tr>
                 <td>Skipped — 3 runs are still waiting on work they left</td>
                 <td>
-                  The time came, but three runs of this job are still open, each kept only by
-                  background work that only waits. Each time this happens, a message pops up. Once
-                  one of the three ends, or you close it, the next run starts as usual.
+                  The time came, but three runs of this job are still open, each kept open by
+                  nothing but background work that only waits. Each time this happens, a message
+                  pops up. Once one of the three ends, or you close it, the next run starts as
+                  usual.
                 </td>
               </tr>
               <tr>
@@ -531,8 +534,8 @@
             <span class="why"
               >(if the last run is still open, the next one is skipped, and an After each run… job
               waits; a run that closed itself, or one kept open only by a session it started, is not
-              in the way; runs kept open only by work that waits are not either, but at most three
-              of them at a time)</span
+              in the way, and neither are up to three runs kept open only by work that only
+              waits)</span
             >
           </li>
         </ul>
