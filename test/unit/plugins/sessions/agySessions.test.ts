@@ -2115,6 +2115,36 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   )
 
+  // AGY§11 AGY§13
+  it('a remote tab shows from the title input alone a subagent its hooks have not named yet, after an earlier subagent ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'SessionStart', input: { conversationId: CHILD } },
+      { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [{ name: 'self', role: 'First look', status: 'completed' }]
+      }
+    ])
+    expect(sessions.list()[0].background).toBeUndefined()
+    mirrored(id, [
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        subagents: [
+          { name: 'self', role: 'First look', status: 'completed' },
+          { name: 'self', role: 'Second look', status: 'running' }
+        ]
+      }
+    ])
+    expect(sessions.list()[0].background).toEqual([
+      { id: 'title-subagent:1', kind: 'agent', label: 'Second look', state: 'working' }
+    ])
+  })
+
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [
