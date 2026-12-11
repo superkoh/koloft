@@ -20,6 +20,8 @@ export interface AssistDeps {
   onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
 }
 
+const ONE_SHOT_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
+
 type OneRun = (signal: AbortSignal | undefined, timeoutMs: number) => Promise<string | null>
 
 interface WhatItSaid {
@@ -44,7 +46,13 @@ function runOnce(
     const child = execFile(
       target.binary,
       argv,
-      { env: target.env, cwd: os.tmpdir(), timeout: timeoutMs, signal },
+      {
+        env: target.env,
+        cwd: os.tmpdir(),
+        timeout: timeoutMs,
+        signal,
+        maxBuffer: ONE_SHOT_OUTPUT_LIMIT_BYTES
+      },
       (err, stdout, stderr) => {
         if (err && !signal.aborted && !atCapacity) {
           console.error(
@@ -61,8 +69,9 @@ function runOnce(
     )
     child.stdout?.on('data', (chunk: string) => {
       soFar += chunk
-      if (atCapacity || !shot.saysItsModelIsAtCapacity.test(soFar)) return
+      if (atCapacity || !shot.stdoutSaysItsModelIsAtCapacity.test(soFar)) return
       atCapacity = said.modelAtCapacity = true
+      console.warn('[koloft] Assist one-shot stopped, its model is at capacity:', target.binary)
       child.kill()
     })
     child.stdin?.on('error', () => {})
@@ -148,13 +157,8 @@ export function koloftAssist(deps: AssistDeps): Assist {
         const tableModelRefused =
           said.modelRefused && launch.modelFromTheTable && launch.model !== safe.model
         const anotherModelMayBeFree = said.modelAtCapacity && theAccountHas.model !== safe.model
-        if (
-          first !== null ||
-          !(tableModelRefused || anotherModelMayBeFree) ||
-          leftMs < WORTH_ANOTHER_RUN_MS ||
-          job.signal?.aborted
-        )
-          return first
+        const rerun = first === null && (tableModelRefused || anotherModelMayBeFree)
+        if (!rerun || leftMs < WORTH_ANOTHER_RUN_MS || job.signal?.aborted) return first
         const effort = launch.effortFromTheTable
           ? safe.effort
           : takenEffort(backend, safe.model, launch.effort)

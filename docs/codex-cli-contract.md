@@ -6235,8 +6235,13 @@ Responses server; one run per cell.
   request inside the WebSocket with `{"type":"error","status":503,"error":{"code":
   "server_is_overloaded","message":"Selected model is at capacity. Please try a different
   model.","headers":{"Retry-After":"300"}}}`, the shape `codex-rs/core/tests/suite/
-  retry_after.rs` uses at tag `rust-v0.177.1`. The real frame itself was not seen: the
-  real service answered at once that day.
+  retry_after.rs` uses at tag `rust-v0.177.1`.
+- **The real service, seen the same morning.** `test/unit/sessionRoute.real.test.ts` on
+  0.177.1 with a copied ChatGPT login: 19 of its 24 Codex lines answered; in the other 5
+  the route model `gpt-6.1-sol` and then `gpt-6-luna` each printed `{"type":"error",
+  "message":"Reconnecting... 1/5 (Selected model is at capacity. Please try a different
+  model.)"}` on stdout 7–9 s after start (4 runs read through a logging wrapper), with
+  nothing else after `turn.started`; Koloft stopped each run there.
 - **With `--json`, stdout says it in half a second, then nothing for the wait.** The run
   printed `{"type":"error","message":"Reconnecting... 1/5 (Selected model is at capacity.
   Please try a different model.)"}` 0.5 s after start and then nothing until it was
@@ -6252,6 +6257,9 @@ Responses server; one run per cell.
   With `Retry-After: 300` the run waited silently (`--json` too); only `RUST_LOG` showed
   the words, in a `startup_prewarm` warning, and `responses_retry` named
   `error_kind="unexpected_status" http_status_code=503`. Not seen from the real service.
+- **Why Koloft stops a run on the model every account takes too:** every real wait
+  measured so far was 300 s or more (§41: 302–374 s in 8 runs), longer than Assist's
+  15–30 s, so waiting would only give the same empty answer later.
 - **An answer under `--json`.** A real run (ChatGPT login copied with a dummy refresh
   token, the default model) ended `{"type":"item.completed","item":{"id":"item_0",
   "type":"agent_message","text":"pong","phase":"final_answer"}}`, then
@@ -6263,6 +6271,6 @@ Responses server; one run per cell.
   `gpt-6-luna` run answered; the whole job took under a second.
 
 Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (the
-`--json` argv, the answer from the last `agent_message`, `saysItsModelIsAtCapacity`), and
+`--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
 `koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
 runs it once more on the model every account takes.

@@ -4,6 +4,7 @@ import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
 import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { parsedLines } from '@agents/kit/main/usageLines'
 import { textOrNull } from '../../../main/mcpServers'
 
 // CODEX§15 CODEX§43
@@ -26,26 +27,13 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
 ]
 
 // CODEX§43
-function lastAgentMessage(stdout: string): string | null {
-  let text: string | null = null
-  for (const line of stdout.split('\n')) {
-    try {
-      const event = JSON.parse(line) as {
-        type?: unknown
-        item?: { type?: unknown; text?: unknown }
-      }
-      if (
-        event.type === 'item.completed' &&
-        event.item?.type === 'agent_message' &&
-        typeof event.item.text === 'string'
-      )
-        text = event.item.text
-    } catch {
-      continue
-    }
-  }
-  return text
-}
+const lastAgentMessage = (stdout: string): string | null =>
+  parsedLines(stdout).findLast(
+    (e) =>
+      e?.type === 'item.completed' &&
+      e.item?.type === 'agent_message' &&
+      typeof e.item.text === 'string'
+  )?.item.text ?? null
 
 // CODEX§15
 export const codexOneShot: AgentOneShot = {
@@ -54,7 +42,8 @@ export const codexOneShot: AgentOneShot = {
   answerFrom: lastAgentMessage,
   saysItHasNoSuchModel: /model is not supported/,
   // CODEX§43
-  saysItsModelIsAtCapacity: /^\{"type":"error","message":"[^\n]*Selected model is at capacity/m
+  stdoutSaysItsModelIsAtCapacity:
+    /^\{"type":"error","message":"[^\n]*Selected model is at capacity/m
 }
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm

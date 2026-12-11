@@ -94,7 +94,7 @@ export const claudeOneShot: AgentOneShot = {
   answerFrom: (stdout) => stdout,
   // CC§9
   saysItHasNoSuchModel: /issue with the selected model/,
-  saysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 export const claudeCatalog: AgentCatalog = {

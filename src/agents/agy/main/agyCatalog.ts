@@ -44,7 +44,7 @@ export const agyOneShot: AgentOneShot = {
   answerFrom: agyResponse,
   // AGY§21
   saysItHasNoSuchModel: /invalid model selection/,
-  saysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 // AGY§30
