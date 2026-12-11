@@ -59,6 +59,14 @@ export const agyRename = (
   title: string
 ): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
 
+export const agyCancelStep = (
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  stepIndex: number
+): Promise<boolean> =>
+  callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
+
 export async function agyConversationTitle(
   machine: Machine,
   conversationId: string

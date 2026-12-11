@@ -61,6 +61,14 @@ function cleanHistory(raw: unknown): HistoryLine[] {
         line.count = 1
       }
     }
+    const waiting = item.runsStillWaiting
+    if (
+      state === 'skipped' &&
+      typeof waiting === 'number' &&
+      Number.isInteger(waiting) &&
+      waiting >= 1
+    )
+      line.runsStillWaiting = waiting
     if (typeof item.worktree === 'string' && isValidWorktreeName(item.worktree)) {
       line.worktree = item.worktree
     }

@@ -502,6 +502,7 @@ These are the slots, values, facts and agent flags in use today:
 |---|---|---|
 | slot | `session` | Sessions core and Discord; the prompt every session gets |
 | slot | `session-opening` | Browser control; half a sentence in the session prompt |
+| slot | `session-ending-a-turn` | Sessions core; the part `koloftPrompt` adds after the session prompt, telling the session to end every turn asking the owner what comes next, for an agent that answers yes to `endsEachTurnAskingWhenTold`; left out for a session another session or a scheduled task started |
 | slot for each agent | `session-helper-rules` | listed by Sessions core, filled by each agent; the numbered rules of the session prompt for handing work to a helper, which name the agent's own tools for it |
 | slot for each agent | `session-questions` | listed by Sessions core, filled by each agent; the session prompt's part on asking the owner with the agent's question tool, empty for an agent that needs none |
 | slot for each agent | `session-send-left-to-its-own-tool` | listed by Sessions core, filled by each agent; the first sentence of what `koloft session send` answers a caller whose own tool reaches the target, empty for an agent whose sessions do not talk to each other with a tool of their own |
@@ -556,6 +557,8 @@ These are the slots, values, facts and agent flags in use today:
 | agent flag | `passedOnMessageShowsAsFromAnotherSession` | each agent's manifest; a message another program passes into the session shows there as a message from another session |
 | agent flag | `commandsItRunsCanHaveATerminalOfTheirOwn` | each agent's manifest; a command the model runs can have a terminal of its own, which is not the owner's. Passwords and sign-in names these agents in its sentence on when sudo asks |
 | agent flag | `runsCommandsInASandboxWhereSudoCannotStart` | each agent's manifest; unless told otherwise the agent runs the model's commands in a sandbox, and sudo cannot start in it. Passwords and sign-in names these agents in its sentence on the sandbox |
+| agent flag | `endsEachTurnAskingWhenTold` | each agent's manifest; told in its prompt to end every turn asking the owner what comes next, the model does so, and leaves it out when the turn's message came from Koloft or another session. Sessions core picks `session-ending-a-turn` by it |
+| agent flag | `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` | each agent's manifest; a task that ends telling the model to ask the owner what only the owner can decide makes it ask then, and not when nothing needs deciding or the task says not to ask. Scheduled tasks end a "Close it" run's first message with that sentence for these agents |
 | agent flag | `questionToolTakesNoOptionDescriptions` | each agent's manifest; the agent's question tool takes no description for an option. Todo names these agents in its rule on writing a question's options |
 | fact | `discord-bound` | Discord's code, when Discord has a bound channel; it reaches the butler's prompt through the butler's `roleFacts` |
 

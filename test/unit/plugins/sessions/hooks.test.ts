@@ -78,7 +78,12 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return {
+    ...envOutsideATab(),
+    TMPDIR: base,
+    ...extraEnv,
+    PATH: `${stubBin}:${process.env.PATH}`
+  }
 }
 
 function fire(

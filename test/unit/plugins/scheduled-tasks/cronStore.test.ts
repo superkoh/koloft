@@ -201,11 +201,11 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
     expect(history[1].worktree).toBe('nightly-260902-2100')
   })
 
-  it('keeps count and until on a folding line only, and a note on any line', () => {
+  it('keeps count and until on a folding line only, how many runs still waited on a skipped line only, and a note on any line', () => {
     const lines = one({
       history: [
-        { dueAt: 6, state: 'missed', count: 85, until: 9 },
-        { dueAt: 5, state: 'skipped', count: 3, until: 9 },
+        { dueAt: 6, state: 'missed', count: 85, until: 9, runsStillWaiting: 3 },
+        { dueAt: 5, state: 'skipped', count: 3, until: 9, runsStillWaiting: 3 },
         { dueAt: 4, state: 'skipped', count: 0, until: 9 },
         {
           dueAt: 3,
@@ -219,7 +219,13 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
       ]
     })?.history as HistoryLine[]
     expect(lines[0]).toEqual({ dueAt: 6, state: 'missed', count: 85, until: 9 })
-    expect(lines[1]).toEqual({ dueAt: 5, state: 'skipped', count: 3, until: 9 })
+    expect(lines[1]).toEqual({
+      dueAt: 5,
+      state: 'skipped',
+      count: 3,
+      until: 9,
+      runsStillWaiting: 3
+    })
     expect(lines[2]).toEqual({ dueAt: 4, state: 'skipped', count: 1 })
     expect(lines[3]).toEqual({
       dueAt: 3,
