@@ -427,9 +427,12 @@ export function makeBatch({
       return { ok: false, why }
     }
     // ADR-0056
-    const ci = await github.lastFinishedCi(base)
-    if (ci?.conclusion === 'failure')
-      ciNote = `The last finished CI run on ${base} failed (${ci.url}). Tell the owner.`
+    const ci = await github.lastFinishedCi(base).catch((error) => {
+      log(`! Could not check the last CI run on ${base}: ${error.message}`)
+      return null
+    })
+    if (ci?.conclusion && ci.conclusion !== 'success')
+      ciNote = `The last finished CI run on ${base} did not pass (${ci.conclusion}): ${ci.url}. Tell the owner.`
     const baseHead = await fetchBase()
     await ledger({
       kind: LEDGER_KIND.batchStart,

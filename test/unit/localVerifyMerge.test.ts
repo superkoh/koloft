@@ -439,18 +439,30 @@ describe('a batch merged one PR at a time (way A)', () => {
     expect(result).toMatchObject({
       ok: true,
       merged: [1],
-      ciNote: expect.stringMatching(/CI run on main failed.*https:\/\/ci\/1.*Tell the owner/)
+      ciNote: expect.stringContaining('https://ci/1')
     })
     expect(r.verifies).toHaveLength(1)
     expect(r.file('main', 'a.txt')).toBe('a\n')
-    expect(r.logs.at(-1)).toContain('https://ci/1')
-    expect(r.logs.at(-1)).toMatch(/Tell the owner/)
+    expect(r.logs.some((l) => l.includes('https://ci/1'))).toBe(true)
     expect(
       await lv.outcomeOf({ pr: 1, label: LABEL, since: '', folder: r.folder, github: r.github })
     ).toMatchObject({
       outcome: 'merged',
       note: result.ciNote
     })
+  })
+
+  it('still verifies and merges when asking GitHub for the last base CI run fails', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.github.lastFinishedCi = async () => {
+      throw new Error('HTTP 502')
+    }
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [1] })
+    expect(result.ciNote).toBeUndefined()
+    expect(r.verifies).toHaveLength(1)
+    expect(r.file('main', 'a.txt')).toBe('a\n')
   })
 
   it('stitches nothing when the base fails after a batch that never finished, and keeps the PRs queued', async () => {

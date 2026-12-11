@@ -50,10 +50,9 @@ without stopping the merge.
 - Skipping a lone PR's verification on the push hook's checks: they run on the files
   on disk, uncommitted ones too, leave no record, and run no unit test, the bulk of the
   verification (162 of 172 s on a lone PR).
-- Stopping the merger when `main`'s CI is red: GitHub marks a run that never got a
-  macOS runner as failed, blocking batches already verified on this Mac; the merger
-  reports the red run and still merges, stopping only when `main` fails `local-verify`
-  itself.
+- Stopping the merger when `main`'s CI is red: spurious CI failures (such as no macOS
+  runner or timing) would block batches already verified on this Mac; the merger reports
+  the red run and still merges, stopping only when `main` fails `local-verify` itself.
 
 **The merger** (`--merge`):
 - One merger per Mac, held by a lock that names its process, so a dead merger frees it
