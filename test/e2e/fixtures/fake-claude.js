@@ -1823,6 +1823,14 @@ function handleLine(line) {
         ...call,
         tool_response: { stdout: out, stderr: err }
       })
+      append([
+        {
+          type: 'assistant',
+          timestamp: new Date().toISOString(),
+          message: { role: 'assistant', content: [{ type: 'text', text: `Ran ${command}.` }] },
+          cwd
+        }
+      ])
       fireHook('stop', { hook_event_name: 'Stop' })
       process.stdout.write(`[fake-claude] ran ${command}\r\n> `)
     })
