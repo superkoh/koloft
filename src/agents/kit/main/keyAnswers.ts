@@ -125,8 +125,11 @@ export class KeyAnswers {
       if (this.onItsWay(tab)) return { refused: 'on-its-way' }
       s.answered(reply)
       const key = yesOrNo(reply) === 'yes' ? this.keys.yes : this.keys.no
-      await this.pressOnce(tab, () => this.press(s, [key]))
-      return takenAfterTheNoKey(reply)
+      const stillWanted = (): boolean => openAsk()?.id === ask.id
+      const pressed = await this.pressOnce(tab, () => this.press(s, [key], stillWanted))
+      if (pressed || stillWanted()) return takenAfterTheNoKey(reply)
+      s.answered('')
+      return { refused: 'not-this-ask' }
     }
     if (!ask) return { refused: s.awaitsInput() ? 'cannot-answer-this-kind' : 'no-ask' }
     const refuses = refusesTheQuestions(ask.questions, reply)

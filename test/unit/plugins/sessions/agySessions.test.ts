@@ -986,6 +986,35 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(pty.type).not.toHaveBeenCalled()
   })
 
+  it('a question answered through the API keeps the next ask that came while the answer was on its way', async () => {
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which fruit?', options: [{ id: 'a', text: 'Apple' }] }]
+      }
+    })
+    const id = await boundTab()
+    say(id, state('blocked', `:kind=question:msg=${b64('Which fruit?')}`))
+    await vi.waitFor(() => expect(sessions['runs'].get(id)?.waiting?.pending).toBeDefined())
+    let letTheAnswerIn!: () => void
+    fake.interactionHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
+    const answering = sessions.answer(id, '1')
+    await vi.waitFor(() => expect(sent('HandleCascadeUserInteraction')).toHaveLength(1))
+    fake.trajectory = waitingStep({
+      askQuestion: {
+        questions: [{ question: 'Which size?', options: [{ id: 's', text: 'Small' }] }]
+      }
+    })
+    say(id, state('working'))
+    say(id, state('blocked', `:kind=question:msg=${b64('Which size?')}`))
+    await vi.waitFor(() =>
+      expect(sessions.openQuestion(id)?.questions[0].question).toBe('Which size?')
+    )
+    letTheAnswerIn()
+    expect(await answering).toEqual({ taken: 'now' })
+    expect(sessions.openQuestion(id)?.questions[0].question).toBe('Which size?')
+  })
+
   it('answers a question through the API when the answer comes while Koloft is still reading the question from the API', async () => {
     fake.apiAnswers = true
     fake.trajectoryHeldUntil = new Promise((resolve) => (fake.letTheTrajectoryGo = resolve))

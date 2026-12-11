@@ -3359,7 +3359,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run: AgyRun,
     send: (api: AgyApi, pending: PendingInteraction) => Promise<unknown> | undefined
   ): Promise<boolean> {
-    const pending = run.waiting?.pending
+    const answered = run.waiting
+    const pending = answered?.pending
     const sent = pending && run.api ? send(run.api, pending) : undefined
     const viaApi = sent
       ? await sent.then(
@@ -3367,7 +3368,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           () => false
         )
       : false
-    if (viaApi) run.waiting = undefined
+    if (viaApi && run.waiting === answered) run.waiting = undefined
     return viaApi
   }
 
