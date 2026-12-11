@@ -20,7 +20,8 @@ An agent's own `gh pr merge` meets a hook first (ADR-0053) that names what is mi
 the command to hand the PR in; when GitHub does not answer it in five seconds it lets
 the command through, since the ruleset still stops it. CI runs only on pushes to
 `main`, after the merge, as the one run on a clean machine and the oldest Node the app
-supports; the run going is never cancelled, and the merger and the hook report a red one.
+supports; the run going is never cancelled, and the merger and the hook report a red one
+without stopping the merge.
 **Rejected**:
 - Keeping the wait for branch CI and `--admin`: slow, and it skips "up to date".
 - Each PR verified on its own: at about ten minutes each, 40 a day is seven hours, and
@@ -49,6 +50,10 @@ supports; the run going is never cancelled, and the merger and the hook report a
 - Skipping a lone PR's verification on the push hook's checks: they run on the files
   on disk, uncommitted ones too, leave no record, and run no unit test, the bulk of the
   verification (162 of 172 s on a lone PR).
+- Stopping the merger when `main`'s CI is red: GitHub marks a run that never got a
+  macOS runner as failed, blocking batches already verified on this Mac; the merger
+  reports the red run and still merges, stopping only when `main` fails `local-verify`
+  itself.
 
 **The merger** (`--merge`):
 - One merger per Mac, held by a lock that names its process, so a dead merger frees it

@@ -80,6 +80,7 @@ export function makeBatch({
   const ledger = (entry) => appendLedger(entry, { cwd: dir, run, now })
   const g = (args) => git(run, dir, args)
   let batchId = null
+  let ciNote = null
   const resolved = new Map()
 
   async function fetchBase() {
@@ -101,7 +102,11 @@ export function makeBatch({
 
   function settle(p, outcome, why = null) {
     resolved.set(p.number, outcome)
-    recordResult(folder, { pr: p.number, outcome, why, batch: batchId }, now())
+    recordResult(
+      folder,
+      { pr: p.number, outcome, why, ...(ciNote && { note: ciNote }), batch: batchId },
+      now()
+    )
     if (outcome === OUTCOME.merged || outcome === OUTCOME.rejected) dropHanded(folder, p.number)
   }
 
@@ -404,6 +409,7 @@ export function makeBatch({
 
   return async function runBatch({ id }) {
     batchId = id
+    ciNote = null
     const checked = await recoverOpenBatches()
     const noteBase = (outcome) =>
       checked && ledger({ kind: LEDGER_KIND.batchEnd, batch: id, outcome, baseVerified: checked })
@@ -413,16 +419,17 @@ export function makeBatch({
       await noteBase('nothing queued')
       return { ok: checked?.ok !== false, merged: [] }
     }
-    const ci = checked?.ok === false ? null : await github.lastFinishedCi(base)
-    if (checked?.ok === false || ci?.conclusion === 'failure') {
-      const why = ci
-        ? `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
-        : `${base} at ${checked.head} fails local-verify; fix ${base} first.`
+    if (checked?.ok === false) {
+      const why = `${base} at ${checked.head} fails local-verify; fix ${base} first.`
       log(`!!! ${why}`)
       for (const p of queued) settle(p, OUTCOME.stopped, why)
       await noteBase('stopped')
       return { ok: false, why }
     }
+    // ADR-0056
+    const ci = await github.lastFinishedCi(base)
+    if (ci?.conclusion === 'failure')
+      ciNote = `The last finished CI run on ${base} failed (${ci.url}). Tell the owner.`
     const baseHead = await fetchBase()
     await ledger({
       kind: LEDGER_KIND.batchStart,
@@ -472,6 +479,7 @@ export function makeBatch({
       ...(checked && { baseVerified: checked }),
       ...halted
     })
-    return { ok: outcome === 'done', merged, rejected, halted }
+    if (ciNote) log(`! ${ciNote}`)
+    return { ok: outcome === 'done', merged, rejected, halted, ...(ciNote && { ciNote }) }
   }
 }

@@ -12,7 +12,7 @@ type Step = { name: string; ran: boolean; ok: boolean; failure?: string }
 type Verified = { ok: boolean; head: string; ms: number; steps: Step[] }
 type E2e = { specs: string[]; mustRun: boolean; reason?: string }
 type LedgerEntry = { kind: string; [k: string]: unknown }
-type BatchResult = { ok: boolean; merged: number[]; rejected: number[] }
+type BatchResult = { ok: boolean; merged: number[]; rejected: number[]; ciNote?: string }
 type Pr = {
   number: number
   headRefName: string
@@ -85,7 +85,18 @@ const lv = untyped as {
     h: { pr: number; head: string; specs?: string[]; reason?: string }
   ) => void
   readHanded: (folder: string, pr: number) => { head: string; specs?: string[] } | null
-  latestResult: (folder: string, pr: number, since: string) => { outcome: string } | null
+  latestResult: (
+    folder: string,
+    pr: number,
+    since: string
+  ) => { outcome: string; note?: string } | null
+  outcomeOf: (o: {
+    pr: number
+    label: string
+    since: string
+    folder: string
+    github: Github
+  }) => Promise<{ outcome: string; why?: string | null; note?: string } | null>
   SKIP_CI: string
 }
 
@@ -142,6 +153,7 @@ function rig() {
   const records = new Map<number, object>()
   const verifies: string[] = []
   const e2eRuns: string[][] = []
+  const logs: string[] = []
   let ci: { conclusion: string; url: string } | null = null
   let afterMerge: (n: number) => void = () => {}
   let duringVerify: () => void = () => {}
@@ -251,7 +263,7 @@ function rig() {
         e2eRuns.push(specs)
         return { why: e2eFailure(_d) }
       },
-      log: () => {}
+      log: (s) => logs.push(s)
     })({ id: `batch-${Date.now()}` })
   }
 
@@ -266,6 +278,7 @@ function rig() {
     comments,
     verifies,
     e2eRuns,
+    logs,
     github,
     run,
     verifyDir,
@@ -418,14 +431,26 @@ describe('a batch merged one PR at a time (way A)', () => {
     expect(result).toMatchObject({ ok: true, merged: [2], rejected: [1] })
   })
 
-  it('stops before stitching anything when the last finished CI run on the base failed', async () => {
+  it('still verifies and merges when the last finished CI run on the base failed, and reports the red run in the result', async () => {
     const r = rig()
     r.openPr(1, { 'a.txt': 'a\n' })
     r.setCi({ conclusion: 'failure', url: 'https://ci/1' })
     const result = await r.runBatch()
-    expect(result.ok).toBe(false)
-    expect(r.verifies).toEqual([])
-    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
+    expect(result).toMatchObject({
+      ok: true,
+      merged: [1],
+      ciNote: expect.stringMatching(/CI run on main failed.*https:\/\/ci\/1.*Tell the owner/)
+    })
+    expect(r.verifies).toHaveLength(1)
+    expect(r.file('main', 'a.txt')).toBe('a\n')
+    expect(r.logs.at(-1)).toContain('https://ci/1')
+    expect(r.logs.at(-1)).toMatch(/Tell the owner/)
+    expect(
+      await lv.outcomeOf({ pr: 1, label: LABEL, since: '', folder: r.folder, github: r.github })
+    ).toMatchObject({
+      outcome: 'merged',
+      note: result.ciNote
+    })
   })
 
   it('stitches nothing when the base fails after a batch that never finished, and keeps the PRs queued', async () => {
