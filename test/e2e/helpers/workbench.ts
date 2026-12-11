@@ -613,17 +613,37 @@ function declinedQuestionIn(
   return declined && asked.get(declined.tool_use_id)
 }
 
+const CLAUDE_TOOL_INTERRUPT = '[Request interrupted by user for tool use]'
+
+function isToolInterrupt(record: TranscriptRecord): boolean {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (part: { type?: string; text?: unknown }) =>
+        part?.type === 'text' && part.text === CLAUDE_TOOL_INTERRUPT
+    )
+  )
+}
+
 // CC§2 CC§14 CC§21 CC§37
 export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
   const ended: string[] = []
   let lastReply = ''
   let stopWasBlocked = false
   const asked = new Map<string, string>()
+  let declinedBeforeItsInterrupt: string | undefined
   for (const record of jsonlRecords(jsonl)) {
     for (const [id, question] of questionsAskedIn(record)) asked.set(id, question)
     const declined = declinedQuestionIn(record, asked)
     if (declined !== undefined) {
-      ended.push(lastReply || declined)
+      declinedBeforeItsInterrupt = declined
+      continue
+    }
+    const questionWasDeclined = declinedBeforeItsInterrupt
+    declinedBeforeItsInterrupt = undefined
+    if (questionWasDeclined !== undefined && isToolInterrupt(record)) {
+      ended.push(lastReply || questionWasDeclined)
       continue
     }
     if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string')

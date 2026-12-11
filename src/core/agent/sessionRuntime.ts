@@ -62,6 +62,7 @@ export interface TurnOverEdge {
 interface RuntimeEntry extends StatusSignals {
   status?: SessionStatus
   since: number
+  turnSince: number
   wakeupPending: boolean
   toldToCheck: Set<string>
   compactingFrom?: { turn: Turn; heldByBackground: boolean }
@@ -101,6 +102,10 @@ export class SessionRuntime extends EventEmitter<{
     return this.entries.get(tabId)?.since ?? 0
   }
 
+  turnSince(tabId: string): number {
+    return this.entries.get(tabId)?.turnSince ?? 0
+  }
+
   isHeldByBackground(tabId: string): boolean {
     const e = this.entries.get(tabId)
     return !!e && e.turn === 'ended' && e.heldByBackground
@@ -110,6 +115,7 @@ export class SessionRuntime extends EventEmitter<{
     const e = this.entry(tabId)
     const wasOver = this.turnOver(tabId)
     e.compactingFrom = undefined
+    if (e.turn !== turn) e.turnSince = Date.now()
     e.turn = turn
     e.heldByBackground = heldByBackground
     e.restingSince = undefined
@@ -206,6 +212,7 @@ export class SessionRuntime extends EventEmitter<{
         heldByBackground: false,
         background: [],
         since: 0,
+        turnSince: 0,
         wakeupPending: false,
         toldToCheck: new Set()
       }
