@@ -3,7 +3,7 @@ import { AGY_INSTALLER_URL } from '../shared/agyInstaller'
 
 // AGY§3
 export const MIN_AGY_VERSION = '1.4.0'
-export const TESTED_AGY_LINE = '1.4'
+export const TESTED_AGY_LINE = '1.5'
 
 export const AGY_UPDATE_TIMEOUT_MS = 5 * 60_000
 

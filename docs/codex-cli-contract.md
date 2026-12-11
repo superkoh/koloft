@@ -4259,6 +4259,17 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   is in progress"), the box is emptied, and nothing runs afterwards. `/compact` then Tab
   instead of CR queues it inside the TUI (nothing on the wire) and it runs right after
   the turn.
+- **On a remote tab the TUI can still count its task as running more than a second after
+  Koloft has seen `turn/completed`** (2026-12-11, Codex CLI 0.169.0 on the Docker lab
+  machine behind the jump host, a stand-in Responses server, the TUI in tmux there with
+  `--remote` through Koloft on the Mac; E-SSH-58 run 11 times with a wait for Koloft's
+  turn to read over). Twice, `/new` typed right after Koloft read the turn over and CR
+  sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
+  one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
+  55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
+  "Worked for …" line yet; that line came after the refusal. With a wait for that line
+  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
+  or inside the TUI is not probed yet, and a local tab was not measured.
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
   CR showed "Unrecognized command '/co'" and sent nothing; `/compact`, Esc, CR and
