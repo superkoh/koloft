@@ -114,12 +114,13 @@ async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
   return (await row.getAttribute('data-tab-id'))!
 }
 
-async function toldOnceAndNotAgain(told: () => number): Promise<void> {
-  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
+const KEYS_READ_APART_MS = 80
+
+async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number): Promise<void> {
+  await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+  expect(told()).toBeGreaterThan(0)
   await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
-  const afterTheNudgedTurn = told()
-  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
-  expect(told()).toBe(afterTheNudgedTurn)
+  expect(notedCount()).toBe(2)
 }
 
 const doesATurnThatEndsAsUsual = (page: Page, tabId: string): Promise<void> =>
@@ -242,7 +243,7 @@ test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session that finished a turn and is left alone is told to ask the owner with its own question tool; the turn in which it only answers that with words brings no second nudge`, async ({
+    test(`a ${backend} session that finished a turn and is left alone is told to ask the owner with its own question tool; when it only answers with words it is told one more time and then left alone`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -252,8 +253,69 @@ test.describe(() => {
         const page = await app.firstWindow()
         await waitBooted(page)
         const tabId = await startLocalTab(page, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
         await doesATurnThatEndsAsUsual(page, tabId)
-        await toldOnceAndNotAgain(() => timesToldToAsk(backend, env.home))
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(backend, env.home),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      asksWhenKoloftSpeaks(env.home, backend)
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        const row = wsRows(page, 'ws-a').first()
+        const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        if (backend === 'claude')
+          await expect
+            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+            .toContain('dialog on screen')
+        expect(nudgesSent()).toBe(1)
+        expect(timesToldToAsk(backend, env.home)).toBeGreaterThan(0)
+
+        const answerKeys =
+          backend === 'claude'
+            ? ['\x1b[B', '\x1b[B', 'just explain', '\r']
+            : backend === 'codex'
+              ? ['\t', 'just explain', '\r']
+              : ['1']
+        for (const key of answerKeys) {
+          await typeInto(page, tabId, key)
+          await page.waitForTimeout(KEYS_READ_APART_MS)
+        }
+        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        if (backend === 'claude')
+          await expect
+            .poll(
+              () => terminalText(page, tabId).then((t) => t.split('dialog on screen').length - 1),
+              {
+                timeout: 15_000
+              }
+            )
+            .toBe(2)
+
+        await typeInto(page, tabId, '\x1b')
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(nudgesSent()).toBe(2)
       } finally {
         await quitAndClose(app)
       }
@@ -511,7 +573,7 @@ test.describe(() => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session on another machine that finished a turn and is left alone is told there to ask the owner with its own question tool, and not a second time after it only answers with words`, async ({
+    test(`a ${backend} session on another machine that finished a turn and is left alone is told there to ask the owner with its own question tool, and at most twice when it only answers with words`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -519,8 +581,12 @@ test.describe(() => {
       const { app, page } = await launchWithRemote(env)
       try {
         const tabId = await startRemoteTab(page, env, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
         await doesATurnThatEndsAsUsual(page, tabId)
-        await toldOnceAndNotAgain(() => timesToldToAsk(backend, machineHome(env)))
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(backend, machineHome(env)),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
       } finally {
         await quitAndClose(app)
       }
@@ -562,7 +628,7 @@ test.describe(() => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of EVERY_TAB_KIND)
-    test(`a ${kindName(kind)} session another session started, left alone after a turn the owner typed into it, is told to send its result to that session rather than to ask the owner, leaves the owner no red dot, and is not told a second time`, async ({
+    test(`a ${kindName(kind)} session another session started, left alone after a turn the owner typed into it, is told to send its result to that session rather than to ask the owner, leaves the owner no red dot, and is told at most twice when it does not report`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -588,21 +654,77 @@ test.describe(() => {
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
         const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
         const home = kind.remote ? machineHome(env) : env.home
 
         await doesATurnThatEndsAsUsual(page, helperTab)
-        await toldOnceAndNotAgain(() =>
-          timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
+        await toldTwiceAndNotAgain(
+          () => timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId }),
+          () => timesNoted(env, helperSessionId, 'told to report to its starter')
         )
         await expect(starterRow).toHaveClass(/\bactive\b/)
-        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
         const noted = notedOf(env, helperSessionId)
         expect(noted('told to report to its starter')).toBe(true)
+        expect(noted('not told: it-answered-a-nudge-without-reporting')).toBe(true)
         expect(noted('told to ask the owner')).toBe(false)
         expect(await markOfTab(page, helperTab)).toMatchObject({ kind: 'turn-done' })
         await expect(
           page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
         ).toHaveCount(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session another session started that really sends its result back when told to report is not told a second time`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await ownerWatchesTheWindow(app, env)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const home = kind.remote ? machineHome(env) : env.home
+        const reportCmd =
+          kind.backend === 'claude'
+            ? `/run koloft session send ${starterSessionId} all done`
+            : `/koloft session send ${starterSessionId} all done`
+        fs.writeFileSync(path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`), reportCmd)
+
+        await doesATurnThatEndsAsUsual(page, helperTab)
+        const told = (): number =>
+          timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
+        const noted = notedOf(env, helperSessionId)
+        await expect
+          .poll(() => noted('not told: it-reported-to-its-starter'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBe(true)
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(told()).toBeGreaterThan(0)
+        expect(timesNoted(env, helperSessionId, 'told to report to its starter')).toBe(1)
       } finally {
         await quitAndClose(app)
       }
@@ -1178,9 +1300,11 @@ test.describe(() => {
         expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(0)
 
         await row.click()
-        await toldOnceAndNotAgain(() => timesToldToAsk(kind.backend, home))
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(kind.backend, home),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
         expect(timesNoted(env, sessionId, 'woke without having asked')).toBe(1)
-        expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(1)
       } finally {
         await quitAndClose(second.app)
       }

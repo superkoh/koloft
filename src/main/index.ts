@@ -4748,7 +4748,7 @@ function registerIpc(): void {
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
-    if (typesWords(data)) wordsTypedAt.set(live, now)
+    if (typesWords(data) && !asksTheOwner(live)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
   })
   ipcMain.handle(
