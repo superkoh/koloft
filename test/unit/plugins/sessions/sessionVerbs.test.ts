@@ -1341,11 +1341,22 @@ describe('koloft session send', () => {
     expect(h.reportedToStarter).toEqual([])
 
     expect((await h.verb(['send', 'me-session', 'result'], from('new-tab'))).exit).toBe(0)
-    expect(h.reportedToStarter).toContain('new-tab')
+    expect(h.reportedToStarter).toEqual(['new-tab'])
 
     h.reportedToStarter.length = 0
     h.sentItself('me', 'new-tab-session')
     expect(h.reportedToStarter).toEqual(['new-tab'])
+
+    const codexChild = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const h2 = harness(codexChild, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await h2.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await h2.verb(['send', 'me', 'by-tab'], from('new-tab'))).exit).toBe(0)
+    expect(h2.reportedToStarter).toEqual(['new-tab'])
   })
 
   it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {

@@ -213,7 +213,10 @@ function openSessionLines(
   })
 }
 
-function peerNamesOf(d: SessionVerbDeps, placed: PlacedRow[]): Promise<(string | null)[]> {
+function peerNamesOf(
+  d: Pick<SessionVerbDeps, 'peerNames'>,
+  placed: PlacedRow[]
+): Promise<(string | null)[]> {
   const nameOf = d.peerNames()
   return Promise.all(placed.map((p) => (p.live ? nameOf(p.live) : null)))
 }
@@ -382,7 +385,7 @@ export interface SessionVerbDeps extends Pick<
   asking(tabId: string): boolean
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
-  reportedToStarter?(tabId: string): void
+  reportedToStarter(tabId: string): void
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -785,7 +788,9 @@ interface NamedRows {
   names: (string | null)[]
 }
 
-async function allRows(d: SessionVerbDeps): Promise<NamedRows> {
+type RowLookupDeps = Pick<SessionVerbDeps, 'sidebar' | 'allSessions' | 'peerNames'>
+
+async function allRows(d: RowLookupDeps): Promise<NamedRows> {
   const all = placedRows(d.sidebar(), d.allSessions())
   return { all, names: await peerNamesOf(d, all) }
 }
@@ -794,11 +799,11 @@ function namesARow({ all, names }: NamedRows, ref: string): boolean {
   return matchRow(all, ref, names) !== null
 }
 
-async function findRow(d: SessionVerbDeps, verb: string, ref: string): Promise<Parsed<PlacedRow>> {
+async function findRow(d: RowLookupDeps, verb: string, ref: string): Promise<Parsed<PlacedRow>> {
   return findAmong(await allRows(d), verb, ref)
 }
 
-export async function findSessionRow(d: SessionVerbDeps, ref: string): Promise<Parsed<PlacedRow>> {
+export async function findSessionRow(d: RowLookupDeps, ref: string): Promise<Parsed<PlacedRow>> {
   const { all, names } = await allRows(d)
   return matchRow(all, ref, names) ?? fail(noSuchSession(ref))
 }
@@ -1035,12 +1040,10 @@ export function sessionVerb(d: SessionVerbDeps): {
         (target.tabId !== undefined && starter.tabId === target.tabId))
     )
   }
-  const sentItself = (toTab: string, fromSessionId: string): void => {
+  const markSentItself = (toTab: string, fromSessionId: string): SessionInfo | undefined => {
     const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
-    if (sender && openStarterOf(sender.tabId)?.tabId === toTab) {
-      starterTurns.reportedToItsStarter(sender.tabId)
-      d.reportedToStarter?.(sender.tabId)
-    }
+    const toStarter = !!sender && openStarterOf(sender.tabId)?.tabId === toTab
+    if (toStarter) starterTurns.reportedToItsStarter(sender.tabId)
     // CC§14
     if (sender)
       void d
@@ -1050,6 +1053,11 @@ export function sessionVerb(d: SessionVerbDeps): {
           d.modeOf(sender.tabId)
         )
         .catch(() => false)
+    return toStarter ? sender : undefined
+  }
+  const sentItself = (toTab: string, fromSessionId: string): void => {
+    const sender = markSentItself(toTab, fromSessionId)
+    if (sender) d.reportedToStarter(sender.tabId)
   }
 
   // ADR-0031
@@ -1480,9 +1488,9 @@ export function sessionVerb(d: SessionVerbDeps): {
         repliesOwed.forgetSession(caller.tabId)
         const toTab = to.tabId
         const reply = await deliver('send', to, said, caller, false, () => {
-          if (toTab) sentItself(toTab, caller.session.sessionId)
+          if (toTab) markSentItself(toTab, caller.session.sessionId)
         })
-        if (reply.exit === 0 && isOpenStarter(caller.tabId, to)) d.reportedToStarter?.(caller.tabId)
+        if (reply.exit === 0 && isOpenStarter(caller.tabId, to)) d.reportedToStarter(caller.tabId)
         return reply
       }
       if (forTheOwner || matchOpen(open, ref) === null)
@@ -1492,9 +1500,9 @@ export function sessionVerb(d: SessionVerbDeps): {
       const sibling = openTarget(target.value)
       const toStarter = isOpenStarter(caller.tabId, sibling)
       const reply = await deliver('send', sibling, said, caller, false, () => {
-        if (toStarter) sentItself(target.value.tabId, caller.session.sessionId)
+        if (toStarter) markSentItself(target.value.tabId, caller.session.sessionId)
       })
-      if (toStarter && reply.exit === 0) d.reportedToStarter?.(caller.tabId)
+      if (toStarter && reply.exit === 0) d.reportedToStarter(caller.tabId)
       return reply
     }
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)

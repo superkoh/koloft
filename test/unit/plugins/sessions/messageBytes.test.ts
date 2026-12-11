@@ -682,6 +682,7 @@ async function stage(kind: Kind): Promise<Stage> {
     asking: () => false,
     closeTheQuestionOfANudge: async () => false,
     nothingCameAfterItsQuestionClosed: () => {},
+    reportedToStarter: () => {},
     send: tracked(messaging.forSessionVerbs.send),
     mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,
     press: tracked(messaging.forSessionVerbs.press),

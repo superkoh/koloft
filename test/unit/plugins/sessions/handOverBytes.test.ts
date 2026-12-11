@@ -334,6 +334,7 @@ async function bench(scene: Scene): Promise<Bench> {
     asking: () => false,
     closeTheQuestionOfANudge: async () => false,
     nothingCameAfterItsQuestionClosed: () => {},
+    reportedToStarter: () => {},
     send: async () => {
       throw new Error('no message is sent in this bench')
     },

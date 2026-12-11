@@ -631,6 +631,15 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(words).toContain('Ship it?\n- Yes\n- No')
   })
 
+  it('a session told to ask its closed question again that ends without asking is not switched to a generic next-step nudge', () => {
+    const { told, nudge, after } = world()
+    nudge.askAgain('t1', { question: 'Ship it?\n- Yes\n- No', itsOwn: true })
+    nudge.turnStarted('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+    after(10 * QUIET)
+    expect(told).toEqual([['t1', { ask: 'again', question: 'Ship it?\n- Yes\n- No' }]])
+  })
+
   it('a forgotten tab is neither counted nor remembered as nudged', () => {
     const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()

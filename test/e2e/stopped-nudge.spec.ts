@@ -259,43 +259,61 @@ test.describe(() => {
       }
     })
 
-  test('a session that asks after a nudge, gets the owner’s own words and only talks back is told to ask again, while pressing Esc on that question brings no further nudge', async ({
-    env
-  }) => {
-    nudgesAfter(env)
-    asksWhenKoloftSpeaks(env.home, 'claude')
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      const tabId = await startLocalTab(page, 'claude')
-      const row = wsRows(page, 'ws-a').first()
-      await doesATurnThatEndsAsUsual(page, tabId)
-      const dialogCount = async (): Promise<number> =>
-        (await terminalText(page, tabId)).split('dialog on screen').length - 1
-      await expect.poll(dialogCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(1)
-      expect(timesToldToAsk('claude', env.home)).toBe(1)
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      asksWhenKoloftSpeaks(env.home, backend)
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        const row = wsRows(page, 'ws-a').first()
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        if (backend === 'claude')
+          await expect
+            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+            .toContain('dialog on screen')
+        expect(timesToldToAsk(backend, env.home)).toBe(1)
 
-      for (const key of ['\x1b[B', '\x1b[B', 'just explain', '\r']) {
-        await typeInto(page, tabId, key)
-        await page.waitForTimeout(KEYS_READ_APART_MS)
+        const answerKeys =
+          backend === 'claude'
+            ? ['\x1b[B', '\x1b[B', 'just explain', '\r']
+            : backend === 'codex'
+              ? ['\t', 'just explain', '\r']
+              : ['1']
+        for (const key of answerKeys) {
+          await typeInto(page, tabId, key)
+          await page.waitForTimeout(KEYS_READ_APART_MS)
+        }
+        await expect
+          .poll(() => timesToldToAsk(backend, env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBe(2)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        if (backend === 'claude')
+          await expect
+            .poll(
+              () => terminalText(page, tabId).then((t) => t.split('dialog on screen').length - 1),
+              {
+                timeout: 15_000
+              }
+            )
+            .toBe(2)
+
+        await typeInto(page, tabId, '\x1b')
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(timesToldToAsk(backend, env.home)).toBe(2)
+      } finally {
+        await quitAndClose(app)
       }
-      await expect
-        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-        .toContain('Picked: just explain')
-      await expect.poll(dialogCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
-      expect(timesToldToAsk('claude', env.home)).toBe(2)
-
-      await typeInto(page, tabId, '\x1b')
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await new Promise((r) =>
-        setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-      )
-      expect(timesToldToAsk('claude', env.home)).toBe(2)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+    })
 
   test('the turn in which a session only answers the nudge with words rings no notification, and its row keeps the finished-turn mark', async ({
     env
@@ -647,9 +665,7 @@ test.describe(() => {
       }
     })
 
-  for (const kind of EVERY_TAB_KIND.filter(
-    (k) => k.backend === 'claude' || (k.backend === 'codex' && !k.remote)
-  ))
+  for (const kind of EVERY_TAB_KIND)
     test(`a ${kindName(kind)} session another session started that really sends its result back when told to report is not told a second time`, async ({
       env
     }) => {

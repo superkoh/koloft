@@ -77,6 +77,7 @@ export class StoppedNudge {
   private askedInItsTurn = new Set<string>()
   private workedInItsTurn = new Set<string>()
   private toldToReport = new Set<string>()
+  private toldToAskAgain = new Set<string>()
   private reportedInItsTurn = new Set<string>()
   private nudgedWithoutDoingIt = new Map<string, number>()
   private itsAskIsANudges = new Map<string, boolean>()
@@ -99,6 +100,7 @@ export class StoppedNudge {
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
     this.startedByANudge.delete(tabId)
     this.toldToReport.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
   }
@@ -190,8 +192,12 @@ export class StoppedNudge {
       this.d.note(tabId, 'not told: it-reported-to-its-starter')
       return { onlyAnsweredANudge }
     }
-    const ignoredTheNudge = inNudgedReportTurn ? !reported : onlyAnsweredANudge
-    if (ignoredTheNudge) {
+    if (inNudgedReportTurn || onlyAnsweredANudge) {
+      if (this.toldToAskAgain.has(tabId)) {
+        this.nudgedWithoutDoingIt.delete(tabId)
+        this.d.note(tabId, 'not told: it-answered-a-nudge-without-asking')
+        return { onlyAnsweredANudge }
+      }
       const tries = (this.nudgedWithoutDoingIt.get(tabId) ?? 0) + 1
       if (tries >= NUDGED_AT_MOST_WITHOUT_DOING_IT) {
         this.nudgedWithoutDoingIt.delete(tabId)
@@ -218,6 +224,7 @@ export class StoppedNudge {
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
     this.d.note(tabId, 'its question was closed for a message')
@@ -240,6 +247,7 @@ export class StoppedNudge {
     this.askedInItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.toldToReport.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
@@ -318,6 +326,8 @@ export class StoppedNudge {
     this.reportedInItsTurn.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
+    if ('ask' in nudge && nudge.ask === 'again') this.toldToAskAgain.add(tabId)
+    else this.toldToAskAgain.delete(tabId)
     const notTold = (): false => {
       if (this.toldAt.get(tabId) === at) this.toldAt.delete(tabId)
       return false
