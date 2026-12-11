@@ -13,6 +13,7 @@ import {
   buildMachinePackage,
   killSessionCmd,
   launchLine,
+  LEFT_TO_ANOTHER_TAB,
   renameSessionCmd,
   skillsFromMachineLine,
   tabScript,
@@ -1634,14 +1635,18 @@ cat "$p" >> "$L/prompt"
   })
 
   // ADR-0044
-  it('closing a tab taken back after a Koloft restart, before it ever reconnected, ends the session its agent runs in under the tab id it had before', () => {
-    const b = box(spec({ tabId: 'OLD' }))
-    startedByOld(b)
-    liveThere(b, 'k-sess1')
-    const kill = killThere(b, 'k-sess1')
+  it('closing a tab whose tracker still holds the name its agent left, which another tab’s session has taken since, ends the session under the name the agent wrote and says which name it left to the other tab', () => {
+    const b = box(spec())
+    liveThere(b, 'k-sess2')
+    fs.writeFileSync(path.join(b.tabs, 'T.tmux'), 'k-sess2')
+    resumedInTabX(b, 'k-sess1')
+    const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'T')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
     expect(kill.status).toBe(0)
-    expect(kill.stdout).toMatch(/k-sess1$/)
-    expect(sessionsLeft(b)).toEqual([])
+    expect(kill.stdout).toMatch(new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\nk-sess2$`))
+    expect(sessionsLeft(b)).toEqual(['k-sess1'])
   })
 
   // PLATFORM§35 ADR-0044 AGY§11

@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { execFileSync, spawnSync } from 'child_process'
 import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
-import { killSessionCmd, renameSessionCmd } from '../../src/main/remote/launch'
+import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
@@ -752,19 +752,24 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
       expect(fs.readFileSync(killed, 'utf8')).toBe(`k-${cleared}\n`)
     })
 
-    it("a kill that left the name before the /clear alone, as another tab's session holds it now, and ended the cleared one, leaves the other tab's conversation to be attached to", async () => {
-      const host = machine(
-        (cmd, opts) =>
-          cmd === killSessionCmd(tmux, undefined, 'pty-1')
-            ? Promise.resolve({ code: 0, stdout: Buffer.from(`k-${cleared}`), stderr: '' })
-            : runOnMachine(cmd, opts),
-        { alive: () => new Set([live, cleared]) }
-      )
+    it.each([
+      ['ended the cleared one', 0, `${LEFT_TO_ANOTHER_TAB}${tmux}\nk-${cleared}`],
+      ['found nothing else to end', 1, `${LEFT_TO_ANOTHER_TAB}${tmux}`]
+    ])(
+      "a kill that left the name before the /clear to another tab's session, and %s, leaves that tab's conversation to be attached to",
+      async (_what, code, stdout) => {
+        const host = machine(
+          (cmd, opts) =>
+            cmd === killSessionCmd(tmux, undefined, 'pty-1')
+              ? Promise.resolve({ code, stdout: Buffer.from(stdout), stderr: '' })
+              : runOnMachine(cmd, opts),
+          { alive: () => new Set([live, cleared]) }
+        )
 
-      expect(await host.tmux.end(tmux, 'pty-1')).toBeUndefined()
-      expect(await openedNext(host, live)).toBe('attach')
-      expect(await openedNext(host, cleared)).toBe('start')
-    })
+        expect(await host.tmux.end(tmux, 'pty-1')).toBeUndefined()
+        expect(await openedNext(host, live)).toBe('attach')
+      }
+    )
 
     it("an empty name file, caught mid-write, never sends tmux a kill with no name, which would end a session tmux picks: another tab's", async () => {
       const killed = tmuxWhoseOnlySessionIs(`k-${cleared}`)
