@@ -2033,6 +2033,63 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(runtime.turnOver(reattached.id)).toBe(true)
   })
 
+  // AGY§13
+  it('a remote tab shows a subagent and a background command started in one reply side by side after the turn, and each leaves the row when it ends', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const helper = {
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Role: 'Check the logs', Prompt: 'Read the logs and report' }
+    }
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+      { event: 'PostToolUse', input: { conversationId: A, stepIdx: 2, toolCall: helper } },
+      { event: 'SessionStart', input: { conversationId: CHILD } },
+      {
+        event: 'PreToolUse',
+        input: { conversationId: A, stepIdx: 3, toolCall: command('sleep 60') }
+      },
+      { event: 'PreInvocation', input: { conversationId: CHILD, invocationNum: 0 } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 1 } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: false } },
+      {
+        conversation_id: A,
+        agent_state: 'idle',
+        task_count: 1,
+        subagents: [{ name: 'self', role: 'Read the logs and report', status: 'running' }]
+      }
+    ])
+    const sleeping = {
+      id: `${A}/task-3`,
+      kind: 'command',
+      label: 'sleep 60',
+      state: 'working',
+      stoppable: true
+    }
+    expect(sessions.list()[0].background).toEqual([
+      { id: CHILD, kind: 'agent', label: 'Check the logs', state: 'working' },
+      sleeping
+    ])
+
+    mirrored(id, [
+      { event: 'Stop', input: { conversationId: CHILD, fullyIdle: true } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: false } }
+    ])
+    expect(sessions.list()[0].background).toEqual([sleeping])
+
+    mirrored(id, [
+      {
+        event: 'PostToolUse',
+        input: { conversationId: A, stepIdx: 3, toolCall: command('sleep 60') }
+      },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+    ])
+    expect(sessions.list()[0].background).toBeUndefined()
+  })
+
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [
