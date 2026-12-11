@@ -317,6 +317,42 @@
             </tbody>
           </table>
         </div>
+        <p id="background">
+          Click the <code>↻</code> or <code>⏸</code> mark and a card lists that work. A command the
+          session runs in the background, or a server it left listening, has its own button, such as
+          <code>Stop npm test</code>: one click ends that one command, and nothing else. The button
+          reads <code>Stopping …</code> until the command is gone; if it cannot be stopped, a note
+          under it says why. A helper agent, a monitor or a teammate gets no button; stop those in
+          the session. Every agent has the button, on your Mac and in a
+          <a href="../remote/">remote folder</a>. For Codex and Antigravity, only the session's own
+          commands have it, not those of a helper it started.
+        </p>
+        <p>
+          Some background commands only wait, say for a file that may never come. When the session's
+          turn is over and such a command has gone on like that for 30 minutes, Koloft sends the
+          session one message, starting with <code>(From Koloft:)</code>, that lists the commands
+          and asks it to check whether what each one waits for can still happen. The session stops
+          the ones that cannot. One it keeps moves under <code>⏸</code>, as
+          <code>waiting · …</code>, so the row no longer looks busy. Koloft does not ask again about
+          that command. How each agent counts the 30 minutes:
+        </p>
+        <ul class="dash">
+          <li>
+            Claude Code: the command has used no CPU and printed nothing for 30 minutes. The card
+            shows how long, such as <code>quiet 35m</code>. If the command works again, it shows as
+            work again, under <code>↻</code>.
+          </li>
+          <li>
+            Codex: 30 minutes since its turn ended, counted again from each time the command prints.
+            The card shows how long it has run, such as <code>running 31m</code>. A kept command
+            that prints shows as work for two minutes.
+          </li>
+          <li>
+            Antigravity: 30 minutes since its turn ended, even if the command still prints. The card
+            shows how long it has run.
+          </li>
+        </ul>
+        <p>This works the same on your Mac and in a <a href="../remote/">remote folder</a>.</p>
         <p id="last-step">
           An open row can have one more short line under it, about what the agent is doing:
         </p>
