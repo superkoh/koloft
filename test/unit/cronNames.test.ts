@@ -86,14 +86,16 @@ describe('isRunFolderOf', () => {
     expect(isRunFolderOf('nightly-report', 'nightly-report-260902')).toBe(false)
   })
 
-  it('a job named Session names its runs session-job-…, so the session-<date>-<time> folders ⌘P and koloft session new -w make for you are never its run folders', () => {
+  it('a job named Session names its runs session_job-…, so neither the session-<date>-<time> folders ⌘P and koloft session new -w make for you nor the runs of a job named Session job are its run folders', () => {
     const at = new Date(2026, 11, 11, 16, 50).getTime()
     const yours = freshWorktreeName([], at)
     expect(yours).toBe('session-261211-1650')
-    expect(worktreeBase('Session', at)).toBe('session-job-261211-1650')
+    expect(worktreeBase('Session', at)).toBe('session_job-261211-1650')
+    expect(isValidWorktreeName(worktreeBase('Session', at))).toBe(true)
     for (const name of ['Session', 'session', ' SESSION! ']) {
       const slug = slugOf(name)
-      for (const folder of [yours, `${yours}-2`]) expect(isRunFolderOf(slug, folder)).toBe(false)
+      for (const folder of [yours, `${yours}-2`, worktreeBase('Session job', at)])
+        expect(isRunFolderOf(slug, folder)).toBe(false)
       expect(isRunFolderOf(slug, worktreeBase(name, at))).toBe(true)
     }
   })

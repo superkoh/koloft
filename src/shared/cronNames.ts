@@ -9,7 +9,8 @@ export const NEW_JOB_PERMISSION: CronPermission = 'same'
 const SLUG_CAP_LEAVING_ROOM_FOR_STAMP_IN_64_CHAR_WORKTREE_NAME = 48
 
 const OWNERS_SESSION_FOLDER_PREFIX = 'session'
-const JOB_SLUG_IN_PLACE_OF_THE_OWNERS_SESSION_FOLDER_PREFIX = 'session-job'
+// CC§3
+const JOB_SLUG_IN_PLACE_OF_THE_OWNERS_SESSION_FOLDER_PREFIX = 'session_job'
 
 export function slugOf(name: string): string {
   const s = name

@@ -1292,7 +1292,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await waitBooted(page)
 
       const dlg = await openCron(page, 'ws-a')
-      await createJob(page, dlg, { name: 'Session', task: '/daily-report' })
+      const now = new Date()
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12)
+      const date = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
+      await createJob(page, dlg, {
+        name: 'Session',
+        task: '/daily-report',
+        when: { kind: 'once', date, at: '09:00' }
+      })
       await closeCron(page)
 
       await sendShortcut(app, 'shortcut:command-palette')
