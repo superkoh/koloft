@@ -11,6 +11,7 @@ import type {
 } from '@shared/types'
 import {
   asksTheOwner,
+  attentionReason,
   isPlaceholderSessionTitle,
   isUnseenNews,
   PLAN_READY,
@@ -257,6 +258,15 @@ export function askedBeforeItStopped(
   mark: AttentionEvent | undefined
 ): string | undefined {
   return mark?.wasAsking && !shownCls.startsWith('st-working') ? mark.asked : undefined
+}
+
+export function failedTurnLine(
+  shownCls: string,
+  mark: AttentionEvent | undefined
+): string | undefined {
+  return mark?.kind === 'turn-failed' && !shownCls.startsWith('st-working')
+    ? attentionReason(mark)
+    : undefined
 }
 
 export function tabOfMark<T extends { id: string; sessionId?: string }>(

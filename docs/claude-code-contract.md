@@ -1044,6 +1044,9 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   any other path mis-creates a same-named NEW worktree — so "open an existing
   worktree" must cd into its checkout and run bare `claude`, never `-w`. A bare
   `-w` with no name invents a random three-word name.
+- **A `-w` name may hold letters, digits, dots, underscores and dashes** (claude 2.1.340
+  and 2.1.346 for macOS, read 2026-12-11 from each binary with `rg -a`: the refusal "each "/"-separated segment
+  must be non-empty and contain only letters, digits, dots, underscores, and dashes").
 - **`-w` copies the files `.worktreeinclude` names into a NEW worktree; nothing else
   does.** The file sits at the repo root and holds `.gitignore`-style patterns (blank
   lines and `#` lines skipped); a file is copied only when it matches a pattern AND git
@@ -6838,11 +6841,13 @@ normal streamed reply for the control. One run per line.
   claude behind tmux, and a subagent run in the foreground.
 
 Koloft dependents: `hookSettings` in `src/agents/claude/main/claudeHooks.ts` sends
-`StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`
-and reports the rest as the turn's `stop`, without first handing back a waiting notice
-(CC§21), for a tab on this Mac and on a machine alike; `ingestLine` in
-`src/agents/claude/main/sessionTracker.ts` reads the main thread's `isApiErrorMessage`
-record as the turn having failed; `/rate-limited` in `test/e2e/fixtures/fake-claude.js`.
+`StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`,
+extracts `last_assistant_message` (falling back to `error`) as `message`, and logs
+`stop-failed` without first handing back a waiting notice (CC§21), for a tab on this Mac
+and on a machine alike; `sessionEventFromHook` and `ingestLine` in
+`src/agents/claude/main/sessionTracker.ts` map `stop-failed` and the main thread's
+`isApiErrorMessage` record to a failed turn with its error text; `/rate-limited` in
+`test/e2e/fixtures/fake-claude.js`.
 
 ## §35 The model's commands see `KOLOFT_TAB_PASS`, and CC keeps it off disk until a command prints it
 

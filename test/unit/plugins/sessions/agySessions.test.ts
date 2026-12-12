@@ -1420,6 +1420,108 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(costCalls()).toEqual(['keep', 'drop'])
   })
 
+  // AGY§12 AGY§22
+  it('a remote Stop with terminationReason ERROR marks the stop failed and tags any pre-error reply as cutShort failed so it is never nudged', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('check the build') },
+      { type: 'PLANNER_RESPONSE', content: 'Let me inspect the logs first.' }
+    ])
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      {
+        event: 'Stop',
+        input: {
+          conversationId: A,
+          terminationReason: 'ERROR',
+          error: 'API error 429: rate limit exceeded',
+          fullyIdle: true
+        }
+      },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    expect(shown()).toEqual([
+      { type: 'prompt' },
+      { type: 'stop', failed: 'API error 429: rate limit exceeded' }
+    ])
+    expect(runtime.failedTurn(id)).toBe('API error 429: rate limit exceeded')
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Let me inspect the logs first.',
+            cutShort: 'failed',
+            error: 'API error 429: rate limit exceeded'
+          })
+        }
+      ])
+    )
+  })
+
+  // AGY§12 AGY§22
+  it('if a new remote turn starts before the failed turn finishes pulling its transcript, the failure stays pinned on the failed turn and leaves the still-running turn unread until it stops', async () => {
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      {
+        event: 'Stop',
+        input: {
+          conversationId: A,
+          terminationReason: 'ERROR',
+          error: 'Error 500',
+          fullyIdle: true
+        }
+      },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('cancelled earlier') },
+      { type: 'PLANNER_RESPONSE', content: 'Cancelled part.' },
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'Looking into it first.' },
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'Working on it...' }
+    ])
+    mirrored(id, [{ event: 'PreInvocation', input: { conversationId: A } }])
+    pulled()
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'Cancelled part.' })
+        },
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Looking into it first.',
+            cutShort: 'failed',
+            error: 'Error 500'
+          }),
+          endedAfterTheNextBegan: true
+        }
+      ])
+    )
+    sessions['deps'].remote.nextPull = async () => {}
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'PLANNER_RESPONSE', content: 'All fixed.' }
+    ])
+    mirrored(id, [{ event: 'Stop', input: { conversationId: A, fullyIdle: true } }])
+    await vi.waitFor(() => expect(events('turn-ended')).toHaveLength(3))
+    expect(events('turn-ended')[2]).toEqual({
+      type: 'turn-ended',
+      turn: expect.objectContaining({ reply: 'Working on it...\n\nAll fixed.' })
+    })
+    expect(events('turn-ended')[2]).not.toMatchObject({ turn: { cutShort: 'failed' } })
+  })
+
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [

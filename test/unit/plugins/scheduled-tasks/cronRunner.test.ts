@@ -2842,3 +2842,105 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.launches.map((l) => l.jobId)).toEqual(['b'])
   })
 })
+
+describe('CronRunner — a run whose turn stops on an error', () => {
+  it('a "Close it" run that fails on an error is not closed, is not nudged, keeps its failed state across restart, and closes if a later turn succeeds', async () => {
+    let failedReason: string | undefined = 'API Error: 429 rate limit'
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      failedTurn: () => failedReason
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.runner.state().live).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-1',
+        state: 'failed',
+        error: 'API Error: 429 rate limit'
+      })
+    ])
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    expect(h.toasts.at(-1)).toBe(
+      '⏰ Nightly report stopped on an error and was not closed: API Error: 429 rate limit'
+    )
+
+    h.runner.quitSweep()
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+    expect(reloaded.jobs[0].history[0]).toMatchObject({
+      state: 'ended',
+      liveState: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+    const h2 = makeHarness(reloaded.jobs, { failedTurn: () => failedReason })
+    h2.runner.expectReopened(['s1'])
+    h2.runner.reopenedIn('s1', 'tab-2')
+    await h2.fireTimers(T0 + 5 * MIN)
+    expect(h2.closeForGood).not.toHaveBeenCalled()
+    expect(h2.tellToCarryOn).not.toHaveBeenCalled()
+    expect(h2.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-2',
+      state: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+
+    failedReason = undefined
+    h2.runner.onStatus('tab-2', 'waiting', 'working')
+    expect(h2.runner.state().live[0]).toMatchObject({ tabId: 'tab-2', state: 'running' })
+    expect(h2.runner.state().live[0].error).toBeUndefined()
+    h2.runner.onStatus('tab-2', 'working', 'waiting')
+    await flush()
+    expect(h2.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('a late onTurnFailed aborts an in-flight auto-close check instead of closing the run as finished', async () => {
+    let resolveLeft!: (left: string[]) => void
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: () => new Promise<string[]>((r) => (resolveLeft = r))
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    h.runner.onTurnFailed('tab-1', 'stream disconnected')
+    resolveLeft([])
+    await flush()
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-1',
+      state: 'failed',
+      error: 'stream disconnected'
+    })
+  })
+
+  it('after a restart, a "Close it" carry-on turn that fails before tellToCarryOn resolves becomes failed instead of closing as finished', async () => {
+    let finishCarryOn!: (outcome: 'told' | 'undelivered' | 'outlived') => void
+    let failedReason: string | undefined
+    const h = makeHarness([makeJob({ autoClose: true })])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.quitSweep()
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+
+    const h2 = makeHarness(reloaded.jobs, {
+      tellToCarryOn: () => new Promise((r) => (finishCarryOn = r)),
+      turnUnderWay: () => false,
+      failedTurn: () => failedReason
+    })
+    h2.runner.expectReopened(['s1'])
+    h2.runner.reopenedIn('s1', 'tab-2')
+    failedReason = 'API Error: 429 rate limit'
+    finishCarryOn('told')
+    await flush()
+    await h2.fireTimers(T0 + 5 * MIN)
+
+    expect(h2.closeForGood).not.toHaveBeenCalled()
+    expect(h2.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-2',
+      state: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+  })
+})

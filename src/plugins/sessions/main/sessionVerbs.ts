@@ -42,7 +42,13 @@ import { freshWorktreeName } from '@shared/sessionRoute'
 import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import { ageLabel } from '@shared/freshnessOps'
-import { MAX_READ_TURNS, type Turn } from '@shared/turns'
+import {
+  formatFailedTurnReply,
+  MAX_READ_TURNS,
+  priorReplyBeforeError,
+  turnErrorLine,
+  type Turn
+} from '@shared/turns'
 import { MYSELF, slashCommandProblem } from '@shared/slashCommands'
 import {
   answered,
@@ -153,8 +159,16 @@ const STATE_WORDS: Record<SessionStatus, string> = {
   idle: 'idle'
 }
 
-function stateWords(info: SessionInfo | undefined, asking: (tabId: string) => boolean): string {
-  return info && asking(info.tabId) ? ASKING : STATE_WORDS[info?.status ?? 'idle']
+function stateWords(
+  info: SessionInfo | undefined,
+  asking: (tabId: string) => boolean,
+  failedTurn: (tabId: string) => string | undefined = () => undefined
+): string {
+  if (info && asking(info.tabId)) return ASKING
+  const failed = info ? failedTurn(info.tabId) : undefined
+  if (failed !== undefined && info?.status !== 'working')
+    return failed ? `turn failed: ${failed}` : 'turn failed'
+  return STATE_WORDS[info?.status ?? 'idle']
 }
 
 interface ListedSession {
@@ -196,13 +210,14 @@ function openSessionLines(
   sessions: ListedSession[],
   me: SessionInfo,
   asking: (tabId: string) => boolean,
-  transcriptPlaces: (key: string) => TranscriptPlaces | undefined
+  transcriptPlaces: (key: string) => TranscriptPlaces | undefined,
+  failedTurn?: (tabId: string) => string | undefined
 ): string[] {
   return sessions.map(({ info, peerName, starter }) => {
     const parts = [
       `${info.title}${info.tabId === me.tabId ? ' (you)' : ''}`,
       BACKEND_LABEL[info.backendId],
-      stateWords(info, asking)
+      stateWords(info, asking, failedTurn)
     ]
     if (!sendMessageReaches(me, info.backendId, info.remote?.host))
       parts.push(`id: ${idToReach(info)}`)
@@ -228,14 +243,15 @@ function rowLines(
   withWorkspace: boolean,
   now: number,
   asking: (tabId: string) => boolean,
-  noteOf: (key: string) => string | undefined = () => undefined
+  noteOf: (key: string) => string | undefined = () => undefined,
+  failedTurn?: (tabId: string) => string | undefined
 ): string[] {
   return placed.map(({ workspace, shownAs, row, title, live: info }, i) => {
     const parts = [
       title,
       BACKEND_LABEL[row.backendId],
       parseRemoteKey(workspace)?.host ?? 'local',
-      info || row.running ? stateWords(info, asking) : 'closed',
+      info || row.running ? stateWords(info, asking, failedTurn) : 'closed',
       `last active ${ageLabel(row.mtime, now)}`,
       `id: ${row.nativeSessionId ?? row.id}`
     ]
@@ -250,12 +266,16 @@ function rowLines(
 
 function formatTurns(turns: Turn[]): string {
   return turns
-    .map((turn) =>
-      [
+    .map((turn) => {
+      const reason = turn.cutShort === 'failed' ? turnErrorLine(turn.error) : ''
+      const reply =
+        turn.cutShort === 'failed' ? priorReplyBeforeError(turn.reply, reason) : turn.reply
+      return [
         ...turn.said.map((line) => `${line.who}: ${line.text}`),
-        ...(turn.reply ? [`assistant: ${turn.reply}`] : [])
+        ...(reply ? [`assistant: ${reply}`] : []),
+        ...(turn.cutShort === 'failed' ? [`error: ${reason || 'turn failed'}`] : [])
       ].join('\n')
-    )
+    })
     .join('\n\n')
 }
 
@@ -383,6 +403,7 @@ export interface SessionVerbDeps extends Pick<
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
   asking(tabId: string): boolean
+  failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
   press(tabId: string, keys: string[]): Promise<void>
@@ -525,8 +546,17 @@ async function listSessions(
   const open = new Set(sessions.map((s) => s.sessionId))
   const notOpen = everyRow.filter((p) => p.workspace === workspace && !open.has(p.row.id))
   const lines = [
-    ...openSessionLines(listed, me, d.asking, d.transcriptPlaces),
-    ...rowLines(notOpen, [], placedStarters(d, everyRow, notOpen, me), false, Date.now(), d.asking)
+    ...openSessionLines(listed, me, d.asking, d.transcriptPlaces, d.failedTurn),
+    ...rowLines(
+      notOpen,
+      [],
+      placedStarters(d, everyRow, notOpen, me),
+      false,
+      Date.now(),
+      d.asking,
+      undefined,
+      d.failedTurn
+    )
   ]
   return answered(lines.join('\n') || 'This workspace has no sessions.')
 }
@@ -993,7 +1023,7 @@ export function sessionVerb(
   reportedToStarter: (tabId: string) => void
 ): {
   verb: AgentVerb
-  turnEnded(tabId: string, turn: Turn): boolean
+  turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan?: boolean): boolean
   turnStopped(tabId: string): void
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
@@ -1239,14 +1269,15 @@ export function sessionVerb(
     repliesOwed.stopWaiting(tabId)
   }
 
-  const turnEnded = (tabId: string, turn: Turn): boolean => {
-    messagedBy.delete(tabId)
+  const turnEnded = (tabId: string, turn: Turn, endedAfterTheNextBegan = false): boolean => {
+    if (!endedAfterTheNextBegan) messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)
     if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
       repliesOwed.forgetSession(tabId)
-    const handTo = (owner: string, reply = turn.reply): boolean => {
+    const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
+    const handTo = (owner: string, reply = failedReply ?? turn.reply): boolean => {
       const to = sessionTarget(d, owner)
       if (!to) return false
       const session = d.allSessions().find((s) => s.tabId === tabId)
@@ -1255,9 +1286,13 @@ export function sessionVerb(
       if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, starter.tabId)
       return true
     }
-    if (repliesOwed.turnEnded(tabId, turn, handTo)) return true
+    const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
+    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo)) return true
     if (!starter || !forItsStarter || reported) return false
-    return handTo(starter.sessionId, turn.reply.trim() ? turn.reply : ENDED_WITHOUT_A_REPLY)
+    return handTo(
+      starter.sessionId,
+      failedReply ?? (turn.reply.trim() ? turn.reply : ENDED_WITHOUT_A_REPLY)
+    )
   }
 
   const turnIsItsStarters = (tabId: string): boolean =>
@@ -1426,7 +1461,8 @@ export function sessionVerb(
           true,
           Date.now(),
           d.asking,
-          d.rowNote
+          d.rowNote,
+          d.failedTurn
         ).join('\n')
       )
     }

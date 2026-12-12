@@ -9,6 +9,7 @@ import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
 import { useStore } from '@renderer/store'
 import {
+  failedTurnLine,
   mostPressing,
   rowStateClass,
   shownRows,
@@ -107,6 +108,7 @@ export function ButlerRow(): JSX.Element {
       !!tabId && !sess,
       sess?.turnOver
     ) + (tabId && tabId === activeTabId ? ' active' : '')
+  const failed = failedTurnLine(stateClass, calling)
 
   const title = (
     <>
@@ -130,7 +132,7 @@ export function ButlerRow(): JSX.Element {
         </div>
       ) : (
         <div
-          className={'ws-tab ' + stateClass}
+          className={'ws-tab ' + stateClass + (failed ? ' failed' : '')}
           data-tab-id={tabId}
           onClick={() => void openButler()}
           onContextMenu={showMenu}
@@ -145,6 +147,11 @@ export function ButlerRow(): JSX.Element {
             <SessionBackendIcon backend={sess?.backendId ?? backend} />
             <span>{where}</span>
           </div>
+          {failed && (
+            <div className="ws-tab-act" title={failed}>
+              {failed}
+            </div>
+          )}
           {!tabId && <WhyButlerCannotStart />}
         </div>
       )}

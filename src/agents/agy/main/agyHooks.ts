@@ -109,7 +109,8 @@ case "$event:$input" in
     else input="\${input%\\}}$(shell_wrote "$where" "$key")}"; fi ;;
 esac
 if [ "$event" = "Stop" ]; then
-  keep_going_for_the_notice && exit 0
+  # AGY§22
+  case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"terminationReason":"ERROR"'*) ;; *) keep_going_for_the_notice && exit 0 ;; esac
   [ -n "$turn" ] && rm -f "$turn"
 fi
 [ -n "$log" ] && printf '{"event":"%s","input":%s}\\n' "$event" "$(printf '%s' "$input" | tr -d '\\n')" >> "$log" 2>/dev/null

@@ -957,6 +957,42 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  test('a "Close it" run whose turn stops on a rate limit stays open as Turn failed instead of closing itself, and is not nudged', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000')
+    fs.writeFileSync(path.join(env.home, 'fake-claude-task-line'), '/rate-limited')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Rate limited job', task: 'Check issues' })
+      await clickRunNow(page, 'Rate limited job')
+      const call = await waitNewCall(env, 0)
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+        .toContain('Turn failed: API Error: Request rejected (429)')
+      await page.waitForTimeout(3 * CLOSE_RECHECK_MS)
+      expect((await histLines(page))[0]?.state).toContain('Turn failed')
+      expect((await histLines(page))[0]?.state).not.toContain('Done — closed itself')
+      await page.keyboard.press('Escape')
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row).toHaveClass(/\bfailed\b/)
+      await expect(row.locator('.ws-tab-act')).toContainText('turn failed:')
+      await page.waitForTimeout(2 * NUDGE_AFTER_MS)
+      expect(readIfThere(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe('')
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain(call.sessionId!)
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain('its-turn-was-failed')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   const NUDGE_AFTER_MS = 3_000
   const WHAT_AGENT_WAS_TOLD: Record<BackendId, string> = {
     claude: 'fake-claude-peer.jsonl',
@@ -1266,6 +1302,74 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       expect(resumedId(resume)).toBe(call.sessionId)
       await waitRunStateBound(row)
       expect(fs.existsSync(tree)).toBe(true)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('a job named Session never takes for its own the session-… folder ⌘P made for you: your row has no clock mark, and closing your tab, then a run of the job, leaves your folder, the ignored file in it and its branch', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const ws = env.workspaces.a
+    gitInit(ws)
+    fs.writeFileSync(path.join(ws, '.gitignore'), 'NOTES.md\n*.env\n')
+    runGit(ws, 'add', '.gitignore')
+    runGit(ws, 'commit', '-q', '-m', 'ignore')
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-assist-reply'),
+      JSON.stringify({ workspace: 1, worktree: 'main', title: 'Look', sure: true })
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+
+      const dlg = await openCron(page, 'ws-a')
+      const now = new Date()
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12)
+      const date = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
+      await createJob(page, dlg, {
+        name: 'Session',
+        task: '/daily-report',
+        when: { kind: 'once', date, at: '09:00' }
+      })
+      await closeCron(page)
+
+      await sendShortcut(app, 'shortcut:command-palette')
+      const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
+      await expect(askBox).toBeFocused()
+      await askBox.fill('look at the build')
+      await page.keyboard.press('Enter')
+      const own = worktreeOf(await waitNewCall(env, 0))
+      expect(own).toMatch(/^session-\d{6}-\d{4}$/)
+      const ownTree = runTree(ws, own)
+      const ownRow = wsRows(page, 'ws-a')
+      await expect(ownRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      await expect(ownRow.locator('.ws-tab-cron')).toHaveCount(0)
+      fs.writeFileSync(path.join(ownTree, 'secret.env'), 'TOKEN=1\n')
+
+      await ownRow.click()
+      await expect(ownRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(ownRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+
+      await openCron(page, 'ws-a')
+      await clickRunNow(page, 'Session')
+      const run = worktreeOf(await waitNewCall(env, 1))
+      const runRow = cronRows(page, 'ws-a')
+      await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Session', runRow)
+      await closeCron(page)
+      await runRow.click()
+      await expect(runRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect.poll(() => fs.existsSync(runTree(ws, run)), { timeout: 30_000 }).toBe(false)
+
+      expect(fs.readFileSync(path.join(ownTree, 'secret.env'), 'utf8')).toBe('TOKEN=1\n')
+      expect(branchOf(ws, own)).toContain(`worktree-${own}`)
+      await expect(plainRows(page, 'ws-a')).toHaveCount(1)
     } finally {
       await app.close().catch(() => {})
     }

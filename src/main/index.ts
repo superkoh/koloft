@@ -478,8 +478,21 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
+      const error = turn.error ?? ''
+      runtime.markFailedIfEnded(tabId, error)
+      if (runtime.statusOf(tabId) !== 'working') {
+        attention.onTurnFailed(tabId, turn.error, attentionSubjectOf(tabId))
+        cronRunner?.onTurnFailed(tabId, error)
+      }
+    }
     const res = nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
-    announceNow(TURN_ENDED, { tabId, turn, ...res })
+    announceNow(TURN_ENDED, {
+      tabId,
+      turn,
+      ...res,
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
+    })
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {
@@ -648,7 +661,8 @@ runtimeDeps.heldTabs = () => {
       held.add(s.tabId)
   return held
 }
-runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)
+runtimeDeps.needsUser = (id) =>
+  (attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)) || attention.hasFailedTurn(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
 const leftBehind = (sessionId: string): boolean => !!leftovers[sessionId]?.length
 const LEFTOVER_SCAN_MS = 30_000
@@ -1167,6 +1181,7 @@ const recentOutlets = new Map<string, number>()
 
 function consumeOutletDedupe(tabId: string): void {
   recentOutlets.delete(`${tabId}:turn-done`)
+  recentOutlets.delete(`${tabId}:turn-failed`)
   recentOutlets.delete(`${tabId}:approval`)
   recentOutlets.delete(`${tabId}:exited`)
 }
@@ -1872,6 +1887,7 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
+  failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
@@ -3354,6 +3370,7 @@ app.whenReady().then(() => {
       const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
     },
+    failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
@@ -5220,7 +5237,13 @@ const startedPlugins: PluginsStarted = startPlugins(
         attention: {
           stateChanged: ({ tabId, prev, next }) => {
             followItsAsk(tabId)
-            attention.onStatusChange(tabId, prev, next, attentionSubjectOf(tabId))
+            attention.onStatusChange(
+              tabId,
+              prev,
+              next,
+              attentionSubjectOf(tabId),
+              runtime.failedTurn(tabId)
+            )
           }
         }
       },
@@ -5456,7 +5479,8 @@ const startedPlugins: PluginsStarted = startPlugins(
       nameOf: (tabId, backend) => sessionOfTab(tabId)?.title || `${BACKEND_LABEL[backend]} session`,
       turns: (key, n) => sessionBackends.turns(key, n),
       status: (tabId) => runtime.statusOf(tabId),
-      asksTheOwner
+      asksTheOwner,
+      failedTurn: (tabId) => runtime.failedTurn(tabId)
     },
     todo: todoCommand,
     passwords: {

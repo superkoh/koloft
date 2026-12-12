@@ -447,8 +447,16 @@ esac
     expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
 
     expect(fire('tabFail', event, failed)).toBe('')
-    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(readStatusLog('tabFail')).toMatchObject([
+      { event: 'stop-failed', message: 'API Error: Request rejected (429)' }
+    ])
     expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+
+    expect(fire('tabFail', event, { hook_event_name: 'StopFailure', error: 'rate_limit' })).toBe('')
+    expect(readStatusLog('tabFail')[1]).toMatchObject({
+      event: 'stop-failed',
+      message: 'rate_limit'
+    })
   })
 
   // CC§5
