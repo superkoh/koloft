@@ -2955,51 +2955,37 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.endCompaction(run)
     const id = run.info?.nativeSessionId
     if (!id) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
+      if (failed !== undefined) this.emitFailedTurn(run, failed)
       return
     }
     this.chaseListedTitle(run, id, false)
     if (run.remote) await this.deps.remote.nextPull(run.remote.host)
     if (run.info?.nativeSessionId !== id) return
+    const nextBegan = (run.turnSeq ?? 0) !== seq
     if (!run.transcript) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
       return
     }
-    const read = await run.transcript.catchUp().catch(() => undefined)
+    const read = await run.transcript.catchUp(nextBegan).catch(() => undefined)
     if (run.info?.nativeSessionId !== id) return
     if (!read) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
       return
     }
     const { turns, tokens: t } = read
     if (failed !== undefined) {
-      const nextBegan = (run.turnSeq ?? 0) !== seq
-      if (nextBegan) {
-        const failedTurn = turns[0]
-        this.deps.events(run.tabId, {
-          type: 'turn-ended',
-          turn: {
-            ...(failedTurn ?? { said: [], reply: '', at: Date.now() }),
-            cutShort: 'failed',
-            ...(failed && { error: failed })
-          },
-          endedAfterTheNextBegan: true
-        })
-        for (const turn of turns.slice(1))
-          if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
-      } else {
-        const last = turns.at(-1)
-        for (const turn of turns.slice(0, -1))
-          if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
-        this.deps.events(run.tabId, {
-          type: 'turn-ended',
-          turn: {
-            ...(last ?? { said: [], reply: '', at: Date.now() }),
-            cutShort: 'failed',
-            ...(failed && { error: failed })
-          }
-        })
-      }
+      const last = turns.at(-1)
+      for (const turn of turns.slice(0, -1))
+        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+      this.deps.events(run.tabId, {
+        type: 'turn-ended',
+        turn: {
+          ...(last ?? { said: [], reply: '', at: Date.now() }),
+          cutShort: 'failed',
+          ...(failed && { error: failed })
+        },
+        ...(nextBegan && { endedAfterTheNextBegan: true })
+      })
     } else {
       for (const turn of turns)
         if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })

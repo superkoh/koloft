@@ -740,12 +740,13 @@ export class CronRunner {
     const tellingOver = (told: CarryOn): void => {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
-      if (told === 'outlived' || (told === 'told' && this.d.turnUnderWay(tabId))) return
+      if (this.d.turnUnderWay(tabId) && (told === 'outlived' || told === 'told')) return
       const failed = this.d.failedTurn?.(tabId)
       if (failed !== undefined) {
         this.markRunFailed(run, failed)
         return
       }
+      if (told === 'outlived') return
       run.state = 'done'
       this.closeAtTheNextCheck(run, job)
       this.push()

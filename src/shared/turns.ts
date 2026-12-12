@@ -28,8 +28,10 @@ export function priorReplyBeforeError(reply: string, reason: string): string {
   if (!trimmed || !reason) return trimmed
   if (turnErrorLine(trimmed) === reason) return ''
   const parts = trimmed.split('\n\n')
-  if (parts.length > 1 && turnErrorLine(parts.at(-1)) === reason)
-    return parts.slice(0, -1).join('\n\n').trim()
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (turnErrorLine(parts.slice(i).join('\n\n')) === reason)
+      return parts.slice(0, i).join('\n\n').trim()
+  }
   return trimmed
 }
 

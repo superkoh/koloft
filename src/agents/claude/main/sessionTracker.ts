@@ -738,6 +738,7 @@ export class SessionTracker extends EventEmitter<{
       t.idleCompaction = event.trigger === 'auto' && this.runtime.turnOver(tabId)
       if (t.idleCompaction) return
       t.compactingFrom = this.runtime.turn(tabId) ?? 'ended'
+      t.lastTurnError = undefined
       this.recordHookTurn(tabId, 'working')
       return
     }
@@ -820,7 +821,16 @@ export class SessionTracker extends EventEmitter<{
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
-    this.applyStatus(t, 'ended', this.judgeReported(t), failed)
+    const open = t.turns.open()
+    const parsedError = open?.cutShort === 'failed' ? open.error : undefined
+    const turnFailed =
+      failed !== undefined
+        ? parsedError || t.lastTurnError || failed
+        : open?.cutShort === 'failed'
+          ? (open.error ?? '')
+          : t.lastTurnError
+    if (turnFailed !== undefined) t.lastTurnError = turnFailed
+    this.applyStatus(t, 'ended', this.judgeReported(t), turnFailed)
   }
 
   private markStopFailed(turn: TalkTurn, failed: string | undefined): void {
@@ -907,13 +917,8 @@ export class SessionTracker extends EventEmitter<{
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
     }
-    if (
-      turn.cutShort === 'failed' &&
-      turn.error &&
-      !endedAfterTheNextBegan &&
-      !t.promptSinceLastStop
-    )
-      t.lastTurnError = turn.error
+    if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
+      t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
     if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
       this.emit('turn-ended', {
         tabId: t.info.tabId,
