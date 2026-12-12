@@ -763,12 +763,12 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `landing-after-close` | where the window lands after the tab on screen closes; one value | Butler |
 | `workspace-claim` | `(workspace) => boolean`: a workspace the plugin shows in a row of its own. The window keeps it out of the sidebar list and puts it last when it looks through every workspace. The main process marks such a folder with `workspace.claim` (`{ by, shownAs }`), and the butler's fill checks `claim.by` against its own id | Butler |
 | `global-note` | a hook that says whether the tab on screen shows the global note instead of its workspace's | Butler |
-| `row-extras` | `{ row, useExtras }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
+| `row-extras` | `{ row, useExtras(on) }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
 | `row-set-up` | `{ row, setUp(settings) }`: whether another plugin's sidebar row counts as set up | Discord, for `butler-row` |
 | `plugin-set-up` | `{ plugin, useLabel, run }`: a "Set up" button on the plugin's own row in Settings ▸ Plugins, shown while it was never set up | Discord ("Set up with Alfred") |
 | `owner-reach` | `{ name, connected(settings) }`: a place outside this window where the owner talks to the butler, and whether the owner has it set up. Settings ▸ Assist, the butler's row in Settings and its rename dialog name it while its plugin is on; the Welcome page's phone shows it unless the owner turned its plugin off, and invites the owner to connect it only while `connected` is false | Discord (`"Discord"`, connected while a channel is bound) |
 | `row-mark` | `{ at, useMarkOf, Mark }`: a mark at the start of a session row's title (`at: 'title'`) or second line (`at: 'sub'`) | Scheduled tasks (title), Butler (sub: "started by …") |
-| `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. `useWatch` is called once from the app; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
+| `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. Each hook gets `on` as its last argument ([Switches](#switches)). `useWatch` is called from one place in the app and starts and stops watching as `on` changes; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
 | `workspace-line` | `{ useWatch, Line }`: a line under a workspace's head, above its rows | Scheduled tasks |
 | `workspace-git-part` | `{ shows(ws), Mark, fit(heads), Section }`: a part beside a workspace's git mark and in its git panel. `shows` decides whether the mark opens a panel; `Mark` is drawn after the behind badge; `fit` runs in the sidebar's layout effect; `Section` is drawn in the panel, after the branch's freshness | GitHub (the issue and pull request counts) |
 | `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes in the Workbench's tab strip after core's branch button, `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
@@ -949,10 +949,11 @@ The window reads slots in four ways, in `src/renderer/src/pluginUi.tsx`:
 - `useFillsOf(slot, (fill, on) => …)` is for a slot whose fills are React hooks and that an
   optional plugin fills: `row-extras`, `owner-asks`, `worktree-items` and `workbench-part`.
   It calls every fill's hook on each draw, so a switch never changes how many hooks run. For
-  a fill of a plugin that is off, `on` is false and its result is dropped. Two callers also
-  give such a hook empty input, so it reads nothing: the Workbench passes `visible: false`
+  a fill of a plugin that is off, `on` is false and its result is dropped. Each caller also
+  gives such a hook input that makes it read nothing: the Workbench passes `visible: false`
   for `workbench-part`, and the New Worktree Session dialog `isGit: false` for
-  `worktree-items`. The callers of `row-extras` and `owner-asks` run the hook as usual.
+  `worktree-items`; `row-extras`' `useExtras` and every `owner-asks` hook take `on` as an
+  argument and read nothing while it is false.
 
 When the owner turns a plugin on or off, the butler is told once, in a message put together
 from `butler-plugins-changed`. That message also gives the sentences a plugin turned on adds
