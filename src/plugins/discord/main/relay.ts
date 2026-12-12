@@ -179,22 +179,22 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
-  private typing(tab: string, typed: Typed): Typed {
-    this.typedNotStarted.set(tab, [...(this.typedNotStarted.get(tab) ?? []), typed])
-    return typed
-  }
-
-  private notTyped(tab: string, typed: Typed | undefined): void {
-    const left = (this.typedNotStarted.get(tab) ?? []).filter((t) => t !== typed)
-    this.typedNotStarted.set(tab, left)
+  private typedMarks(quiet: boolean): HandingMarks {
+    let typed: Typed | undefined
+    return {
+      handing: (tab, said) => {
+        typed = { quiet, said }
+        this.typedNotStarted.set(tab, [...(this.typedNotStarted.get(tab) ?? []), typed])
+      },
+      notHanded: (tab) => {
+        const left = (this.typedNotStarted.get(tab) ?? []).filter((t) => t !== typed)
+        this.typedNotStarted.set(tab, left)
+      }
+    }
   }
 
   plainMarks(): HandingMarks {
-    let typed: Typed | undefined
-    return {
-      handing: (tab, said) => void (typed = this.typing(tab, { quiet: false, said })),
-      notHanded: (tab) => this.notTyped(tab, typed)
-    }
+    return this.typedMarks(false)
   }
 
   private answerMarks(answer: DiscordAnswer): HandingMarks {
@@ -371,14 +371,14 @@ export class DiscordRelay {
   }
 
   quietMarks(): HandingMarks {
-    let typed: Typed | undefined
+    const order = this.typedMarks(true)
     return {
       handing: (tab, said) => {
-        typed = this.typing(tab, { quiet: true, said })
+        order.handing(tab, said)
         this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
       },
       notHanded: (tab, said) => {
-        this.notTyped(tab, typed)
+        order.notHanded(tab, said)
         this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
       }
     }
@@ -399,12 +399,9 @@ export class DiscordRelay {
     if (before === 'approval') return
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
-    const run = before === 'working' ? this.running.get(tab) : undefined
-    if (!run)
-      return void this.running.set(tab, {
-        took: next ? [next] : [],
-        joinedByWordsNotHandedOver: !next
-      })
+    const going = before === 'working' ? this.running.get(tab) : undefined
+    const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
+    this.running.set(tab, run)
     if (next) run.took.push(next)
     else run.joinedByWordsNotHandedOver = true
   }
