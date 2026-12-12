@@ -222,6 +222,9 @@ const EVERY_TAB_KIND: TabKind[] = [
   }))
 ]
 
+const homeOf = (kind: Pick<TabKind, 'remote'>, env: E2EEnv): string =>
+  kind.remote ? machineHome(env) : env.home
+
 async function aLongTurnWorksThenEndsWithNoMark(
   page: Page,
   env: E2EEnv,
@@ -229,10 +232,7 @@ async function aLongTurnWorksThenEndsWithNoMark(
   tabId: string
 ): Promise<void> {
   fs.writeFileSync(
-    path.join(
-      kind.remote ? machineHome(env) : env.home,
-      HOW_LONG_ITS_LONG_TURN_LASTS[kind.backend]
-    ),
+    path.join(homeOf(kind, env), HOW_LONG_ITS_LONG_TURN_LASTS[kind.backend]),
     kind.remote
       ? A_REMOTE_TURN_OUTLASTING_SEVERAL_MIRROR_PULLS_MS
       : A_LOCAL_TURN_LONG_ENOUGH_TO_BE_SEEN_WORKING_MS
@@ -240,6 +240,34 @@ async function aLongTurnWorksThenEndsWithNoMark(
   await lineTo(page, tabId, kind.backend === 'agy' ? 'reporting back' : '/busy')
   await expect.poll(() => statusAsMainSeesIt(page, tabId), { timeout: 60_000 }).toBe('working')
   await restsWithNoMark(page, tabId)
+}
+
+const A_TURN_THE_OWNER_TYPES: Record<BackendId, string> = {
+  claude: '/answer what the owner typed here',
+  codex: 'what the owner typed here',
+  agy: 'what the owner typed here'
+}
+
+const A_TURN_THAT_KEEPS_WORKING: Record<Exclude<BackendId, 'agy'>, string> = {
+  claude: '/hold',
+  codex: 'hold on until told'
+}
+const A_TURN_OUTLASTING_THE_STARTERS_LONG_TURN_MS = '180000'
+
+const HOW_LONG_IT_WAITS_BEFORE_IT_BINDS: Record<Exclude<BackendId, 'agy'>, string> = {
+  claude: 'fake-claude-delay',
+  codex: 'fake-codex-delay'
+}
+const A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS = '10000'
+
+const agyModelCallsOf = (home: string, conversationId: string): number => {
+  const log = path.join(home, 'fake-agy-injected.jsonl')
+  if (!fs.existsSync(log)) return 0
+  const request = `"event":"request","conversationId":"${conversationId}"`
+  return fs
+    .readFileSync(log, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes(request)).length
 }
 
 async function launchFor(
@@ -496,77 +524,111 @@ test.describe('attention markers come from real session-status transitions (shim
     await expect(bRow).toHaveCount(0)
   })
 
-  for (const parent of EVERY_TAB_KIND) {
-    test(`a ${parent.kind} turn that ends while a session it started still works leaves no mark and no notification, told by code alone; the first turn of the session it started leaves no mark either, as it is the starter’s to ask about, and a turn the owner types into that session leaves its hollow ring`, async ({
-      env
-    }) => {
-      test.setTimeout(240_000)
-      parent.install(env)
-      seedSettings(env, { hintsOff: true })
-      const { app, page } = await launchFor(parent, env)
-      try {
-        await waitBooted(page)
-        const parentTab = await parent.start(page, env)
-        const markAt = async (tab: string): Promise<number> => (await markOn(page, tab))?.at ?? 0
+  for (const parent of EVERY_TAB_KIND)
+    for (const helperBackend of new Set<BackendId>(['claude', parent.backend]))
+      test(`a ${parent.kind} turn that ends while the ${BACKEND_LABEL[helperBackend]} session it started still works leaves no mark and no notification, told by code alone; the first turn of the session it started leaves no mark either, as it is the starter’s to ask about, and a turn the owner types into that session leaves its hollow ring`, async ({
+        env
+      }) => {
+        test.setTimeout(240_000)
+        parent.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = await launchFor(parent, env)
+        try {
+          await waitBooted(page)
+          const parentTab = await parent.start(page, env)
+          const markAt = async (tab: string): Promise<number> => (await markOn(page, tab))?.at ?? 0
+          await expect
+            .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
+            .toBe('waiting')
+          let beforeTheHelpersFirstTurn = await markAt(parentTab)
+          const helperBindsLate =
+            parent.backend === 'codex' && helperBackend !== 'agy'
+              ? path.join(homeOf(parent, env), HOW_LONG_IT_WAITS_BEFORE_IT_BINDS[helperBackend])
+              : undefined
+          if (helperBindsLate)
+            fs.writeFileSync(helperBindsLate, A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS)
 
-        expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor('claude')} --backend claude -- help me`
+          expect(
+            await koloftInSession(
+              page,
+              parentTab,
+              `session new ${picksFor(helperBackend)} --backend ${helperBackend} -- help me`
+            )
+          ).toBe('0')
+          if (helperBindsLate) {
+            await expect
+              .poll(() => markAt(parentTab), { timeout: 30_000 })
+              .not.toBe(beforeTheHelpersFirstTurn)
+            await expect
+              .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 30_000 })
+              .toBe('waiting')
+            beforeTheHelpersFirstTurn = await markAt(parentTab)
+          }
+          const helper = page.locator(
+            `.ws .ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
           )
-        ).toBe('0')
-        const helper = page.locator(
-          `.ws .ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
-        )
-        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-        const helperTab = (await helper.getAttribute('data-tab-id'))!
+          await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+          if (helperBindsLate) fs.rmSync(helperBindsLate)
+          const helperTab = (await helper.getAttribute('data-tab-id'))!
 
-        await expect
-          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
-            timeout: 60_000
-          })
-          .toBe(true)
-        const theHelpersFirstTurnWasOverAt = Date.now()
-        await expect
-          .poll(() => markAt(parentTab), { timeout: 60_000 })
-          .toBeGreaterThan(theHelpersFirstTurnWasOverAt)
-        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-        expect(await markOn(page, helperTab)).toBeUndefined()
-        await lineTo(page, helperTab, parent.remote ? '/busy' : '/answer what the owner typed here')
-        await expect
-          .poll(async () => (await markOn(page, helperTab))?.kind, { timeout: 90_000 })
-          .toBe('turn-done')
-        await expect(helper.locator(HOLLOW_RING)).toHaveCount(1)
-        const starter = (await sessionAsMainSeesIt(page, parentTab))!
-        const beforeTheReport = await markAt(parentTab)
-        await lineTo(
-          page,
-          helperTab,
-          `/koloft session send ${starter.nativeSessionId ?? starter.sessionId} the report it owes`
-        )
-        await expect
-          .poll(() => markAt(parentTab), { timeout: 60_000 })
-          .toBeGreaterThan(beforeTheReport)
-        await lineTo(page, helperTab, '/hold')
-        await expect
-          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.status, {
-            timeout: 30_000
-          })
-          .toBe('working')
+          await expect
+            .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
+              timeout: 60_000
+            })
+            .toBe(true)
+          await expect
+            .poll(() => markAt(parentTab), { timeout: 60_000 })
+            .toBeGreaterThan(beforeTheHelpersFirstTurn)
+          await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+          expect(await markOn(page, helperTab)).toBeUndefined()
+          await lineTo(
+            page,
+            helperTab,
+            parent.remote ? '/busy' : A_TURN_THE_OWNER_TYPES[helperBackend]
+          )
+          await expect
+            .poll(async () => (await markOn(page, helperTab))?.kind, { timeout: 90_000 })
+            .toBe('turn-done')
+          await expect(helper.locator(HOLLOW_RING)).toHaveCount(1)
+          const starter = (await sessionAsMainSeesIt(page, parentTab))!
+          const beforeTheReport = await markAt(parentTab)
+          await lineTo(
+            page,
+            helperTab,
+            `/koloft session send ${starter.nativeSessionId ?? starter.sessionId} the report it owes`
+          )
+          const theReport = expect.poll(() => markAt(parentTab), { timeout: 60_000 })
+          if (helperBackend === 'codex') await theReport.not.toBe(beforeTheReport)
+          else await theReport.toBeGreaterThan(beforeTheReport)
+          await expect
+            .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
+            .toBe('waiting')
+          if (helperBackend === 'agy') {
+            const helperId = (await sessionAsMainSeesIt(page, helperTab))!.nativeSessionId!
+            const before = agyModelCallsOf(homeOf(parent, env), helperId)
+            fs.writeFileSync(
+              path.join(homeOf(parent, env), 'fake-agy-delay'),
+              A_TURN_OUTLASTING_THE_STARTERS_LONG_TURN_MS
+            )
+            await lineTo(page, helperTab, 'keep working')
+            await expect
+              .poll(() => agyModelCallsOf(homeOf(parent, env), helperId), { timeout: 30_000 })
+              .toBeGreaterThan(before)
+          } else await lineTo(page, helperTab, A_TURN_THAT_KEEPS_WORKING[helperBackend])
+          await expect
+            .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.status, {
+              timeout: 30_000
+            })
+            .toBe('working')
 
-        await expect
-          .poll(() => statusAsMainSeesIt(page, parentTab), { timeout: 60_000 })
-          .toBe('waiting')
-        const notices = (await osOutlets(app)).notifications.length
-        await aLongTurnWorksThenEndsWithNoMark(page, env, parent, parentTab)
-        expect(await turnDoneNoticesSince(app, notices)).toEqual([])
-        await expect(helper).toHaveClass(/\bst-working\b/)
-      } finally {
-        await quitAndClose(app)
-      }
-    })
-  }
+          const notices = (await osOutlets(app)).notifications.length
+          await aLongTurnWorksThenEndsWithNoMark(page, env, parent, parentTab)
+          expect(await turnDoneNoticesSince(app, notices)).toEqual([])
+          await expect(helper).toHaveClass(/\bst-working\b/)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
 
   for (const receiverWas of RECEIVERS) {
     // CC§13
