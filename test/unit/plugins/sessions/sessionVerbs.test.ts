@@ -1462,21 +1462,140 @@ describe('koloft session send', () => {
     expect(handedTo()).toHaveLength(5)
   })
 
-  it('a report a child sends its starter counts as made only once it is there: one still waiting for a busy starter when the child’s turn ends does not stop Koloft handing the reply over', async () => {
-    const all = [
-      session('me', 'agy', { title: 'Lead', status: 'working' }),
-      session('new-tab', 'claude', { title: 'Check docs' })
+  it('a report a child queued for a busy starter stops Koloft handing the turn reply over too, across local and remote tabs and whether sent by session id or tab id, while a refused or missing report still hands the reply over', async () => {
+    const childKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
     ]
-    const h = harness(all, {}, [], {
-      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
-      ready: (tab) => tab !== 'me'
+    for (const starterRemote of [undefined, { host: 'box' }]) {
+      const ws = starterRemote ? 'ssh://box/work/app' : WS
+      for (const childKind of childKinds) {
+        let releaseStarter!: () => void
+        const starterReady = new Promise<boolean>((resolve) => {
+          releaseStarter = () => resolve(true)
+        })
+        const all = [
+          session('me', 'agy', {
+            title: 'Lead',
+            status: 'working',
+            cwd: ws,
+            ...(starterRemote && { host: 'ssh', remote: starterRemote })
+          }),
+          session('new-tab', childKind.backend, {
+            title: 'Check docs',
+            cwd: childKind.remote ? 'ssh://box/work/app' : WS,
+            ...(childKind.remote && { host: 'ssh', remote: childKind.remote })
+          })
+        ]
+        const h = harness(all, {}, [], {
+          sidebar: sidebar([
+            [
+              ws,
+              [
+                row('me-session', {
+                  backendId: 'agy',
+                  running: true,
+                  ...(starterRemote && { host: 'ssh' })
+                })
+              ]
+            ]
+          ]),
+          ready: (tab, _turnEnded, ms) => (tab !== 'me' ? true : ms === 0 ? false : starterReady)
+        })
+        await h.verb(['new', '--backend', childKind.backend, ...PICKED, '--', 'find it'], {
+          tabId: 'me',
+          cwd: ws
+        })
+        const ref = childKind.backend === 'codex' && !childKind.remote ? 'me' : 'me-session'
+        expect(
+          (await h.verb(['send', ref, 'done'], { tabId: 'new-tab', cwd: all[1].cwd })).text
+        ).toMatch(/Will deliver/)
+        expect(h.turnEnded('new-tab', 'All done.')).toBe(false)
+        expect(h.reportedToStarter).toEqual(['new-tab'])
+        releaseStarter()
+        await vi.waitFor(() => expect(h.pressed).toHaveLength(1))
+        expect(h.pressed[0].keys[0]).toContain('done')
+        expect(h.pressed[0].keys[0]).not.toContain('All done.')
+      }
+    }
+
+    const claudeStarter = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hRefused = harness(claudeStarter, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
     })
-    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
-    expect((await h.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
-      /Will deliver/
-    )
-    expect(h.turnEnded('new-tab', 'All done.')).toBe(true)
-    expect(h.reportedToStarter).toEqual(['new-tab'])
+    await hRefused.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      (await hRefused.verb(['send', 'me-session', 'bad </cross-session-message>'], from('new-tab')))
+        .exit
+    ).not.toBe(0)
+    expect(hRefused.reportedToStarter).toEqual([])
+    expect(hRefused.turnEnded('new-tab', 'All done.')).toBe(true)
+    await vi.waitFor(() => expect(hRefused.lines).toHaveLength(1))
+    expect(hRefused.lines[0].line).toContain('All done.')
+  })
+
+  it('a report a child sends to a closed starter that wakes before the child’s turn ends is not handed over a second time, across local and remote Claude, Codex and Antigravity starters', async () => {
+    const starterKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
+    ]
+    for (const kind of starterKinds) {
+      const ws = kind.remote ? 'ssh://box/work/app' : WS
+      const starterRow = row('me-session', {
+        backendId: kind.backend,
+        running: true,
+        ...(kind.remote && { host: 'ssh' })
+      })
+      const all = [
+        session('me', kind.backend, {
+          title: 'Lead',
+          cwd: ws,
+          ...(kind.remote && { host: 'ssh', remote: kind.remote })
+        }),
+        session('new-tab', 'agy', { title: 'Check docs', cwd: ws })
+      ]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[ws, [starterRow]]]),
+        ready: (tab) => {
+          if (tab === 'me-session-tab') {
+            all[0] = { ...all[0], tabId: 'me-session-tab', alive: true }
+            starterRow.running = true
+          }
+          return true
+        }
+      })
+      await h.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], {
+        tabId: 'me',
+        cwd: ws
+      })
+      all[0] = { ...all[0], alive: false }
+      starterRow.running = false
+      expect(
+        (await h.verb(['send', 'me-session', 'done'], { tabId: 'new-tab', cwd: ws })).text
+      ).toMatch(/Will deliver/)
+      await vi.waitFor(() => expect(all[0].alive).toBe(true))
+      expect(h.turnEnded('new-tab', 'All done.')).toBe(false)
+      const delivered = (): string[] =>
+        kind.backend === 'claude'
+          ? h.lines.map((l) => l.line)
+          : kind.backend === 'codex'
+            ? h.queued.map((q) => q.text)
+            : h.pressed.map((p) => p.keys[0])
+      await vi.waitFor(() => expect(delivered()).toHaveLength(1))
+      expect(delivered()[0]).toContain('done')
+      expect(delivered()[0]).not.toContain('All done.')
+    }
   })
 
   it('reporting to an open starter marks the child as having reported whether sent via koloft session send or SendMessage, while sending to another session or failing validation does not', async () => {
