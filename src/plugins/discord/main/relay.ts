@@ -125,8 +125,19 @@ interface RunningTurn {
   took: Typed[]
 }
 
-const inTurn = (turn: Turn, typed: Typed): boolean =>
-  turn.said.some((line) => line.text.includes(typed.said))
+function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
+  const taken = new Set<Typed>()
+  for (const line of turn.said) {
+    let rest = line.text
+    for (const t of typed) {
+      const at = taken.has(t) ? -1 : rest.indexOf(t.said)
+      if (at < 0) continue
+      taken.add(t)
+      rest = rest.slice(0, at) + rest.slice(at + t.said.length)
+    }
+  }
+  return taken
+}
 
 export class DiscordRelay {
   private commands = 0
@@ -189,17 +200,17 @@ export class DiscordRelay {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
     let turnsEnded = 0
-    const order = this.plainMarks()
+    const order = answer === 'message' ? this.plainMarks() : undefined
     return {
       handing: (tab, said) => {
-        order.handing(tab, said)
+        order?.handing(tab, said)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)
         turnsEnded = this.turnsEnded.get(tab) ?? 0
       },
       notHanded: (tab, said) => {
-        order.notHanded(tab, said)
+        order?.notHanded(tab, said)
         if (this.answering.get(tab) !== set) return
         const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
         if (before && !turnUsedUp) this.answering.set(tab, before)
@@ -377,9 +388,11 @@ export class DiscordRelay {
   }
 
   turnStarted(tab: string): void {
+    const before = this.d.status(tab)
+    if (before === 'approval') return
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
-    const run = this.running.get(tab)
+    const run = before === 'working' ? this.running.get(tab) : undefined
     if (!run) return void this.running.set(tab, { quiet: !!next?.quiet, took: next ? [next] : [] })
     if (next) run.took.push(next)
     if (!next?.quiet) run.quiet = false
@@ -392,10 +405,12 @@ export class DiscordRelay {
 
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
     const run = this.running.get(tab)
-    if (run && endedAfterTheNextBegan) run.took = run.took.filter((t) => !inTurn(turn, t))
-    else this.running.delete(tab)
     const waiting = this.typedNotStarted.get(tab) ?? []
-    const lastTaken = waiting.findLastIndex((t) => inTurn(turn, t))
+    const taken = typedIn(turn, [...(run?.took ?? []), ...waiting])
+    const anEarlierTurn =
+      endedAfterTheNextBegan && !!run?.took.length && !run.took.some((t) => taken.has(t))
+    if (!anEarlierTurn) this.running.delete(tab)
+    const lastTaken = waiting.findLastIndex((t) => taken.has(t))
     this.typedNotStarted.set(tab, waiting.slice(lastTaken + 1))
   }
 

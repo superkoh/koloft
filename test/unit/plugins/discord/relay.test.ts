@@ -1080,6 +1080,65 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     expect(relay.quietTurn(TAB)).toBe(true)
   })
 
+  it('a quiet notice’s turn that goes on after its approval is answered stays quiet, and the next message waiting is not taken by it', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    relay.turnStarted(TAB)
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    status = 'approval'
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+    status = 'waiting'
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice is quiet though the turn before it never reported its end', async () => {
+    const { relay, handOver, conductor } = setup()
+    relay.turnStarted(TAB)
+    await handOver.tell(conductor, 'NOTICE after', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a message that joins the running quiet notice’s turn makes it not quiet, and a quiet notice that joins the owner’s running turn leaves it not quiet', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE first', relay.quietMarks())
+    relay.turnStarted(TAB)
+    status = 'working'
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+    status = 'waiting'
+    relay.turnEnded(TAB, turn('Hello.', 'NOTICE first', 'the owner typed this'))
+    relay.turnStarted(TAB)
+    status = 'working'
+    await handOver.tell(conductor, 'NOTICE joins', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('a slash command sent from Discord takes no place in line, so the quiet notice after it is quiet', async () => {
+    const { relay, handOver, conductor, commands } = setup()
+    relay.onMessage(message('207', OWNER, '/plan'))
+    await vi.waitFor(() => expect(commands).toEqual(['/plan']))
+    await handOver.tell(conductor, 'NOTICE after a command', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('the same quiet notice told twice is taken once by each of its two turns', async () => {
+    const { relay, handOver, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE twice', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE twice', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE twice'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
   it('a quiet notice whose turn starts before the end of the turn before it is heard keeps its turn quiet', async () => {
     const { relay, handOver, conductor } = setup()
     await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
