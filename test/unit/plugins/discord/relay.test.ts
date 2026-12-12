@@ -1591,3 +1591,39 @@ describe('DiscordRelay: a message that cannot be handed over', () => {
     expect(sent).toEqual([])
   })
 })
+
+describe('DiscordRelay: a turn that stopped on an error', () => {
+  it('posts the failure with its reason, avoids repeating Claude’s error reply, keeps pre-error text, and posts even when reply is empty or onlyAnsweredANudge', () => {
+    const { relay, posts } = setup({}, [], { ownerAway: () => true })
+    relay.turnEnded(TAB, {
+      said: [{ who: 'owner', text: 'check', at: 1 }],
+      reply: '',
+      at: 2,
+      cutShort: 'failed',
+      error: '429 rate limit'
+    })
+    relay.turnEnded(TAB, {
+      said: [{ who: 'owner', text: 'check', at: 3 }],
+      reply: 'API Error: Request rejected (429)',
+      at: 4,
+      cutShort: 'failed',
+      error: 'API Error: Request rejected (429)'
+    })
+    relay.turnEnded(
+      TAB,
+      {
+        said: [{ who: 'owner', text: 'check', at: 5 }],
+        reply: 'Looked at the logs.\n\nAPI Error: 500',
+        at: 6,
+        cutShort: 'failed',
+        error: 'API Error: 500'
+      },
+      true
+    )
+    expect(posts.map((p) => p.text)).toEqual([
+      '⚠ Turn failed: 429 rate limit',
+      '⚠ Turn failed: API Error: Request rejected (429)',
+      'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
+    ])
+  })
+})

@@ -14,7 +14,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
 - `npm run test:e2e`   — Playwright drives the real built app. Needs
-  `npm run build` first — Playwright never builds (root AGENTS.md).
+  `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
+  Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
+  files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
 - `npm test`           — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
@@ -304,7 +306,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   version; on a version with none the pixel part is reported as not compared), and
   structure and screen-reader text, which every Mac compares. After a change meant to show,
   remake them with `npm run build`, then
-  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  `npm run test:e2e -- test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
   changed files before committing them.
 
 ### Selectors
