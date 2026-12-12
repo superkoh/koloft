@@ -14,7 +14,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
 - `npm run test:e2e`   — Playwright drives the real built app. Needs
-  `npm run build` first — Playwright never builds (root AGENTS.md).
+  `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
+  Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
+  files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
 - `npm test`           — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
@@ -111,7 +113,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
     `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
     Koloft's own opening runs that line in its place; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file the same way, from the home they run in).
+    `fake-codex-…` and `fake-agy-…` file the same way, from the home they run in),
+    `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
+    task after `--`, whichever session it is, runs that line in its place, inside the turn
+    the task opens, then deletes the file).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
@@ -121,7 +126,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     per read: Down and Up move its highlight over the options, the own-words row and
     the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
     empties it, Shift+Tab on an option row or the review page goes back a question,
-    CC§14) and `/bash <command>`
+    and a lone Esc ends the turn as on `/bash`'s, CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
     on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
@@ -184,7 +189,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript as a `hook_additional_context` record; reply `Peer said: <content>`, then
     Stop; during a `/hold` turn it is taken into that turn instead, as CC's is: the hook
     fires and a `queued_command` attachment lands, with no reply and no Stop; while
-    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends), except one
+    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while an
+    `/ask` question is open it waits, and is taken once that question is answered or
+    closed, CC§14), except one
     asking it to approve the same plan again, which asks its transcript's last plan once
     more, as `/plan` does. A `--name` shows as its registry name.
   - its canned startup turn writes NOTES.md into its cwd, so a git fixture it runs in
@@ -299,7 +306,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   version; on a version with none the pixel part is reported as not compared), and
   structure and screen-reader text, which every Mac compares. After a change meant to show,
   remake them with `npm run build`, then
-  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  `npm run test:e2e -- test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
   changed files before committing them.
 
 ### Selectors
@@ -357,8 +364,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
   while the file is not there the owner counts as away, so Discord posts and no finished
   turn counts as seen). And `KOLOFT_NUDGE_AFTER_MS`, set to a day: how long a stopped
-  session is left alone before Koloft tells it to ask. The owner of a test run is away,
-  so at the product's one minute every slow spec's sessions would be told; a spec about
+  session is left alone before Koloft tells it to ask. At the product's five
+  seconds every spec's sessions would be told, watched or not; a spec about
   the nudge sets it short in `env.launchEnv` before it launches (stopped-nudge).
 - Per spec, read once at startup, so set in `env.launchEnv` before launching by hand:
   `KOLOFT_BROWSER_TAB_CAP`, `KOLOFT_BROWSER_GUEST_LIMIT`, `KOLOFT_GITHUB_FIXTURE`,

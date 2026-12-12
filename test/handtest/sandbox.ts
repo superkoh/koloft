@@ -41,9 +41,12 @@ import { DISCORD_API_URL } from '../../src/plugins/discord/main/link'
 
 const DEV_BOT_KEYCHAIN = 'koloft-dev-discord-bot'
 
+const IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS = 1_000
+
 const USAGE = `Starts a hidden dev build of Koloft with the real claude and codex, in a home of its own.
 
   npm run handtest -- start [--account <name>] [--port <n>] [--remote] [--agy] [--nudge-after <ms>]
+                         [--sleep-after <ms>]
   npm run handtest -- drive <home> <script.ts>
   npm run handtest -- menu <home> <menu item id>
   npm run handtest -- stop <home>
@@ -70,6 +73,8 @@ stop quits it and deletes the home.
              channelId and channelName
   --nudge-after <ms>  how long a stopped session is left alone before Koloft tells it to ask
              (left out: a day, so no session is told while a hand test runs)
+  --sleep-after <ms>  how long a session waiting on the owner stays awake before it sleeps,
+             idle after a second and asleep that long later (left out: the app's own times)
 Run npm run build first.`
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -304,6 +309,7 @@ async function start(opt: {
   agy: boolean
   discord?: string
   nudgeAfterMs?: string
+  sleepAfterMs?: string
 }): Promise<void> {
   if (!fs.existsSync(MAIN_ENTRY)) throw new Error(`${MAIN_ENTRY} not found — run npm run build`)
   for (const port of [Number(opt.port), mainInspectorPort(opt.port)])
@@ -315,6 +321,10 @@ async function start(opt: {
   const env = setupE2EEnv()
   delete env.launchEnv.KOLOFT_TEST_MACHINE_FILE
   if (opt.nudgeAfterMs) env.launchEnv.KOLOFT_NUDGE_AFTER_MS = opt.nudgeAfterMs
+  if (opt.sleepAfterMs) {
+    env.launchEnv.KOLOFT_IDLE_MS = String(IDLE_AFTER_A_SECOND_WHEN_SLEEP_IS_SHORTENED_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = opt.sleepAfterMs
+  }
   let lab: SshLab | undefined
   try {
     writeGitIdentity(env.home)
@@ -462,6 +472,7 @@ const { positionals, values } = parseArgs({
     agy: { type: 'boolean', default: false },
     discord: { type: 'string' },
     'nudge-after': { type: 'string' },
+    'sleep-after': { type: 'string' },
     at: { type: 'string' }
   }
 })
@@ -474,7 +485,8 @@ if (command === 'start') {
     remote: values.remote,
     agy: values.agy,
     discord: values.discord,
-    nudgeAfterMs: values['nudge-after']
+    nudgeAfterMs: values['nudge-after'],
+    sleepAfterMs: values['sleep-after']
   })
 } else if (command === 'stop' && home) {
   if (values.at) {

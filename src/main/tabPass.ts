@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 
-// ADR-0052 CODEX§38 AGY§34 PLATFORM§74
+// ADR-0052 CC§35 CODEX§38 AGY§34 PLATFORM§74
 export const TAB_PASS_ENV = 'KOLOFT_TAB_PASS'
 
 const seedOfThisRun = crypto.randomBytes(32)

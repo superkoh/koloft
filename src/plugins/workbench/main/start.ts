@@ -4,7 +4,7 @@ import { HTML_HEADERS, setupBrowserPartition, type BrowserPartitionDeps } from '
 import { pushOpenFile, registerChannels } from './channels'
 import { fileNotFoundHtml } from './dirListing'
 import { onExtensionsChanged, setupExtensions, type ExtensionHost } from './extensionManager'
-import { compositionDone } from './userComposition'
+import { compositionDone, userIsComposing } from './userComposition'
 import { PageDialogs } from './pageDialogs'
 import { PageDownloads } from './pageDownloads'
 import { PageRouting, type PageRoutingDeps } from './pageRouting'
@@ -85,6 +85,7 @@ export const start: PluginStart<
     setUpBrowserPartition: BuildLater<Omit<BrowserPartitionDeps, 'permissions' | 'downloads'>>
     setUpExtensions: BuildLater<Pick<ExtensionHost, 'window'>>
     compositionDone: typeof compositionDone
+    userIsComposing: typeof userIsComposing
     fileNotFoundHtml: typeof fileNotFoundHtml
     HTML_HEADERS: typeof HTML_HEADERS
   }
@@ -114,6 +115,7 @@ export const start: PluginStart<
       onExtensionsChanged(() => pages.pushToPages.extensionsChanged())
     },
     compositionDone,
+    userIsComposing,
     fileNotFoundHtml,
     HTML_HEADERS
   }

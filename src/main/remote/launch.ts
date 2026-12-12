@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import { MOUSE_AND_FOCUS_REPORTS_OFF } from '@shared/endedProgramModes'
 import { AGENT_MANIFESTS } from '@core/agent/registry'
 import {
   PYTHON3_HAS_PTY,
@@ -283,7 +284,8 @@ export interface LaunchLineSpec {
   mode: 'start' | 'attach'
 }
 
-const TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN = `printf '\\033[?1000l\\033[?1002l\\033[?1003l\\033[?1006l\\033[?2004l\\033[?25h\\033[?1049l'`
+const MOUSE_FOCUS_PASTE_AND_ALT_SCREEN_OFF = `${MOUSE_AND_FOCUS_REPORTS_OFF}\x1b[?2004l\x1b[?25h\x1b[?1049l`
+const TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN = `printf '${MOUSE_FOCUS_PASTE_AND_ALT_SCREEN_OFF.replaceAll('\x1b', '\\033')}'`
 
 export function assertSafeNames(...names: string[]): void {
   if (!names.every((n) => NEEDS_NO_QUOTING_RE.test(n))) throw new Error('unsafe tab/session name')
@@ -400,7 +402,7 @@ export function launchLine(s: LaunchLineSpec): string {
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
     `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
-    `a=attach; ${TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN}; clear; ` +
+    `a=attach; ${TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
   )
 }
