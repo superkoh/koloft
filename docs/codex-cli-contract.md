@@ -6381,5 +6381,9 @@ outside the repo), re-read 2026-12-10. At start Codex sets `?2004h ?1004h ?1049h
 and sends only `?25l ?25h`: a terminal that starts empty then shows Codex on the main
 screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste.
 
+Re-checked 2026-12-11 on Codex 0.177.0: the real TUI started in a temp `CODEX_HOME` with a
+made-up API key, every byte its pty wrote in its first 10 s. It sets the same modes at
+start, in the same order, with `?1007l` after `?1049h`.
+
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
