@@ -371,19 +371,14 @@ export class DiscordRelay {
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
     if (!channelId || !reaches) return
-    const text =
-      turn.cutShort === 'failed'
-        ? failedTurnDiscordText(turn)
-        : !onlyAnsweredANudge && turn.reply.trim()
-          ? turn.reply
-          : ''
-    if (!text) return
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
     const copies = this.sending.get(tabId)
-    if (!copies) return this.say(channelId, text)
+    if (!copies) return this.say(channelId, turn.reply)
     this.cardsWaitFor(
       tabId,
       copies.then(() => {
-        if (this.turnsEnded.has(tabId)) this.say(channelId, text)
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
       })
     )
   }

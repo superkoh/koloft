@@ -1277,6 +1277,19 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     expect(posts).toEqual([])
   })
 
+  it('a failed turn’s notice is posted at once, without waiting for a copy still sending', () => {
+    const { relay, posts } = setup()
+    relay.cardsWaitFor(TAB, new Promise<void>(() => {}))
+    relay.turnEnded(TAB, {
+      ...turn('Looked at the logs.', '[Discord] check'),
+      cutShort: 'failed',
+      error: 'API Error: 500'
+    })
+    expect(posts.map((p) => p.text)).toEqual([
+      'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
+    ])
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
