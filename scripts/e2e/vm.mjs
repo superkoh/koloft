@@ -46,6 +46,8 @@ const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', '/.claude/worktrees', '/dist']
+const LEAST_FREE_GIB_FOR_A_RUN = 2
+const KIB_PER_GIB = 1024 * 1024
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -252,9 +254,57 @@ function rsync(from, to) {
   )
 }
 
+export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
+  const usedLines = inUse.split('\n')
+  const usedBy = (copy) =>
+    usedLines.some((l) => l.includes(`${copy}/`) || l.includes(`${copy} `) || l.endsWith(copy))
+  return listed
+    .split('\n')
+    .filter((name) => name && name !== '.' && name !== '..' && !name.includes('/'))
+    .map((name) => path.join(folder, name))
+    .filter((copy) => !existsHere(copy) && !usedBy(copy))
+}
+
+function isLinkedWorktree(dir) {
+  return fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isFile() ?? false
+}
+
+function removeCopiesOfGoneWorktrees(ip, cwd) {
+  if (!isLinkedWorktree(cwd)) return
+  const folder = path.dirname(cwd)
+  const listed = ssh(ip, KIT, `ls -1 ${quote(folder)}`)
+  const inUse = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn')
+  if (listed.status !== 0 || inUse.status !== 0 || !inUse.stdout.trim()) return
+  const gone = copiesOfGoneWorktrees({
+    folder,
+    listed: listed.stdout,
+    inUse: inUse.stdout,
+    existsHere: fs.existsSync
+  })
+  if (gone.length === 0) return
+  const removed = ssh(ip, KIT, `sudo rm -rf ${gone.map(quote).join(' ')}`)
+  console.log(
+    removed.status === 0
+      ? `e2e: removed from ${VM_NAME} the copies of worktrees gone from this Mac: ${gone.join(', ')}`
+      : `e2e: could not remove old copies from ${VM_NAME}: ${removed.stderr.trim()}`
+  )
+}
+
+function freeGibInVm(ip, dir) {
+  const r = ssh(ip, KIT, `df -k ${quote(dir)}`)
+  const availableKib = Number(r.stdout.trim().split('\n').at(-1)?.split(/\s+/)[3])
+  return r.status === 0 && Number.isFinite(availableKib) ? availableKib / KIB_PER_GIB : null
+}
+
 // PLATFORM§85
 function copyIntoVm(ip, cwd) {
   ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  removeCopiesOfGoneWorktrees(ip, cwd)
+  const free = freeGibInVm(ip, cwd)
+  if (free !== null && free < LEAST_FREE_GIB_FOR_A_RUN)
+    throw new Error(
+      `the test VM has ${free.toFixed(1)} GiB free, less than the ${LEAST_FREE_GIB_FOR_A_RUN} GiB a run needs; copies of other checkouts in ${VM_NAME} take the rest`
+    )
   const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
   if (r.status !== 0) throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
 }
