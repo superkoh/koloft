@@ -677,3 +677,79 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(next.asksOnlyAQuestion('tab-B')).toBe(true)
   })
 })
+
+describe('attention — a turn that stopped on an error is its own kind', () => {
+  it('raises turn-failed with its error, ignores nudge/starter suppression, keeps its error across seen/bound/restart, and clears on working', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onlyAnsweredANudge = () => true
+    t.turnIsItsStarters = () => true
+
+    t.onStatusChange(
+      'tab-A',
+      'working',
+      'waiting',
+      { sessionId: 'sid-A', title: 'Fix' },
+      '429 limit'
+    )
+    expect(t.hasFailedTurn('tab-A')).toBe(true)
+    expect(t.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-A',
+        kind: 'turn-failed',
+        sessionId: 'sid-A',
+        title: 'Fix',
+        error: '429 limit'
+      })
+    ])
+    expect(announced()).toHaveLength(1)
+    expect(asksTheOwner(t.list()[0])).toBe(false)
+
+    t.seen('tab-A')
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: '429 limit', seen: true })
+
+    const { t: afterRestart } = makeTracker(t.list() as SavedMark[])
+    afterRestart.bound('tab-B', 'sid-A')
+    expect(afterRestart.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-B',
+        kind: 'turn-failed',
+        error: '429 limit',
+        seen: true
+      })
+    ])
+
+    afterRestart.onStatusChange('tab-B', 'waiting', 'working')
+    expect(afterRestart.hasFailedTurn('tab-B')).toBe(false)
+    expect(afterRestart.list()).toEqual([])
+  })
+
+  it('onTurnFailed fills in a late error without firing a second notification, and raises turn-failed if status had ended as turn-done', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' }, '')
+    expect(announced()).toHaveLength(1)
+    t.onTurnFailed('tab-A', 'Error 500', { sessionId: 'sid-A' })
+    expect(announced()).toHaveLength(1)
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: 'Error 500' })
+
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' })
+    t.onTurnFailed('tab-B', 'stream cut', { sessionId: 'sid-B' })
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut'
+    })
+
+    t.seen('tab-B', 'sid-B')
+    const seenAt = t.list().find((e) => e.tabId === 'tab-B')?.at
+    const countBefore = announced().length
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' }, 'stream cut')
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut',
+      seen: true,
+      at: seenAt
+    })
+    expect(announced()).toHaveLength(countBefore)
+  })
+})

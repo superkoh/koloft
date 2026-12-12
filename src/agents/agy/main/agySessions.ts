@@ -11,7 +11,7 @@ import {
   type CreateTabOptions,
   type LaunchPermission
 } from '@shared/types'
-import type { Turn } from '@shared/turns'
+import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
@@ -154,7 +154,7 @@ import type {
   StoredQuestion
 } from '@agents/kit/main/keyAnswers'
 import { pathWithDirFirst } from '../../../main/toolInstall'
-import { record } from '@core/unknownValue'
+import { nonEmptyString, record } from '@core/unknownValue'
 import { agyToolDid } from './agyToolDid'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
@@ -297,6 +297,8 @@ interface AgyRun extends StoredRun {
   mainTurnActive?: boolean
   stoppedWithWorkLeft?: boolean
   exitedAskToIdle?: boolean
+  stopError?: string
+  turnSeq?: number
   lastTool?: {
     name: string
     args: Record<string, unknown>
@@ -716,17 +718,24 @@ function midTurn(agentState: string | undefined): boolean {
   return agentState === 'working' || agentState === 'tool_use'
 }
 
-// AGY§11 AGY§12 AGY§29
+// AGY§11 AGY§12 AGY§22 AGY§29
 function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined {
   if ('hook' in read) {
     if (read.hook.conversationId !== run.info?.nativeSessionId) return undefined
     if (read.hook.event === 'PreInvocation') return { state: 'working' }
-    if (read.hook.event === 'Stop') return { state: 'done' }
+    if (read.hook.event === 'Stop') {
+      if (read.hook.input.terminationReason === 'ERROR') {
+        const msg = turnErrorLine(nonEmptyString(read.hook.input.error))
+        return { state: 'error', ...(msg && { msg }) }
+      }
+      return { state: 'done' }
+    }
     return undefined
   }
   const { agentState, confirmationPending } = read.title
   const interruptedMidTurn = run.shown === 'working' && midTurn(run.lastTitleState)
-  const exitedReview = run.lastTitleState === 'reviewing' && run.shown !== 'done'
+  const exitedReview =
+    run.lastTitleState === 'reviewing' && run.shown !== 'done' && run.shown !== 'error'
   run.lastTitleState = agentState
   if (
     agentState === 'idle' &&
@@ -1751,7 +1760,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       last = remoteStatus(run, read) ?? last
       if (last) run.shown = last.state
     }
-    if (last) this.emitState(run, last.state === 'done' ? { state: 'idle' } : last)
+    if (last)
+      this.emitState(
+        run,
+        last.state === 'done' || last.state === 'error' ? { state: 'idle' } : last
+      )
     // AGY§19
     if (reviewing) void this.readPlan(run)
     this.replayTasks(run)
@@ -1761,6 +1774,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.unattributedBackground = false
     run.mainTurnActive = false
     run.exitedAskToIdle = false
+    run.stopError = undefined
+    run.turnSeq = 0
     run.pendingSpawns = undefined
     run.recentSpawns = undefined
     run.knownChildren = undefined
@@ -2554,6 +2569,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       case 'PreInvocation':
         run.mainTurnActive = true
         run.exitedAskToIdle = false
+        run.stopError = undefined
         run.lastTool = undefined
         break
       case 'PreToolUse': {
@@ -2795,13 +2811,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.deps.events(run.tabId, wroteEvent(run.touched, last, ++run.liveWrites))
   }
 
-  // AGY§12 AGY§17
+  // AGY§12 AGY§17 AGY§22
   private onStop(
     run: AgyRun,
     input: Record<string, unknown>,
     replaying = false,
     conversationId = run.info?.nativeSessionId
   ): void {
+    if (!replaying && input.terminationReason === 'ERROR')
+      run.stopError = turnErrorLine(nonEmptyString(input.error))
     if (!replaying && input.terminationReason === 'TERMINAL_CUSTOM_HOOK') {
       if (run.api) this.endCompaction(run)
       else this.deps.events(run.tabId, { type: 'compacted' })
@@ -2885,7 +2903,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.terminalState = status.state
     run.stoppedWithWorkLeft = false
     if (status.state === 'idle' || status.state === 'error') run.mainTurnActive = false
-    if (status.state === 'working') run.exitedAskToIdle = false
+    if (status.state === 'working') {
+      run.exitedAskToIdle = false
+      run.stopError = undefined
+    }
     const turn = this.deps.runtime.turn(run.tabId)
     if (
       (status.state === 'idle' || status.state === 'error') &&
@@ -2904,23 +2925,71 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
-    const event = statusEvent(status)
+    // AGY§10 AGY§22
+    const failedMsg =
+      status.state === 'error' ? turnErrorLine(run.stopError || status.msg) : undefined
+    if (failedMsg !== undefined) void this.turnDone(run, failedMsg)
+    const event = statusEvent(
+      failedMsg !== undefined ? { ...status, msg: failedMsg || undefined } : status
+    )
     if (event) this.deps.events(run.tabId, event)
   }
 
-  // AGY§8 AGY§10
-  private async turnDone(run: AgyRun): Promise<void> {
+  private emitFailedTurn(run: AgyRun, failed: string, endedAfterTheNextBegan = false): void {
+    this.deps.events(run.tabId, {
+      type: 'turn-ended',
+      turn: {
+        said: [],
+        reply: '',
+        at: Date.now(),
+        cutShort: 'failed',
+        ...(failed && { error: failed })
+      },
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+    })
+  }
+
+  // AGY§8 AGY§10 AGY§22
+  private async turnDone(run: AgyRun, failed?: string): Promise<void> {
+    const seq = run.turnSeq ?? 0
     this.endCompaction(run)
     const id = run.info?.nativeSessionId
-    if (!id) return
+    if (!id) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed)
+      return
+    }
     this.chaseListedTitle(run, id, false)
     if (run.remote) await this.deps.remote.nextPull(run.remote.host)
-    if (!run.transcript || run.info?.nativeSessionId !== id) return
-    const read = await run.transcript.catchUp().catch(() => undefined)
-    if (!read) return
+    if (run.info?.nativeSessionId !== id) return
+    const nextBegan = (run.turnSeq ?? 0) !== seq
+    if (!run.transcript) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      return
+    }
+    const read = await run.transcript.catchUp(nextBegan).catch(() => undefined)
+    if (run.info?.nativeSessionId !== id) return
+    if (!read) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      return
+    }
     const { turns, tokens: t } = read
-    for (const turn of turns)
-      if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+    if (failed !== undefined) {
+      const last = turns.at(-1)
+      for (const turn of turns.slice(0, -1))
+        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+      this.deps.events(run.tabId, {
+        type: 'turn-ended',
+        turn: {
+          ...(last ?? { said: [], reply: '', at: Date.now() }),
+          cutShort: 'failed',
+          ...(failed && { error: failed })
+        },
+        ...(nextBegan && { endedAfterTheNextBegan: true })
+      })
+    } else {
+      for (const turn of turns)
+        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+    }
     const tokens = {
       inTok: t.input,
       outTok: t.output,
@@ -2952,6 +3021,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§8 AGY§17
   private turnStarted(run: AgyRun): void {
+    run.turnSeq = (run.turnSeq ?? 0) + 1
     this.watchApiState(run)
     const id = run.info?.nativeSessionId
     if (
@@ -3191,7 +3261,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) {
           const turn = this.deps.runtime.turn(run.tabId)
           if (turn === 'working' || turn === 'approval' || turn === 'input')
-            this.deps.events(run.tabId, { type: 'stop' })
+            this.deps.events(run.tabId, {
+              type: 'stop',
+              ...(run.stopError !== undefined && { failed: run.stopError })
+            })
         }
       } else if (streamBusy && idleNow) {
         run.mainTurnActive = false
@@ -3211,7 +3284,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
         if (!run.waiting?.plan && (turn === 'working' || turn === 'approval' || turn === 'input')) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
-          this.deps.events(run.tabId, { type: 'stop' })
+          this.deps.events(run.tabId, {
+            type: 'stop',
+            ...(run.stopError !== undefined && { failed: run.stopError })
+          })
         }
       }
     })
