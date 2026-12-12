@@ -63,6 +63,7 @@ import { BackgroundFile } from '../../src/main/backgroundFile'
 import { CodexSessions, type CodexSessionDeps } from '../../src/agents/codex/main/codexSessions'
 import { GithubRepos } from '../../src/main/githubRepos'
 import type { ClaudeLaunch } from '../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
@@ -114,7 +115,9 @@ async function claudeTab(
   cwd: string,
   spec: Partial<CreateTabOptions>,
   withPlugin = true,
-  assist?: LaunchIdentity
+  assist?: LaunchIdentity,
+  store: ClaudeBackendDeps['store'] = () => null,
+  built?: (backend: ClaudeBackend) => void
 ): Promise<string> {
   let handed = ''
   let conductor: boolean | undefined
@@ -133,7 +136,7 @@ async function claudeTab(
         return { id: TAB }
       }
     },
-    tracker: { track: () => {}, movePick: () => {}, list: () => [] },
+    tracker: { track: () => {}, movePick: () => {}, list: () => [], infoOf: () => undefined },
     hosts: new Hosts(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>
@@ -175,7 +178,7 @@ async function claudeTab(
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
       hookSettings: () => ({})
     },
-    store: () => null,
+    store,
     machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
@@ -189,6 +192,7 @@ async function claudeTab(
     playwrightMcp: async () => [],
     ptysChanged: () => {}
   } as unknown as ClaudeBackendDeps)
+  built?.(backend)
   const r = await backend.create({ kind: 'claude', cwd, ...spec })
   if (!r.ok) throw new Error(`launch refused: ${r.code}`)
   return [handed, filesUnder(regDir), filesUnder(userData), ownFile('.claude.json')].join('\n')
@@ -517,6 +521,31 @@ it("hands a Claude Code butler resumed on this Mac the owner's instructions of t
 it("lets a Claude Code tab on this Mac run koloft without asking only when it brings Koloft's plugin", async () => {
   expect(await claudeTab(repo, {})).toContain('"allowKoloft":true')
   expect(await claudeTab(repo, {}, false)).toContain('"allowKoloft":false')
+})
+
+it('knows the pinned workspace a new Claude Code tab was started in, here and over SSH, before any session list places it, and no workspace for a folder that is not one', async () => {
+  const workspaceOfANewTab = async (cwd: string, pinned: string[]): Promise<string | undefined> => {
+    let backend: ClaudeBackend | undefined
+    const store = {
+      workspaceOf: () => undefined,
+      isPinnedWorkspace: (folder: string) => pinned.includes(folder),
+      isMember: () => false,
+      launchStarted: () => {}
+    } as unknown as ClaudeSessionStore
+    await claudeTab(
+      cwd,
+      {},
+      true,
+      undefined,
+      () => store,
+      (b) => (backend = b)
+    )
+    return backend!.workspaceOfTab(TAB)
+  }
+  const remote = `ssh://${MACHINE}${repo}`
+  expect(await workspaceOfANewTab(repo, [repo])).toBe(repo)
+  expect(await workspaceOfANewTab(remote, [remote])).toBe(remote)
+  expect(await workspaceOfANewTab(repo, [])).toBeUndefined()
 })
 
 it('tells a Claude Code tab on this Mac to wrap every frame in synchronized output and scroll by region, and leaves one over SSH (inside tmux, where the switch does nothing) as it was', async () => {

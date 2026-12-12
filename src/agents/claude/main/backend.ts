@@ -295,6 +295,7 @@ export class ClaudeBackend implements SessionBackend {
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private readonly launchedInWorkspace = new Map<string, string>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private messages?: SessionMessages
@@ -455,6 +456,7 @@ export class ClaudeBackend implements SessionBackend {
     this.onPtyExit(tabId, crashed)
     this.d.tracker.setAlive(tabId, false)
     this.d.store()?.launchEnded(tabId)
+    this.launchedInWorkspace.delete(tabId)
   }
 
   quitWaitsForIt(): boolean {
@@ -721,7 +723,11 @@ export class ClaudeBackend implements SessionBackend {
   workspaceOfTab(tabId: string): string | undefined {
     const sessionId = this.sessionIdOf(tabId)
     const store = this.d.store()
-    return (sessionId ? store?.workspaceOf(sessionId) : undefined) ?? store?.workspaceOf(tabId)
+    return (
+      (sessionId ? store?.workspaceOf(sessionId) : undefined) ??
+      store?.workspaceOf(tabId) ??
+      this.launchedInWorkspace.get(tabId)
+    )
   }
 
   private titleOf(tabId: string): string | undefined {
@@ -1511,6 +1517,12 @@ export class ClaudeBackend implements SessionBackend {
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
+    const workspace = spec.resumeSessionId
+      ? ws
+      : store?.isPinnedWorkspace(spec.root)
+        ? spec.root
+        : undefined
+    if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }
