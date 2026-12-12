@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
 
-import type { Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
 import { errorText } from '@core/errorText'
@@ -111,6 +111,10 @@ function slashTextOf(content: string): string | undefined {
 function withoutOne(texts: string[], text: string): string[] {
   const i = texts.indexOf(text)
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
+}
+
+function failedTurnDiscordText(turn: Turn): string {
+  return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
 export class DiscordRelay {
@@ -360,7 +364,7 @@ export class DiscordRelay {
     return `(attached file: ${JSON.stringify(file)})`
   }
 
-  turnEnded(tabId: string, turn: Turn): void {
+  turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge = false): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
     this.quietTurns.delete(tabId)
     this.shownNotSent.delete(tabId)
@@ -377,7 +381,17 @@ export class DiscordRelay {
     this.quietTexts.set(tabId, left)
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (!channelId || !reaches) return
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    const copies = this.sending.get(tabId)
+    if (!copies) return this.say(channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+      })
+    )
   }
 
   askerName(tab: string): string {

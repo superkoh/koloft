@@ -1,5 +1,6 @@
 import type { SessionStatus } from '@shared/types'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from './sessionBackends'
 
 export interface Option {
   label: string
@@ -24,6 +25,13 @@ export type AskWhat =
       input?: string
       reason?: string
     }
+
+export function questionText(q: Question): string {
+  const options = q.options.map(
+    (o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`
+  )
+  return [q.question, ...options].join('\n')
+}
 
 export interface PendingAsk {
   id: string
@@ -81,6 +89,7 @@ export interface AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean>
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void
   toolRan(tabId: string, call: ToolCall): boolean

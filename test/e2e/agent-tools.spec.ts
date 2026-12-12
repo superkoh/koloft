@@ -3,6 +3,7 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
@@ -133,6 +134,8 @@ async function koloftInSession(page: Page, args: string): Promise<string> {
     .toBe(before + 1)
   return (await koloftExits(page))[before]
 }
+
+const ENDING_A_TURN = 'ENDING A TURN'
 
 async function openCron(page: Page, wsName: string): Promise<Locator> {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
@@ -365,7 +368,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
-  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen', async ({
+  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen; folded, the caller’s row counts the sibling once it asks the owner', async ({
     page,
     env
   }) => {
@@ -403,7 +406,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       callerTabId!
     )
 
-    await expect(nested.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 30_000 })
+    const nestedTabId = (await nested.getAttribute('data-tab-id'))!
+    await page.evaluate((id) => window.api.terminal.write(id, '/need-approval\r'), nestedTabId)
+    await expect(nested.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1, {
+      timeout: 30_000
+    })
     await caller.locator('.ws-tab-fold').click()
     await expect(nested).toHaveCount(0)
     await expect(caller.locator('.ws-unread-count')).toHaveText('1')
@@ -585,7 +592,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   })
 
   // CODEX§17
-  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn is only news on its row; a turn the owner types into it is not', async ({
+  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn leaves no mark on its row; a turn the owner types into it leaves one', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -619,18 +626,15 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         )
       expect(wireText()).toMatch(/"thread\/name\/set".*"name":"kid-codex"/)
       const kidTab = (await kid.getAttribute('data-tab-id'))!
-      const kidMark = async (): Promise<{ at: number; fyi?: boolean } | undefined> =>
-        (await pendingAttention(page)).find((e) => e.tabId === kidTab)
-      await expect.poll(async () => (await kidMark())?.fyi, { timeout: 30_000 }).toBe(true)
-      const firstTurnEndedAt = (await kidMark())!.at
+      const kidMark = async (): Promise<string | undefined> =>
+        (await pendingAttention(page)).find((e) => e.tabId === kidTab)?.kind
+      await expect(kid).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      expect(await kidMark()).toBeUndefined()
       await page.evaluate(
         ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
         [kidTab, 'what the owner typed here']
       )
-      await expect
-        .poll(async () => (await kidMark())?.at ?? 0, { timeout: 60_000 })
-        .toBeGreaterThan(firstTurnEndedAt)
-      expect((await kidMark())?.fyi).toBeUndefined()
+      await expect.poll(kidMark, { timeout: 60_000 }).toBe('turn-done')
     } finally {
       await quitAndClose(app)
     }
@@ -1301,6 +1305,42 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     const prompt = argv[argv.indexOf('--append-system-prompt-file') + 1]
     expect(fs.readFileSync(prompt, 'utf8')).toContain('koloft session new -w')
   })
+
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session is told to end every turn asking the owner what comes next, and a session it starts with koloft session new is not`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      const prompts = (): string[] =>
+        backend === 'claude'
+          ? readCalls(env).map(({ argv }) =>
+              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+            )
+          : sessionPromptsHandedOut(env.home)[backend]
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(1)
+        expect(prompts()[0]).toContain(ENDING_A_TURN)
+        expect(
+          await koloftInSession(
+            page,
+            `session new ${picksFor(backend)} --backend ${backend} -- say hi`
+          )
+        ).toBe('0')
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(2)
+        expect(prompts()[1]).toContain('HELPERS')
+        expect(prompts()[1]).not.toContain(ENDING_A_TURN)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // CODEX§17
   test('a Codex session gets the koloft skill through its app-server, from a folder outside the Codex home it shares with the owner’s own codex', async ({

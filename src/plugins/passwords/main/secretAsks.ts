@@ -22,7 +22,7 @@ export type HowItEnded =
   'timeout' | 'closed' | 'answered-in-koloft' | 'declined-in-koloft' | 'answered-elsewhere'
 
 export interface SecretAskListener<A extends SecretAsk> {
-  asked: (id: string, ask: A) => boolean
+  asked: (id: string, ask: A) => void
   ended: (id: string, how: HowItEnded, ask: A) => void
 }
 
@@ -58,8 +58,8 @@ export class SecretAsks<A extends SecretAsk = SecretAsk> {
     this.pending.set(id, { ask, settle })
     this.d.show(this.views())
     const timer = setTimeout(() => this.end(id, { ended: 'timeout' }, 'timeout'), waitMs)
-    const shownElsewhere = this.listeners.filter((l) => l.asked(id, ask)).length > 0
-    if (!shownElsewhere) this.d.owner.waitsOnTheOwner(ask.tabId)
+    for (const l of this.listeners) l.asked(id, ask)
+    this.d.owner.waitsOnTheOwner(ask.tabId)
     const value = await answer
     clearTimeout(timer)
     return value
@@ -67,11 +67,6 @@ export class SecretAsks<A extends SecretAsk = SecretAsk> {
 
   pendingAsk(id: string): A | undefined {
     return this.pending.get(id)?.ask
-  }
-
-  notShownElsewhere(id: string): void {
-    const p = this.pending.get(id)
-    if (p) this.d.owner.waitsOnTheOwner(p.ask.tabId)
   }
 
   pagesHeld(): PageHeldElsewhere[] {

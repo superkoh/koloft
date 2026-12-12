@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   test,
   expect,
@@ -27,6 +27,7 @@ import {
 } from './helpers/remote'
 import {
   centerTerm,
+  closeActiveTab,
   killSession,
   openMenu,
   processAlive,
@@ -52,18 +53,6 @@ function closeConfirm(page: Page): Locator {
   return page.locator('.modal', { hasText: 'Close running session?' })
 }
 
-async function closeTabPastAnyConfirm(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
-  const confirm = closeConfirm(page)
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false)) {
-    await confirm
-      .locator('.btn-primary, button', { hasText: /^Close$/ })
-      .first()
-      .click()
-  }
-}
-
 function killExits(env: E2EEnv, id: string): (number | undefined)[] {
   return sshCalls(env)
     .filter(
@@ -82,7 +71,7 @@ test.describe('who ends the claude on the other machine: every way of ending a r
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
       const [first] = await waitForCalls(env, 1)
 
-      await closeTabPastAnyConfirm(app, page)
+      await closeActiveTab(app, page)
 
       await expect.poll(() => killLines(env, first.sessionId).length, { timeout: 30_000 }).toBe(1)
       await expect.poll(() => processAlive(first.pid), { timeout: 15_000 }).toBe(false)
@@ -197,7 +186,7 @@ test.describe('who ends the claude on the other machine: every way of ending a r
     }
   })
 
-  test('E-RW-20: a remote claude that dies without an end report keeps its tab saying it ended with its exit code, its row reading “exited (code 137)”, and raises the “exited” mark, drawn as a red dot on its row and said in an OS notification, once the machine’s tmux list has lost it', async ({
+  test('E-RW-20: a remote claude that dies without an end report keeps its tab saying it ended with its exit code, its row reading “exited (code 137)”, and raises the “exited” mark, drawn as a hollow ring on its row and said in an OS notification, once the machine’s tmux list has lost it', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -220,7 +209,7 @@ test.describe('who ends the claude on the other machine: every way of ending a r
       await expect
         .poll(async () => (await pendingAttention(page)).map((a) => a.kind), { timeout: 60_000 })
         .toContain('exited')
-      await expect(wsRows(page, REMOTE_WS_NAME).locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(wsRows(page, REMOTE_WS_NAME).locator('.ws-tab-unread.just-done')).toHaveCount(1)
       expect(killLines(env, first.sessionId)).toEqual([])
       const exited = (await pendingAttention(page)).find((a) => a.kind === 'exited')!
       expect(exited.title).toBeTruthy()
@@ -279,7 +268,7 @@ test.describe('who ends the claude on the other machine: every way of ending a r
       const title = (await row.locator('.ws-tab-title').textContent())?.trim() ?? ''
 
       breakConnection(env)
-      await closeTabPastAnyConfirm(app, page)
+      await closeActiveTab(app, page)
 
       await expect(page.locator('.toast .toast-msg')).toHaveText(
         `Could not stop “${title}” on devbox: ssh exited with 255. It is still running there.`
@@ -314,7 +303,7 @@ test.describe('who ends the claude on the other machine: every way of ending a r
 
       dropTabLinkWhileItsSessionDies(env, first.pid)
       await expect.poll(() => processAlive(first.pid), { timeout: 5_000 }).toBe(false)
-      await closeTabPastAnyConfirm(app, page)
+      await closeActiveTab(app, page)
 
       await expect.poll(() => killExits(env, first.sessionId), { timeout: 30_000 }).toEqual([1])
       await expectNoToastAtAnyMomentOfAWindow(page)

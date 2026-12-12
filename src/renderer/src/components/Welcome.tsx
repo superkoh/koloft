@@ -550,7 +550,7 @@ export function Welcome({
             </Chip>
             <Title plain="One sign-in." script="Koloft does the rest." />
             <p className="wl-sub">
-              Koloft adds its own account and names it. Your Mac’s logins stay untouched.
+              {`${accounts && !signedIn(pick) && !again ? 'Koloft adds its own account and names it. ' : ''}Your Mac’s logins stay untouched.`}
             </p>
             <div className="wl-seg" role="tablist">
               {SESSION_BACKENDS.filter((b) => methods.enabled[b]).map((b) => (
@@ -605,9 +605,10 @@ export function Welcome({
               )}
               {signError && <div className="wl-sign-text bad">{signError}</div>}
               <div className="wl-sign-note">
-                {again
-                  ? `This signs “${again}” in again.`
-                  : `The account is named “${accountName}”.`}{' '}
+                {!signedIn(pick) &&
+                  (again
+                    ? `This signs “${again}” in again. `
+                    : `The account is named “${accountName}”. `)}
                 Add more in Settings ▸ Accounts: each new session then takes the one with the most
                 left.
               </div>

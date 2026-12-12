@@ -15,6 +15,10 @@ function gemini(inPerM: number, cacheReadPerM: number, outPerM: number): ModelPr
 
 // AGY§21
 export const GEMINI_PRICING: Record<string, ModelPricing> = {
+  'gemini-4-carbon': gemini(4, 0.2, 20),
+  'gemini-4-argon': gemini(4, 0.2, 20),
+  'gemini-4-neon': gemini(3, 0.15, 15),
+  'gemini-4-hydrogen': gemini(1.5, 0.075, 7.5),
   'gemini-3.1-pro': gemini(2, 0.2, 12),
   'gemini-3.8-flash': gemini(0.75, 0.075, 3.75),
   'gemini-3.6-flash': gemini(0.75, 0.075, 3.75),
@@ -22,10 +26,10 @@ export const GEMINI_PRICING: Record<string, ModelPricing> = {
 }
 
 // AGY§21
-const GEMINI_VARIANT = /-(?:preview|low|medium|high|xhigh|max)$/
+const GEMINI_VARIANT = /-(?:preview|low|medium|high|xhigh|max|tiered|d)$/
 
 export function geminiPricing(model: string): ModelPricing | undefined {
   let base = model
   while (GEMINI_VARIANT.test(base)) base = base.replace(GEMINI_VARIANT, '')
-  return GEMINI_PRICING[base]
+  return Object.hasOwn(GEMINI_PRICING, base) ? GEMINI_PRICING[base] : undefined
 }

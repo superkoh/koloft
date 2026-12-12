@@ -2,22 +2,27 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {
+  BASE_IMAGE,
+  GUEST_HOME,
+  GUEST_SHARES,
+  IP_WAIT_SECONDS,
+  asGuestUser,
+  quote,
+  run,
+  ssh,
+  tart,
+  waitForSsh,
+  writeAskpass
+} from './macos-vm.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const CONFIG = 'test/real-window/playwright.config.ts'
 const RESULTS = path.join(REPO, 'test-results', 'real-window')
 const PLAYWRIGHT_CLI = 'node_modules/@playwright/test/cli.js'
 
-// PLATFORM§52
-const BASE_IMAGE = 'ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest'
-const GUEST_LOGIN = 'admin'
-const GUEST_UID = 501
-const GUEST_HOME = '/Users/admin'
-const GUEST_SHARES = '/Volumes/My Shared Files'
 const VM_MEMORY_MB = 6144
 const VM_CPUS = 4
-const IP_WAIT_SECONDS = 300
-const SSH_READY_TRIES = 60
 const SSH_LOGIN_CLIENT = '/usr/libexec/sshd-keygen-wrapper'
 // PLATFORM§52
 const LSREGISTER =
@@ -56,15 +61,6 @@ function runHere(args) {
   return r.status ?? 1
 }
 
-function run(command, args, opts = {}) {
-  const r = spawnSync(command, args, { encoding: 'utf8', ...opts })
-  if (r.error) throw new Error(`${command} could not run: ${r.error.message}`)
-  if (r.status !== 0) throw new Error(`${command} ${args.join(' ')} failed: ${r.stderr}`)
-  return (r.stdout ?? '').trim()
-}
-
-const tart = (args, opts) => run('tart', args, opts)
-
 const REPLAYD_GROUP = `${GUEST_HOME}/Library/Group Containers/group.com.apple.replayd`
 
 // PLATFORM§52
@@ -83,7 +79,7 @@ EOF
 plutil -lint "${REPLAYD_GROUP}/ScreenCaptureApprovals.plist"`
 
 function guestScript(args) {
-  const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ')
+  const quoted = args.map(quote).join(' ')
   return `set -eu
 ${SCREEN_CAPTURE_APPROVED_FOR_TESTS_RUN_OVER_SSH}
 rsync -a --exclude /.git --exclude /.claude --exclude /dist --exclude /test-results "${GUEST_SHARES}/repo/" ${GUEST_HOME}/koloft/
@@ -92,7 +88,7 @@ cd ${GUEST_HOME}/koloft
 codesign --force --deep --sign - node_modules/electron/dist/Electron.app
 ${LSREGISTER} -f node_modules/electron/dist/Electron.app
 set +e
-sudo launchctl asuser ${GUEST_UID} sudo -u ${GUEST_LOGIN} HOME=${GUEST_HOME} USER=${GUEST_LOGIN} ${GUEST_HOME}/node scripts/real-window-mac.mjs here ${quoted}
+${asGuestUser(`${GUEST_HOME}/node scripts/real-window-mac.mjs here ${quoted}`)}
 code=$?
 rsync -a ${GUEST_HOME}/koloft/test-results/real-window/ "${GUEST_SHARES}/kit/results/"
 exit $code
@@ -143,49 +139,12 @@ function grantWhileStopped(name, kit) {
   }
 }
 
-function ssh(ip, kit, remote, opts = {}) {
-  return spawnSync(
-    'ssh',
-    [
-      '-F',
-      '/dev/null',
-      '-o',
-      'UserKnownHostsFile=/dev/null',
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      'LogLevel=ERROR',
-      '-o',
-      'PubkeyAuthentication=no',
-      '-o',
-      'IdentityAgent=none',
-      '-o',
-      'PreferredAuthentications=password,keyboard-interactive',
-      '-o',
-      'NumberOfPasswordPrompts=1',
-      '-o',
-      'ConnectTimeout=5',
-      `${GUEST_LOGIN}@${ip}`,
-      remote
-    ],
-    {
-      encoding: 'utf8',
-      ...opts,
-      env: {
-        ...process.env,
-        SSH_ASKPASS: path.join(kit, 'askpass'),
-        SSH_ASKPASS_REQUIRE: 'force'
-      }
-    }
-  )
-}
-
 async function runInTart(args) {
   if (!process.env.TART_HOME)
     fail('set TART_HOME to the folder tart keeps its images in\n\n' + USAGE)
   const name = `koloft-real-window-${process.pid}`
   const kit = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-real-window-'))
-  fs.writeFileSync(path.join(kit, 'askpass'), `#!/bin/sh\necho ${GUEST_LOGIN}\n`, { mode: 0o700 })
+  writeAskpass(kit)
   fs.copyFileSync(process.execPath, path.join(kit, 'node'))
   fs.writeFileSync(path.join(kit, 'run.sh'), guestScript(args))
   let vm
@@ -200,12 +159,7 @@ async function runInTart(args) {
       { stdio: 'ignore' }
     )
     const ip = tart(['ip', '--wait', String(IP_WAIT_SECONDS), name])
-    let ready = false
-    for (let i = 0; i < SSH_READY_TRIES && !ready; i++) {
-      ready = ssh(ip, kit, 'true').status === 0
-      if (!ready) await new Promise((r) => setTimeout(r, 1000))
-    }
-    if (!ready) throw new Error(`no ssh login on ${ip}`)
+    await waitForSsh(ip, kit)
     const r = ssh(ip, kit, `/bin/zsh "${GUEST_SHARES}/kit/run.sh"`, { stdio: 'inherit' })
     fs.rmSync(RESULTS, { recursive: true, force: true })
     if (fs.existsSync(path.join(kit, 'results')))

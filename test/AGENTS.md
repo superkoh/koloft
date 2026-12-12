@@ -14,7 +14,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
 - `npm run test:e2e`   — Playwright drives the real built app. Needs
-  `npm run build` first — Playwright never builds (root AGENTS.md).
+  `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
+  Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
+  files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
 - `npm test`           — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
@@ -34,7 +36,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   reads once as it loads — `HOME`, the session timing knobs (`KOLOFT_*_MS`, read through
   `envMs` in sessionRuntime.ts and sessionTracker.ts; an explicit 0 counts), `TZ` — is
   set *before dynamically importing* the module under test (pattern:
-  sessionTracker.test.ts; schedule.test.ts simply sets `TZ` on its first line).
+  `useSessionTrackers` in helpers/sessionTracker.ts; schedule.test.ts simply sets `TZ` on
+  its first line).
 - Module-level state survives a store reset. The renderer store and editRegistry keep
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`
@@ -96,7 +99,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     fresh launch outside the butler's folder, used once), `-no-status` (binds but never reports a run-state),
     `-exit` (exits with that code, no hook), `-crash-after-end` (the next exit
     fires SessionEnd as usual, then exits 1.5 s later with that code; used once), `-lazy` (no transcript until the first
-    typed line), `-hang` (never binds, and has no signal handler, so the SIGHUP that
+    typed line), `-resume-runs-no-turn` (a `--resume` launch fires only its SessionStart,
+    as the real one does, in place of the canned startup turn, CC§3), `-hang` (never binds, and has no signal handler, so the SIGHUP that
     closes its tab kills it), `-trust-question` (holds a session id: resuming that id, it
     asks CC's folder-trust question before it binds; ↓ then Enter answers yes, deletes
     the file and starts, Enter alone exits 1), `-bg-ms` (how long `/bg-reported`'s and `/bg-shell`'s background work runs,
@@ -106,7 +110,15 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     gets, then deletes the file), `-open-before-ask` (holds a path: the next `/ask` runs
     `koloft open` on it inside its turn, before the question, then deletes the file),
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
-    while it exists every ordinary prompt's Stop is followed by a status line run, CC§6).
+    while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
+    `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
+    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
+    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
+    waits on the question it asks then; fake-codex and fake-agy read their own
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
+    `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
+    task after `--`, whichever session it is, runs that line in its place, inside the turn
+    the task opens, then deletes the file).
   - typed lines: `/write <path>` (a Write, Stop 2.5 s later — the file on disk proves
     the transcript has it), `/answer <text>` (`<text>` as the prompt, `Answer to: <text>`
     as the reply's text, then Stop), `[Discord] <text>` (answered like `/answer` with the
@@ -116,9 +128,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     per read: Down and Up move its highlight over the options, the own-words row and
     the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
     empties it, Shift+Tab on an option row or the review page goes back a question,
-    CC§14) and `/bash <command>`
+    and a lone Esc ends the turn as on `/bash`'s, CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
-    on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
+    on allow, `Denied: <message>` on deny; while a waiting hook holds it the dialog takes
+    keys too, as CC's does: Esc or a no ends that hook, a yes leaves it waiting, CC§14;
+    a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
@@ -179,7 +193,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     transcript as a `hook_additional_context` record; reply `Peer said: <content>`, then
     Stop; during a `/hold` turn it is taken into that turn instead, as CC's is: the hook
     fires and a `queued_command` attachment lands, with no reply and no Stop; while
-    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends), except one
+    `<home>/fake-claude-peer-turn-held` exists, it starts a turn that never ends; while an
+    `/ask` question is open it waits, and is taken once that question is answered or
+    closed, CC§14), except one
     asking it to approve the same plan again, which asks its transcript's last plan once
     more, as `/plan` does. A `--name` shows as its registry name.
   - its canned startup turn writes NOTES.md into its cwd, so a git fixture it runs in
@@ -248,14 +264,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (helpers/blackbox.ts); `clickAppMenuItem` waits for the shortcut listeners, not for
   the first rows push. Find a dialog by its visible title.
 - The test window never has OS focus. Read focus from `focusOwner` /
-  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). Every
-  finished turn leaves an attention mark, seen through `pendingAttention(page)`, and
-  only the session working again clears it — looking at the tab clears only a mark that
-  is only news (`fyi`). No OS
+  `document.activeElement`, never `document.hasFocus()` (platform ledger §10). A test
+  run counts the owner as away, so every finished turn leaves an attention mark nobody
+  has seen — a hollow ring on its row (`.ws-tab-unread.just-done`), read through
+  `pendingAttention(page)` — and only the session working again clears it. Only a
+  session that asks the owner gets a red dot and is counted by the bell and the Dock. No OS
   notification or Dock badge is ever shown; what one would have said is recorded
-  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what a user
-  watching the tab is spared (the sound, the notification) calls
-  `pretendWindowFocused(app)`: main then reads its window as focused.
+  instead and read with `osOutlets(app)` (helpers/app.ts). A case about what an owner
+  watching the tab sees or is spared (the ring, the sound, the notification) calls
+  `ownerWatchesTheWindow(app, env)`: main then reads its window as focused and the
+  owner as at the Mac.
 - Never reach real OS UI or the developer's own state. No native dialog: stub and count
   it (restart-session `countConfirmationsInsteadOfShowingThem`). File pickers answer
   from a queue (`answerFileDialog`; an empty queue means "cancelled"); add workspaces
@@ -292,7 +310,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   version; on a version with none the pixel part is reported as not compared), and
   structure and screen-reader text, which every Mac compares. After a change meant to show,
   remake them with `npm run build`, then
-  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  `npm run test:e2e -- test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
   changed files before committing them.
 
 ### Selectors
@@ -346,6 +364,13 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   at a roomy `<home>/machine-reading.json`, so the developer Mac's own memory never reaches a
   test; a spec wanting memory at warning or critical rewrites that file (machine-room,
   memory-drops-hidden-pages). The hand-test sandbox drops it and reads the real Mac.
+  Also always on: `KOLOFT_TEST_PRESENCE_FILE`, pointing at `<home>/owner-presence`
+  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
+  while the file is not there the owner counts as away, so Discord posts and no finished
+  turn counts as seen). And `KOLOFT_NUDGE_AFTER_MS`, set to a day: how long a stopped
+  session is left alone before Koloft tells it to ask. At the product's five
+  seconds every spec's sessions would be told, watched or not; a spec about
+  the nudge sets it short in `env.launchEnv` before it launches (stopped-nudge).
 - Per spec, read once at startup, so set in `env.launchEnv` before launching by hand:
   `KOLOFT_BROWSER_TAB_CAP`, `KOLOFT_BROWSER_GUEST_LIMIT`, `KOLOFT_GITHUB_FIXTURE`,
   `KOLOFT_EXT_INSTALL_DIRS`, `KOLOFT_TEST_NO_ADOPT`, `KOLOFT_TEST_CLAUDE_PROBE`,
@@ -355,9 +380,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   `KOLOFT_CRON_BIND_DEADLINE_MS`, `KOLOFT_LOGIN_TIMEOUT_MS` (how long a Claude guided
   sign-in waits for its token), `KOLOFT_INSTRUCTIONS_ASK_MS` (how long an agent's
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
-  (real-window layer), `KOLOFT_TEST_PRESENCE_FILE`
-  (`active`, `idle` or `locked` in place of whether the owner's hands are on Koloft;
-  without it a test run counts the owner as away, so Discord posts as before),
+  (real-window layer, which also writes `active` to the presence file, so the real
+  window's focus alone says what the owner sees),
   `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
   butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs

@@ -385,7 +385,7 @@ test.describe('Koloft asks the owner for a password in the session’s own tab, 
     }
   })
 
-  for (const callbackHost of ['localhost', '127.0.0.1']) {
+  for (const callbackHost of ['localhost', '127.0.0.1', '[::1]']) {
     test(`koloft secret url from a session that is not on screen marks its row, opens the sign-in in its own Workbench with a bar above it; once that sign-in, after its redirects, lands on its ${callbackHost} address the session hears it finished, without the address and its code`, async ({
       env
     }) => {

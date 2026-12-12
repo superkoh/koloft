@@ -42,6 +42,8 @@ export type { Turn }
 export interface TurnEnded {
   tabId: string
   turn: Turn
+  onlyAnsweredANudge: boolean
+  endedAfterTheNextBegan?: boolean
 }
 
 export interface QuestionAsked {
