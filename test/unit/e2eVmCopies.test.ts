@@ -36,6 +36,7 @@ describe('which copies in the test VM are removed before a copy', () => {
     expect(picked(['gone'], [`n${FOLDER}/gone`])).toEqual([])
     expect(picked(['gone'], [`${FOLDER}/gone/node_modules/electron/dist/Electron --x`])).toEqual([])
     expect(picked(['gone'], [`rsync --server . ${FOLDER}/gone x`])).toEqual([])
+    expect(picked(['gone'], [`zsh -c "cd '${FOLDER}/gone' && x"`])).toEqual([])
   })
 
   it('does not take a copy whose name starts another one for that one in use', () => {
