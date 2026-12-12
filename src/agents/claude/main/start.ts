@@ -21,7 +21,7 @@ import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
@@ -61,9 +61,11 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
     closed: (tabId, stateAfter) => {
+      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
-    }
+    },
+    drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
@@ -162,7 +164,9 @@ export const start: StartAgent = (koloft) => {
       writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
-        const r = await k.machines.machine(host).sh(LIVE_REGISTRY_ON_A_MACHINE_SH, [])
+        const r = await k.machines
+          .machine(host)
+          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
@@ -177,7 +181,8 @@ export const start: StartAgent = (koloft) => {
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
-          projectPromptFile: (folder, rules) => k.projectPromptFile(agent.id, folder, rules),
+          projectPromptFile: (folder, rules, quietTurnEnds) =>
+            k.projectPromptFile(agent.id, folder, rules, quietTurnEnds),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
           pastedPicturesDir: k.pastedPicturesDir
@@ -189,7 +194,7 @@ export const start: StartAgent = (koloft) => {
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
-          projectPrompt: (rules) => k.projectPrompt(agent.id, rules),
+          projectPrompt: (rules, quietTurnEnds) => k.projectPrompt(agent.id, rules, quietTurnEnds),
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
             machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
@@ -226,8 +231,8 @@ export const start: StartAgent = (koloft) => {
       return {
         backend: built,
         registered: () => {
-          tracker.on('turn-ended', ({ tabId, turn }) =>
-            k.stored.events(tabId, { type: 'turn-ended', turn })
+          tracker.on('turn-ended', ({ tabId, ...ended }) =>
+            k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
           tracker.on('update', () => k.stored.changed())
           tracker.on('relocated', (moved) => k.relocated(moved))

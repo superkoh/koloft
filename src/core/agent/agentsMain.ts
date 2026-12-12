@@ -44,7 +44,7 @@ export interface AgentCatalog {
 export interface SkillPackage {
   name: string
   description: string
-  koloftPromptFor: ((agent: AgentId) => string) | null
+  koloftPromptFor: ((agent: AgentId, quietTurnEnds: boolean) => string) | null
 }
 
 export interface AgentTools {
