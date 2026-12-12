@@ -1,5 +1,6 @@
 import type { Machine } from '../../../main/host/machine'
 import { needsSignIn, problemOf, sshLinkBroke } from '../../../main/remote/ssh'
+import { backgroundTasksIn, type AgyBackgroundTask } from './agyApi'
 import { parseAnnotationTitle, type SummaryRow } from './agyStore'
 import {
   AGY_HELD_ELSEWHERE_EXIT,
@@ -66,6 +67,21 @@ export const agyCancelStep = (
   stepIndex: number
 ): Promise<boolean> =>
   callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
+
+// AGY§13
+export async function agyBackgroundTasks(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string
+): Promise<AgyBackgroundTask[]> {
+  const r = await machine.run(agyApiCmd(tmuxName, conversationId, 'tasks'), {
+    input: Buffer.alloc(0),
+    timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
+  })
+  if (r.code !== 0) throw new Error(problemOf(r))
+  const lastLine = r.stdout.toString('utf8').trim().split('\n').pop() ?? ''
+  return backgroundTasksIn(JSON.parse(lastLine), conversationId)
+}
 
 export async function agyConversationTitle(
   machine: Machine,

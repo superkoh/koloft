@@ -16,7 +16,7 @@ const settings = (o: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS
 const FOCUSED = true
 const UNFOCUSED = false
 
-const KINDS: AttentionKind[] = ['turn-done', 'approval', 'exited']
+const KINDS: AttentionKind[] = ['turn-done', 'turn-failed', 'approval', 'exited']
 
 describe('notifyRouter — where the user is decides whether to interrupt at all', () => {
   it('unfocused / minimized → OS notification', () => {
@@ -35,6 +35,7 @@ describe('notifyRouter — where the user is decides whether to interrupt at all
 describe('notifyRouter — a disabled category (D3) emits through NO outlet', () => {
   const cases: Array<[AttentionKind, keyof Settings]> = [
     ['turn-done', 'notifyTurnDone'],
+    ['turn-failed', 'notifyExited'],
     ['approval', 'notifyApproval'],
     ['exited', 'notifyExited']
   ]
@@ -50,6 +51,7 @@ describe('notifyRouter — a disabled category (D3) emits through NO outlet', ()
   it('disabling one category leaves the others notifying', () => {
     const s = settings({ notifyTurnDone: false })
     expect(route(ev('turn-done'), UNFOCUSED, s).os).toBe(false)
+    expect(route(ev('turn-failed'), UNFOCUSED, s).os).toBe(true)
     expect(route(ev('approval'), UNFOCUSED, s).os).toBe(true)
     expect(route(ev('exited'), UNFOCUSED, s).os).toBe(true)
   })
@@ -73,9 +75,10 @@ describe('notifyRouter — sound is opt-in, approval-only, and focus-independent
     expect(route(ev('approval'), UNFOCUSED, settings()).sound).toBe(false)
   })
 
-  it('turn-done / exited never beep, even with the approval-sound setting on', () => {
+  it('turn-done / turn-failed / exited never beep, even with the approval-sound setting on', () => {
     const s = settings({ notifyApprovalSound: true })
     expect(route(ev('turn-done'), UNFOCUSED, s).sound).toBe(false)
+    expect(route(ev('turn-failed'), UNFOCUSED, s).sound).toBe(false)
     expect(route(ev('exited'), UNFOCUSED, s).sound).toBe(false)
   })
 })

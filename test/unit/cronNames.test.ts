@@ -6,6 +6,7 @@ import {
   slugOf,
   worktreeBase
 } from '@shared/cronNames'
+import { freshWorktreeName } from '@shared/sessionRoute'
 import { isValidWorktreeName } from '@shared/worktreeName'
 
 describe('slugOf', () => {
@@ -83,5 +84,19 @@ describe('isRunFolderOf', () => {
     expect(isRunFolderOf('nightly-report', 'nightly-report-v2-260902-2100')).toBe(false)
     expect(isRunFolderOf('nightly-report', 'nightly-report-notes')).toBe(false)
     expect(isRunFolderOf('nightly-report', 'nightly-report-260902')).toBe(false)
+  })
+
+  it('a job named Session names its runs session_job-…, so neither the session-<date>-<time> folders ⌘P and koloft session new -w make for you nor the runs of a job named Session job are its run folders', () => {
+    const at = new Date(2026, 11, 11, 16, 50).getTime()
+    const yours = freshWorktreeName([], at)
+    expect(yours).toBe('session-261211-1650')
+    expect(worktreeBase('Session', at)).toBe('session_job-261211-1650')
+    expect(isValidWorktreeName(worktreeBase('Session', at))).toBe(true)
+    for (const name of ['Session', 'session', ' SESSION! ']) {
+      const slug = slugOf(name)
+      for (const folder of [yours, `${yours}-2`, worktreeBase('Session job', at)])
+        expect(isRunFolderOf(slug, folder)).toBe(false)
+      expect(isRunFolderOf(slug, worktreeBase(name, at))).toBe(true)
+    }
   })
 })

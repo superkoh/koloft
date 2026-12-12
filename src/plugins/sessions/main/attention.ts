@@ -41,13 +41,14 @@ export class AttentionTracker {
     lastRun: SavedMark[] = []
   ) {
     for (const saved of lastRun) {
-      const { tabId, kind, at, title, sessionId, asked, seen, stoppedByRestart } = saved
+      const { tabId, kind, at, title, sessionId, asked, error, seen, stoppedByRestart } = saved
       const mark: AttentionEvent = {
         tabId,
         kind: kind === 'approval' ? 'turn-done' : kind,
         at,
         title,
         sessionId,
+        ...(error && { error }),
         ...(asksTheOwner(saved)
           ? {
               wasAsking: true,
@@ -78,7 +79,7 @@ export class AttentionTracker {
       })
     else if (asksTheOwner(carried))
       this.pending.set(tabId, { ...carried, tabId, kind: 'turn-done', wasAsking: true })
-    else if (carried.kind === 'turn-done')
+    else if (carried.kind === 'turn-done' || carried.kind === 'turn-failed')
       this.pending.set(tabId, { ...carried, tabId, ...(this.watching() === tabId && SEEN) })
     this.onChange(this.list(), null)
   }
@@ -138,7 +139,8 @@ export class AttentionTracker {
     tabId: string,
     prev: SessionStatus | undefined,
     next: SessionStatus,
-    subject: AttentionSubject = {}
+    subject: AttentionSubject = {},
+    failedError?: string
   ): void {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
@@ -149,10 +151,31 @@ export class AttentionTracker {
       return
     }
     if (!turnJustEnded(prev, next)) return
+    if (failedError !== undefined) {
+      this.onTurnFailed(tabId, failedError || undefined, subject)
+      return
+    }
     const notTheOwnersToLookAt =
       this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
     if (notTheOwnersToLookAt) return this.clear(tabId)
     this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+  }
+
+  onTurnFailed(tabId: string, error: string | undefined, subject: AttentionSubject = {}): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') return
+    if (cur?.kind === 'turn-failed') {
+      if (!cur.error && error) {
+        this.pending.set(tabId, { ...cur, error })
+        this.onChange(this.list(), null)
+      }
+      return
+    }
+    this.raise(tabId, 'turn-failed', { ...subject, ...(error && { error }) })
+  }
+
+  hasFailedTurn(tabId: string): boolean {
+    return this.pending.get(tabId)?.kind === 'turn-failed'
   }
 
   onExited(tabId: string, subject: AttentionSubject = {}): void {
@@ -161,6 +184,11 @@ export class AttentionTracker {
 
   waitsOnApproval(tabId: string): boolean {
     return this.pending.get(tabId)?.kind === 'approval'
+  }
+
+  hasAsk(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    return !!cur && asksTheOwner(cur)
   }
 
   asksOnlyAQuestion(tabId: string): boolean {
@@ -254,7 +282,7 @@ export class AttentionTracker {
 
   private raise(
     tabId: string,
-    kind: 'turn-done' | 'exited',
+    kind: 'turn-done' | 'turn-failed' | 'exited',
     subject: AttentionSubject,
     quietly = false
   ): void {
