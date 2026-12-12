@@ -3460,6 +3460,48 @@ holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, cur
 and an emoji (23,942 bytes in all): the one `/v1/responses` request held it as one exact
 string, last in its item, 2 of 2 runs, each on a new tab.
 
+**What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
+codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
+`CODEX_HOME` whose model provider was a local HTTP server that never answered (no
+account); one run of each case unless a bullet says more.
+- A real TUI on `--remote` behind a logging relay: Enter on an idle thread sent
+  `turn/start`, and Enter while that turn ran sent `turn/steer` with `expectedTurnId` set
+  to it. Both carried a fresh `clientUserMessageId` (a UUID); the TUI's own title turn on
+  a temporary thread sent `null`. The server's `userMessage` item for the `turn/start`
+  carried that id as `clientId`. The `thread/started` of that title thread, sent to the
+  same connection after the person's, had `ephemeral: true` and `threadSource:
+  "thread_title"`; the person's had `ephemeral: false` and `"user"` (2 runs).
+- A Node client sent `turn/start` and `turn/steer` (each with a `clientUserMessageId`),
+  then `ws.terminate()`d. A second connection's `thread/resume` answered `active` with
+  the running turn `inProgress` and its `userMessage` (`clientId` kept). The steer,
+  answered `{turnId}` but not yet read by the model, was in no item. After
+  `turn/interrupt`, a `turn/steer` was answered `-32600 "no active turn to steer"`, and
+  `thread/read` showed only the first `userMessage`: steers the model never read are gone.
+- The real TUI behind a relay that, at a set moment, stopped passing frames both ways
+  (holding the TUI's `turn/start` and `turn/steer`), then opened a second connection,
+  sent `initialize`, `initialized` and `thread/resume` itself, sent the held frames again
+  unchanged and passed frames again:
+  - A `turn/start` typed 3 s after the stop on a thread with no turn yet, sent again
+    50 s later (and 10 s later in a second run): the TUI took the late answer and the
+    turn ran. That `thread/resume` was answered `-32600 "no rollout found for thread id
+    <id>"`; the `turn/start` sent after it on the same connection was answered, and then
+    only `thread/status/changed` came: no `turn/started`, item or error frame. In a third
+    run the relay sent `thread/resume` again 1 s after that answer: it answered `active`
+    with the new turn `inProgress`, and the turn's later frames (`error`,
+    `turn/completed` `failed` once the stand-in model failed) came on that connection.
+  - A `turn/steer` typed while a turn ran; while frames were stopped the relay sent
+    `turn/interrupt` on the old connection, so the turn ended unseen by the TUI. The
+    `thread/resume` reply held the turn `interrupted`, `initialTurnsPage` and the
+    cursors, and was followed by `deprecationNotice` "Full-history hydration is
+    deprecated for paginated threads; use `excludeTurns: true`, then page with
+    `thread/turns/list` and `thread/items/list`." The steer sent again was answered
+    `-32600 "no active turn to steer"`, and the TUI at once sent a `turn/start` with the
+    same text, which ran; its next Enter went out as `turn/steer` of that new turn.
+  - The same with nothing typed while frames were stopped: after the relay's own
+    `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
+    went out as `turn/steer` of it; refused the same way, the TUI sent the words as
+    `turn/start`.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it

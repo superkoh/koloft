@@ -880,7 +880,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           else begin()
           return
         }
-        startTurn(thread, text, null, (turn) => result(id, { turn }))
+        startTurn(thread, text, p.clientUserMessageId ?? null, (turn) => result(id, { turn }))
         return
       }
       // CODEX§21
@@ -1170,7 +1170,11 @@ async function startTui() {
       ws.send(JSON.stringify({ id: requestId, method, params }))
     })
   const prompt = (text) =>
-    send('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
+    send('turn/start', {
+      threadId: thread.id,
+      clientUserMessageId: crypto.randomUUID(),
+      input: [{ type: 'text', text }]
+    })
   setInterval(() => {
     if (leaving || working || !thread || !flag('fake-codex-ask-later')) return
     fs.rmSync(file('fake-codex-ask-later'), { force: true })

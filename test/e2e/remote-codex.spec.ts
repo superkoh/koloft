@@ -86,6 +86,7 @@ const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const TURN_OUTLIVES_THE_QUIT_MS = 15_000
+const A_TYPED_PROMPT_REACHES_THE_LINE_MS = 1000
 
 interface TuiCall {
   pid: number
@@ -178,6 +179,12 @@ function proxyLines(env: E2EEnv): number[] {
     .split('\n')
     .filter((line) => line.includes('app-server proxy') && line.includes(machineHome(env)))
     .map((line) => Number(line.trim().split(/\s+/)[0]))
+}
+
+function turnStartsTheMachineGot(env: E2EEnv, text: string): number {
+  return codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
+    (sent) => sent === text
+  ).length
 }
 
 async function liveCodexThreads(page: Page): Promise<string[]> {
@@ -630,7 +637,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // ADR-0039 CODEX§16
-  test("E-RC-02: a closed remote Codex session resumes from its row on a new server there; koloft inside it answers from this Koloft, and Koloft's Codex home there holds the koloft skill; and when its ssh line drops, the next prompt still gets its answer", async ({
+  test("E-RC-02: a closed remote Codex session resumes from its row on a new server there; koloft inside it answers from this Koloft, and Koloft's Codex home there holds the koloft skill; and when its ssh line drops, the next prompt still gets its answer, and so does one typed while the line was dying, once", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -694,6 +701,23 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         fs.readFileSync(path.join(machineHome(env), 'fake-codex-wire.jsonl'), 'utf8')
       ).toContain('Codex fixture answered: after the drop')
       expect(machineCodexLog(env, 'fake-codex-logins.jsonl')).toHaveLength(3)
+
+      const dying = proxyLines(env)
+      expect(dying).toHaveLength(1)
+      process.kill(dying[0], 'SIGSTOP')
+      try {
+        await page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, line),
+          [tabId, 'into the dying line\r']
+        )
+        await expect.poll(() => terminalText(page, tabId)).toContain('into the dying line')
+        await new Promise((r) => setTimeout(r, A_TYPED_PROMPT_REACHES_THE_LINE_MS))
+        expect(turnStartsTheMachineGot(env, 'into the dying line')).toBe(0)
+      } finally {
+        process.kill(dying[0], 'SIGKILL')
+      }
+      await expect.poll(turnsDone, { timeout: 60_000 }).toBe(before + 2)
+      expect(turnStartsTheMachineGot(env, 'into the dying line')).toBe(1)
     } finally {
       await quitAndClose(app)
     }
