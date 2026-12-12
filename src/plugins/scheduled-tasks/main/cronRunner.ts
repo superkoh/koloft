@@ -162,9 +162,7 @@ export interface RunnerDeps {
   dirExists(p: string): MaybeAsync<boolean>
   isPinned(p: string): boolean
   gitDirExists(root: string): MaybeAsync<boolean>
-  worktreeDirExists(root: string, name: string): MaybeAsync<boolean>
-  worktreeRecorded(root: string, name: string): boolean
-  branchExists(root: string, branch: string): Promise<boolean>
+  worktreeNameTaken(root: string, name: string): Promise<boolean>
   listRunFolders(root: string, slug: string): MaybeAsync<string[]>
   runLeftovers(root: string): Promise<RunLeftovers>
   tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult>
@@ -614,9 +612,7 @@ export class CronRunner {
   }
 
   private async taken(root: string, name: string): Promise<boolean> {
-    if (this.d.worktreeRecorded(root, name)) return true
-    if (await this.d.worktreeDirExists(root, name)) return true
-    if (await this.d.branchExists(root, `worktree-${name}`)) return true
+    if (await this.d.worktreeNameTaken(root, name)) return true
     return this.jobs.some(
       (j) => j.workspacePath === root && j.history.some((h) => h.worktree === name)
     )

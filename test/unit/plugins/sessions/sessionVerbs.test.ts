@@ -115,6 +115,7 @@ interface Conducting {
   translation?: string | null
   asking?: string[]
   worktrees?: string[]
+  namesTakenOffTheList?: string[]
   leftOf?: Record<string, string[]>
   removalsNeverEnd?: boolean
   turnedOff?: BackendId[]
@@ -257,6 +258,8 @@ function harness(
         sessions.find((s) => s.tabId === tabId)?.cwd === BUTLER_FOLDER,
       sidebar: () => conducting.sidebar ?? [],
       worktrees: async () => (conducting.worktrees ?? []).map((name) => ({ name, dir: name })),
+      worktreeNamesTakenIn: async () => async (name) =>
+        !!conducting.namesTakenOffTheList?.includes(name),
       readTurns: async (key, n) => {
         reads.push({ key, n })
         return (conducting.turns?.[key] ?? []).slice(-n)
@@ -3155,6 +3158,19 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     closeTab('new-tab')
     await start('d')
     expect(launched.map((l) => l.worktree)).toEqual(['tests', 'tests-2', 'tests-3', 'tests'])
+  })
+
+  // CC§3
+  it('a worktree name not in the workspace list but taken on the machine (its branch left behind, or a remote list not yet refreshed) gets the next free -N', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ worktrees: ['docs'], namesTakenOffTheList: ['links', 'docs-2'] })
+    )
+    await verb(['new', ...PICKED, '--workspace', WS, '-w', 'links', '--', 'go'], from('butler'))
+    await verb(['new', ...PICKED, '--workspace', WS, '-w', 'docs', '--', 'go'], from('butler'))
+    expect(launched.map((l) => l.worktree)).toEqual(['links-2', 'docs-3'])
   })
 
   it.each([

@@ -34,6 +34,8 @@ type BackendHooks = Partial<
     | 'verdictsOnFilesOf'
     | 'noAccountMessage'
     | 'turnedOff'
+    | 'worktreeRootOf'
+    | 'worktreeNameTakenAt'
   >
 >
 

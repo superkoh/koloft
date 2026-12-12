@@ -174,7 +174,7 @@ import {
   worktreeNameAround,
   type ResumeProbes
 } from './resumePlan'
-import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
+import { worktreeNameTaken, type GitOut, type TidyResult } from '@core/worktree'
 import { shq } from '@shared/shellQuote'
 import { ResourceGuard, ownerTyped } from './resourceGuard'
 import { readTheMachine, signalLog } from './machineRoom'
@@ -360,7 +360,11 @@ import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
 import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
-import { removingTheWorktree, type WorktreesBeingPrepared } from './worktreesBeingPrepared'
+import {
+  preparedKeyOf,
+  removingTheWorktree,
+  type WorktreesBeingPrepared
+} from './worktreesBeingPrepared'
 import { worktreeExitFollow } from './worktreeExitFollow'
 import { discordTokenRead, discordTokenWrite } from './accounts'
 import {
@@ -542,6 +546,24 @@ backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
 const noAccountNow = (backend: BackendId): string => noAccountMessage(listAccounts(), backend)
 backendHooks.noAccountMessage = noAccountNow
 backendHooks.turnedOff = turnedOffNow
+backendHooks.worktreeRootOf = async (workspace) => {
+  if (!isRemoteKey(workspace)) return projectInfoFor(workspace).root
+  const host = hosts.of(workspace)
+  const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
+  return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
+}
+backendHooks.worktreeNameTakenAt = (root, name) =>
+  worktreeNameTaken(
+    {
+      git: hostGitOut,
+      held: (tree) =>
+        sessionBackends.worktreeRecords.recorded(tree) ||
+        worktreesBeingPrepared.has(preparedKeyOf(tree)),
+      dirExists: (dir) => hosts.of(dir).dirExists(dir)
+    },
+    root,
+    name
+  )
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }
@@ -1876,6 +1898,7 @@ const sessionDeps: SessionVerbDeps = {
   speaksForTheOwner: butlerSide,
   sidebar: () => workspaceMgr?.rows() ?? [],
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
+  worktreeNamesTakenIn: (wsPath) => sessionBackends.worktreeNamesTakenIn(wsPath),
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
   ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
@@ -3333,10 +3356,8 @@ app.whenReady().then(() => {
     isPinned: (p) => workspaceMgr?.isPinned(p) ?? false,
     dirExists: (p) => hosts.of(p).dirExists(p),
     gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
-    worktreeDirExists: (root, name) => hosts.of(root).dirExists(`${worktreeHomeOf(root)}/${name}`),
-    worktreeRecorded: (root, name) =>
-      sessionBackends.worktreeRecords.recorded(`${worktreeHomeOf(realpathSafe(root))}/${name}`),
-    branchExists: (root, branch) => branchExists(hostGitOut, root, branch),
+    worktreeNameTaken: async (root, name) =>
+      (await sessionBackends.worktreeNamesTakenIn(root))(name),
     listRunFolders,
     runLeftovers,
     tidyRun,
@@ -4251,7 +4272,14 @@ async function launchQuietTab(
 ): Promise<string | null> {
   const r = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   if (!r.ok) return null
-  const spawned: SpawnedTab = { id: r.id, kind: options.kind, cwd: r.cwd, title, ...more }
+  const spawned: SpawnedTab = {
+    id: r.id,
+    kind: options.kind,
+    cwd: r.cwd,
+    title,
+    ...more,
+    ...(more.launch && r.worktree && { launch: { ...more.launch, worktree: r.worktree } })
+  }
   sendToRenderer(CH.terminal.spawned, spawned)
   return r.id
 }

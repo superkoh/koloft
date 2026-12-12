@@ -1511,9 +1511,10 @@ export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): 
   const madeAWorktree =
     (launch.worktree !== undefined || launch.worktreeResourceId !== undefined) &&
     landedIn !== launch.cwd
+  const exact = launch.anyFreeWorktreeName ? { ...launch, anyFreeWorktreeName: undefined } : launch
   return madeAWorktree
-    ? { ...launch, cwd: landedIn, worktree: undefined, worktreeResourceId: undefined }
-    : launch
+    ? { ...exact, cwd: landedIn, worktree: undefined, worktreeResourceId: undefined }
+    : exact
 }
 
 export function keptTabsToClose(s: Pick<AppState, 'tabs' | 'sessions'>): Tab[] {

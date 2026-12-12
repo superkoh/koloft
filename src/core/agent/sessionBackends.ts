@@ -25,6 +25,7 @@ import {
 } from './worktreeRecords'
 import { identityOf, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
+import { firstFreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
@@ -158,6 +159,9 @@ export class SessionBackends {
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
+  worktreeRootOf: (workspace: string) => Promise<string> = async (workspace) => workspace
+  worktreeNameTakenAt: (root: string, name: string) => Promise<boolean> = async () => false
+  private worktreesStarting = new Set<{ root: string; name: string; tabId?: string }>()
   readonly rows: RowsOfEveryAgent = rowsOfEveryAgent(() =>
     this.builtInListOrder().map((backend) => ({ id: backend.id, rows: backend }))
   )
@@ -377,6 +381,8 @@ export class SessionBackends {
   }
 
   tabExited(exit: TabExit, endFailed: (error: unknown) => void): void {
+    for (const s of this.worktreesStarting)
+      if (s.tabId === exit.tabId) this.worktreesStarting.delete(s)
     for (const backend of this.builtInListOrder())
       void Promise.resolve(backend.tabExited(exit)).catch(endFailed)
   }
@@ -534,7 +540,47 @@ export class SessionBackends {
       options.quietTurnEnds ||
       options.scheduled ||
       (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
-    return this.get(options.kind).create({ ...options, quietTurnEnds })
+    const backend = this.get(options.kind)
+    const launch = { ...options, quietTurnEnds }
+    if (!options.worktree || options.resumeSessionId) return backend.create(launch)
+    return this.createInWorktree(backend, launch, options.worktree)
+  }
+
+  async worktreeNamesTakenIn(workspace: string): Promise<(name: string) => Promise<boolean>> {
+    const root = await this.worktreeRootOf(workspace)
+    return async (name) => this.startingIn(root, name) || this.worktreeNameTakenAt(root, name)
+  }
+
+  private startingIn(root: string, name: string): boolean {
+    for (const s of this.worktreesStarting) {
+      if (s.tabId !== undefined && !this.ownerOfTab(s.tabId)) this.worktreesStarting.delete(s)
+      else if (s.root === root && s.name.toLowerCase() === name.toLowerCase()) return true
+    }
+    return false
+  }
+
+  private async createInWorktree(
+    backend: SessionBackend,
+    options: CreateTabOptions,
+    wished: string
+  ): Promise<CreateTabResult> {
+    const root = await this.worktreeRootOf(options.cwd ?? '')
+    let name = wished
+    if (options.anyFreeWorktreeName) {
+      const taken = async (n: string): Promise<boolean> =>
+        this.startingIn(root, n) || this.worktreeNameTakenAt(root, n)
+      do name = await firstFreeName(wished, taken)
+      while (this.startingIn(root, name))
+    }
+    const starting: { root: string; name: string; tabId?: string } = { root, name }
+    this.worktreesStarting.add(starting)
+    try {
+      const made = await backend.create({ ...options, worktree: name })
+      if (made.ok) starting.tabId = made.id
+      return made.ok && name !== wished ? { ...made, worktree: name } : made
+    } finally {
+      if (starting.tabId === undefined) this.worktreesStarting.delete(starting)
+    }
   }
 
   // ADR-0030

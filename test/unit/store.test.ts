@@ -144,7 +144,7 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(ended('end3')).toMatchObject({ wsPath: '/w', row: { worktree: 'pr-7' } })
   })
 
-  it('starts a launch that got a worktree from Koloft again in that worktree, so ⇧⌘R never makes a second one; a launch whose agent makes its own keeps its name', () => {
+  it('starts a launch that got a worktree from Koloft again in that worktree, so ⇧⌘R never makes a second one; a launch whose agent makes its own keeps its name, and is not moved to another free name when started again', () => {
     const codex = { kind: 'codex' as const, cwd: '/w', worktree: 'fix-1', firstPrompt: 'go' }
     expect(launchToStartAgain(codex, '/w/.wt/fix-1')).toEqual({
       kind: 'codex',
@@ -160,6 +160,9 @@ describe('store: claude → shell revert, only after a session actually bound', 
     })
     const claude = { kind: 'claude' as const, cwd: '/w', worktree: 'fix-2' }
     expect(launchToStartAgain(claude, '/w')).toBe(claude)
+    expect(
+      launchToStartAgain({ ...claude, worktree: 'fix-3', anyFreeWorktreeName: true }, '/w')
+    ).toEqual({ ...claude, worktree: 'fix-3' })
   })
 
   it('does not keep a dead tab it cannot place in any workspace, so it never stays open without a row', () => {

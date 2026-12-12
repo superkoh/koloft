@@ -148,6 +148,62 @@ test.describe('the first session in a newly added repo is a worktree session', (
 })
 
 test.describe('a session on this Mac starts a child in a worktree of its own with koloft session new -w', () => {
+  // CC§3
+  test('when branch worktree-kid was left behind with a commit on it after its folder was removed, a claude session’s koloft session new -w kid opens the child in worktree kid-2 and leaves that branch and its commit as they were', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const ws = env.workspaces.a
+    gitInit(ws)
+    const leftTree = path.join(ws, '.claude', 'worktrees', 'kid')
+    const git = (cwd: string, ...args: string[]): string =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    git(ws, 'worktree', 'add', '-q', '-b', 'worktree-kid', leftTree)
+    git(
+      leftTree,
+      '-c',
+      'user.name=e2e',
+      '-c',
+      'user.email=e2e@koloft.test',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'work left on the branch'
+    )
+    const work = git(ws, 'rev-parse', 'worktree-kid')
+    git(ws, 'worktree', 'remove', '--force', leftTree)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await dlg.getByRole('textbox').click()
+      await page.keyboard.type('parent')
+      await page.keyboard.press('Enter')
+      const parentRow = wsRows(page, 'ws-a').first()
+      await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const parentTab = (await parentRow.getAttribute('data-tab-id'))!
+
+      expect(
+        await koloftInSession(
+          page,
+          parentTab,
+          `session new ${picksFor('claude')} -w kid --name kid -- hello`
+        )
+      ).toBe('0')
+      const kidTree = path.join(ws, '.claude', 'worktrees', 'kid-2')
+      await expect.poll(() => fs.existsSync(kidTree), { timeout: 60_000 }).toBe(true)
+      const calls = await waitForCalls(env, 2, 60_000)
+      expect(calls.some((c) => !!c.effectiveCwd && same(c.effectiveCwd, kidTree))).toBe(true)
+      expect(fs.existsSync(leftTree)).toBe(false)
+      expect(git(ws, 'rev-parse', 'worktree-kid')).toBe(work)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude')) {
     const agent = AGENTS_BUT_CLAUDE[backend]
     test(`a ${backend} session's koloft session new -w kid opens a ${backend} child under its row that runs in a new worktree on branch worktree-kid, past the agent's trust question there, and koloft session close kid refuses while that worktree holds a file not committed, then removes the child, its worktree and its branch`, async ({

@@ -35,7 +35,7 @@ import '../workspacePicker.css'
 
 export type SessionLaunchOptions = Pick<
   CreateTabOptions,
-  'worktree' | 'worktreeResourceId' | 'firstPrompt' | 'name' | 'trustFolder'
+  'worktree' | 'anyFreeWorktreeName' | 'worktreeResourceId' | 'firstPrompt' | 'name' | 'trustFolder'
 > & { cwd: string }
 export const UNAVAILABLE = 'Unavailable'
 

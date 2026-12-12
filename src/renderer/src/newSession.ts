@@ -112,6 +112,7 @@ export function pendingLaunch(
       wished,
       worktrees.map((w) => w.name)
     ),
+    anyFreeWorktreeName: true,
     ...(seed
       ? seededItemExtras(seed, promptWithPictures(pending), pending.title)
       : typedLaunch(pending))
