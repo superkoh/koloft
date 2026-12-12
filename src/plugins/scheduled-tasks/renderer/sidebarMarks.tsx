@@ -34,16 +34,24 @@ export function startedByAJob(
   tabId: string | undefined
 ) => boolean {
   const liveTabs = new Set(cron.live.map((l) => l.tabId))
-  const liveSessions = new Set(cron.live.map((l) => l.sessionId))
+  const runSessions = new Set(cron.live.map((l) => l.sessionId))
   const runFolderNames = new Map<string, RegExp[]>()
+  const runFolders = new Map<string, Set<string>>()
   for (const j of cron.jobs) {
     const list = runFolderNames.get(j.workspacePath) ?? []
     list.push(runFolderNamesOf(slugOf(j.name)))
     runFolderNames.set(j.workspacePath, list)
+    const folders = runFolders.get(j.workspacePath) ?? new Set()
+    for (const h of j.history) {
+      if (h.sessionId) runSessions.add(h.sessionId)
+      if (h.worktree) folders.add(h.worktree)
+    }
+    runFolders.set(j.workspacePath, folders)
   }
   return (wsPath, row, tabId) =>
     (!!tabId && liveTabs.has(tabId)) ||
-    liveSessions.has(row.id) ||
+    runSessions.has(row.id) ||
+    !!runFolders.get(wsPath)?.has(row.worktree) ||
     (runFolderNames.get(wsPath) ?? []).some((names) => names.test(row.worktree))
 }
 
