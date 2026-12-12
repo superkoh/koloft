@@ -370,6 +370,7 @@ import {
   pluginSkills,
   projectPrompt,
   projectPromptFile,
+  removeUnusedPromptFiles,
   writeAgentPlugin,
   writeDocsPlugin
 } from './agentPlugin'
@@ -2556,6 +2557,7 @@ app.whenReady().then(() => {
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
     agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
+    void removeUnusedPromptFiles(app.getPath('userData'))
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
