@@ -53,8 +53,12 @@ export function stateDir(env: E2EEnv): string {
   return path.join(env.home, 'fake-ssh')
 }
 
+export function mirrorProjectsRoot(env: E2EEnv): string {
+  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects')
+}
+
 export function mirrorProjectDir(env: E2EEnv): string {
-  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects', encodeCwd(remoteDir(env)))
+  return path.join(mirrorProjectsRoot(env), encodeCwd(remoteDir(env)))
 }
 
 export interface SshCall {

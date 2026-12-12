@@ -28,6 +28,7 @@ import {
   processAlive,
   readCalls,
   runIn,
+  closeActiveTab,
   sendShortcut,
   ERASED_BY_COMMAND_BACKSPACE,
   FAKE_SESSION_TITLE,
@@ -871,13 +872,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'cc-shared')
 
       await switchToRow(page, claudeRow)
-      await sendShortcut(app, 'shortcut:close-tab')
-      const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-      if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-        await confirm
-          .locator('button', { hasText: /^Close$/ })
-          .first()
-          .click()
+      await closeActiveTab(app, page)
       await expect(claudeRow).toHaveClass(/cold/, { timeout: 90_000 })
       expect(fs.existsSync(path.join(tree, '.git'))).toBe(true)
 

@@ -42,7 +42,7 @@
     "test:unit": "vitest run",
     "test:unit:changed": "vitest run --changed=main",
     "test:unit:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/e2e.mjs",
     "handtest": "node test/handtest/run.mjs",
     "test": "npm run test:unit && npm run test:e2e"
   },
