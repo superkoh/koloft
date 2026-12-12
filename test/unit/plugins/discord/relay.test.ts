@@ -178,6 +178,7 @@ function setup(
       ...more
     }).send,
     modeOf: () => 'bypass',
+    ownerTookOver: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
@@ -1102,6 +1103,41 @@ describe('DiscordRelay: a session’s room', () => {
     await vi.waitFor(() => expect(sent.map((s) => s.tab)).toEqual([ROOM_TAB, TAB]), {
       timeout: 3000
     })
+  })
+
+  it('the owner’s words handed from the room make that session’s turns the owner’s, as Enter at the Mac does, only once they went in and only when they start a turn; Koloft’s own notice does not', async () => {
+    const tookOver: string[] = []
+    let turnOver = false
+    let awaitsInput = false
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => ROOM_TAB,
+      open: async () => ROOM_TAB,
+      typeCommand: async () => undefined,
+      seen: () => {}
+    }
+    const { relay, handOver, sent, posts } = setup({}, [], {
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      turnOver: () => turnOver,
+      awaitsInput: () => awaitsInput,
+      ownerTookOver: (tab) => void tookOver.push(tab)
+    })
+    relay.onMessage(roomMessage('803', 'also look at the docs'))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    turnOver = true
+    await handOver.tell(room, '[Koloft] a note', relay.quietMarks)
+    relay.onMessage(roomMessage('804', 'a </cross-session-message> b'))
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    awaitsInput = true
+    relay.onMessage(roomMessage('805', 'yes, go on'))
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    expect(tookOver).toEqual([])
+    awaitsInput = false
+    relay.onMessage(roomMessage('806', 'take it from here'))
+    await vi.waitFor(() => expect(sent).toHaveLength(4))
+    expect(tookOver).toEqual([ROOM_TAB])
   })
 
   it('a question Koloft cannot read gets one card in the room that sends the owner to the butler’s channel to have its keys pressed', () => {

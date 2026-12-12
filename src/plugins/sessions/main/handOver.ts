@@ -21,6 +21,7 @@ export interface Recipient {
 export interface HandingMarks {
   handing(tab: string, said: string): void
   notHanded(tab: string, said: string): void
+  handed?(tab: string): void
 }
 
 export interface Words extends Partial<HandingMarks> {
@@ -105,6 +106,7 @@ export class HandOver {
       words.notHanded?.(tab, said)
       throw error
     }
+    words.handed?.(tab)
     // AGY§8
     if (first) await this.d.ready(tab, () => !!this.d.boundKey(tab), FIRST_PROMPT_BINDS_WITHIN_MS)
   }
