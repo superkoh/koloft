@@ -159,11 +159,13 @@ function repliesAfter(fake: FakeDiscord, count: number): string[] {
   return conductorSaid(fake).slice(count)
 }
 
-const ENGLISH_FUNCTION_WORDS = /\b(the|and|it|its|is|to|of|on|when|will|now|I|I'm|I'll)\b/g
-const FUNCTION_WORDS_THAT_SHOW_ENGLISH = 3
+const WORDS_ONLY_ENGLISH_USES =
+  /\b(the|and|it|its|to|for|you|what|when|now|this|with|after|back|has|i'm|i'll|i've)\b/gi
+const DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH = 2
 function readsAsEnglish(text: string): boolean {
-  const prose = text.replace(/`[^`]*`|«[^»]*»|„[^“]*“|"[^"]*"/g, ' ')
-  return (prose.match(ENGLISH_FUNCTION_WORDS) ?? []).length >= FUNCTION_WORDS_THAT_SHOW_ENGLISH
+  const prose = text.replace(/`[^`]*`|«[^»]*»|„[^“”]*[“”]|“[^”]*”|"[^"]*"/g, ' ')
+  const words = new Set((prose.match(WORDS_ONLY_ENGLISH_USES) ?? []).map((w) => w.toLowerCase()))
+  return words.size >= DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH
 }
 
 interface Rec {

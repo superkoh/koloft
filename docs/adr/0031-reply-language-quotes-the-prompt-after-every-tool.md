@@ -179,10 +179,11 @@ tabs keep the plain words: Antigravity's tools have a `toolSummary` (AGY§13), b
 whether it drifts, is not probed; whether a Codex command has a title at all is not probed.
 The reminder adds "(if it is English, in English)" after "in the language of that message".
 Without it, a Sonnet 5.5 butler answering an owner who wrote English on Discord answered in
-German, Spanish, Dutch or Portuguese: the quote in « », "whatever language … use", and the
-butler prompt's own lines that set the owner's language against English ("even though these
-instructions are in English", "even when the owner writes to you in another language", "in the
-owner's language") read to it as a sign the owner writes something else. Seen in the real-Claude
+German, Spanish, Dutch or Portuguese. The butler prompt's own lines that set the owner's language
+against English ("even though these instructions are in English", "even when the owner writes to
+you in another language", "in the owner's language") are part of why: with no reminder, cutting any
+one of them stopped it (below). Whether the « » or "whatever language … use" add to it is inferred,
+not checked: no run changed them. Seen in the real-Claude
 Discord smoke cases on Claude Code 2.1.346 (2026-12-12): the butler's first reply was not English
 in about 11 of 12. Measured the same day with an interactive Claude Code 2.1.346 tab (`--model
 sonnet --effort medium`, a pty, the butler prompt as the SessionStart context, the owner's English
