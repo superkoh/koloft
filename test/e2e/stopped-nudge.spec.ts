@@ -1661,12 +1661,14 @@ const A_TURN_ONLY_ESC_ENDS: Record<BackendId, { line: string; lengthFile?: strin
 const WHAT_CODEX_SAID_BACK = '"direction":"server"'
 const A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS = 15_000
 
-function timesHandedOver(backend: BackendId, home: string): number {
+const THE_HELPERS_TURN_REPLY_OPENS = 'Ran koloft session send'
+
+function handedOver(backend: BackendId, home: string): string[] {
   const file = path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend])
   const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : []
   return lines.filter(
     (l) => l.includes(WHAT_A_HELPER_SENDS_BACK) && !l.includes(WHAT_CODEX_SAID_BACK)
-  ).length
+  )
 }
 
 async function isToldOnceItEnds(env: E2EEnv, sessionId: string, toldBefore: number) {
@@ -1821,22 +1823,19 @@ test.describe(() => {
         await expect
           .poll(() => terminalText(page, helperTab), { timeout: 60_000 })
           .toContain('ran koloft session send')
-        await expect
-          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
-            timeout: 60_000
-          })
-          .toBe(true)
         inEveryHome(A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS)
         expect(await statusOf(page, tabId)).toBe('working')
 
         if (length) fs.rmSync(length)
         await typeInto(page, tabId, '\x1b')
         await expect
-          .poll(() => timesHandedOver(kind.backend, home), { timeout: 90_000 })
+          .poll(() => handedOver(kind.backend, home).length, { timeout: 90_000 })
           .toBeGreaterThan(0)
         await expect.poll(() => statusOf(page, tabId), { timeout: 90_000 }).not.toBe('working')
         await page.waitForTimeout(A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS)
-        expect(timesHandedOver(kind.backend, home)).toBe(1)
+        const [theOnlyOne, ...more] = handedOver(kind.backend, home)
+        expect(more).toEqual([])
+        expect(theOnlyOne).not.toContain(THE_HELPERS_TURN_REPLY_OPENS)
       } finally {
         await quitAndClose(app)
       }
