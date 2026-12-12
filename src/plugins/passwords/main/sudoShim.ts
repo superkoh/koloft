@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
+import { SECRET_VERB } from '@core/command'
 import { passwordsOn } from '../api'
 
-export const SECRET_VERB = 'secret'
 export const ASKPASS_NAME = 'koloft-askpass'
 
 const A_TERMINAL_OPENS = '(exec </dev/tty) 2>/dev/null'

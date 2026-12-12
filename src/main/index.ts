@@ -220,6 +220,7 @@ import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shar
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { pidAlive } from './leftovers'
 import { startToolShim } from './toolShim'
+import type { WriteSudoShims } from './agentShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
@@ -1291,7 +1292,7 @@ function loginEnvReady(): Promise<void> {
 
 function machinePackage(): MachinePackage {
   if (machinePkg) return machinePkg
-  const pkgFiles = machinePackageFiles(agentsMain)
+  const pkgFiles = machinePackageFiles(agentsMain, passwordsOn() ? SUDO_SHIM_FILES : {})
   return (machinePkg = buildMachinePackage(machinePackageBase(app.getPath('userData')), pkgFiles))
 }
 
@@ -2548,7 +2549,8 @@ app.whenReady().then(() => {
   const { shimDir, regDir, openDir, pickDir, agentDir, gitHelper, ghWrapper } = setupShim(
     gitRequestDir,
     conductorFolder(app.getPath('userData')),
-    agentsMain.shimScripts()
+    agentsMain.shimScripts(),
+    writeSudoShimsWhereAnyTerminalIsTheOwners
   )
   ptyMgr.shimDir = shimDir
   ptyMgr.regDir = regDir
@@ -2576,7 +2578,7 @@ app.whenReady().then(() => {
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
     try {
-      writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+      writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
@@ -2822,7 +2824,7 @@ app.whenReady().then(() => {
   }
   const koloftSessions: KoloftSessions = {
     stored: storedDeps,
-    startToolShim,
+    startToolShim: (folders, ask) => startToolShim(folders, ask, writeAgentToolsSudoShims),
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
@@ -5578,8 +5580,12 @@ const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugin
 const {
   buildAsks: buildSecretAsks,
   writeSudoShims,
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS
+  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
+  SUDO_SHIM_FILES
 } = startedPlugins.passwords
+const writeSudoShimsWhereAnyTerminalIsTheOwners: WriteSudoShims = (dir) =>
+  writeSudoShims(dir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+const writeAgentToolsSudoShims: WriteSudoShims = (dir) => writeSudoShims(dir, SUDO_SHIM_FILES)
 const { buildButler, buildDigest } = startedPlugins.butler
 const {
   channels: {
