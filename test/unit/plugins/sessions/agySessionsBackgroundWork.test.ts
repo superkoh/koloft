@@ -1347,4 +1347,59 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     expect(sessions.openApproval(id)?.plan).toBe(true)
     expect(runtime.statusOf(id)).toBe('approval')
   })
+
+  // AGY§13
+  it('a local tab shows a subagent and a background command started in one reply side by side, and the subagent leaves the row when it ends, even with the title input still saying it runs', async () => {
+    fake.apiAnswers = true
+    fake.backgroundTasks = {}
+    const id = await boundTab()
+    const helper = {
+      name: 'invoke_subagent',
+      args: { TypeName: 'self', Role: 'Check the logs', Prompt: 'Read the logs and report' }
+    }
+    const titleSays = (status: string): void =>
+      title(id, {
+        conversation_id: A,
+        task_count: 1,
+        subagents: [{ name: 'self', role: 'Read the logs and report', status }]
+      })
+    const sleeping = {
+      id: `${A}/task-3`,
+      kind: 'command',
+      label: 'sleep 60',
+      state: 'working',
+      stoppable: true
+    }
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'PreToolUse', { stepIdx: 2, toolCall: helper })
+    hook(id, 'PostToolUse', { stepIdx: 2, toolCall: helper })
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'PreToolUse', { stepIdx: 3, toolCall: command('sleep 60') })
+    hook(id, 'PreInvocation', { conversationId: CHILD, invocationNum: 0 })
+    fake.backgroundTasks = {
+      tasks: [
+        {
+          conversationId: A,
+          task: { taskId: `${A}/task-3`, toolName: 'run_command', description: 'sleep 60' }
+        }
+      ]
+    }
+    hook(id, 'PreInvocation', { invocationNum: 1 })
+    hook(id, 'Stop', { fullyIdle: false })
+    titleSays('running')
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        { id: CHILD, kind: 'agent', label: 'Check the logs', state: 'working' },
+        sleeping
+      ])
+    )
+
+    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+    titleSays('running')
+    await hooksTaken(id)
+    await vi.waitFor(() => expect(sessions.list()[0].background).toEqual([sleeping]))
+    titleSays('completed')
+    await hooksTaken(id)
+    expect(sessions.list()[0].background).toEqual([sleeping])
+  })
 })

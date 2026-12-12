@@ -1173,18 +1173,40 @@ describe('CodexObservation — what each turn said', () => {
     ])
   })
 
-  it('an ended turn says when it failed or was interrupted, and says nothing of how it ended when it completed', () => {
+  it('an ended turn says when it failed or was interrupted, carries the error on both stop and turn-ended, and says nothing of how it ended when it completed', () => {
     const f = fixture()
     f.bind()
-    for (const status of ['failed', 'interrupted', 'completed']) {
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('item/completed', { item: userMessage('go') })
+    f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    f.server('error', { willRetry: false, error: { message: 'stream cut' } })
+    f.server('turn/completed', {
+      turn: { id: 'failed', status: 'failed', error: { message: 'stream disconnected' } }
+    })
+    for (const status of ['interrupted', 'completed']) {
       f.server('turn/started', { turn: { id: status } })
       f.server('item/completed', { item: userMessage('go') })
       f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
       f.server('turn/completed', { turn: { id: status, status } })
     }
     expect(
-      f.events.flatMap((e) => (e.type === 'turn-ended' ? [e.turn.cutShort ?? 'not cut short'] : []))
-    ).toEqual(['failed', 'interrupted', 'not cut short'])
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [{ cutShort: e.turn.cutShort ?? 'not cut short', error: e.turn.error }]
+          : []
+      )
+    ).toEqual([
+      { cutShort: 'failed', error: 'stream disconnected' },
+      { cutShort: 'interrupted', error: undefined },
+      { cutShort: 'not cut short', error: undefined }
+    ])
+    expect(f.events.filter((e) => e.type === 'stop')).toEqual([
+      { type: 'stop' },
+      { type: 'stop', failed: 'stream disconnected' },
+      { type: 'stop' },
+      { type: 'stop' }
+    ])
   })
 
   it('a resumed thread starts with the turns its resume reply carried', () => {

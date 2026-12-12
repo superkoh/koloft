@@ -28,9 +28,9 @@ interface Probe {
   probe: true
 }
 
-type V5SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+type V6SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
-type V5UiPlace =
+type V6UiPlace =
   | 'sidebar-head'
   | 'sidebar-row'
   | 'centre-page'
@@ -39,22 +39,22 @@ type V5UiPlace =
   | 'palette-item'
   | 'settings-page'
 
-interface V5TextBlock {
+interface V6TextBlock {
   slot: string
   text: string
   when?: string
   whenAgentFlag?: keyof AgentFlags
 }
 
-interface V5Manifest {
-  formatVersion: 5
+interface V6Manifest {
+  formatVersion: 6
   id: string
   name: string
   does: string
   mandatory: boolean
   needs: readonly string[]
   offUntilSetUp?: string
-  text?: readonly V5TextBlock[]
+  text?: readonly V6TextBlock[]
   slotsEachAgentFills?: readonly string[]
   slotsAnyAgentAddsTo?: readonly string[]
   skills?: readonly { name: string; group: string }[]
@@ -63,7 +63,7 @@ interface V5Manifest {
   moments?: { announces?: readonly string[]; listens?: readonly string[] }
   settings?: { page?: { label: string; words: readonly string[] }; keys: readonly string[] }
   ui?: readonly (
-    | { place: Exclude<V5UiPlace, 'palette-item'>; id: string }
+    | { place: Exclude<V6UiPlace, 'palette-item'>; id: string }
     | {
         place: 'palette-item'
         id: string
@@ -73,7 +73,7 @@ interface V5Manifest {
       }
   )[]
   hints?: readonly string[]
-  assistJobs?: readonly { id: string; name: string; does: string; kind: V5SmallJobKind }[]
+  assistJobs?: readonly { id: string; name: string; does: string; kind: V6SmallJobKind }[]
   mcpServers?: readonly { name: string; command: string; args: readonly string[] }[]
   hookMomentRules?: readonly (
     | {
@@ -90,21 +90,21 @@ interface V5Manifest {
   )[]
 }
 
-interface V5Reply {
+interface V6Reply {
   text: string
   exit: number
 }
 
-interface V5Caller {
+interface V6Caller {
   tabId: string
   cwd: string
   session: SessionInfo
   stillWaiting?(): boolean
 }
 
-type V5Verb = (args: string[], caller: V5Caller) => V5Reply | Promise<V5Reply>
+type V6Verb = (args: string[], caller: V6Caller) => V6Reply | Promise<V6Reply>
 
-interface V5MainIpc {
+interface V6MainIpc {
   handle<A extends unknown[]>(channel: string, handler: (...args: A) => unknown): void
   on<A extends unknown[]>(channel: string, listener: (...args: A) => void): void
   onEvent<A extends unknown[]>(
@@ -114,52 +114,52 @@ interface V5MainIpc {
   push(channel: string, ...args: unknown[]): boolean
 }
 
-interface V5PreloadIpc {
+interface V6PreloadIpc {
   invoke<T>(channel: string, ...args: unknown[]): Promise<T>
   send(channel: string, ...args: unknown[]): void
   sendSync<T>(channel: string, ...args: unknown[]): T
   listen<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void
 }
 
-type V5HandOver = (raw: unknown) => readonly unknown[]
+type V6HandOver = (raw: unknown) => readonly unknown[]
 
-interface V5SettingKey<T> {
+interface V6SettingKey<T> {
   default: T
   clean: (raw: unknown, handed: readonly unknown[]) => T
   keptOnReset?: true
   writtenByMainOnly?: true
-  retires?: Readonly<Record<string, V5HandOver>>
-  handsTo?: Readonly<Record<string, V5HandOver>>
+  retires?: Readonly<Record<string, V6HandOver>>
+  handsTo?: Readonly<Record<string, V6HandOver>>
 }
 
-interface V5Slot<T> {
+interface V6Slot<T> {
   name: string
   filledWith?: T
 }
 
-interface V5SlotFill {
-  slot: V5Slot<unknown>
+interface V6SlotFill {
+  slot: V6Slot<unknown>
   value: unknown
 }
 
-interface V5Moment<T> {
+interface V6Moment<T> {
   readonly name: string
   readonly carries?: T
   readonly heardWhileOff?: true
 }
 
-interface V5PromptContext {
+interface V6PromptContext {
   agent?: BackendId
   facts?: readonly string[]
   values?: Readonly<Record<string, string>>
 }
 
-interface V5PromptState {
+interface V6PromptState {
   on: Readonly<Record<string, boolean>>
   facts: readonly string[]
 }
 
-interface V5TabEnded {
+interface V6TabEnded {
   exitCode: number
   signal?: number
   unexpected?: true
@@ -170,70 +170,70 @@ interface V5TabEnded {
   left?: { treeRoot?: string; sessionId?: string }
 }
 
-type V5RunState = 'working' | 'waiting' | 'approval' | 'idle'
+type V6RunState = 'working' | 'waiting' | 'approval' | 'idle'
 
-interface V5PluginCore {
-  commands: { register: (handlers: Readonly<Record<string, V5Verb>>) => void }
+interface V6PluginCore {
+  commands: { register: (handlers: Readonly<Record<string, V6Verb>>) => void }
   moments: {
     listen: <T>(
       pluginId: string,
-      moment: V5Moment<T>,
+      moment: V6Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V5Moment<T>, m: T) => Promise<string[]>
+    announce: <T>(moment: V6Moment<T>, m: T) => Promise<string[]>
   }
-  ipc: V5MainIpc
+  ipc: V6MainIpc
 }
 
 interface PinnedFormats {
-  5: {
-    start: (core: V5PluginCore, deps: Probe) => Probe
+  6: {
+    start: (core: V6PluginCore, deps: Probe) => Probe
     buildLater: (deps: Probe) => Probe
     stopOnQuit: () => void
-    manifest: V5Manifest
-    register: (handlers: Readonly<Record<string, V5Verb>>) => void
-    answered: (text: string) => V5Reply
-    refused: (text: string, exit?: number) => V5Reply
-    mainIpc: V5MainIpc
-    preloadIpc: V5PreloadIpc
-    settingKey: V5SettingKey<Probe>
-    settingKeys: Readonly<Record<string, V5SettingKey<unknown>>>
-    setting: <T>(key: V5SettingKey<T>) => V5SettingKey<T>
+    manifest: V6Manifest
+    register: (handlers: Readonly<Record<string, V6Verb>>) => void
+    answered: (text: string) => V6Reply
+    refused: (text: string, exit?: number) => V6Reply
+    mainIpc: V6MainIpc
+    preloadIpc: V6PreloadIpc
+    settingKey: V6SettingKey<Probe>
+    settingKeys: Readonly<Record<string, V6SettingKey<unknown>>>
+    setting: <T>(key: V6SettingKey<T>) => V6SettingKey<T>
     pluginUi: {
       parts?: Readonly<Record<string, ComponentType>>
-      fills?: readonly V5SlotFill[]
+      fills?: readonly V6SlotFill[]
     }
-    slot: <T>(name: string) => V5Slot<T>
-    fill: <T>(into: V5Slot<T>, value: T) => V5SlotFill
-    moment: V5Moment<Probe>
+    slot: <T>(name: string) => V6Slot<T>
+    fill: <T>(into: V6Slot<T>, value: T) => V6SlotFill
+    moment: V6Moment<Probe>
     hears: (moment: Probe) => unknown
     listen: <T>(
       pluginId: string,
-      moment: V5Moment<T>,
+      moment: V6Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V5Moment<T>, m: T) => Promise<string[]>
-    promptContext: V5PromptContext
-    composePrompt: (slot: string, context?: V5PromptContext) => string
-    fillSlots: (text: string, context?: V5PromptContext) => string
+    announce: <T>(moment: V6Moment<T>, m: T) => Promise<string[]>
+    promptContext: V6PromptContext
+    composePrompt: (slot: string, context?: V6PromptContext) => string
+    fillSlots: (text: string, context?: V6PromptContext) => string
     fillsGained: (
       slots: readonly string[],
-      was: V5PromptState,
-      now: V5PromptState,
+      was: V6PromptState,
+      now: V6PromptState,
       values: Readonly<Record<string, string>> | undefined,
       agent?: BackendId
     ) => string[]
-    pluginStateOf: (id: string) => { on: boolean; offBecause?: V5Manifest }
+    pluginStateOf: (id: string) => { on: boolean; offBecause?: V6Manifest }
     carries: {
       FILE_OPENED: { tabId: string; target: string; view?: 'render' | 'diff' | 'source' }
       SESSION_STARTING: { helper: boolean }
       SESSION_STARTED: { by: string; tabId: string; workspace: string; name?: string }
-      TAB_EXITED: V5TabEnded
-      TAB_TORN_DOWN: V5TabEnded
+      TAB_EXITED: V6TabEnded
+      TAB_TORN_DOWN: V6TabEnded
       TAB_FORGOTTEN: string
       TURN_STARTED: string
       TURN_ENDED: {
@@ -243,12 +243,14 @@ interface PinnedFormats {
           reply: string
           at: number
           cutShort?: 'failed' | 'interrupted'
+          error?: string
         }
         onlyAnsweredANudge: boolean
+        endedAfterTheNextBegan?: boolean
       }
       QUESTION_ASKED: { tabId: string; id: string }
       SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
-      STATE_CHANGED: { tabId: string; prev: V5RunState | undefined; next: V5RunState }
+      STATE_CHANGED: { tabId: string; prev: V6RunState | undefined; next: V6RunState }
       TOOL_DONE: {
         tabId: string
         call: { name: string; input: Record<string, unknown> }
@@ -260,8 +262,9 @@ interface PinnedFormats {
         sessionId?: string
         asked?: string
         questionInFull?: string
+        error?: string
         tabId: string
-        kind: 'turn-done' | 'approval' | 'exited'
+        kind: 'turn-done' | 'turn-failed' | 'approval' | 'exited'
         at: number
         seen?: boolean
         wasAsking?: boolean
@@ -310,7 +313,7 @@ type WhatEachMomentCarries = {
 const HEARD_WHILE_OFF = true
 
 const PINNED_MOMENT_NAMES: Record<keyof PinnedFormats, Pinned['heardWhileOff']> = {
-  5: {
+  6: {
     'file-opened': false,
     'session-starting': false,
     'session-started': false,
