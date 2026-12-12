@@ -82,7 +82,7 @@ test.describe("Session unreachable → Force Close: the fallback when a reload f
     }
   })
 
-  test('T-ORPH-03: Force Close on a session that already stopped by itself closes the box with no note', async ({
+  test('T-ORPH-04: the box closes by itself with no note once its session stops on its own, and the row resumes', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -101,8 +101,6 @@ test.describe("Session unreachable → Force Close: the fallback when a reload f
 
       killSession(launch.pid, env)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
-      await modal.locator('.btn-primary').click()
-
       await expect(modal).toHaveCount(0)
       await expectNoToastAtAnyMomentOfAWindow(page)
 

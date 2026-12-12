@@ -1173,18 +1173,40 @@ describe('CodexObservation — what each turn said', () => {
     ])
   })
 
-  it('an ended turn says when it failed or was interrupted, and says nothing of how it ended when it completed', () => {
+  it('an ended turn says when it failed or was interrupted, carries the error on both stop and turn-ended, and says nothing of how it ended when it completed', () => {
     const f = fixture()
     f.bind()
-    for (const status of ['failed', 'interrupted', 'completed']) {
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('item/completed', { item: userMessage('go') })
+    f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    f.server('error', { willRetry: false, error: { message: 'stream cut' } })
+    f.server('turn/completed', {
+      turn: { id: 'failed', status: 'failed', error: { message: 'stream disconnected' } }
+    })
+    for (const status of ['interrupted', 'completed']) {
       f.server('turn/started', { turn: { id: status } })
       f.server('item/completed', { item: userMessage('go') })
       f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
       f.server('turn/completed', { turn: { id: status, status } })
     }
     expect(
-      f.events.flatMap((e) => (e.type === 'turn-ended' ? [e.turn.cutShort ?? 'not cut short'] : []))
-    ).toEqual(['failed', 'interrupted', 'not cut short'])
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [{ cutShort: e.turn.cutShort ?? 'not cut short', error: e.turn.error }]
+          : []
+      )
+    ).toEqual([
+      { cutShort: 'failed', error: 'stream disconnected' },
+      { cutShort: 'interrupted', error: undefined },
+      { cutShort: 'not cut short', error: undefined }
+    ])
+    expect(f.events.filter((e) => e.type === 'stop')).toEqual([
+      { type: 'stop' },
+      { type: 'stop', failed: 'stream disconnected' },
+      { type: 'stop' },
+      { type: 'stop' }
+    ])
   })
 
   it('a resumed thread starts with the turns its resume reply carried', () => {
@@ -1216,5 +1238,140 @@ describe('CodexObservation — what each turn said', () => {
     f.server('item/completed', { item: agentMessage('woke up', 'final_answer') })
     f.server('turn/completed', { turn: { id: 't2' } })
     expect(ended(f)).toEqual([{ said: [], reply: 'woke up' }])
+  })
+
+  it('turn-ended carries lastReply as the text after the last tool item, ignoring reasoning and stale background completions, and falls back to the last spoken segment before a trailing tool call', () => {
+    const f = fixture()
+    f.bind()
+    const lastReplies = () =>
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [
+              {
+                reply: e.turn.reply,
+                lastReply: e.lastReply,
+                cutShort: e.turn.cutShort,
+                error: e.turn.error
+              }
+            ]
+          : []
+      )
+
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/completed', { turnId: 't1', item: userMessage('check') })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Checking files.', 'commentary')
+    })
+    f.server('item/started', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'inProgress', command: 'sleep 10' }
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Final answer.', 'final_answer')
+    })
+    f.server('item/completed', { turnId: 't1', item: { type: 'reasoning', id: 'r1' } })
+    f.server('turn/completed', { turn: { id: 't1', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/completed', { turnId: 't2', item: userMessage('simple') })
+    f.server('item/completed', {
+      turnId: 't2',
+      item: agentMessage('Just one reply.', 'final_answer')
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'completed', command: 'sleep 10' }
+    })
+    f.server('turn/completed', { turn: { id: 't2', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't3' } })
+    f.server('item/completed', { turnId: 't3', item: userMessage('ends on tool') })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'commandExecution', id: 'c1', status: 'completed', command: 'ls' }
+    })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 2.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'fileChange', id: 'fc1', status: 'completed', changes: [] }
+    })
+    f.server('turn/completed', { turn: { id: 't3', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't4' } })
+    f.server('item/completed', { turnId: 't4', item: userMessage('fails mid-turn') })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't4',
+      item: { type: 'mcpToolCall', id: 'm1', status: 'completed' }
+    })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 2.', 'commentary') })
+    f.server('turn/completed', {
+      turn: { id: 't4', status: 'failed', error: { message: 'stream cut' } }
+    })
+
+    f.server('turn/started', { turn: { id: 't5' } })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: userMessage('background completes mid-reply')
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('Starting bg.', 'commentary') })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'inProgress', command: 'sleep 2' }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: agentMessage('Findings: A, B.', 'commentary')
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'completed', command: 'sleep 2' }
+    })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('That is all.', 'final_answer') })
+    f.server('turn/completed', { turn: { id: 't5', status: 'completed' } })
+
+    expect(lastReplies()).toEqual([
+      {
+        reply: 'Checking files.\n\nFinal answer.',
+        lastReply: 'Final answer.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Just one reply.',
+        lastReply: undefined,
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: 'failed',
+        error: 'stream cut'
+      },
+      {
+        reply: 'Starting bg.\n\nFindings: A, B.\n\nThat is all.',
+        lastReply: 'Findings: A, B.\n\nThat is all.',
+        cutShort: undefined,
+        error: undefined
+      }
+    ])
   })
 })
