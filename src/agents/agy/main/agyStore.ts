@@ -606,10 +606,7 @@ export class TranscriptFollower {
     }
     const [last] = this.turns
     const history = [...(endedTurnsAreHistory ? ended : []), ...(asHistory ? this.turns : [])]
-    for (const turn of history) {
-      this.toldReply.set(turn, turn.reply)
-      delete turn.cutShort
-    }
+    for (const turn of history) this.toldReply.set(turn, turn.reply)
     this.historyUnread = false
     const due = last ? [...ended, last] : ended
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)

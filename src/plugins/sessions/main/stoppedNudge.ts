@@ -188,13 +188,13 @@ export class StoppedNudge {
     this.askedInItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
     this.startedByANudge.delete(tabId)
     this.toldToReport.delete(tabId)
     this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
-    this.closedQuestionForAMessage.delete(tabId)
     this.clearOwedForTab(tabId)
   }
 
@@ -229,6 +229,7 @@ export class StoppedNudge {
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
     this.askedInItsTurn.add(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     this.awaitingQuietOnBind.delete(tabId)
     this.clearOwedForTab(tabId)
   }
@@ -477,6 +478,7 @@ export class StoppedNudge {
     const at = this.d.now()
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldAt.set(tabId, at)
+    this.closedQuestionForAMessage.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.reportedInItsTurn.delete(tabId)

@@ -608,6 +608,22 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     }
   })
 
+  it('a Koloft-closed question whose turnEnded arrived first never swallows the owner pressing Esc on a later question', () => {
+    const { told, nudge, after } = nudged()
+    nudge.asked('t1')
+    nudge.turnEnded('t1', { cutShort: 'interrupted' })
+    nudge.questionClosedForAMessage('t1')
+    nudge.leftWithoutItsQuestion('t1')
+    after(QUIET)
+    expect(told).toHaveLength(2)
+
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.turnEnded('t1', { cutShort: 'interrupted' })
+    after(10 * QUIET)
+    expect(told).toHaveLength(2)
+  })
+
   it('a nudged turn whose question Koloft closed for a message, and that then goes on with that message and only talks, is no longer the nudge’s: left alone it is told again', () => {
     const { told, nudge, after } = nudged()
     nudge.asked('t1')
