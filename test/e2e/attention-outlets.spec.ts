@@ -1,8 +1,8 @@
 import { test, expect, osOutlets, pendingAttention } from './helpers/app'
 import { centerTerm, runIn, startSessionIn, waitBooted, wsRows } from './helpers/p1'
-import { ATTENTION_REASON, PLACEHOLDER_TITLES } from '../../src/shared/types'
+import { ATTENTION_REASON, PLACEHOLDER_TITLES, asksTheOwner } from '../../src/shared/types'
 
-test('one bar per session carries working, approval and waiting side by side, and a red dot marks exactly the rows the pending list names; no roll-up, Needs-you strip or toast says it, while the Dock badge counts the marks and each mark raises an OS notification naming its session, why, and its folder', async ({
+test('one bar per session carries working, approval and waiting side by side; a red dot marks exactly the rows whose session asks the owner and a hollow ring the rows with a finished turn nobody has seen; no roll-up, Needs-you strip or toast says it, while the Dock badge counts only the asking sessions and each mark raises an OS notification naming its session, why, and its folder', async ({
   app,
   page
 }) => {
@@ -26,15 +26,31 @@ test('one bar per session carries working, approval and waiting side by side, an
   await expect(page.locator('.ws .ws-tab.st-approval')).toBeVisible()
   await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
 
-  expect((await pendingAttention(page)).length).toBeGreaterThan(0)
-  const dottedRowsMatchPending = async (): Promise<boolean> => {
-    const pending = (await pendingAttention(page)).map((a) => a.tabId).sort()
-    const dotted = await page
-      .locator('.ws-tab:has(.ws-tab-unread)')
+  const rowsWith = (mark: string): Promise<string[]> =>
+    page
+      .locator(`.ws-tab:has(${mark})`)
       .evaluateAll((els) => els.map((el) => el.getAttribute('data-tab-id') ?? '').sort())
-    return JSON.stringify(pending) === JSON.stringify(dotted)
+  const marksMatchRows = async (): Promise<string> => {
+    const pending = await pendingAttention(page)
+    const tabsOf = (asking: boolean): string[] =>
+      pending
+        .filter((e) => asksTheOwner(e) === asking)
+        .map((e) => e.tabId)
+        .sort()
+    return JSON.stringify({
+      dotsAreTheAsking:
+        JSON.stringify(await rowsWith('.ws-tab-unread:not(.just-done)')) ===
+        JSON.stringify(tabsOf(true)),
+      ringsAreTheNews:
+        JSON.stringify(await rowsWith('.ws-tab-unread.just-done')) ===
+        JSON.stringify(tabsOf(false)),
+      asking: tabsOf(true).length,
+      news: tabsOf(false).length
+    })
   }
-  await expect.poll(dottedRowsMatchPending).toBe(true)
+  await expect
+    .poll(marksMatchRows)
+    .toBe(JSON.stringify({ dotsAreTheAsking: true, ringsAreTheNews: true, asking: 1, news: 1 }))
 
   await expect(page.locator('.sb-rollup')).toHaveCount(0)
   await expect(page.locator('.needs')).toHaveCount(0)
@@ -55,7 +71,7 @@ test('one bar per session carries working, approval and waiting side by side, an
   const tabsInA = await wsRows(page, 'ws-a').evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-tab-id'))
   )
-  const everyMarkHasItsBadgeAndNotification = async (): Promise<string> => {
+  const everyMarkHasItsNotificationAndTheBadgeCountsTheAsking = async (): Promise<string> => {
     const pending = await pendingAttention(page)
     const outlets = await osOutlets(app)
     const missing = pending
@@ -64,11 +80,11 @@ test('one bar per session carries working, approval and waiting side by side, an
         body: `${ATTENTION_REASON[e.kind]} · ${tabsInA.includes(e.tabId) ? 'ws-a' : 'ws-b'}`
       }))
       .filter((n) => !outlets.notifications.some((o) => o.title === n.title && o.body === n.body))
-    return JSON.stringify({ badge: outlets.dockBadge === String(pending.length), missing })
+    return JSON.stringify({ badge: outlets.dockBadge, missing })
   }
   await expect
-    .poll(everyMarkHasItsBadgeAndNotification)
-    .toBe(JSON.stringify({ badge: true, missing: [] }))
+    .poll(everyMarkHasItsNotificationAndTheBadgeCountsTheAsking)
+    .toBe(JSON.stringify({ badge: '1', missing: [] }))
   expect((await osOutlets(app)).notifications.map((n) => n.body)).toContain(
     'waiting for your approval · ws-a'
   )

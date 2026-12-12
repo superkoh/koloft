@@ -44,11 +44,15 @@ function resultsFile(folder) {
   return path.join(folder, 'results.jsonl')
 }
 
-export function recordResult(folder, { pr, outcome, why = null, batch = null }, now = new Date()) {
+export function recordResult(
+  folder,
+  { pr, outcome, why = null, note = null, batch = null },
+  now = new Date()
+) {
   fs.mkdirSync(folder, { recursive: true })
   fs.appendFileSync(
     resultsFile(folder),
-    `${JSON.stringify({ at: now.toISOString(), pr, outcome, why, batch })}\n`
+    `${JSON.stringify({ at: now.toISOString(), pr, outcome, why, ...(note && { note }), batch })}\n`
   )
 }
 
@@ -75,9 +79,10 @@ export function latestResult(folder, pr, since) {
 
 export async function outcomeOf({ pr, label, since, folder, github }) {
   const p = await github.pr(pr)
-  if (p.state === 'MERGED') return { outcome: OUTCOME.merged }
-  if (p.state === 'CLOSED') return { outcome: OUTCOME.closed, why: 'the PR was closed' }
   const result = latestResult(folder, pr, since)
+  if (p.state === 'MERGED')
+    return result?.outcome === OUTCOME.merged ? result : { outcome: OUTCOME.merged }
+  if (p.state === 'CLOSED') return { outcome: OUTCOME.closed, why: 'the PR was closed' }
   if (result && FINAL.has(result.outcome)) return result
   if (!p.labels.some((l) => l.name === label))
     return {

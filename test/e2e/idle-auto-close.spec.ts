@@ -29,7 +29,7 @@ const FULLSCREEN_TUI_MOUSE_AND_FOCUS_REPORTS_ON =
   '\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h'
 const OLD_SCREEN_FOCUS_OUT_AND_MOUSE_MOVE = '\x1b[O\x1b[<35;10;10M'
 
-test('an idle session goes to sleep quietly, its needs-you mark unseen and kept: its process ends but its row, red dot, tab and screen stay; an unsaved edit and the open tab keep their process; clicking it wakes the same session in that tab, and a line typed while it wakes, one typed after, and a paste still sent to its old tab, reach it with nothing from the mouse moves and focus reports its old screen sent', async ({
+test('an idle session goes to sleep quietly, the mark of its finished turn unseen and kept: its process ends but its row, hollow ring, tab and screen stay; an unsaved edit and the open tab keep their process; clicking it wakes the same session in that tab, and a line typed while it wakes, one typed after, and a paste still sent to its old tab, reach it with nothing from the mouse moves and focus reports its old screen sent', async ({
   env
 }) => {
   test.setTimeout(120_000)
@@ -74,7 +74,7 @@ test('an idle session goes to sleep quietly, its needs-you mark unseen and kept:
     await expect(row('Idle A')).not.toHaveClass(/\bactive\b/)
     expect(await row('Idle A').getAttribute('data-tab-id')).toBe(asleepTab)
     expect((await pendingAttention(page)).map((e) => e.tabId)).toContain(asleepTab)
-    await expect(row('Idle A').locator('.ws-tab-unread')).toHaveCount(1)
+    await expect(row('Idle A').locator('.ws-tab-unread.just-done')).toHaveCount(1)
     const frozen = await terminalText(page, asleepTab!)
     expect(frozen).toContain(a.sessionId)
     expect(frozen).not.toContain('Resume this session with')

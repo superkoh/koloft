@@ -3,7 +3,43 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
 import path from 'path'
+import { app } from 'electron'
 import { codexWires } from './codexWires'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-ask-text-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+vi.mock('../../../src/main/cliRuntime', () => ({
+  resolveCliRuntime: async (spec: {
+    command: string
+    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
+  }) => ({
+    binary: `/fixture/${spec.command}`,
+    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
+    version: '999.0.0',
+    verified: true
+  })
+}))
+
+vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import('../../../src/agents/codex/main/codexTransport')>()
+  const { CodexRpcThatListsNoHooks } = await import('./codexRpcStub')
+  const { codexWires } = await import('./codexWires')
+  return {
+    ...real,
+    createCodexTransport: async (options: (typeof codexWires)[number]) => {
+      codexWires.push(options)
+      return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+    },
+    CodexRpc: CodexRpcThatListsNoHooks
+  }
+})
 import type { BackendId } from '@shared/types'
 import { UNDO_MS, type InboxAnswers } from '@shared/inbox'
 import {
@@ -39,9 +75,25 @@ const A_FOLDER_WATCH_GOES_LIVE_WITHIN_MS = 500
 export const A_SITUATION_TAKES_UP_TO_MS = 120_000
 export const A_REFUSALS_TAKE_UP_TO_MS = 240_000
 
+export const WORDS_FOR_QUESTIONS_AND_PLANS =
+  'the words each place shows for a question or a plan, from each agent’s own raw ask, pinned so that moving the asks behind one interface changes no character'
+export const WORDS_FOR_COMMANDS_AND_FILES =
+  'the words each place shows for an approval of a command or a file, from each agent’s own raw ask, pinned so that moving the asks behind one interface changes no character'
+export const REFUSALS_NO_SITUATION_SHOWS =
+  'every sentence Koloft refuses an answer with that the situations do not show, for each kind of tab'
+export const EVERY_OTHER_REFUSAL =
+  'an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
+
 type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
 
 const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api', 'agy-keys']
+
+const AGENTS_OF_THE_REFUSAL_FILES = ['claude', 'codex', 'agy']
+
+export const kindsOf = (agent: string): Kind[] => KINDS.filter((k) => k.split('-')[0] === agent)
+
+export const kindsOfNoRefusalFile = (): Kind[] =>
+  KINDS.filter((k) => !AGENTS_OF_THE_REFUSAL_FILES.includes(k.split('-')[0]))
 
 const SECTION_TITLE: Record<Kind, string> = {
   'claude-held': 'Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)',
@@ -575,7 +627,10 @@ export function useAskTable(): void {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   })
 
-  afterAll(() => server.close())
+  afterAll(() => {
+    server.close()
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
+  })
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -1418,11 +1473,10 @@ export async function pinAnOldCardAfterTheSameAskAgain(): Promise<void> {
   )
 }
 
-export async function pinRefusals(): Promise<void> {
+export async function pinRefusals(kind: Kind): Promise<void> {
   const parts: string[] = [
-    '# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
+    '# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys',
+    sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await refusalsOf(kind)}`)
   ]
-  for (const kind of KINDS)
-    parts.push(sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await refusalsOf(kind)}`))
-  await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(`${PINNED}/refusals.txt`)
+  await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(`${PINNED}/refusals-${kind}.txt`)
 }

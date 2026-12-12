@@ -16,7 +16,7 @@ export const SLOT_FILLS = {
 
 export const SLOT_ADDITIONS = {
   'koloft-help-session-new-examples': `
-    Example: koloft session new --name "Fix docs links" --backend claude --model sonnet --effort low -- "Fix the broken links in docs/."`,
+    Example: koloft session new --name "Fix docs links" --backend claude --model sonnet --effort low -- "Fix the broken link in docs/setup.md."`,
   'koloft-help-own-message-tool': `
     Claude to Claude on the same machine: use your SendMessage tool with its name. ListAgents shows the sessions on this machine; SendMessage cannot reach one on another machine, so use "koloft session send" for that.`,
   'koloft-help-send-but-own-message-tool':

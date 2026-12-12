@@ -14,10 +14,13 @@ export const pickFlags = (pick: Pick): string => `--model ${pick.model} --effort
 
 export const familyNamesOf = (backend: BackendId): string[] => [
   ...new Set(
-    TASK_TIERS.flatMap((tier) => [
-      TIER_PICKS[backend][tier].model,
-      tier === 'normal' ? agentManifest(backend).normalTaskFamilyEveryAccountHas : undefined
-    ]).filter((family): family is string => !!family)
+    [
+      ...TASK_TIERS.flatMap((tier) => [
+        TIER_PICKS[backend][tier].model,
+        tier === 'normal' ? agentManifest(backend).normalTaskFamilyEveryAccountHas : undefined
+      ]),
+      agentManifest(backend).strongestModelFamily
+    ].filter((family): family is string => !!family)
   )
 ]
 
@@ -36,7 +39,7 @@ export interface ListedModel {
 }
 
 export interface PickFacts {
-  standInForTheVeryHardModel: Pick | null
+  standInForTheStrongestModel: Pick | null
   listed?: ListedModel[]
 }
 
@@ -78,9 +81,8 @@ function runsOn(
   const found = listed.find((m) => m.id === wanted) ?? newestOf(wanted, listed)
   if (found) return { model: found, fellBack: false }
   const stand = TIER_PICKS[backend].normal.model
-  const hard = TIER_PICKS[backend]['very hard'].model
   const instead =
-    wanted === hard
+    wanted === agentManifest(backend).strongestModelFamily
       ? stand
       : wanted === stand || onceOnEveryAccount(backend, wanted)
         ? agentManifest(backend).normalTaskFamilyEveryAccountHas
@@ -175,10 +177,25 @@ export interface OwnPickResolved {
 export const listsModels = (backend: BackendId): boolean =>
   agentManifest(backend).flags.listsTheModelsAnAccountCanRun
 
+const familyItEndsIn = (backend: BackendId, id: string): string | undefined =>
+  familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
+
+const familyOfANamedModel = (backend: BackendId, id: string): string | undefined =>
+  namedModel(backend, id) ? familyItEndsIn(backend, id) : undefined
+
 const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string | undefined =>
-  namedModel(backend, id)?.notOnEveryAccount
-    ? familyNamesOf(backend).find((family) => id.endsWith(`-${family}`))
-    : undefined
+  namedModel(backend, id)?.notOnEveryAccount ? familyItEndsIn(backend, id) : undefined
+
+function runsOnAsked(
+  backend: BackendId,
+  named: string,
+  models: ListedModel[],
+  familyOf: (backend: BackendId, id: string) => string | undefined
+): { model?: ListedModel; fellBack: boolean } {
+  const wanted = models.some((m) => m.id === named) ? named : (familyOf(backend, named) ?? named)
+  const ran = runsOn(backend, wanted, models)
+  return { model: ran.model, fellBack: ran.fellBack || wanted !== named }
+}
 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model &&
@@ -197,12 +214,7 @@ export function resolveOwnPick(
     return { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
   const read = !!listed?.length
   const models = read ? listed! : lastKnown(backend)
-  const wanted = models.some((m) => m.id === named)
-    ? named
-    : (familyOfAModelSomeAccountsLack(backend, named) ?? named)
-  const ran = runsOn(backend, wanted, models)
-  const model = ran.model
-  const fellBack = ran.fellBack || wanted !== named
+  const { model, fellBack } = runsOnAsked(backend, named, models, familyOfAModelSomeAccountsLack)
   if (!model) {
     const pick = ownPickOf(undefined, takenEffort(backend, undefined, asked.effort)) ?? {}
     return { pick, note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`) }
@@ -219,27 +231,27 @@ const familiesOf = (listed: ListedModel[]): string =>
   listed.map((m) => `${m.id} (${m.efforts.join('|')})`).join(', ')
 
 export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): ResolvedPick {
-  const hard = TIER_PICKS[backend]['very hard']
-  const standIn = facts.standInForTheVeryHardModel
-  if (standIn && asked.model === hard.model)
+  const strongest = agentManifest(backend).strongestModelFamily
+  const standIn = facts.standInForTheStrongestModel
+  if (standIn && asked.model === strongest)
     return {
       ok: true,
       pick: standIn,
-      note: `No ${BACKEND_LABEL[backend]} account has ${hard.model} allowance left, so it runs on ${pickFlags(standIn)}.`
+      note: `No ${BACKEND_LABEL[backend]} account has ${strongest} allowance left, so it runs on ${pickFlags(standIn)}.`
     }
   if (!listsModels(backend)) return { ok: true, pick: asked }
   const read = !!facts.listed?.length
   const listed = facts.listed?.length ? facts.listed : lastKnown(backend)
   // AGY§21
   const namesItsEffort = `-${asked.effort}`
-  const wanted = asked.model.endsWith(namesItsEffort)
+  const named = asked.model.endsWith(namesItsEffort)
     ? asked.model.slice(0, -namesItsEffort.length)
     : asked.model
-  const { model, fellBack } = runsOn(backend, wanted, listed)
+  const { model, fellBack } = runsOnAsked(backend, named, listed, familyOfANamedModel)
   if (!model)
     return {
       ok: false,
-      error: `${BACKEND_LABEL[backend]} has no model "${wanted}" for this account; it has ${familiesOf(listed)}.`
+      error: `${BACKEND_LABEL[backend]} has no model "${named}" for this account; it has ${familiesOf(listed)}.`
     }
   const effort = effortOn(model, asked.effort, fellBack)
   if (!effort)
@@ -250,6 +262,6 @@ export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): 
   return {
     ok: true,
     pick: { model: model.id, effort },
-    ...(fellBack && { note: runsInstead(read, wanted, onModelAt(model.id, effort, asked.effort)) })
+    ...(fellBack && { note: runsInstead(read, named, onModelAt(model.id, effort, asked.effort)) })
   }
 }
