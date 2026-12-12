@@ -24,6 +24,7 @@ import {
   terminalText,
   waitBooted,
   waitForAllCalls,
+  waitStartupTurnOver,
   wsMenuTexts,
   wsRows,
   type ClaudeCall
@@ -947,7 +948,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
           expect(firstPrompt(call.argv)).toBe('check the deploy script')
           const row = titledRow(page, REMOTE_WS_NAME, 'Deploy check')
-          await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+          await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Deploy check')
           // AGY§16 AGY§29
           await expect
             .poll(() => titleSentToTheAgent?.(env), { timeout: 30_000 })
