@@ -1,7 +1,6 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, quitAndClose } from './helpers/app'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { portOffset } from '../../src/shared/worktreeName'
@@ -20,6 +19,7 @@ import {
   sshCommands
 } from './helpers/remote'
 import {
+  closeActiveTab,
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
@@ -28,7 +28,6 @@ import {
   openWorktreeSession,
   picksFor,
   resumedId,
-  sendShortcut,
   startSessionIn,
   terminalText,
   waitForCalls,
@@ -39,18 +38,6 @@ import {
 import { claudeStatusLineDrawnAgainAfterItsFolderIsRemoved } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
-
-async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
-  const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false)) {
-    await confirm
-      .locator('.btn-primary, button', { hasText: /^Close$/ })
-      .first()
-      .click()
-  }
-}
 
 test.describe('worktree sessions in a remote workspace, driven by the machine’s own git answer', () => {
   test('E-RW-14: a remote git folder offers New worktree session, and creating one runs `-w` on the machine', async ({
