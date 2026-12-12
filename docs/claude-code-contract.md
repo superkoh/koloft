@@ -1281,9 +1281,11 @@ Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claud
 2.1.227 binary. Koloft dependents: the resume decision tree in `src/main/resumePlan.ts`
 (behind `sessions:resumePlan`); `claudeArgv` in `src/agents/claude/main/claudeArgs.ts`, which composes
 `--resume`/`-w`; `copyWorktreeIncludes` in `src/main/sessionWorktrees.ts`, which copies
-the same files into a worktree Koloft makes or rebuilds itself; `worktreeNameFor` and
-`CronRunner.taken` in `src/plugins/scheduled-tasks/main/cronRunner.ts`, which count a left `worktree-<n>` branch
-as a taken name so a scheduled run never hands `-w` such a name.
+the same files into a worktree Koloft makes or rebuilds itself; `worktreeNameTaken` in
+`src/core/worktree.ts`, which counts a left `worktree-<n>` branch as a taken name, so a
+scheduled run, `koloft session new -w` and a name Koloft picked at launch
+(`SessionBackends.create`) never hand `-w` such a name; `freeWorktreeName` in
+`src/main/resumePlan.ts`, which skips such a name for the renamed resume.
 
 **A resumed conversation keeps the model it last ran on.** 2026-11-11, CC 2.1.322,
 `claude -p --output-format json` through Koloft's shim on an account whose own model is

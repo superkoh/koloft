@@ -91,7 +91,7 @@ function makeHarness(
   tellToCarryOn: ReturnType<typeof vi.fn>
   notify: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
-  branchExists: ReturnType<typeof vi.fn>
+  worktreeNameTaken: ReturnType<typeof vi.fn>
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
@@ -135,7 +135,7 @@ function makeHarness(
   const tellToCarryOn = vi.fn(async (): Promise<CarryOn> => 'told')
   const notify = vi.fn()
   const save = vi.fn()
-  const branchExists = vi.fn(async () => false)
+  const worktreeNameTaken = vi.fn(async () => false)
 
   const deps: RunnerDeps = {
     now: () => clock,
@@ -144,9 +144,7 @@ function makeHarness(
     dirExists: () => flags.dir,
     isPinned: () => flags.pinned,
     gitDirExists: () => flags.git,
-    worktreeDirExists: () => false,
-    worktreeRecorded: () => false,
-    branchExists,
+    worktreeNameTaken,
     listRunFolders: () => flags.folders,
     runLeftovers: async () => ({ folders: flags.folders, branched: flags.branches }),
     tidyRun,
@@ -215,7 +213,7 @@ function makeHarness(
     tellToCarryOn,
     notify,
     save,
-    branchExists,
+    worktreeNameTaken,
     setClock: (t: number) => {
       clock = t
     },
@@ -311,9 +309,10 @@ describe('CronRunner — starting one run', () => {
     ])
   })
 
-  it('steps past a name whose removed worktree Koloft still keeps a recovery record for, though its folder and branch are gone', async () => {
+  it('steps past a name the shared worktree-name check calls taken', async () => {
     const h = makeHarness([makeJob()], {
-      worktreeRecorded: (_root: string, name: string) => name === 'nightly-report-260902-1000'
+      worktreeNameTaken: async (_root: string, name: string) =>
+        name === 'nightly-report-260902-1000'
     })
     h.runner.start()
     await h.tick(at(10, 0, 20))
@@ -389,7 +388,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches).toHaveLength(1)
     expect(h.launches[0].worktree).toBeUndefined()
     expect(h.launches[0].cwd).toBe('/ws/a')
-    expect(h.branchExists).not.toHaveBeenCalled()
+    expect(h.worktreeNameTaken).not.toHaveBeenCalled()
   })
 
   it("the tick's own window check fires a due exactly five minutes old, and misses the next millisecond", async () => {

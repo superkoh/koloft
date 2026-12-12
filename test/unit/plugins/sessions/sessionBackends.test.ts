@@ -226,7 +226,47 @@ describe('session backend boundary', () => {
     ).resolves.toMatchObject({ ok: true })
   })
 
-  it('a session another session or a scheduled task started comes back without being told to end its turns asking, however it is resumed', async () => {
+  // CC§3
+  it('a worktree name Koloft picked takes the next free -N when the machine has it taken or another launch into the same repo is starting in it, whichever path that launch came by, until that tab ends; a name typed by hand keeps its name and holds it', async () => {
+    const registry = new SessionBackends(lifecycle())
+    let tabs = 0
+    const open = new Set<string>()
+    const asked: (string | undefined)[] = []
+    for (const id of SESSION_BACKENDS)
+      registry.register({
+        ...stubBackend(id),
+        hasTab: (tabId) => open.has(tabId),
+        create: async (o) => {
+          asked.push(o.worktree)
+          const tab = `tab-${++tabs}`
+          open.add(tab)
+          return { ok: true as const, id: tab, cwd: '/repo' }
+        }
+      })
+    registry.worktreeRootOf = async (workspace) => workspace.replace(/\/app$/, '')
+    registry.worktreeNameTakenAt = async (_root, name) => name === 'issue-7'
+    const picked = (kind: BackendId, cwd = '/repo') =>
+      registry.create({ kind, cwd, worktree: 'issue-7', anyFreeWorktreeName: true })
+    const [first, second] = await Promise.all([picked('claude'), picked('codex', '/repo/app')])
+    await registry.create({ kind: 'agy', cwd: '/repo', worktree: 'issue-7' })
+    await registry.create({ kind: 'claude', cwd: '/repo/app', worktree: 'typed' })
+    const takenNow = await registry.worktreeNamesTakenIn('/repo')
+    expect(await takenNow('typed')).toBe(true)
+    expect(await takenNow('issue-7-3')).toBe(true)
+    expect(await takenNow('issue-7-4')).toBe(false)
+    open.delete('tab-1')
+    registry.tabExited({ tabId: 'tab-1', exitCode: 0, crashed: false }, () => undefined)
+    open.delete('tab-2')
+    const third = await picked('claude')
+    expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7', 'typed', 'issue-7-2'])
+    expect([first, second, third].map((r) => r.ok && r.worktree)).toEqual([
+      'issue-7-2',
+      'issue-7-3',
+      'issue-7-2'
+    ])
+  })
+
+  it('a session another session or a scheduled task started comes back without being told to end its turns asking, however it is resumed, and a scheduled one started in a worktree is not told either', async () => {
     const registry = new SessionBackends(lifecycle())
     const started = { ok: true as const, id: 'tab', cwd: '/repo' }
     const create = vi.fn(async (_: CreateTabOptions) => started)
@@ -240,8 +280,9 @@ describe('session backend boundary', () => {
     await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: helper })
     await registry.create({ kind: 'agy', cwd: '/repo', resumeSessionId: owners })
     await registry.create({ kind: 'agy', cwd: '/repo', quietTurnEnds: true })
+    await registry.create({ kind: 'agy', cwd: '/repo', worktree: 'nightly', scheduled: true })
     expect(resume.mock.calls.map(([r]) => r.quietTurnEnds)).toEqual([true, false])
-    expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true])
+    expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
   })
 
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {
