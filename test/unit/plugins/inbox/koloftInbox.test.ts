@@ -465,4 +465,11 @@ describe('Koloft source — an ask card answers only the ask it shows', () => {
     await w.koloft.answer('s-t1', { pick: 'yes' }, CARD_KEY)
     expect(gave).toEqual(['ask-1'])
   })
+
+  it('a turn-failed mark creates no Inbox card', async () => {
+    const { w } = answeringWorld()
+    w.mark([{ tabId: 't1', sessionId: 's-t1', kind: 'turn-failed', error: '429 limit', at: 1 }])
+    await new Promise((r) => setTimeout(r, 20))
+    expect(w.inbox.all()).toEqual([])
+  })
 })

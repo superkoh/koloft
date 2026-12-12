@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import {
+  agyConversationOnceFirstTurnEnded,
   butlerHelperRows,
   butlerRow,
   butlerSessionOnDisk,
@@ -47,6 +48,16 @@ function butlerCalls(env: E2EEnv): ReturnType<typeof readAllCalls> {
   )
 }
 
+const AGY_BUTLER_STARTS_AND_ENDS_ITS_FIRST_TURN_MS = 60_000
+
+async function sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(
+  page: Page,
+  tab: string
+): Promise<void> {
+  await runIn(page, centerTerm(page), 'hello')
+  await agyConversationOnceFirstTurnEnded(page, tab, AGY_BUTLER_STARTS_AND_ENDS_ITS_FIRST_TURN_MS)
+}
+
 function fileText(env: E2EEnv, name: string): string {
   const file = path.join(env.home, name)
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
@@ -77,7 +88,7 @@ test.describe('The butler while a plugin switch changes', () => {
         await landsOnTheButler(page)
         const tab = (await butlerRow(page).getAttribute('data-tab-id'))!
         // AGY§8
-        if (backend === 'agy') await runIn(page, centerTerm(page), 'hello')
+        if (backend === 'agy') await sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(page, tab)
         await expect
           .poll(() => butlerSessionOnDisk(env)?.sessionIds.length ?? 0, { timeout: 60_000 })
           .toBe(1)
@@ -106,8 +117,9 @@ test.describe('The butler while a plugin switch changes', () => {
         await waitBooted(page)
         await butlerRow(page).click()
         await landsOnTheButler(page)
+        const tab = (await butlerRow(page).getAttribute('data-tab-id'))!
         // AGY§8
-        if (backend === 'agy') await runIn(page, centerTerm(page), 'hello')
+        if (backend === 'agy') await sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(page, tab)
         await expect
           .poll(() => butlerSessionOnDisk(env)?.[KNOWN_BY_NEWER_KOLOFT]?.length ?? 0, {
             timeout: 60_000
@@ -160,7 +172,7 @@ test.describe('The butler while a plugin switch changes', () => {
         await landsOnTheButler(page)
         const tab = (await butlerRow(page).getAttribute('data-tab-id'))!
         // AGY§8
-        if (backend === 'agy') await runIn(page, centerTerm(page), 'hello')
+        if (backend === 'agy') await sayHelloToTheAgyButlerAndWaitForItsTurnToEnd(page, tab)
         await expect
           .poll(() => butlerSessionOnDisk(env)?.sessionIds.length ?? 0, { timeout: 60_000 })
           .toBe(1)

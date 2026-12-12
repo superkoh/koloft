@@ -55,6 +55,7 @@ import {
 import type { BackendId, CronFile, CronJob } from '../../src/shared/types'
 import { askOnlyWhatTheOwnerMustDecide } from '../../src/shared/cronHistory'
 import { agentManifest } from '../../src/core/agent/registry'
+import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
 
 const gitWhere = (slug: string): string =>
   `A new copy of the repo every time — .claude/worktrees/${slug}-<date>-<time>, ` +
@@ -956,6 +957,264 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  test('a "Close it" run whose turn stops on a rate limit stays open as Turn failed instead of closing itself, and is not nudged', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000')
+    fs.writeFileSync(path.join(env.home, 'fake-claude-task-line'), '/rate-limited')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Rate limited job', task: 'Check issues' })
+      await clickRunNow(page, 'Rate limited job')
+      const call = await waitNewCall(env, 0)
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+        .toContain('Turn failed: API Error: Request rejected (429)')
+      await page.waitForTimeout(3 * CLOSE_RECHECK_MS)
+      expect((await histLines(page))[0]?.state).toContain('Turn failed')
+      expect((await histLines(page))[0]?.state).not.toContain('Done — closed itself')
+      await page.keyboard.press('Escape')
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row).toHaveClass(/\bfailed\b/)
+      await expect(row.locator('.ws-tab-act')).toContainText('turn failed:')
+      await page.waitForTimeout(2 * NUDGE_AFTER_MS)
+      expect(readIfThere(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe('')
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain(call.sessionId!)
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain('its-turn-was-failed')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  const NUDGE_AFTER_MS = 3_000
+  const WHAT_AGENT_WAS_TOLD: Record<BackendId, string> = {
+    claude: 'fake-claude-peer.jsonl',
+    codex: 'fake-codex-wire.jsonl',
+    agy: 'fake-agy-api.jsonl'
+  }
+  const timesToldNotClosed = (backend: BackendId, home: string, why: string): number => {
+    const file = path.join(home, WHAT_AGENT_WAS_TOLD[backend])
+    const text = readIfThere(file)
+    const words = nudgeWords(
+      { ask: 'about-not-closing', why },
+      agentManifest(backend).questionToolName
+    )
+    return text.split(words).length - 1
+  }
+
+  const HELD_OPEN_NUDGE_KINDS: {
+    agent?: NonNullable<JobSpec['agent']>
+    backend: BackendId
+    remote?: true
+    setUp: (env: E2EEnv) => void
+  }[] = [
+    { backend: 'claude', setUp: (env) => gitInit(env.workspaces.a) },
+    {
+      agent: 'Codex',
+      backend: 'codex',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+      }
+    },
+    {
+      agent: 'Antigravity',
+      backend: 'agy',
+      setUp: (env) => {
+        installAgy(env)
+        trustInAgy(env, env.workspaces.a)
+        gitInit(env.workspaces.a)
+      }
+    },
+    {
+      backend: 'claude',
+      remote: true,
+      setUp: (env) => {
+        installFakeRemote(env)
+        gitInit(remoteDir(env))
+        trustClaudeOnTheMachine(env)
+      }
+    },
+    {
+      agent: 'Codex',
+      backend: 'codex',
+      remote: true,
+      setUp: (env) => {
+        installFakeRemote(env)
+        installCodexOnFakeRemote(env)
+        gitInit(remoteDir(env))
+      }
+    },
+    {
+      agent: 'Antigravity',
+      backend: 'agy',
+      remote: true,
+      setUp: (env) => {
+        installFakeRemote(env)
+        installAgy(env)
+        installRemoteAgy(env)
+        gitInit(remoteDir(env))
+      }
+    }
+  ]
+
+  for (const kind of HELD_OPEN_NUDGE_KINDS) {
+    test(`in ${kind.agent ?? 'Claude'} on a ${kind.remote ? 'remote' : 'local'} workspace: a "Close it" run held open by uncommitted changes is told at most twice to ask the owner about them with its own question tool`, async ({
+      env
+    }) => {
+      test.setTimeout(kind.remote ? 300_000 : 180_000)
+      kind.setUp(env)
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+      const { app, page } = kind.remote
+        ? await launchWithRemote(env)
+        : await launchApp(env).then(async (app) => ({ app, page: await app.firstWindow() }))
+      const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const home = kind.remote ? machineHome(env) : env.home
+      const notedCount = (): number => {
+        const log = path.join(env.userData, 'nudges.log')
+        return readIfThere(log)
+          .split('\n')
+          .filter((l) =>
+            l.endsWith('told to ask the owner about not closing: Changes not committed')
+          ).length
+      }
+      try {
+        await waitBooted(page)
+        if (kind.remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
+        await createClosingJob(dlg, {
+          agent: kind.agent,
+          name: 'Held report',
+          task: '/write report.md'
+        })
+        await clickRunNow(page, 'Held report')
+        await expect
+          .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
+          .toBe('Done — not closed: Changes not committed')
+        await expect.poll(notedCount, { timeout: 60_000 }).toBe(2)
+        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBeGreaterThan(0)
+        await page.waitForTimeout(3 * NUDGE_AFTER_MS)
+        expect(notedCount()).toBe(2)
+      } finally {
+        await quitAndClose(app)
+        if (kind.remote) killFakeRemote(env)
+      }
+    })
+  }
+
+  test('a "Close it" run held open by unpushed commits is told to ask the owner about them', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, {
+        name: 'Draft commit',
+        task: '/run git -c user.email=e2e@koloft.test -c user.name=koloft-e2e commit --allow-empty -m draft'
+      })
+      await clickRunNow(page, 'Draft commit')
+      const why = 'Commits on no other branch and no remote branch'
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 90_000 })
+        .toBe(`Done — not closed: ${why}`)
+      await expect
+        .poll(() => timesToldNotClosed('claude', env.home, why), { timeout: 60_000 })
+        .toBeGreaterThan(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a "Close it" run held open by a session it started that stopped without closing is told to ask the owner about it', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, {
+        name: 'Spawned kid',
+        task: `/run until koloft session list > /dev/null; do sleep 0.5; done; ${startAKidOnlyInTheFirstRun(env, 'claude')}; ${untilThere(env, 'go-run')}`
+      })
+      await clickRunNow(page, 'Spawned kid')
+      await letTheRunGoOnOnceItIsBound(page, env, 'ws-a')
+      const kidRow = plainRows(page, 'ws-a').filter({ hasText: 'kid' })
+      await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 120_000 })
+      fs.writeFileSync(path.join(env.home, 'go-run'), '')
+      await expect(card(page, 'Spawned kid').locator('.job-last')).toContainText(HELD_BY_THE_KID, {
+        timeout: 90_000
+      })
+      await expect
+        .poll(() => timesToldNotClosed('claude', env.home, '1 session it started is still open'), {
+          timeout: 60_000
+        })
+        .toBeGreaterThan(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a "Close it" run still running background work is not nudged while that work runs, closes without a nudge if clean, and is nudged once the work ends if changes hold it open', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), '10000')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Bg work', task: '/bg-reported' })
+
+      await clickRunNow(page, 'Bg work')
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 90_000 })
+        .toBe('Done — closed itself')
+      expect(readIfThere(path.join(env.home, WHAT_AGENT_WAS_TOLD.claude))).toBe('')
+
+      const callsBefore = readCalls(env).length
+      await clickRunNow(page, 'Bg work')
+      const call = await waitNewCall(env, callsBefore)
+      const tree = runTree(env.workspaces.a, worktreeOf(call))
+      await expect(cronRows(page, 'ws-a')).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
+      fs.writeFileSync(path.join(tree, 'report.md'), 'unsaved work\n')
+      await page.waitForTimeout(2 * NUDGE_AFTER_MS)
+      expect(timesToldNotClosed('claude', env.home, 'Changes not committed')).toBe(0)
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 90_000 })
+        .toBe('Done — not closed: Changes not committed')
+      await expect
+        .poll(() => timesToldNotClosed('claude', env.home, 'Changes not committed'), {
+          timeout: 60_000
+        })
+        .toBeGreaterThan(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CC§37
   test('a run is not told to end its turns asking the owner, nor is its session once resumed from the sidebar', async ({
     env
@@ -1043,6 +1302,74 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       expect(resumedId(resume)).toBe(call.sessionId)
       await waitRunStateBound(row)
       expect(fs.existsSync(tree)).toBe(true)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('a job named Session never takes for its own the session-… folder ⌘P made for you: your row has no clock mark, and closing your tab, then a run of the job, leaves your folder, the ignored file in it and its branch', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const ws = env.workspaces.a
+    gitInit(ws)
+    fs.writeFileSync(path.join(ws, '.gitignore'), 'NOTES.md\n*.env\n')
+    runGit(ws, 'add', '.gitignore')
+    runGit(ws, 'commit', '-q', '-m', 'ignore')
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-assist-reply'),
+      JSON.stringify({ workspace: 1, worktree: 'main', title: 'Look', sure: true })
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+
+      const dlg = await openCron(page, 'ws-a')
+      const now = new Date()
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12)
+      const date = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
+      await createJob(page, dlg, {
+        name: 'Session',
+        task: '/daily-report',
+        when: { kind: 'once', date, at: '09:00' }
+      })
+      await closeCron(page)
+
+      await sendShortcut(app, 'shortcut:command-palette')
+      const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
+      await expect(askBox).toBeFocused()
+      await askBox.fill('look at the build')
+      await page.keyboard.press('Enter')
+      const own = worktreeOf(await waitNewCall(env, 0))
+      expect(own).toMatch(/^session-\d{6}-\d{4}$/)
+      const ownTree = runTree(ws, own)
+      const ownRow = wsRows(page, 'ws-a')
+      await expect(ownRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      await expect(ownRow.locator('.ws-tab-cron')).toHaveCount(0)
+      fs.writeFileSync(path.join(ownTree, 'secret.env'), 'TOKEN=1\n')
+
+      await ownRow.click()
+      await expect(ownRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(ownRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+
+      await openCron(page, 'ws-a')
+      await clickRunNow(page, 'Session')
+      const run = worktreeOf(await waitNewCall(env, 1))
+      const runRow = cronRows(page, 'ws-a')
+      await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Session', runRow)
+      await closeCron(page)
+      await runRow.click()
+      await expect(runRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect.poll(() => fs.existsSync(runTree(ws, run)), { timeout: 30_000 }).toBe(false)
+
+      expect(fs.readFileSync(path.join(ownTree, 'secret.env'), 'utf8')).toBe('TOKEN=1\n')
+      expect(branchOf(ws, own)).toContain(`worktree-${own}`)
+      await expect(plainRows(page, 'ws-a')).toHaveCount(1)
     } finally {
       await app.close().catch(() => {})
     }

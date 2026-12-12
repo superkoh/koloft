@@ -151,6 +151,7 @@ function normalizeSpecs(root, given) {
 
 function report(prs, outcomes) {
   let failed = false
+  const notes = new Set()
   for (const [i, o] of outcomes.entries()) {
     if (o.outcome === OUTCOME.merged) console.log(`✓ #${prs[i]} merged.`)
     else {
@@ -160,7 +161,9 @@ function report(prs, outcomes) {
         `✗ #${prs[i]} not merged (${o.outcome}${queued ? ', still queued for the next batch' : ''}):\n${o.why}`
       )
     }
+    if (o.note) notes.add(o.note)
   }
+  for (const note of notes) console.log(`! ${note}`)
   if (failed) process.exitCode = 1
 }
 

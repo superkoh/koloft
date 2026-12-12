@@ -15,6 +15,7 @@ export interface DigestItem {
   sessionId?: string
   workspace?: string
   asks?: string
+  error?: string
   reply?: string
 }
 
@@ -28,7 +29,7 @@ export interface AwayDigestDeps {
   askCardOnDiscord(tabId: string): 'posted' | 'posting' | undefined
   touchedBeforeLeaving(): string[]
   aboutToAsk(tabId: string): boolean
-  sessionOf(mark: AttentionEvent): Omit<DigestItem, 'kind' | 'asks' | 'reply'>
+  sessionOf(mark: AttentionEvent): Omit<DigestItem, 'kind' | 'asks' | 'error' | 'reply'>
   butlerBusy(): boolean
   tell(text: string): Promise<boolean>
   now(): number
@@ -37,6 +38,7 @@ export interface AwayDigestDeps {
 
 const HAPPENED: Record<AttentionKind, string> = {
   'turn-done': 'finished its turn and waits',
+  'turn-failed': 'stopped on an error',
   approval: 'waits for an answer or an approval',
   exited: 'stopped unexpectedly'
 }
@@ -54,6 +56,10 @@ function digestLine(item: DigestItem, n: number): string {
   const who = `${n}. "${item.title ?? 'A session'}"${where.length ? ` (${where.join(', ')})` : ''}`
   const reply = item.reply && quoteOf(item.reply, REPLY_CHARS_QUOTED)
   if (item.kind === 'exited') return `${who} ${HAPPENED.exited}.`
+  if (item.kind === 'turn-failed') {
+    const error = item.error && quoteOf(item.error, REPLY_CHARS_QUOTED)
+    return `${who} ${HAPPENED['turn-failed']}${error ? `: "${error}"` : ''}.`
+  }
   if (item.kind === 'turn-done')
     return `${who} ${HAPPENED['turn-done']}${reply ? `; it said: "${reply}"` : ''}.`
   const asks = item.asks && quoteOf(item.asks, REPLY_CHARS_QUOTED)
@@ -110,6 +116,7 @@ export class AwayDigest {
       ...this.d.sessionOf(m),
       kind: m.kind,
       asks: m.asked,
+      error: m.error,
       reply: this.lastReply.get(m.tabId)
     }
   }
