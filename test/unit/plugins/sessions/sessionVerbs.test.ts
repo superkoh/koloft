@@ -1687,6 +1687,109 @@ describe('koloft session send', () => {
     ])
   })
 
+  it('edge cases of report tracking: a starter that ran /clear does not wake its old session, a late failed report does not hijack a later owner turn, a second failed send does not undo a first report or starterSpoke, and session answer does not count as a report', async () => {
+    const clearedRow = row('me-session', { running: false })
+    const clearAll = [
+      session('me', 'claude', { sessionId: 'me-session', title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hClear = harness(clearAll, {}, [], {
+      sidebar: sidebar([[WS, [clearedRow, row('me-cleared', { running: true })]]])
+    })
+    hClear.startedSessions.bound('me', 'me-session')
+    await hClear.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    hClear.startedSessions.bound('new-tab', 'new-tab-session')
+    clearAll[0] = session('me', 'claude', { sessionId: 'me-cleared', title: 'Lead' })
+    hClear.startedSessions.bound('me', 'me-cleared')
+    expect((await hClear.verb(['send', 'me-cleared', 'done'], from('new-tab'))).exit).toBe(0)
+    expect(hClear.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hClear.resumed).toEqual([])
+
+    let failLate!: () => void
+    const lateFail = new Promise<boolean>((resolve) => {
+      failLate = () => resolve(false)
+    })
+    const lateAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hLate = harness(lateAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) => (tab !== 'me' ? true : ms === 0 ? false : lateFail)
+    })
+    await hLate.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hLate.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    expect(hLate.turnEnded('new-tab', 'All done.')).toBe(false)
+    hLate.ownerTookOver('new-tab')
+    failLate()
+    await vi.waitFor(() => expect(hLate.undelivered).toHaveLength(1))
+    expect(hLate.turnEnded('new-tab', 'Private owner answer.')).toBe(false)
+    expect(hLate.pressed).toEqual([])
+
+    const unreachableAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const unreachableList: string[] = []
+    const hTwo = harness(unreachableAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]]),
+      unreachable: unreachableList
+    })
+    await hTwo.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hTwo.verb(['send', 'me-session', 'first'], from('new-tab'))).exit).toBe(0)
+    unreachableList.push('me')
+    await expect(hTwo.verb(['send', 'me-session', 'second'], from('new-tab'))).rejects.toThrow()
+    unreachableList.length = 0
+    expect(hTwo.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hTwo.lines).toHaveLength(1)
+
+    let failAfterSpoke!: () => void
+    const spokeFail = new Promise<boolean>((resolve) => {
+      failAfterSpoke = () => resolve(false)
+    })
+    let allowSpokeHandover = false
+    const spokeAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hSpoke = harness(spokeAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) =>
+        tab !== 'me' ? true : allowSpokeHandover ? true : ms === 0 ? false : spokeFail
+    })
+    await hSpoke.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    hSpoke.ownerTookOver('new-tab')
+    expect((await hSpoke.verb(['send', 'me-session', 'note'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    hSpoke.messaged('new-tab', 'me-session')
+    failAfterSpoke()
+    await vi.waitFor(() => expect(hSpoke.undelivered).toHaveLength(1))
+    allowSpokeHandover = true
+    expect(hSpoke.turnEnded('new-tab', 'Reply to starter message.')).toBe(true)
+
+    const ansAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hAns = harness(ansAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]]),
+      answer: async (_tab, _reply, sayAsItsOwnMessage) => {
+        await sayAsItsOwnMessage('use the other branch')
+        return undefined
+      }
+    })
+    await hAns.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      (await hAns.verb(['answer', 'me-session', 'no, use the other branch'], from('new-tab'))).exit
+    ).toBe(0)
+    expect(hAns.turnEnded('new-tab', 'Finished my task.')).toBe(true)
+    await vi.waitFor(() => expect(hAns.lines).toHaveLength(2))
+    expect(hAns.lines[1].line).toContain('Finished my task.')
+  })
+
   it('a report a child sends to a closed starter that wakes before the child’s turn ends is not handed over a second time, across local and remote Claude, Codex and Antigravity starters', async () => {
     const starterKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
       { backend: 'claude' },

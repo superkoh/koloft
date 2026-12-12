@@ -1,24 +1,27 @@
 export class StarterTurns {
   private forItsStarter = new Set<string>()
-  private reported = new Map<string, object>()
+  private reported = new Map<string, Set<object>>()
 
   starterSpoke(tab: string): void {
     this.forItsStarter.add(tab)
   }
 
-  reportedToItsStarter(tab: string): { mark: object; wasForItsStarter: boolean } {
-    const wasForItsStarter = this.forItsStarter.has(tab)
+  reportedToItsStarter(tab: string): object {
     const mark = {}
-    this.forItsStarter.add(tab)
-    this.reported.set(tab, mark)
-    return { mark, wasForItsStarter }
+    let marks = this.reported.get(tab)
+    if (!marks) {
+      marks = new Set()
+      this.reported.set(tab, marks)
+    }
+    marks.add(mark)
+    return mark
   }
 
-  unreport({ mark, wasForItsStarter }: { mark: object; wasForItsStarter: boolean }): void {
-    for (const [tab, current] of this.reported) {
-      if (current !== mark) continue
-      this.reported.delete(tab)
-      if (!wasForItsStarter) this.forItsStarter.delete(tab)
+  unreport(mark: object): void {
+    for (const [tab, marks] of this.reported) {
+      if (!marks.delete(mark)) continue
+      if (marks.size === 0) this.reported.delete(tab)
+      return
     }
   }
 
@@ -27,19 +30,22 @@ export class StarterTurns {
   }
 
   turnEnded(tab: string): { forItsStarter: boolean; reported: boolean } {
-    return { forItsStarter: this.forItsStarter.has(tab), reported: this.reported.delete(tab) }
+    const reported = (this.reported.get(tab)?.size ?? 0) > 0
+    this.reported.delete(tab)
+    if (reported) this.forItsStarter.add(tab)
+    return { forItsStarter: this.forItsStarter.has(tab), reported }
   }
 
   isForItsStarter(tab: string): boolean {
-    return this.forItsStarter.has(tab)
+    return this.forItsStarter.has(tab) || (this.reported.get(tab)?.size ?? 0) > 0
   }
 
   moved(oldTab: string, newTab: string): void {
     if (this.forItsStarter.delete(oldTab)) this.forItsStarter.add(newTab)
-    const mark = this.reported.get(oldTab)
-    if (mark !== undefined) {
+    const marks = this.reported.get(oldTab)
+    if (marks) {
       this.reported.delete(oldTab)
-      this.reported.set(newTab, mark)
+      this.reported.set(newTab, marks)
     }
   }
 

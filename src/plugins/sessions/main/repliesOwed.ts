@@ -5,6 +5,7 @@ export interface OwedToSession {
 
 interface OwedSessionEntry extends OwedToSession {
   waiting: boolean
+  suppressedBy?: Set<object>
 }
 
 export type ReplyListener = (reply: string) => void
@@ -19,16 +20,18 @@ export class RepliesOwed {
   private toListeners = new Map<string, ReplyListener>()
 
   owesItsReply(tab: string): boolean {
-    return this.toSessions.has(tab) || this.toListeners.has(tab)
+    const owed = this.toSessions.get(tab)
+    return (!!owed && !owed.suppressedBy?.size) || this.toListeners.has(tab)
   }
 
   owesSession(tab: string, sessionId: string): boolean {
-    return this.toSessions.get(tab)?.owner === sessionId
+    const owed = this.toSessions.get(tab)
+    return !!owed && !owed.suppressedBy?.size && owed.owner === sessionId
   }
 
   waitsOnSession(tab: string, sessionId: string): boolean {
     const owed = this.toSessions.get(tab)
-    return !!owed && owed.waiting && owed.owner === sessionId
+    return !!owed && !owed.suppressedBy?.size && owed.waiting && owed.owner === sessionId
   }
 
   oweSession(tab: string, owed: OwedToSession): void {
@@ -39,15 +42,20 @@ export class RepliesOwed {
     this.toSessions.delete(tab)
   }
 
-  takeSession(tab: string, matches: (owner: string) => boolean): OwedSessionEntry | undefined {
+  suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
     const owed = this.toSessions.get(tab)
     if (!owed || !matches(owed.owner)) return undefined
-    this.toSessions.delete(tab)
-    return owed
+    const token = {}
+    ;(owed.suppressedBy ??= new Set()).add(token)
+    return token
   }
 
-  restoreSession(tab: string, owed: OwedSessionEntry | undefined): void {
-    if (owed && !this.toSessions.has(tab)) this.toSessions.set(tab, owed)
+  unsuppressSession(token: object): void {
+    for (const owed of this.toSessions.values()) {
+      if (!owed.suppressedBy?.delete(token)) continue
+      if (owed.suppressedBy.size === 0) delete owed.suppressedBy
+      return
+    }
   }
 
   oweListener(tab: string, listener: ReplyListener): void {
@@ -101,6 +109,7 @@ export class RepliesOwed {
     const { owner, asked } = owed
     if (asked !== undefined && !turn.said.some((l) => l.text.includes(asked))) return false
     this.toSessions.delete(tab)
+    if (owed.suppressedBy?.size) return false
     return !!reply && payOwner(owner)
   }
 

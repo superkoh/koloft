@@ -1260,6 +1260,11 @@ export function sessionVerb(
     return answered(`Will deliver when ${t.name} is ready.`)
   }
 
+  const debtIsForTarget = (target: Target, toStarter: boolean, owner: string): boolean => {
+    if (targetMatchesOwner(target, owner)) return true
+    if (!toStarter || target.overseer || d.overseer.target(owner) !== undefined) return false
+    return !d.allSessions().some((s) => s.alive && s.sessionId === owner)
+  }
   const deliverAsSession = async (
     verb: string,
     t: Target,
@@ -1270,16 +1275,17 @@ export function sessionVerb(
     if (cannotHold)
       return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const toStarter = isStarterOf(caller, t)
-    const takenDebt = repliesOwed.takeSession(caller.tabId, (owner) => targetMatchesOwner(t, owner))
+    const debtToken = repliesOwed.suppressSession(caller.tabId, (owner) =>
+      debtIsForTarget(t, toStarter, owner)
+    )
     const reportMark = toStarter ? starterTurns.reportedToItsStarter(caller.tabId) : undefined
     const undo = (): void => {
-      repliesOwed.restoreSession(caller.tabId, takenDebt)
+      if (debtToken) repliesOwed.unsuppressSession(debtToken)
       if (reportMark) starterTurns.unreport(reportMark)
     }
     try {
       const reply = await deliver(verb, t, text, caller, false, undo)
-      if (reply.exit !== 0) undo()
-      else if (toStarter) reportedToStarter(caller.tabId)
+      if (toStarter) reportedToStarter(caller.tabId)
       return reply
     } catch (error) {
       undo()
@@ -1441,10 +1447,12 @@ export function sessionVerb(
       )
     }
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
-    const say = (words: string): Promise<AgentReply> =>
+    const say = (words: string, asReport = false): Promise<AgentReply> =>
       forTheOwner && !t.overseer && !toAnotherHelper
         ? deliver(sub, t, d.overseer.says(words), caller, true)
-        : deliverAsSession(sub, t, sessionSays(caller.session, words), caller)
+        : asReport
+          ? deliverAsSession(sub, t, sessionSays(caller.session, words), caller)
+          : deliver(sub, t, sessionSays(caller.session, words), caller, false)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
@@ -1478,7 +1486,7 @@ export function sessionVerb(
       await (opening.get(t.key) ?? t.open())
       return answered(`Resumed ${t.name}.`)
     }
-    return say(text)
+    return say(text, true)
   }
 
   const verb: AgentVerb = async (args, caller): Promise<AgentReply> => {
