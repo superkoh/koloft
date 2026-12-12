@@ -1174,7 +1174,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - The status line and title scripts (§11) get `task_count`, the conversation's
     background tasks, left out when there are none. With a daemon started: `working`
     without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
-    ran the scripts again 0.3 s later, `idle` with no `task_count`.
+    ran the scripts again 0.3 s later, `idle` with no `task_count`. Koloft dependent: a
+    remote tab whose `task_count` falls below the tasks it shows asks
+    `ListBackgroundTasks` over SSH which one ended.
   - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
     the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
     title input is `idle` with no `task_count`, and no other hook comes (no

@@ -43,7 +43,10 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
     )
   },
   agyConversations: async () => machine.rows as SummaryRow[],
-  agySend: async () => false
+  agySend: async () => false,
+  agyBackgroundTasks: async () => {
+    throw new Error('agy API not found')
+  }
 }))
 
 import {
