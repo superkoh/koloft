@@ -25,7 +25,7 @@ export function forgetAsksOfEndedTabs(
     slash: { closed(tabId: string): void }
     nudge: Pick<StoppedNudge, 'forget'>
     onlyWaiting: Pick<OnlyWaiting, 'forget'>
-    replies: { stopWaiting(tabId: string): void; tabClosed(tabId: string): void }
+    replies: { tabClosed(tabId: string): void }
     asks: MadeLater<{ forget(tabId: string): void }>
     instructionAsks: MadeLater<{ forget(tabId: string): void }>
   }
@@ -35,9 +35,8 @@ export function forgetAsksOfEndedTabs(
     d.nudge.forget(tabId, !sessionGoesOn && !unexpected)
   )
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.onlyWaiting.forget(tabId))
-  moments.listen(plugin.id, TAB_EXITED, ({ tabId, asleep, sessionGoesOn, unexpected }) => {
-    if (asleep || unexpected) d.replies.stopWaiting(tabId)
-    else if (!sessionGoesOn) d.replies.tabClosed(tabId)
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId, sessionGoesOn, unexpected }) => {
+    if (!sessionGoesOn && !unexpected) d.replies.tabClosed(tabId)
   })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))

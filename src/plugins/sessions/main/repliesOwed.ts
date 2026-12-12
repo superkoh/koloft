@@ -54,7 +54,7 @@ export class RepliesOwed {
     if (entry) this.toSessions.set(tab, entry)
     const takeBack = (): void => {
       if (!entry || this.toSessions.get(tab) !== entry) return
-      if (before) this.toSessions.set(tab, before)
+      if (before) this.toSessions.set(tab, { ...before, waiting: before.waiting && entry.waiting })
       else this.toSessions.delete(tab)
     }
     try {

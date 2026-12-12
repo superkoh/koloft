@@ -14,6 +14,7 @@ import {
   type SessionVerbDeps,
   type Target
 } from '../../../../src/plugins/sessions/main/sessionVerbs'
+import { RepliesOwed } from '../../../../src/plugins/sessions/main/repliesOwed'
 import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
 import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
@@ -1247,6 +1248,17 @@ describe('koloft session send', () => {
     expect(listenerReplies).toEqual(['Card answer after waking.'])
     expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(3))
+
+    const owed = new RepliesOwed()
+    owed.oweSession('t1', { owner: 'a' })
+    await expect(
+      owed.owing('t1', { owner: 'a' }, async () => {
+        owed.stopWaiting('t1')
+        throw new Error('send failed')
+      })
+    ).rejects.toThrow('send failed')
+    expect(owed.waitsOnSession('t1', 'a')).toBe(false)
+    expect(owed.owesSession('t1', 'a')).toBe(true)
   })
 
   it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {
