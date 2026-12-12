@@ -1,3 +1,4 @@
+import type { PendingAsk } from '@core/agent/ask'
 import type { SessionStatus } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import {
@@ -9,6 +10,7 @@ import {
 
 export const NUDGED_AFTER_QUIET_MS = 5_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
+const A_CLOSED_DIALOG = ''
 const NUDGED_AT_MOST_WITHOUT_DOING_IT = 2
 
 export type Nudge =
@@ -97,6 +99,8 @@ export class StoppedNudge {
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
+  private openDialogReadYet = new Map<string, boolean>()
+  private questionOfItsTurn = new Map<string, string>()
   private lastNoted = new Map<string, string>()
   private lookedAtOncePerWait = new Set<string>()
   private waitedOnOtherWork = new Set<string>()
@@ -175,6 +179,8 @@ export class StoppedNudge {
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
+    this.openDialogReadYet.delete(tabId)
     this.toldNotClosed.delete(tabId)
     this.closedQuestionForAMessage.delete(tabId)
   }
@@ -187,6 +193,7 @@ export class StoppedNudge {
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
     this.askedInItsTurn.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
     this.closedQuestionForAMessage.delete(tabId)
@@ -223,21 +230,39 @@ export class StoppedNudge {
     this.lastNoted.delete(tabId)
   }
 
-  asked(tabId: string): void {
+  private askedAQuestion(tabId: string, asked: string): void {
     const itsFirstAskInANudgedTurn =
-      this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
+      this.startedByANudge.has(tabId) && !this.questionOfItsTurn.has(tabId)
     if (itsFirstAskInANudgedTurn)
       this.itsAskIsANudges.set(tabId, !this.toldToAskItsOwnAgain.has(tabId))
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
+    this.questionOfItsTurn.set(tabId, asked)
+  }
+
+  dialogOpened(tabId: string): void {
+    this.openDialogReadYet.set(tabId, false)
     this.askedInItsTurn.add(tabId)
     this.closedQuestionForAMessage.delete(tabId)
     this.awaitingQuietOnBind.delete(tabId)
     this.clearOwedForTab(tabId)
   }
 
-  asksForANudge(tabId: string): boolean | undefined {
+  dialogShows(tabId: string, ask: PendingAsk): boolean | undefined {
+    const aQuestion = ask.what.kind === 'questions'
+    if (!this.openDialogReadYet.has(tabId)) return aQuestion ? undefined : false
+    this.openDialogReadYet.set(tabId, true)
+    if (!aQuestion) return false
+    const asked = JSON.stringify(ask.what)
+    if (this.questionOfItsTurn.get(tabId) !== asked) this.askedAQuestion(tabId, asked)
     return this.itsAskIsANudges.get(tabId)
+  }
+
+  dialogClosed(tabId: string): void {
+    const mayHaveBeenAQuestion = this.openDialogReadYet.get(tabId) === false
+    if (mayHaveBeenAQuestion || this.questionOfItsTurn.has(tabId))
+      this.questionOfItsTurn.set(tabId, A_CLOSED_DIALOG)
+    this.openDialogReadYet.delete(tabId)
   }
 
   askAgain(
@@ -377,6 +402,7 @@ export class StoppedNudge {
     this.toldAt.delete(tabId)
     this.startedByANudge.delete(tabId)
     this.askedInItsTurn.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
     this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
@@ -488,6 +514,7 @@ export class StoppedNudge {
     this.toldAt.set(tabId, at)
     this.closedQuestionForAMessage.delete(tabId)
     this.askedInItsTurn.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)

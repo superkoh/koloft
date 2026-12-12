@@ -31,7 +31,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       dialogGone: say('asks.dialogGone')
     }),
     slash: { turnOver: say('slash.turnOver') },
-    nudge: { asked: say('nudge.asked') },
+    nudge: { dialogOpened: say('nudge.dialogOpened'), dialogClosed: say('nudge.dialogClosed') },
     replies: {
       turnStopped: say('replies.turnStopped')
     },
@@ -80,6 +80,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     const { moments, calls } = wired()
     void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'approval', next: 'waiting' })
     expect(calls).toEqual([
+      'nudge.dialogClosed t1',
       'asks.dialogGone t1 false',
       'replies.turnStopped t1',
       'attention.stateChanged t1 approval waiting',
@@ -108,7 +109,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     }
   })
 
-  it('a question tells the nudger the session asked before attention marks it; on a tab the owner answers on Discord it sends the agent’s question as a card, or a note when it cannot be read', async () => {
+  it('a question tells the nudger a dialog opened before attention marks it, so attention reads whether it is the nudge’s from the new dialog; on a tab the owner answers on Discord it sends the agent’s question as a card, or a note when it cannot be read', async () => {
     for (const [pendingAsk, sent] of [
       ['allow rm?', 'relay.askedAtItsState t1 allow rm?'],
       [undefined, 'askUnreadablySoon t1']
@@ -117,7 +118,7 @@ describe('what each plugin does when a session changes state, finishes a tool, e
       void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'working', next: 'approval' })
       await settle()
       expect(calls).toEqual([
-        'nudge.asked t1',
+        'nudge.dialogOpened t1',
         'attention.stateChanged t1 working approval',
         'cron.onStatus t1 working approval',
         'buttons.check t1',
