@@ -47,6 +47,7 @@ import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 interface LoginWatch {
   name: string
   again: boolean
+  cancelsSeen: number
   buf: string
   sawUrl: boolean
   done: boolean
@@ -134,6 +135,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   } = deps
 
   const loginWatchers = new Map<string, LoginWatch>()
+  const cancels = new Map<string, number>()
+  const cancelsOf = (name: string): number => cancels.get(name) ?? 0
+  const cancelledSince = (name: string, cancelsSeen: number): boolean =>
+    cancelsOf(name) !== cancelsSeen
 
   function foldProbeResult(
     name: string,
@@ -326,7 +331,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       return
     }
     endLoginWatch(tabId, w)
-    void completeLogin(tabId, w.name, m[0], w.again)
+    void completeLogin(tabId, w.name, m[0], w.again, w.cancelsSeen)
   }
 
   function endLoginWatch(tabId: string, w: LoginWatch): void {
@@ -373,7 +378,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     } catch {}
   }
 
-  function startGuidedLogin(name: string, installFirst: boolean, again: boolean): string {
+  function startGuidedLogin(
+    name: string,
+    installFirst: boolean,
+    again: boolean,
+    cancelsSeen: number
+  ): string {
     const handle = ptyMgr.create({
       kind: 'shell',
       koloftShim: PLAIN_KOLOFT_SHIM,
@@ -393,6 +403,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     loginWatchers.set(handle.id, {
       name,
       again,
+      cancelsSeen,
       buf: '',
       sawUrl: false,
       done: false,
@@ -433,8 +444,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         : 'unknown'
       : validateNewAccount(name, 'oauth')
     if (v !== 'ok') return v
+    const cancelsSeen = cancelsOf(name)
     claudeBackend.forgetAvailability()
     const installFirst = !(await claudeBackend.availability()).available
+    if (cancelledSince(name, cancelsSeen)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
     const stillInstalling = installFirst
@@ -443,15 +456,17 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     if (stillInstalling) {
       stillInstalling.name = name
       stillInstalling.again = reauth === true
+      stillInstalling.cancelsSeen = cancelsSeen
       sendLoginProgress({ phase: 'starting', name }, stillInstalling.again)
       return 'ok'
     }
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
-    startGuidedLogin(name, installFirst, reauth === true)
+    startGuidedLogin(name, installFirst, reauth === true, cancelsSeen)
     return 'ok'
   }
 
   function cancelLoginOf(name: string): void {
+    cancels.set(name, cancelsOf(name) + 1)
     for (const [id, w] of [...loginWatchers]) if (w.name === name) cancelGuidedLogin(id)
   }
 
@@ -459,9 +474,16 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     tabId: string,
     name: string,
     token: string,
-    again: boolean
+    again: boolean,
+    cancelsSeen: number
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
+    if (cancelledSince(name, cancelsSeen)) {
+      try {
+        ptyMgr.kill(tabId)
+      } catch {}
+      return
+    }
     if (!result.ok && result.error === 'expired') {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
