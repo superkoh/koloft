@@ -74,12 +74,12 @@ export class TurnLog {
   private ended = new WeakSet<Turn>()
   private tails = new ReplyTails()
 
-  add(line: SaidLine, joinsOpenTurn = false): void {
+  add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
     const open = this.open()
     if (line.who === 'assistant') {
       const turn = open ?? this.start()
       turn.reply = turn.reply ? `${turn.reply}\n\n${line.text}` : line.text
-      this.tails.spoke(turn, line.text)
+      if (recordTail) this.tails.spoke(turn, line.text)
       turn.at = line.at
       return
     }

@@ -1880,7 +1880,7 @@ export class SessionTracker extends EventEmitter<{
         t.turns.toolUsed()
       } else {
         const before = t.turns.open()
-        t.turns.add(piece.line, piece.midTurn)
+        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
           if (stop) {

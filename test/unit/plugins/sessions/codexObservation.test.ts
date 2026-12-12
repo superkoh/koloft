@@ -1312,6 +1312,35 @@ describe('CodexObservation — what each turn said', () => {
       turn: { id: 't4', status: 'failed', error: { message: 'stream cut' } }
     })
 
+    f.server('turn/started', { turn: { id: 't5' } })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: userMessage('background completes mid-reply')
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('Starting bg.', 'commentary') })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'inProgress', command: 'sleep 2' }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: agentMessage('Findings: A, B.', 'commentary')
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'completed', command: 'sleep 2' }
+    })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('That is all.', 'final_answer') })
+    f.server('turn/completed', { turn: { id: 't5', status: 'completed' } })
+
     expect(lastReplies()).toEqual([
       {
         reply: 'Checking files.\n\nFinal answer.',
@@ -1336,6 +1365,12 @@ describe('CodexObservation — what each turn said', () => {
         lastReply: 'Step 2.',
         cutShort: 'failed',
         error: 'stream cut'
+      },
+      {
+        reply: 'Starting bg.\n\nFindings: A, B.\n\nThat is all.',
+        lastReply: 'Findings: A, B.\n\nThat is all.',
+        cutShort: undefined,
+        error: undefined
       }
     ])
   })

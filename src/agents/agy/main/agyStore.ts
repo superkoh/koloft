@@ -442,7 +442,7 @@ function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): vo
   }
   const hasToolCalls =
     step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
-  if (hasToolCalls || step.type === 'GENERIC') {
+  if (hasToolCalls || step.type === 'GENERIC' || step.type === 'SYSTEM_MESSAGE') {
     const open = turns[turns.length - 1]
     if (open) tails?.toolUsed(open)
   }
@@ -587,7 +587,7 @@ export class TranscriptFollower {
   }
 
   lastReply(turn: Turn): string {
-    return this.snapshotLastReplies.get(turn) ?? this.tails.lastReply(turn)
+    return this.snapshotLastReplies.get(turn) ?? ''
   }
 
   private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
@@ -627,12 +627,14 @@ export class TranscriptFollower {
     const due = onlyEnded ? ended : last ? [...ended, last] : ended
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
+    const snapshots = turns.map((turn) => {
+      const copy: Turn = { ...turn, said: [...turn.said] }
+      this.snapshotLastReplies.set(copy, this.tails.lastReply(turn))
+      this.tails.toolUsed(turn)
+      return copy
+    })
     return {
-      turns: turns.map((turn) => {
-        const copy: Turn = { ...turn, said: [...turn.said] }
-        this.snapshotLastReplies.set(copy, this.tails.lastReply(turn))
-        return copy
-      }),
+      turns: snapshots,
       tokens: { ...this.tokens }
     }
   }

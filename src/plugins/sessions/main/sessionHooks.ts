@@ -52,7 +52,7 @@ export interface TurnParts {
       lastReply?: string
     ): boolean
   }
-  lastReplyOf?: (turn: Turn) => string | undefined
+  lastReplyOf: (turn: Turn) => string | undefined
   asks: MadeLater<unknown>
   askBeforeAsksAreMade(tabId: string): void
 }
@@ -66,7 +66,7 @@ export function followEachTurn(
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.slash.turnEnded(tabId, turn))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn, endedAfterTheNextBegan }) => {
     taken.delete(tabId)
-    if (d.replies.turnEnded(tabId, turn, endedAfterTheNextBegan, d.lastReplyOf?.(turn)))
+    if (d.replies.turnEnded(tabId, turn, endedAfterTheNextBegan, d.lastReplyOf(turn)))
       taken.add(tabId)
   })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => taken.delete(tabId))

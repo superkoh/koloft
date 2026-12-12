@@ -1338,9 +1338,9 @@ export function sessionVerb(
         ? formatFailedTurnReply({ reply: starterBody, error: turn.error })
         : undefined
     const starterReply = starterFailedReply ?? starterBody
+    const session = d.allSessions().find((s) => s.tabId === tabId)
     const isStarterOwner = (owner: string): boolean => {
       if (owner === starter?.sessionId) return true
-      const session = d.allSessions().find((s) => s.tabId === tabId)
       const starters = d.startedSessions.startersOf({
         sessionId: session?.sessionId ?? tabId,
         tabId
@@ -1356,7 +1356,6 @@ export function sessionVerb(
       if (!body.trim()) return false
       const to = sessionTarget(d, owner)
       if (!to) return false
-      const session = d.allSessions().find((s) => s.tabId === tabId)
       if (!session) return false
       deliverOrReport({ tabId, session }, to, sessionSays(session, body))
       if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, starter.tabId)

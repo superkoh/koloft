@@ -607,5 +607,23 @@ describe('the transcript (AGY§8)', () => {
       ['Step 1.\n\nStep 2.', 'Step 2.'],
       ['', '']
     ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('bg task') },
+      { type: 'PLANNER_RESPONSE', content: 'Started the tests, I will report.' }
+    ])
+    const first = (await follower.catchUp()).turns
+    expect(first.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.', 'Started the tests, I will report.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'SYSTEM_MESSAGE', content: 'Background task finished.' },
+      { type: 'PLANNER_RESPONSE', content: 'All tests pass.' }
+    ])
+    const woken = (await follower.catchUp()).turns
+    expect(woken.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.\n\nAll tests pass.', 'All tests pass.']
+    ])
   })
 })

@@ -111,6 +111,7 @@ function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | nu
   return text ? { who: 'owner', text, at } : null
 }
 
+// CODEX§19
 const CODEX_TOOL_ITEMS: ReadonlySet<string> = new Set([
   'commandExecution',
   'fileChange',
@@ -125,8 +126,12 @@ const CODEX_TOOL_ITEMS: ReadonlySet<string> = new Set([
   'functionCallOutput'
 ])
 
-function isCodexToolItem(item: Record<string, unknown>): boolean {
-  return typeof item.type === 'string' && CODEX_TOOL_ITEMS.has(item.type)
+function isCodexToolStart(item: Record<string, unknown>): boolean {
+  return (
+    typeof item.type === 'string' &&
+    CODEX_TOOL_ITEMS.has(item.type) &&
+    (item.type !== 'subAgentActivity' || item.kind === 'started')
+  )
 }
 
 // CODEX§19
@@ -137,7 +142,6 @@ export function codexTurns(turns: unknown): TurnLog {
     for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
       const line = codexTurnLine(item, at)
       if (line) log.add(line, true)
-      else if (isCodexToolItem(item)) log.toolUsed()
     }
     const open = log.open()
     if (open) {
@@ -293,6 +297,7 @@ export class CodexObservation {
   private liveWrites = 0
   private planReady = false
   private editing = new Map<string, string>()
+  private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
   private serverWasReplaced = false
   unsubscribed = false
@@ -501,6 +506,7 @@ export class CodexObservation {
         this.lastTouched = this.lastWritten = undefined
         this.liveWrites = 0
         this.planReady = false
+        this.startedToolItems.clear()
         this.pricedThrough = this.longContextSurchargeUsd = 0
       }
       this.threadId = thread.id
@@ -548,19 +554,22 @@ export class CodexObservation {
       method === 'item/started' &&
       !ownedChild &&
       itemBelongsToOpenTurn &&
-      isCodexToolItem(item)
+      isCodexToolStart(item)
     ) {
       this.turns.toolUsed()
+      if (typeof item.id === 'string') this.startedToolItems.add(item.id)
     }
     if (method === 'item/completed') {
       if (this.noteFiles(item, true)) this.publishFiles()
       if (item.type === 'commandExecution') void this.noteShellWrites()
       this.observeOpen(item)
       const at = typeof p.completedAtMs === 'number' ? p.completedAtMs : Date.now()
+      const alreadyStarted = typeof item.id === 'string' && this.startedToolItems.delete(item.id)
       if (!ownedChild) {
         const line = codexTurnLine(item, at)
         if (line) this.turns.add(line, true)
-        else if (itemBelongsToOpenTurn && isCodexToolItem(item)) this.turns.toolUsed()
+        else if (!alreadyStarted && itemBelongsToOpenTurn && isCodexToolStart(item))
+          this.turns.toolUsed()
       }
     }
     // CODEX§3
@@ -634,6 +643,7 @@ export class CodexObservation {
       this.publishActivity()
       this.pendingStopFailed = undefined
       const finished = this.turns.open()
+      if (!this.liveTurns.size) this.startedToolItems.clear()
       if (finished && this.turns.end(finished)) {
         const lastReply = this.turns.lastReply(finished)
         this.emit({

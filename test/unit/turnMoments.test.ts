@@ -26,6 +26,7 @@ function wired(
     butlerTab?: boolean
     turnsYet?: boolean
     startedByANudge?: boolean
+    lastReplyOf?: (turn: Turn) => string | undefined
   } = {}
 ): {
   moments: Moments
@@ -42,11 +43,12 @@ function wired(
   const turns = followEachTurn(moments, {
     slash: { turnEnded: (tabId) => say('slash.turnEnded')(tabId), bound: say('slash.bound') },
     replies: {
-      turnEnded: (tabId) => {
-        say('replies.turnEnded')(tabId)
+      turnEnded: (tabId, _turn, _after, lastReply) => {
+        say('replies.turnEnded')(tabId, ...(lastReply === undefined ? [] : [lastReply]))
         return !!o.handsOff
       }
     },
+    lastReplyOf: o.lastReplyOf ?? (() => undefined),
     asks: () => (o.asksMade === false ? null : {}),
     askBeforeAsksAreMade: say('row shows the ask')
   })
@@ -130,6 +132,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
         bound: () => {}
       },
       replies: { turnEnded: () => handsOff },
+      lastReplyOf: () => undefined,
       asks: () => null,
       askBeforeAsksAreMade: () => {}
     })
@@ -223,5 +226,22 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
     expect(calls).toContain('rooms.bound t1 true')
     expect(calls).not.toContain('typing.refresh t1')
+  })
+
+  it('hands followEachTurn’s lastReplyOf lookup to replies.turnEnded while leaving turn.reply untouched for every other plugin', () => {
+    const multi = { reply: 'Checking...\n\nAll done.', said: [] } as unknown as Turn
+    const lastReplies = new WeakMap<Turn, string>([[multi, 'All done.']])
+    const { moments, calls } = wired({
+      handsOff: true,
+      lastReplyOf: (t) => lastReplies.get(t)
+    })
+    void moments.announce(TURN_ENDED, { tabId: 't1', turn: multi, onlyAnsweredANudge: false })
+    expect(calls).toEqual([
+      'slash.turnEnded t1',
+      'replies.turnEnded t1 All done.',
+      'docs.turnEnded t1',
+      'digest.turnEnded t1 Checking...\n\nAll done. true',
+      'relay.turnEnded t1 false'
+    ])
   })
 })

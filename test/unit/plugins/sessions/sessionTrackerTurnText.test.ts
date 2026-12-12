@@ -1037,7 +1037,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(ended[4].turn.reply).toBe('Reading logs.\n\nAPI Error: 429 rate limit')
       expect(ended[4].turn.cutShort).toBe('failed')
       expect(ended[4].turn.error).toBe('API Error: 429 rate limit')
-      expect(ended[4].lastReply).toBe('API Error: 429 rate limit')
+      expect(ended[4].lastReply).toBe('Reading logs.')
     }
   })
 })
