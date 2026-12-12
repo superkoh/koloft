@@ -139,16 +139,42 @@ export function projectPromptFile(
 ): string | undefined {
   const text = projectPrompt(agent, rules, quietTurnEnds)
   const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
-  const file = path.join(folder, 'agent-prompts', `${name}.md`)
-  try {
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      writePrivateAtomically(file, text)
+  const file = path.join(folder, PROMPT_FILES_DIR, `${name}.md`)
+  if (fs.existsSync(file)) {
+    try {
+      const now = new Date()
+      fs.utimesSync(file, now, now)
+    } catch (err) {
+      console.error('[koloft] could not mark the project prompt as used', err)
     }
+    return file
+  }
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    writePrivateAtomically(file, text)
     return file
   } catch (err) {
     console.error('[koloft] could not write the project prompt', err)
     return undefined
+  }
+}
+
+const PROMPT_FILES_DIR = 'agent-prompts'
+const A_PROMPT_FILE_UNUSED_FOR_MS = 24 * 60 * 60 * 1000
+
+// CC§5
+export async function removeUnusedPromptFiles(folder: string): Promise<void> {
+  const dir = path.join(folder, PROMPT_FILES_DIR)
+  const names = await fs.promises.readdir(dir).catch(() => [])
+  const now = Date.now()
+  for (const name of names) {
+    const file = path.join(dir, name)
+    try {
+      if (now - (await fs.promises.stat(file)).mtimeMs > A_PROMPT_FILE_UNUSED_FOR_MS)
+        await fs.promises.rm(file)
+    } catch (err) {
+      console.error('[koloft] could not remove an old project prompt', err)
+    }
   }
 }
 
