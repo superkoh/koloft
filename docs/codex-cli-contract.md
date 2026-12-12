@@ -1516,7 +1516,9 @@ keys and `model: "gpt-6.3-astra"`, `turn_context` naming `gpt-6.3-astra` with no
 binaries pack the Rust string pool end to end, so it backs up the compare rather than
 proving it: `gpt-6.3-astra` appears only in 0.177.3, and the few strings counted once more
 there (`clock.curr_time`, `budget_seconds`, `persistent_turn_budget`) are words of its
-catalog entry; `persistent_turn_budget` is in 0.177.1's binary too.
+catalog entry; `persistent_turn_budget` is in 0.177.1's binary too. Unlike the
+0.173.0 and 0.174.0 lists, this one is not all priced: `gpt-6.3-astra` had no row in
+`OPENAI_PRICING` that day, so a tab on it showed no cost; PR #3409 adds its row (§13).
 
 The new default did not always answer that day (issue #3277): between about 08:40 and
 08:55 UTC, on
@@ -1526,7 +1528,13 @@ shell command (`echo 73`) hung twice at `Reconnecting... 1/5`, the debug log nam
 on 0.177.3 answered `73` in seconds, and 0.161.0 (the minimum) with no model ran
 `gpt-6.1-terra` and answered. In that window every real-Codex case of
 `agent-tools-real-smoke.spec.ts` that ran timed out waiting for the reply on
-`gpt-6.3-astra`. At 09:04–09:05 UTC the same kind of command turn worked: through the
+`gpt-6.3-astra`. A later run of the real-Codex cases of the four real-CLI specs on
+0.177.3 (about 09:30–10:40 UTC, `--workers=1`) passed 28 of 39; each of the 11 others
+waited 180 s for a turn to end, and two of their screens read "Selected model is at
+capacity. Please try a different model." The same lines on 0.161.0 (the minimum,
+10:42–11:05 UTC, 12 cases):
+3 passed, 9 failed the same way, four screens with the same line, so the failures go
+with OpenAI's capacity that day, not with the build. At 09:04–09:05 UTC the same kind of command turn worked: through the
 app-server it ended `completed` in 21 s with one `commandExecution` item, two
 `token_usage_record`s and a `custom_tool_call` and its output in the rollout, and `codex
 exec` on the same prompt printed `koloft-probe` and exited 0 in 23 s, its header `model:

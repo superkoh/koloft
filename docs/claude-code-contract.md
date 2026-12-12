@@ -2409,9 +2409,9 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   neither said "/login". In the TUI, with no retry limit, both showed the same `403 … ·
   retrying in …s · attempt 4/10` line ten seconds in. Koloft matches none of these words
   in `src/` (`grep`). The changelog's macOS "Not logged in at startup when the keychain
-  is slow" was not run; Koloft's shim hands the picked account over as
-  `CLAUDE_CODE_OAUTH_TOKEN`, so the keychain is inferred to be out of that path (not
-  checked).
+  is slow" was not run; Koloft's shim hands the picked account's secret over in an env
+  var (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, by the
+  account's kind), so the keychain is inferred to be out of that path (not checked).
 - **Saved limit resets need a full-scope login; the token Koloft holds cannot read or use
   them.** Read 2026-10-13 from the 2.1.296 binary (`strings`): a hidden `/limit-reset`
   command reads resets from `GET /api/oauth/usage?cedar_ember=1&skip_spend=1` (blocks
