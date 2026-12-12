@@ -82,7 +82,7 @@ test.describe("Session unreachable → Force Close: the fallback when a reload f
     }
   })
 
-  test('T-ORPH-03: the box closes by itself with no note once its session stops on its own, and the row resumes', async ({
+  test('T-ORPH-04: the box closes by itself with no note once its session stops on its own, and the row resumes', async ({
     env
   }) => {
     test.setTimeout(180_000)

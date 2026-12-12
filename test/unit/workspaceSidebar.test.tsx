@@ -217,6 +217,63 @@ describe('WorkspaceSidebar (C2): sessions whose tools give way while memory is c
   })
 })
 
+describe('WorkspaceSidebar (C2): the Session unreachable box', () => {
+  const unreachableBox = (): Element | undefined =>
+    [...document.querySelectorAll('.modal')].find((m) =>
+      m.textContent?.includes('Session unreachable')
+    )
+  const openOnAnOrphan = (): void => {
+    useStore.setState({
+      workspaceRows: [workspace('/repo', [row('orphan', 'claude', true)])],
+      sessions: [],
+      tabs: [],
+      attention: [],
+      machine: roomy,
+      toast: null,
+      orphanConfirm: 'orphan'
+    })
+    renderSidebar()
+    expect(unreachableBox()).toBeDefined()
+  }
+
+  it('closes by itself once the session has a live tab again, so Force Close cannot stop a working tab', () => {
+    openOnAnOrphan()
+
+    act(() =>
+      useStore.setState({
+        sessions: [{ ...claudeOn('working'), tabId: 'pty-back', sessionId: 'orphan' }],
+        tabs: [{ id: 'pty-back', sessionId: 'orphan', alive: true } as never]
+      })
+    )
+
+    expect(unreachableBox()).toBeUndefined()
+  })
+
+  it('adds no note of its own when a failed Force Close was already explained, and warns when it was not', async () => {
+    for (const ownerToldWhy of [true, false]) {
+      cleanup()
+      const forceClose = vi.fn(async () => ({ ok: false, ownerToldWhy }))
+      Object.assign(window, {
+        api: { ...window.api, sessions: { ...window.api?.sessions, forceClose } }
+      })
+      openOnAnOrphan()
+
+      await act(async () => {
+        fireEvent.click(
+          [...unreachableBox()!.querySelectorAll('button')].find(
+            (b) => b.textContent === 'Force Close'
+          )!
+        )
+      })
+
+      expect(forceClose).toHaveBeenCalledWith('orphan')
+      expect(useStore.getState().toast, `ownerToldWhy: ${ownerToldWhy}`).toBe(
+        ownerToldWhy ? null : 'Could not force close — the session may be running outside Koloft.'
+      )
+    }
+  })
+})
+
 describe('WorkspaceSidebar (C2): stopping a background command from its row’s card', () => {
   it('the button turns to Stopping at once, and when the stop fails the card says why and offers it again', async () => {
     let answer: (why: string | null) => void = () => {}
