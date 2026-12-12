@@ -17,6 +17,7 @@ import {
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { codexRows, startCodex } from './helpers/codex'
 import {
+  REMOTE_HOST,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
@@ -41,6 +42,7 @@ import {
   startSessionIn,
   waitBooted,
   waitForCalls,
+  waitRemoteStartupTurnsEnded,
   wsGroup,
   picksFor,
   wsRows
@@ -140,11 +142,13 @@ async function sendingLeavesNoMark(
   home: string,
   sender: string,
   receiver: string,
-  receiverWas: (typeof RECEIVERS)[number]
+  receiverWas: (typeof RECEIVERS)[number],
+  startupTurnsEnded: () => Promise<void> = async () => {}
 ): Promise<void> {
   const receiverSocket = await messageSocketOf(page, home, receiver)
   await expect.poll(() => markOn(page, receiver), { timeout: 60_000 }).toBeTruthy()
   await expect.poll(() => markOn(page, sender), { timeout: 60_000 }).toBeTruthy()
+  await startupTurnsEnded()
   if (receiverWas === 'busy') {
     await lineTo(page, receiver, '/hold')
     await expect(rowOf(page, receiver)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
@@ -598,7 +602,22 @@ test.describe('attention markers come from real session-status transitions (shim
         const sender = await activeTab(page)
         await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
         const receiver = await activeTab(page)
-        await sendingLeavesNoMark(app, page, machineHome(env), sender, receiver, receiverWas)
+        const sessionIdOf = async (tabId: string): Promise<string> =>
+          (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        await sendingLeavesNoMark(
+          app,
+          page,
+          machineHome(env),
+          sender,
+          receiver,
+          receiverWas,
+          async () =>
+            waitRemoteStartupTurnsEnded(
+              page,
+              path.join(env.userData, 'remote', REMOTE_HOST, 'projects'),
+              [await sessionIdOf(sender), await sessionIdOf(receiver)]
+            )
+        )
       } finally {
         await quitAndClose(app)
         killFakeRemote(env)
