@@ -33,6 +33,8 @@ const SPEC_OPT_IN_PANEL_EXPANDED_NOT_SHIPPED_DEFAULT = { defaultOpen: true }
 
 // PLATFORM§11
 const FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT = '--use-fake-device-for-media-stream'
+// PLATFORM§85
+const NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS = '--disable-accelerated-video-decode'
 
 const NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS = 24 * 60 * 60 * 1000
 
@@ -228,7 +230,10 @@ export function setupE2EEnv(): E2EEnv {
     downloadDir,
     fileDialogFile,
     gitCalls: path.join(home, 'git-calls.txt'),
-    extraArgs: [FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT],
+    extraArgs: [
+      FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT,
+      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS
+    ],
     claudeCalls: path.join(home, 'fake-claude-calls.jsonl'),
     wrapperCalls: path.join(home, 'wrapper-calls.txt'),
     scratchpadBase,
