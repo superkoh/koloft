@@ -525,6 +525,7 @@ interface Tracked {
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
   promptedSinceBind: boolean
+  fresh: boolean
   historyTurnAwaitsItsStop: boolean
   inode?: number
   swept?: boolean
@@ -646,6 +647,7 @@ export class SessionTracker extends EventEmitter<{
       stopsBeforeTheirLines: [],
       promptSinceLastStop: false,
       promptedSinceBind: false,
+      fresh: false,
       historyTurnAwaitsItsStop: false,
       remote
     }
@@ -833,7 +835,7 @@ export class SessionTracker extends EventEmitter<{
   private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): boolean {
     return (
       this.aStopAwaitsItsLines(t) &&
-      turn.at >= t.bindMs &&
+      (t.fresh || turn.at >= t.bindMs) &&
       t.stopsBeforeTheirLines.shift() !== undefined
     )
   }
@@ -1112,7 +1114,8 @@ export class SessionTracker extends EventEmitter<{
     } else if (!file && sessionId) {
       file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
     }
-    if (file && file !== t.info.jsonlPath) this.bind(t, file)
+    if (file && file !== t.info.jsonlPath)
+      this.bind(t, file, source === 'startup' || source === 'clear')
     if (source !== 'compact') {
       t.reported = []
       this.setBackgroundItems(t, t.wakeups)
@@ -1344,6 +1347,7 @@ export class SessionTracker extends EventEmitter<{
     if (!keepBindMs) {
       t.bindMs = Date.now()
       t.promptedSinceBind = false
+      t.fresh = false
       t.historyTurnAwaitsItsStop = false
     }
     t.resetMs = Date.now()
@@ -1377,7 +1381,7 @@ export class SessionTracker extends EventEmitter<{
     this.recompute(t)
   }
 
-  private bind(t: Tracked, file: string): void {
+  private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
     t.info.sessionId = path.basename(file, '.jsonl')
     if (t.landTimer) clearTimeout(t.landTimer)
@@ -1385,6 +1389,7 @@ export class SessionTracker extends EventEmitter<{
     t.info.relocated = undefined
     t.info.scratchpadDir = this.scratchpadOf(t, file)
     this.resetParseState(t)
+    t.fresh = fresh
     t.swept = false
     try {
       const st = fs.statSync(file)
@@ -1603,7 +1608,7 @@ export class SessionTracker extends EventEmitter<{
       this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
     if (!t.caughtUp) {
       const history = t.turns.open()
-      if (history && history.at < t.bindMs) {
+      if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
       }
