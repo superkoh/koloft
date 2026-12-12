@@ -634,6 +634,20 @@ function commandsOf(run: AgyRun, conversationId: string): [string, AgyCommand][]
   return [...(run.commands ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
 
+const TASK_OF_STEP = '/task-'
+
+function stepOfTask(taskId: string): number | undefined {
+  const at = taskId.lastIndexOf(TASK_OF_STEP)
+  const rest = at < 0 ? '' : taskId.slice(at + TASK_OF_STEP.length)
+  const step = rest ? Number(rest) : NaN
+  return Number.isInteger(step) ? step : undefined
+}
+
+function taskIdOfCall(callKey: string): string {
+  const at = callKey.lastIndexOf(':')
+  return `${callKey.slice(0, at)}${TASK_OF_STEP}${callKey.slice(at + 1)}`
+}
+
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
   return [...(run.schedules ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
@@ -1388,8 +1402,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.recentSpawns = next.length ? next : undefined
       }
     }
-    if (declinedConfirm && (!taskCount || !run.api || replaying))
-      this.pruneUnconfirmedTasksFor(run, conversationId)
+    if (declinedConfirm && !taskCount) this.pruneUnconfirmedTasksFor(run, conversationId)
     if (!run.commands?.size && !run.schedules?.size) {
       if (
         run.unattributedBackground &&
@@ -1422,10 +1435,30 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (changed && !dropped && !replaying) this.publishBackground(run)
       return
     }
+    if (taskCount)
+      this.takeTasksBeforeTheCutOne(run, myCommands, mySchedules, taskCount, declinedConfirm)
     for (const [, command] of myCommands) command.shown ||= !!command.ran
     for (const [, schedule] of mySchedules) schedule.shown ||= !!schedule.ran
     this.syncWakeupPending(run)
     if (!replaying) this.publishBackground(run)
+  }
+
+  // AGY§13
+  private takeTasksBeforeTheCutOne(
+    run: AgyRun,
+    myCommands: [string, AgyCommand][],
+    mySchedules: [string, AgySchedule][],
+    taskCount: number,
+    declined: boolean
+  ): void {
+    const cutId = run.lastTool && taskIdOfCall(run.lastTool.key)
+    const replyOrder = (id: string): number => stepOfTask(id) ?? Number.MAX_SAFE_INTEGER
+    const unconfirmed = [...myCommands, ...mySchedules]
+      .filter(([, task]) => !task.ran && !task.shown)
+      .sort(([a], [b]) => replyOrder(a) - replyOrder(b))
+    const cut = unconfirmed.find(([id]) => id === cutId)
+    for (const [, task] of unconfirmed.filter((t) => t !== cut).slice(0, taskCount)) task.ran = true
+    if (declined && cut && !run.commands?.delete(cut[0])) run.schedules?.delete(cut[0])
   }
 
   // AGY§13 AGY§16
@@ -3537,13 +3570,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private stoppableStep(run: AgyRun, itemId: string): number | undefined {
-    const prefix = `${run.info?.nativeSessionId}/task-`
-    const step = Number(itemId.slice(prefix.length))
     return (run.remote || run.api) &&
       run.commands?.get(itemId)?.item.kind === 'command' &&
-      itemId.startsWith(prefix) &&
-      Number.isInteger(step)
-      ? step
+      itemId.startsWith(`${run.info?.nativeSessionId}/task-`)
+      ? stepOfTask(itemId)
       : undefined
   }
 

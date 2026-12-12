@@ -1299,6 +1299,107 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       .mocked(sessions['deps'].events)
       .mock.calls.map(([, e]) => e)
       .filter((e) => ['prompt', 'notify', 'stop'].includes(e.type))
+  const titleSays = (agentState: string, taskCount?: number): Record<string, unknown> => ({
+    conversation_id: A,
+    agent_state: agentState,
+    ...(taskCount ? { task_count: taskCount } : {}),
+    ...(agentState === 'tool_use' ? { tool_confirmation_pending: true } : {})
+  })
+
+  // AGY§13
+  it.each([
+    {
+      first: 'command',
+      call: command('sleep 60'),
+      before: [titleSays('tool_use'), titleSays('working')],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    },
+    {
+      first: 'timer',
+      call: TIMER,
+      before: [],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
+    }
+  ])(
+    'a remote tab shows a background $first agy started when the next command of the same reply is declined, never shows the declined one, and drops the first once it ends',
+    async ({ call, before, after, item }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: call }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        ...before,
+        {
+          event: 'PreToolUse',
+          input: { conversationId: A, stepIdx: 3, toolCall: command('echo declined-one') }
+        },
+        ...after,
+        titleSays('idle', 1)
+      ])
+      expect(sessions.list()[0].background).toEqual([{ id: `${A}/task-2`, ...item }])
+
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+      mirrored(id, [titleSays('idle')])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13 AGY§26
+  it.each([
+    { declined: 'command', call: command('echo declined-one') },
+    {
+      declined: 'file write',
+      call: { name: 'write_to_file', args: { TargetFile: '/home/me/proj/a.txt' } }
+    }
+  ])(
+    'a remote tab declining a $declined after a background command of the same reply, while its ask is open, shows the background command and never the declined call',
+    async ({ call }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        titleSays('tool_use'),
+        titleSays('working'),
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 3, toolCall: call } },
+        titleSays('tool_use', 1)
+      ])
+      await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
+      mirrored(id, [titleSays('idle', 1)])
+      expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13
+  it('a remote tab shows only the background commands of a reply before its declined command, even when the title input still counts a task that just ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const step = (stepIdx: number, line: string): Record<string, unknown> => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: command(line)
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: step(2, 'sleep 3') },
+      { event: 'PreToolUse', input: step(3, 'sleep 60') },
+      { event: 'PreToolUse', input: step(4, 'echo declined-one') },
+      titleSays('tool_use', 2),
+      titleSays('working', 2),
+      { event: 'PostToolUse', input: step(2, 'sleep 3') },
+      titleSays('idle', 2)
+    ])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+    mirrored(id, [titleSays('idle', 1)])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+  })
 
   // AGY§8
   it('a remembered conversation on that machine stays while its list cannot be read, and leaves once the machine lists without it', async () => {
@@ -1916,6 +2017,40 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       [`${REMOTE_WS}/edited.md`, 2, 1]
     ])
     expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
+  })
+
+  // AGY§13
+  it('attaching to a conversation tmux still runs there shows a background command started before the restart when the next command of that reply was declined', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    const hookLine = (event: string, input: Record<string, unknown>): Record<string, unknown> => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    fs.writeFileSync(
+      path.join(mirror, 'pty-old.agy.jsonl'),
+      [
+        hookLine('SessionStart', {}),
+        hookLine('PreInvocation', { invocationNum: 0 }),
+        hookLine('PreToolUse', { stepIdx: 2, toolCall: command('sleep 60') }),
+        titleSays('tool_use'),
+        titleSays('working'),
+        hookLine('PreToolUse', { stepIdx: 3, toolCall: command('echo declined-one') }),
+        titleSays('tool_use', 1),
+        titleSays('working', 1),
+        titleSays('idle', 1)
+      ]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+    expect(sessions.list()[0].background).toEqual([
+      { id: `${A}/task-2`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    ])
   })
 
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {
