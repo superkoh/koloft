@@ -152,7 +152,7 @@ export class AttentionTracker {
     }
     if (!turnJustEnded(prev, next)) return
     if (failedError !== undefined) {
-      this.raise(tabId, 'turn-failed', { ...subject, ...(failedError && { error: failedError }) })
+      this.onTurnFailed(tabId, failedError || undefined, subject)
       return
     }
     const notTheOwnersToLookAt =

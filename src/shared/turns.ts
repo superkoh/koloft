@@ -23,6 +23,26 @@ export function turnErrorLine(text: string | undefined): string {
   return line.length > MAX_TURN_ERROR_CHARS ? `${line.slice(0, MAX_TURN_ERROR_CHARS)}…` : line
 }
 
+export function priorReplyBeforeError(reply: string, reason: string): string {
+  const trimmed = reply.trim()
+  if (!trimmed || !reason) return trimmed
+  if (turnErrorLine(trimmed) === reason) return ''
+  const parts = trimmed.split('\n\n')
+  if (parts.length > 1 && turnErrorLine(parts.at(-1)) === reason)
+    return parts.slice(0, -1).join('\n\n').trim()
+  return trimmed
+}
+
+export function formatFailedTurnReply(
+  turn: Pick<Turn, 'reply' | 'error'>,
+  label = 'Turn failed'
+): string {
+  const reason = turnErrorLine(turn.error)
+  const line = reason ? `${label}: ${reason}` : `${label}.`
+  const prior = priorReplyBeforeError(turn.reply, reason)
+  return prior ? `${prior}\n\n${line}` : line
+}
+
 export const MAX_READ_TURNS = 20
 
 export class TurnLog {

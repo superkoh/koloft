@@ -42,7 +42,13 @@ import { freshWorktreeName } from '@shared/sessionRoute'
 import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import { ageLabel } from '@shared/freshnessOps'
-import { MAX_READ_TURNS, type Turn } from '@shared/turns'
+import {
+  formatFailedTurnReply,
+  MAX_READ_TURNS,
+  priorReplyBeforeError,
+  turnErrorLine,
+  type Turn
+} from '@shared/turns'
 import { MYSELF, slashCommandProblem } from '@shared/slashCommands'
 import {
   answered,
@@ -260,17 +266,16 @@ function rowLines(
 
 function formatTurns(turns: Turn[]): string {
   return turns
-    .map((turn) =>
-      [
+    .map((turn) => {
+      const reason = turn.cutShort === 'failed' ? turnErrorLine(turn.error) : ''
+      const reply =
+        turn.cutShort === 'failed' ? priorReplyBeforeError(turn.reply, reason) : turn.reply
+      return [
         ...turn.said.map((line) => `${line.who}: ${line.text}`),
-        ...(turn.reply ? [`assistant: ${turn.reply}`] : []),
-        ...(turn.cutShort === 'failed' && turn.error && !turn.reply.includes(turn.error)
-          ? [`error: ${turn.error}`]
-          : turn.cutShort === 'failed' && !turn.reply
-            ? ['error: turn failed']
-            : [])
+        ...(reply ? [`assistant: ${reply}`] : []),
+        ...(turn.cutShort === 'failed' ? [`error: ${reason || 'turn failed'}`] : [])
       ].join('\n')
-    )
+    })
     .join('\n\n')
 }
 
@@ -1258,13 +1263,8 @@ export function sessionVerb(
     replyHandedToItsStarter.delete(tabId)
     if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
       repliesOwed.forgetSession(tabId)
-    const failedReply =
-      turn.cutShort === 'failed'
-        ? turn.error
-          ? `Turn failed: ${turn.error}`
-          : 'Turn failed.'
-        : undefined
-    const handTo = (owner: string, reply = turn.reply.trim() || failedReply || ''): boolean => {
+    const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
+    const handTo = (owner: string, reply = failedReply ?? turn.reply): boolean => {
       const to = sessionTarget(d, owner)
       if (!to) return false
       const session = d.allSessions().find((s) => s.tabId === tabId)
@@ -1273,12 +1273,12 @@ export function sessionVerb(
       if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, starter.tabId)
       return true
     }
-    const turnForOwed = failedReply && !turn.reply.trim() ? { ...turn, reply: failedReply } : turn
+    const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
     if (repliesOwed.turnEnded(tabId, turnForOwed, handTo)) return true
     if (!starter || !forItsStarter || reported) return false
     return handTo(
       starter.sessionId,
-      turn.reply.trim() ? turn.reply : (failedReply ?? ENDED_WITHOUT_A_REPLY)
+      failedReply ?? (turn.reply.trim() ? turn.reply : ENDED_WITHOUT_A_REPLY)
     )
   }
 

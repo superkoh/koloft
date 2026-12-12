@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
 
-import { turnErrorLine, type Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
 import { errorText } from '@core/errorText'
@@ -111,21 +111,8 @@ function withoutOne(texts: string[], text: string): string[] {
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
 }
 
-function priorBeforeError(reply: string, reason: string): string {
-  const trimmed = reply.trim()
-  if (!trimmed || !reason) return trimmed
-  if (turnErrorLine(trimmed) === reason) return ''
-  const parts = trimmed.split('\n\n')
-  if (parts.length > 1 && turnErrorLine(parts.at(-1)) === reason)
-    return parts.slice(0, -1).join('\n\n').trim()
-  return trimmed
-}
-
 function failedTurnDiscordText(turn: Turn): string {
-  const reason = turnErrorLine(turn.error)
-  const line = reason ? `⚠ Turn failed: ${reason}` : '⚠ Turn failed.'
-  const prior = priorBeforeError(turn.reply, reason)
-  return prior ? `${prior}\n\n${line}` : line
+  return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
 export class DiscordRelay {

@@ -2914,4 +2914,33 @@ describe('CronRunner — a run whose turn stops on an error', () => {
       error: 'stream disconnected'
     })
   })
+
+  it('after a restart, a "Close it" carry-on turn that fails before tellToCarryOn resolves becomes failed instead of closing as finished', async () => {
+    let finishCarryOn!: (outcome: 'told' | 'undelivered' | 'outlived') => void
+    let failedReason: string | undefined
+    const h = makeHarness([makeJob({ autoClose: true })])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.quitSweep()
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+
+    const h2 = makeHarness(reloaded.jobs, {
+      tellToCarryOn: () => new Promise((r) => (finishCarryOn = r)),
+      turnUnderWay: () => false,
+      failedTurn: () => failedReason
+    })
+    h2.runner.expectReopened(['s1'])
+    h2.runner.reopenedIn('s1', 'tab-2')
+    failedReason = 'API Error: 429 rate limit'
+    finishCarryOn('told')
+    await flush()
+    await h2.fireTimers(T0 + 5 * MIN)
+
+    expect(h2.closeForGood).not.toHaveBeenCalled()
+    expect(h2.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-2',
+      state: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+  })
 })

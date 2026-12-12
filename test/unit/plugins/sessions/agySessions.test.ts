@@ -1460,6 +1460,56 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
   })
 
+  // AGY§12 AGY§22
+  it('if a new remote turn starts before the failed turn finishes pulling its transcript, the failure stays pinned on the first turn with endedAfterTheNextBegan', async () => {
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      {
+        event: 'Stop',
+        input: {
+          conversationId: A,
+          terminationReason: 'ERROR',
+          error: 'Error 500',
+          fullyIdle: true
+        }
+      },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'Looking into it first.' },
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'All fixed.' }
+    ])
+    mirrored(id, [{ event: 'PreInvocation', input: { conversationId: A } }])
+    pulled()
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Looking into it first.',
+            cutShort: 'failed',
+            error: 'Error 500'
+          }),
+          endedAfterTheNextBegan: true
+        },
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'All fixed.' })
+        }
+      ])
+    )
+    expect(events('turn-ended')[1]).not.toMatchObject({ turn: { cutShort: 'failed' } })
+  })
+
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [

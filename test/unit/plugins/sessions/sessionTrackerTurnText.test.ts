@@ -21,6 +21,7 @@ import {
   projectsRoot,
   TURN_TEXT_WAIT_SHORTENED_MS,
   newTracker,
+  runtimeOf,
   makeWorkspace,
   writeJsonl,
   waitFor,
@@ -350,6 +351,45 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         '\n'
     )
     await expect.poll(() => ended).toEqual([{ cutShort: 'failed', error: 'API Error: 429 limit' }])
+
+    tracker.receive('tabRemoteFail', { type: 'prompt' })
+    fs.appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'user',
+        origin: { kind: 'human' },
+        isSidechain: false,
+        timestamp: new Date(Date.now() + 1000).toISOString(),
+        message: { role: 'user', content: 'try again' }
+      }) +
+        '\n' +
+        JSON.stringify({
+          type: 'assistant',
+          isSidechain: false,
+          timestamp: new Date(Date.now() + 1500).toISOString(),
+          message: { role: 'assistant', content: [{ type: 'text', text: 'All good.' }] }
+        }) +
+        '\n'
+    )
+    tracker.receive('tabRemoteFail', { type: 'stop' })
+    await expect
+      .poll(() => ended)
+      .toEqual([
+        { cutShort: 'failed', error: 'API Error: 429 limit' },
+        { cutShort: undefined, error: undefined }
+      ])
+    expect(runtimeOf(tracker).failedTurn('tabRemoteFail')).toBeUndefined()
+
+    tracker.receive('tabRemoteFail', { type: 'prompt' })
+    tracker.receive('tabRemoteFail', { type: 'stop', failed: 'API Error: 429 again' })
+    await expect
+      .poll(() => runtimeOf(tracker).failedTurn('tabRemoteFail'))
+      .toBe('API Error: 429 again')
+    const sid2 = '88888888-8888-4888-8888-888888888888'
+    const file2 = path.join(dir, `${sid2}.jsonl`)
+    fs.writeFileSync(file2, '')
+    tracker.bindSession('tabRemoteFail', file2, sid2, cwd, '', 'clear')
+    expect(runtimeOf(tracker).failedTurn('tabRemoteFail')).toBeUndefined()
   })
 
   it('a Stop that comes before the reply is on disk waits for it, ends the turn once, and the live log keeps the history read at bind', async () => {

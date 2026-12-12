@@ -739,5 +739,17 @@ describe('attention — a turn that stopped on an error is its own kind', () => 
       kind: 'turn-failed',
       error: 'stream cut'
     })
+
+    t.seen('tab-B', 'sid-B')
+    const seenAt = t.list().find((e) => e.tabId === 'tab-B')?.at
+    const countBefore = announced().length
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' }, 'stream cut')
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut',
+      seen: true,
+      at: seenAt
+    })
+    expect(announced()).toHaveLength(countBefore)
   })
 })

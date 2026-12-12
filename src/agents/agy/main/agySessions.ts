@@ -298,6 +298,7 @@ interface AgyRun extends StoredRun {
   stoppedWithWorkLeft?: boolean
   exitedAskToIdle?: boolean
   stopError?: string
+  turnSeq?: number
   lastTool?: {
     name: string
     args: Record<string, unknown>
@@ -1774,6 +1775,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.mainTurnActive = false
     run.exitedAskToIdle = false
     run.stopError = undefined
+    run.turnSeq = 0
     run.pendingSpawns = undefined
     run.recentSpawns = undefined
     run.knownChildren = undefined
@@ -2933,7 +2935,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (event) this.deps.events(run.tabId, event)
   }
 
-  private emitFailedTurn(run: AgyRun, failed: string): void {
+  private emitFailedTurn(run: AgyRun, failed: string, endedAfterTheNextBegan = false): void {
     this.deps.events(run.tabId, {
       type: 'turn-ended',
       turn: {
@@ -2942,44 +2944,62 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         at: Date.now(),
         cutShort: 'failed',
         ...(failed && { error: failed })
-      }
+      },
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
     })
   }
 
   // AGY§8 AGY§10 AGY§22
   private async turnDone(run: AgyRun, failed?: string): Promise<void> {
+    const seq = run.turnSeq ?? 0
     this.endCompaction(run)
     const id = run.info?.nativeSessionId
     if (!id) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
       return
     }
     this.chaseListedTitle(run, id, false)
     if (run.remote) await this.deps.remote.nextPull(run.remote.host)
     if (run.info?.nativeSessionId !== id) return
     if (!run.transcript) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
       return
     }
     const read = await run.transcript.catchUp().catch(() => undefined)
     if (run.info?.nativeSessionId !== id) return
     if (!read) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, (run.turnSeq ?? 0) !== seq)
       return
     }
     const { turns, tokens: t } = read
     if (failed !== undefined) {
-      const last = turns.at(-1)
-      for (const turn of turns.slice(0, -1))
-        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
-      this.deps.events(run.tabId, {
-        type: 'turn-ended',
-        turn: {
-          ...(last ?? { said: [], reply: '', at: Date.now() }),
-          cutShort: 'failed',
-          ...(failed && { error: failed })
-        }
-      })
+      const nextBegan = (run.turnSeq ?? 0) !== seq
+      if (nextBegan) {
+        const failedTurn = turns[0]
+        this.deps.events(run.tabId, {
+          type: 'turn-ended',
+          turn: {
+            ...(failedTurn ?? { said: [], reply: '', at: Date.now() }),
+            cutShort: 'failed',
+            ...(failed && { error: failed })
+          },
+          endedAfterTheNextBegan: true
+        })
+        for (const turn of turns.slice(1))
+          if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+      } else {
+        const last = turns.at(-1)
+        for (const turn of turns.slice(0, -1))
+          if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+        this.deps.events(run.tabId, {
+          type: 'turn-ended',
+          turn: {
+            ...(last ?? { said: [], reply: '', at: Date.now() }),
+            cutShort: 'failed',
+            ...(failed && { error: failed })
+          }
+        })
+      }
     } else {
       for (const turn of turns)
         if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
@@ -3015,6 +3035,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§8 AGY§17
   private turnStarted(run: AgyRun): void {
+    run.turnSeq = (run.turnSeq ?? 0) + 1
     this.watchApiState(run)
     const id = run.info?.nativeSessionId
     if (

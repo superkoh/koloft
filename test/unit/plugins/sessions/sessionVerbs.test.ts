@@ -133,7 +133,12 @@ function harness(
   cold: ClosableSession[] = []
 ): {
   verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
-  turnEnded: (tabId: string, reply: string, said?: string) => boolean
+  turnEnded: (
+    tabId: string,
+    reply: string,
+    said?: string,
+    extra?: { cutShort?: 'failed'; error?: string }
+  ) => boolean
   waitsOnAnother: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
@@ -320,11 +325,12 @@ function harness(
     inner.verb(args, { ...from, session: sessions.find((s) => s.tabId === from.tabId)! })
   return {
     verb,
-    turnEnded: (tabId, reply, said): boolean =>
+    turnEnded: (tabId, reply, said, extra): boolean =>
       inner.turnEnded(tabId, {
         said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
         reply,
-        at: 1
+        at: 1,
+        ...extra
       }),
     waitsOnAnother: inner.waitsOnAnother,
     turnIsItsStarters: inner.turnIsItsStarters,
@@ -1281,6 +1287,15 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
     expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
 
+    expect(
+      h.turnEnded('new-tab', 'Looking into it first.', undefined, {
+        cutShort: 'failed',
+        error: 'Error 500: internal'
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(4))
+    expect(handedTo()[3]).toContain('Looking into it first.\\n\\nTurn failed: Error 500: internal')
+
     h.ownerTookOver('new-tab')
     expect(h.turnIsItsStarters('new-tab')).toBe(false)
     expect(h.turnEnded('new-tab', 'An answer to what the owner typed here.')).toBe(false)
@@ -1290,7 +1305,7 @@ describe('koloft session send', () => {
     h.sentItself('me', 'new-tab-session')
     expect(h.turnEnded('new-tab', 'I told my starter myself.')).toBe(false)
     expect(h.turnEnded('new-tab', 'This one I did not report.')).toBe(true)
-    await vi.waitFor(() => expect(handedTo()).toHaveLength(4))
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(5))
 
     h.ownerTookOver('new-tab')
     h.sentItself('me', 'new-tab-session')
@@ -1298,7 +1313,7 @@ describe('koloft session send', () => {
     all[0].alive = false
     expect(h.turnIsItsStarters('new-tab')).toBe(false)
     expect(h.turnEnded('new-tab', 'Nobody is left to ask for me.')).toBe(false)
-    expect(handedTo()).toHaveLength(4)
+    expect(handedTo()).toHaveLength(5)
   })
 
   it('a report a child sends its starter counts as made only once it is there: one still waiting for a busy starter when the child’s turn ends does not stop Koloft handing the reply over', async () => {
@@ -1829,6 +1844,35 @@ describe('the butler’s view of sessions: every workspace', () => {
     for (const ref of ['nobody', 'starting-tab'])
       expect((await verb(['read', ref], from('butler'))).text).toContain('there is no session')
     expect(reads).toEqual([])
+  })
+
+  it('session read prints a failed turn error once even when Claude wrote a multi-line error into reply', async () => {
+    const failedLive = [session('butler', 'claude'), session('fix', 'claude')]
+    const { verb } = harness(failedLive, {}, [], {
+      scopes: { butler: 'global' },
+      sidebar: sidebar([[WS, [row('fix-session', { running: true })]]]),
+      turns: {
+        'fix-session': [
+          {
+            said: [{ who: 'owner', text: 'check it', at: 1 }],
+            reply: 'API Error: 429\nTry again later.',
+            at: 2,
+            cutShort: 'failed',
+            error: 'API Error: 429 Try again later.'
+          },
+          {
+            said: [{ who: 'owner', text: 'retry', at: 3 }],
+            reply: 'Looking into it first.',
+            at: 4,
+            cutShort: 'failed',
+            error: 'Error 500'
+          }
+        ]
+      }
+    })
+    expect((await verb(['read', 'fix-session', '--last', '2'], from('butler'))).text).toBe(
+      'owner: check it\nerror: API Error: 429 Try again later.\n\nowner: retry\nassistant: Looking into it first.\nerror: Error 500'
+    )
   })
 })
 

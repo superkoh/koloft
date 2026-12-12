@@ -112,6 +112,11 @@ export class SessionRuntime extends EventEmitter<{
     if (e.failed === undefined || (!e.failed && error)) e.failed = error
   }
 
+  clearFailed(tabId: string): void {
+    const e = this.entries.get(tabId)
+    if (e) e.failed = undefined
+  }
+
   isHeldByBackground(tabId: string): boolean {
     const e = this.entries.get(tabId)
     return !!e && e.turn === 'ended' && e.heldByBackground

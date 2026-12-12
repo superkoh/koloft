@@ -706,19 +706,26 @@ export class SessionTracker extends EventEmitter<{
       if (t) {
         t.promptSinceLastStop = false
         t.openWhenTheNextPromptCame = undefined
-        if (event.failed !== undefined) t.lastTurnError = t.lastTurnError || event.failed
+        if (event.failed !== undefined)
+          t.lastTurnError =
+            (t.turns.open()?.cutShort === 'failed' ? t.turns.open()?.error : undefined) ||
+            event.failed
+        else t.lastTurnError = undefined
       }
       void this.endTurn(tabId, hasAPromptOfItsOwn, event.failed)
     }
     const turn = turnOf(event)
     if (turn === 'working' || turn === 'approval') this.recordHookTurn(tabId, turn)
     // CC§8
-    else if (turn)
-      void this.reportTurnEnd(
-        tabId,
-        event.type === 'stop' ? event.reported : undefined,
-        event.type === 'stop' ? event.failed : undefined
-      )
+    else if (turn) {
+      const failed =
+        event.type === 'stop'
+          ? event.failed !== undefined
+            ? (t?.lastTurnError ?? event.failed)
+            : undefined
+          : t?.lastTurnError
+      void this.reportTurnEnd(tabId, event.type === 'stop' ? event.reported : undefined, failed)
+    }
   }
 
   // CC§1
@@ -813,8 +820,7 @@ export class SessionTracker extends EventEmitter<{
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
-    const turnFailed = failed !== undefined ? t.lastTurnError || failed : t.lastTurnError
-    this.applyStatus(t, 'ended', this.judgeReported(t), turnFailed)
+    this.applyStatus(t, 'ended', this.judgeReported(t), failed)
   }
 
   private markStopFailed(turn: TalkTurn, failed: string | undefined): void {
@@ -901,6 +907,13 @@ export class SessionTracker extends EventEmitter<{
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
     }
+    if (
+      turn.cutShort === 'failed' &&
+      turn.error &&
+      !endedAfterTheNextBegan &&
+      !t.promptSinceLastStop
+    )
+      t.lastTurnError = turn.error
     if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
       this.emit('turn-ended', {
         tabId: t.info.tabId,
@@ -1170,6 +1183,8 @@ export class SessionTracker extends EventEmitter<{
       this.bind(t, file, source === 'startup' || source === 'clear')
     if (source !== 'compact') {
       t.reported = []
+      t.lastTurnError = undefined
+      this.runtime.clearFailed(tabId)
       this.setBackgroundItems(t, t.wakeups)
       this.setStatus(tabId, 'waiting')
     }
@@ -1866,8 +1881,6 @@ export class SessionTracker extends EventEmitter<{
     // CC§34
     if (mainThread && obj.isApiErrorMessage === true) {
       const errText = turnErrorLine(messageText(obj.message?.content) ?? undefined)
-      if (t.caughtUp || (isFinite(recTs) && recTs >= t.bindMs))
-        t.lastTurnError = errText || t.lastTurnError || ''
       const failed = t.turns.open()
       if (failed) {
         failed.cutShort = 'failed'

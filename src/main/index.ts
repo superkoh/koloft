@@ -481,8 +481,10 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
       const error = turn.error ?? ''
       runtime.markFailedIfEnded(tabId, error)
-      attention.onTurnFailed(tabId, turn.error, attentionSubjectOf(tabId))
-      cronRunner?.onTurnFailed(tabId, error)
+      if (runtime.statusOf(tabId) !== 'working') {
+        attention.onTurnFailed(tabId, turn.error, attentionSubjectOf(tabId))
+        cronRunner?.onTurnFailed(tabId, error)
+      }
     }
     const res = nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
     announceNow(TURN_ENDED, { tabId, turn, ...res })

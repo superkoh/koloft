@@ -741,6 +741,11 @@ export class CronRunner {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
       if (told === 'outlived' || (told === 'told' && this.d.turnUnderWay(tabId))) return
+      const failed = this.d.failedTurn?.(tabId)
+      if (failed !== undefined) {
+        this.markRunFailed(run, failed)
+        return
+      }
       run.state = 'done'
       this.closeAtTheNextCheck(run, job)
       this.push()
