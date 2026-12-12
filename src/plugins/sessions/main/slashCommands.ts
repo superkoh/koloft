@@ -1,5 +1,5 @@
 import type { BackendId } from '@shared/types'
-import type { Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import type { AgentManifest } from '@core/agent/manifest'
@@ -429,7 +429,8 @@ export class SlashCommands {
     const p = this.pending.get(tab)
     if (!p || turn.at < p.typedAt) return
     if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
-    if (turn.reply.trim()) p.reply = turn.reply
+    if (turn.cutShort === 'failed') p.reply = formatFailedTurnReply(turn)
+    else if (turn.reply.trim()) p.reply = turn.reply
     if (!p.worked) return
     p.turnEnded = true
     if (!p.mirrorPull) this.settleSoon(tab, p)

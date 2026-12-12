@@ -1800,6 +1800,7 @@ function handleLine(line, peerMessage) {
       {
         type: 'user',
         timestamp: new Date().toISOString(),
+        origin: { kind: 'human' },
         message: { role: 'user', content: text },
         cwd
       },
@@ -1825,6 +1826,23 @@ function handleLine(line, peerMessage) {
         ...call,
         tool_response: { stdout: out, stderr: err }
       })
+      const done = usageMeta()
+      append([
+        {
+          type: 'assistant',
+          version: FAKE_CLAUDE_VERSION,
+          requestId: done.requestId,
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            id: done.id,
+            model: done.model,
+            content: [{ type: 'text', text: `Ran ${command}.` }],
+            usage: done.usage
+          },
+          cwd
+        }
+      ])
       fireHook('stop', { hook_event_name: 'Stop' })
       process.stdout.write(`[fake-claude] ran ${command}\r\n> `)
     })
