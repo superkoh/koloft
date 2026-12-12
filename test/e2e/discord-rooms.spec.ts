@@ -11,6 +11,7 @@ import {
   terminalText,
   waitBooted,
   waitConductorStarted,
+  waitRemoteStartupTurnsEnded,
   picksFor,
   type AgentName
 } from './helpers/p1'
@@ -412,6 +413,12 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
             timeout: STARTS_AND_ANSWERS_MS
           })
           .toBe('waiting')
+        if (remote && backend === 'claude')
+          await waitRemoteStartupTurnsEnded(
+            page,
+            path.join(env.userData, 'remote', REMOTE_HOST, 'projects'),
+            [session.sessionId]
+          )
         await page.evaluate((id) => window.api.terminal.write(id, 'half written'), session.tabId)
         fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
         const room = await theRoom(fake)
