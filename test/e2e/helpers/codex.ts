@@ -61,6 +61,20 @@ export function codexAnswers(wire: CodexWireLine[]): string[] {
   )
 }
 
+export function backgroundTerminalsEnded(wire: CodexWireLine[]): unknown[] {
+  const asked = new Set(
+    wire.flatMap(({ direction, frame }) =>
+      direction === 'client' && frame.method === 'thread/backgroundTerminals/terminate'
+        ? [(frame as { id?: unknown }).id]
+        : []
+    )
+  )
+  return wire.flatMap(({ direction, frame }) => {
+    const { id, result } = frame as { id?: unknown; result?: { terminated?: unknown } }
+    return direction === 'server' && asked.has(id) ? [result?.terminated] : []
+  })
+}
+
 export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) =>
     direction === 'client' && frame.method === 'turn/start'

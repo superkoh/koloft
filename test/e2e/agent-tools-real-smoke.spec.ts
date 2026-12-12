@@ -44,6 +44,7 @@ import {
   claudeRepliesIn,
   claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   PLAN_REL,
   PLAN_WORDS,
   openInBrowse,
@@ -181,6 +182,8 @@ async function inARealWorktreeSession(
   ])
   const app = await launchApp(env)
   const page = await app.firstWindow()
+  const stopDeclining =
+    backend === 'default' ? declineEachQuestionThatEndsATurn(page) : () => undefined
   try {
     await page.waitForLoadState('domcontentloaded')
     await waitBooted(page)
@@ -196,6 +199,7 @@ async function inARealWorktreeSession(
     await keepWhatTheAgentSawAndDid(page, env)
     throw e
   } finally {
+    stopDeclining()
     await quitAndClose(app)
   }
 }
@@ -1399,6 +1403,8 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
       const server = await startEchoServer()
       const app = await launchApp(env)
       const page = await app.firstWindow()
+      const stopDeclining =
+        method === 'Claude' ? declineEachQuestionThatEndsATurn(page) : () => undefined
       try {
         await waitBooted(page)
         const rows = wsRows(page, 'ws-a')
@@ -1450,6 +1456,7 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
         await keepWhatTheAgentSawAndDid(page, env)
         throw e
       } finally {
+        stopDeclining()
         await quitAndClose(app)
         await server.close()
       }

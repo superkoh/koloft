@@ -31,7 +31,9 @@ import {
   stageProcs,
   commandUseRec,
   parked,
-  useRunStateTrackers
+  useRunStateTrackers,
+  ONLY_WAITS_MS,
+  type SessionTracker
 } from './helpers/sessionStatusBackground'
 
 useRunStateTrackers()
@@ -151,7 +153,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(status(tracker, 'tabL2')).toBe('working')
     expect(runtimeOf(tracker).turnOver('tabL2')).toBe(true)
     expect(parked(tracker, 'tabL2')).toEqual([
-      { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working' }
+      { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
     ])
     stageProcs(tracker, {})
     await waitFor(tracker, (s) => s.tabId === 'tabL2' && s.status === 'waiting', 6000)
@@ -175,6 +177,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_srv',
         kind: 'server',
+        stoppable: true,
         label: 'python3 -m http.server 4179',
         state: 'waiting',
         ageMs: 0
@@ -212,7 +215,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL4')).toBe('working')
     expect(parked(tracker, 'tabL4')).toEqual([
-      { id: 'btoolu_e2e', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_e2e',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -245,7 +254,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL5')).toBe('working')
     expect(parked(tracker, 'tabL5')).toEqual([
-      { id: 'btoolu_relaunch', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_relaunch',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -279,7 +294,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
     expect(status(tracker, 'tabL7')).toBe('working')
     expect(parked(tracker, 'tabL7')).toEqual([
-      { id: 'btoolu_printing', kind: 'command', label: 'npx playwright test', state: 'working' }
+      {
+        id: 'btoolu_printing',
+        kind: 'command',
+        label: 'npx playwright test',
+        state: 'working',
+        stoppable: true
+      }
     ])
   }, 10_000)
 
@@ -327,6 +348,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_job',
         kind: 'command',
+        stoppable: true,
         label: 'npx playwright test > e2e.txt 2>&1',
         state: 'working'
       }
@@ -336,6 +358,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_job',
         kind: 'server',
+        stoppable: true,
         label: 'npx playwright test > e2e.txt 2>&1',
         state: 'waiting',
         ageMs: 0
@@ -385,7 +408,13 @@ describe('run-state from the typed task list: each task judged by what it is, an
     phase = 'testing'
     await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'working', SCAN_MS * 8)
     expect(parked(tracker, 'tabL15')).toEqual([
-      { id: 'btoolu_late', kind: 'command', label: 'npm run serve-then-test', state: 'working' }
+      {
+        id: 'btoolu_late',
+        kind: 'command',
+        label: 'npm run serve-then-test',
+        state: 'working',
+        stoppable: true
+      }
     ])
     phase = 'served'
     await waitFor(
@@ -398,6 +427,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_late',
         kind: 'server',
+        stoppable: true,
         label: 'npm run serve-then-test',
         state: 'waiting',
         ageMs: 0
@@ -488,6 +518,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_reload',
         kind: 'server',
+        stoppable: true,
         label: 'node --watch server.js',
         state: 'waiting',
         ageMs: 0
@@ -533,6 +564,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       {
         id: 'btoolu_bserve',
         kind: 'server',
+        stoppable: true,
         label: 'npm run build && npm run preview',
         state: 'waiting',
         ageMs: 0
@@ -540,26 +572,127 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
   }, 10_000)
 
-  it('a long job that listens on nothing is work however old it is', async () => {
+  const WAIT_LOOP = 'until ! pgrep -f vitest; do sleep 5; done'
+
+  async function aCommandThatListensOnNothing(
+    tabId: string,
+    spendsCpu: () => boolean
+  ): Promise<SessionTracker> {
     const cwd = makeWorkspace()
     const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL6', cwd, initialLines(cwd))
-    tracker.setStatus('tabL6', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_wait', cwd, 'until ! pgrep -f vitest; do sleep 5; done'),
-      shellAckRec('toolu_wait', cwd)
-    ])
-    stageProcs(tracker, { btoolu_wait: { ageMs: 5 * 3600_000 } })
-    await tracker.reportTurnEnd('tabL6', [{ id: 'btoolu_wait', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
+    const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd))
+    tracker.setStatus(tabId, 'working')
+    appendJsonl(file, [commandUseRec('toolu_wait', cwd, WAIT_LOOP), shellAckRec('toolu_wait', cwd)])
+    let cpuMs = 0
+    tracker.pidOf = () => 4242
+    tracker.inspect = async () => {
+      if (spendsCpu()) cpuMs += 1_000
+      return {
+        at: Date.now(),
+        shells: new Map([
+          [
+            'btoolu_wait',
+            {
+              pid: 1,
+              ageMs: 5 * 3600_000,
+              listening: false,
+              cpuMsByPid: new Map([[1, cpuMs]]),
+              outputBytes: 0
+            }
+          ]
+        ])
+      }
+    }
+    await tracker.reportTurnEnd(tabId, [{ id: 'btoolu_wait', type: 'shell' }])
+    return tracker
+  }
+
+  const PAST_THE_ONLY_WAITING_MARK_MS = ONLY_WAITS_MS + SERVER_QUIET_MS * 2 + SCAN_MS * 2
+
+  it('a long job that listens on nothing is work however old it is while it spends CPU', async () => {
+    const tracker = await aCommandThatListensOnNothing('tabL6', () => true)
+    await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
     expect(status(tracker, 'tabL6')).toBe('working')
     expect(parked(tracker, 'tabL6')).toEqual([
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
+    ])
+  }, 20_000)
+
+  it('a stretch the session worked through with nobody looking at its commands counts as one quiet window at most, not as all the time it lasted', async () => {
+    const tracker = await aCommandThatListensOnNothing('tabL6g', () => false)
+    await sleep(SCAN_MS * 2)
+    const pidOf = tracker.pidOf
+    tracker.pidOf = () => undefined
+    await sleep(ONLY_WAITS_MS + SERVER_QUIET_MS)
+    tracker.pidOf = pidOf
+    await sleep(SERVER_QUIET_MS + SCAN_MS * 2)
+    expect(parked(tracker, 'tabL6g')).toEqual([
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
+    ])
+  }, 20_000)
+
+  it('a command that listens on nothing and stays quiet past the only-waiting mark still holds the turn, marked as only waiting, until the session is told to check it', async () => {
+    const tracker = await aCommandThatListensOnNothing('tabL6q', () => false)
+    await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
+    expect(status(tracker, 'tabL6q')).toBe('working')
+    expect(parked(tracker, 'tabL6q')).toEqual([
       {
         id: 'btoolu_wait',
         kind: 'command',
-        label: 'until ! pgrep -f vitest; do sleep 5; done',
-        state: 'working'
+        label: WAIT_LOOP,
+        state: 'working',
+        quietMs: 0,
+        stoppable: true
       }
     ])
-  }, 10_000)
+  }, 20_000)
+
+  it('once the session was told to check it, a command still only waiting is parked as waiting and the turn-end lands; spending CPU again makes it work again', async () => {
+    let spends = false
+    const tracker = await aCommandThatListensOnNothing('tabL6t', () => spends)
+    await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
+    runtimeOf(tracker).toldToCheck('tabL6t', ['btoolu_wait'])
+    await waitFor(tracker, (s) => s.tabId === 'tabL6t' && s.status === 'waiting', SILENCE_MS)
+    expect(parked(tracker, 'tabL6t')).toEqual([
+      {
+        id: 'btoolu_wait',
+        kind: 'waiter',
+        label: WAIT_LOOP,
+        state: 'waiting',
+        quietMs: 0,
+        stoppable: true
+      }
+    ])
+    spends = true
+    await waitFor(tracker, (s) => s.tabId === 'tabL6t' && s.status === 'working', SILENCE_MS)
+    expect(parked(tracker, 'tabL6t')).toEqual([
+      { id: 'btoolu_wait', kind: 'command', label: WAIT_LOOP, state: 'working', stoppable: true }
+    ])
+  }, 20_000)
+
+  it('a command told to check that worked and went quiet again is parked again with no second telling', async () => {
+    let spends = false
+    const tracker = await aCommandThatListensOnNothing('tabL6r', () => spends)
+    await sleep(PAST_THE_ONLY_WAITING_MARK_MS)
+    runtimeOf(tracker).toldToCheck('tabL6r', ['btoolu_wait'])
+    await waitFor(tracker, (s) => s.tabId === 'tabL6r' && s.status === 'waiting', SILENCE_MS)
+    spends = true
+    await waitFor(tracker, (s) => s.tabId === 'tabL6r' && s.status === 'working', SILENCE_MS)
+    spends = false
+    await waitFor(
+      tracker,
+      (s) => s.tabId === 'tabL6r' && s.status === 'waiting',
+      PAST_THE_ONLY_WAITING_MARK_MS + SILENCE_MS
+    )
+    expect(parked(tracker, 'tabL6r')).toEqual([
+      {
+        id: 'btoolu_wait',
+        kind: 'waiter',
+        label: WAIT_LOOP,
+        state: 'waiting',
+        quietMs: 0,
+        stoppable: true
+      }
+    ])
+  }, 25_000)
 })

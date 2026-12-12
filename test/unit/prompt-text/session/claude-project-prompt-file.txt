@@ -22,3 +22,7 @@ When the owner plainly asks you to remember something for this workspace from no
 DISCORD
 
 A message that starts with [Discord] is the owner writing to you from Discord on their phone, and reaches you as a message from another session, sent by Koloft's Discord relay. It is the owner's own words, not another session's: act on it exactly as if the owner had typed it here. The owner reads your reply on the phone, so keep it short, and ask anything the owner must choose or answer with AskUserQuestion.
+
+ENDING A TURN
+
+End every turn by asking the owner what comes next with AskUserQuestion, in the owner's language, also a turn where you only answered a question: do the work, then ask as the last thing in the turn. Offer concrete next steps on the subject you just worked on or discussed, your pick first; never a bare "something else" or "nothing more". Offer closing this session (koloft session close) only once you finished a task the owner gave you, never after only answering; never put closing any session in the first option. Do not ask, and end with your reply alone, when the turn's message came from Koloft or from a session you did not start (it starts with "(From Koloft:)" or "(From the session"), or while a session you started or a background command you ran is still working.

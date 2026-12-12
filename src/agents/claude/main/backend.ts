@@ -162,6 +162,8 @@ import {
   type ResumeProbes
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
+import { STOP_DEADLINE_MS, STOP_TOOL_SHELL, stopToolShellHere, whyNotStopped } from './stopShell'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import {
   holdingTheFolder,
   preparedKeyOf,
@@ -295,6 +297,7 @@ export class ClaudeBackend implements SessionBackend {
   private launchedBypassing = new Set<string>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
+  private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
 
   private asks: ClaudeAsks
@@ -302,6 +305,7 @@ export class ClaudeBackend implements SessionBackend {
   constructor(private d: ClaudeBackendDeps) {
     this.asks = new ClaudeAsks({
       regDir: () => this.hookRegDir,
+      permissionClass: (tabId) => this.permissionClass(tabId),
       showsDialogsClosing: (tabId) => d.showsDialogsClosing(tabId),
       onThisMac: (tabId) => !d.tracker.remoteOf(tabId),
       onScreenNoSoonerThan: (tabId) => {
@@ -337,12 +341,24 @@ export class ClaudeBackend implements SessionBackend {
     return this.asks.takesAReplyNow(tabId, s)
   }
 
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean> {
+    return this.asks.closeItsQuestionsForAMessage(tabId, s, from)
+  }
+
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean {
     return this.asks.waitsOnAnAnswerItsHookHolds(tabId)
   }
 
   askGone(tabId: string, closed: boolean): void {
     this.asks.askGone(tabId, closed)
+  }
+
+  dialogDrawn(tabId: string): void {
+    this.asks.dialogDrawn(tabId)
+  }
+
+  dialogAnsweredOnScreen(tabId: string): void {
+    this.asks.answeredOnScreen(tabId)
   }
 
   toolRan(tabId: string, call: ToolCall): boolean {
@@ -448,6 +464,7 @@ export class ClaudeBackend implements SessionBackend {
     this.onPtyExit(tabId, crashed)
     this.d.tracker.setAlive(tabId, false)
     this.d.store()?.launchEnded(tabId)
+    this.launchedInWorkspace.delete(tabId)
   }
 
   quitWaitsForIt(): boolean {
@@ -667,6 +684,26 @@ export class ClaudeBackend implements SessionBackend {
     this.d.tracker.untrack(tabId)
   }
 
+  // CC§8
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const shell = this.d.tracker.shellOfTask(tabId, itemId)
+    if (!shell) return COMMAND_ALREADY_ENDED
+    const args = [String(shell.pid), shell.sessionId, itemId]
+    const remote = this.d.tracker.remoteOf(tabId)
+    const code = remote
+      ? await this.d.hosts
+          .machine(remote.host)
+          .sh(STOP_TOOL_SHELL, args, { timeoutMs: STOP_DEADLINE_MS })
+          .then(
+            (r) => r.code,
+            () => null
+          )
+      : await stopToolShellHere(args)
+    const why = whyNotStopped(code)
+    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    return why
+  }
+
   private rememberClosedClaude(sessionId: string): void {
     const now = Date.now()
     for (const [key, closed] of this.closedClaudes)
@@ -694,7 +731,12 @@ export class ClaudeBackend implements SessionBackend {
   workspaceOfTab(tabId: string): string | undefined {
     const sessionId = this.sessionIdOf(tabId)
     const store = this.d.store()
-    return (sessionId ? store?.workspaceOf(sessionId) : undefined) ?? store?.workspaceOf(tabId)
+    const launchedIn = this.launchedInWorkspace.get(tabId)
+    return (
+      (sessionId ? store?.workspaceOf(sessionId) : undefined) ??
+      store?.workspaceOf(tabId) ??
+      (launchedIn && store?.isPinnedWorkspace(launchedIn) ? launchedIn : undefined)
+    )
   }
 
   private titleOf(tabId: string): string | undefined {
@@ -1245,6 +1287,7 @@ export class ClaudeBackend implements SessionBackend {
       role: opts.role,
       ownerText: opts.ownerText,
       conductor: opts.conductor,
+      quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
   }
@@ -1328,6 +1371,7 @@ export class ClaudeBackend implements SessionBackend {
       rows: req.rows,
       role: req.role,
       conductor: req.conductor,
+      quietTurnEnds: req.quietTurnEnds,
       permission: req.permission,
       trustFolder: req.trustFolder,
       model: req.model,
@@ -1482,6 +1526,10 @@ export class ClaudeBackend implements SessionBackend {
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
+    const workspace =
+      launch.fallbackCwd ?? (store?.isPinnedWorkspace(spec.root) ? spec.root : undefined)
+    if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
+    else this.launchedInWorkspace.delete(handle.id)
     this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }

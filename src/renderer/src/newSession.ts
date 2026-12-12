@@ -9,7 +9,7 @@ import type {
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { distinctName, type RouteWorktree } from '@shared/sessionRoute'
-import { worktreeBase } from '@shared/cronNames'
+import { ownersSessionFolderName } from '@shared/cronNames'
 import { withPictures, type PastedPicture } from '@shared/pastedPictures'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import type { ReactNode } from 'react'
@@ -93,7 +93,7 @@ export function pendingWorktree(
   now: number
 ): RouteWorktree | null {
   if (named || !isGit) return named
-  return { kind: 'new', name: worktreeBase('session', now) }
+  return { kind: 'new', name: ownersSessionFolderName(now) }
 }
 
 export function pendingLaunch(
@@ -269,7 +269,8 @@ function blockedReason(f: WorkspaceFreshness): string {
 export function freshLineCopy(
   line: FreshLineState,
   f: WorkspaceFreshness,
-  now: number
+  now: number,
+  machine?: string
 ): { strong: string; rest: string } | null {
   const age = f.fetchedAt === null ? null : ageLabel(f.fetchedAt, now)
   const behind = `${f.branch} is ${commits(f.behind)} behind ${f.defRef}`
@@ -291,12 +292,13 @@ export function freshLineCopy(
       rest: ` — ${blockedReason(f)} Start uses the current HEAD.`
     }
   }
-  if (line === 'offline') {
+  if (line === 'offline' || line === 'machine-away') {
+    const why = line === 'offline' ? "can't reach origin" : `${machine} is not connected`
     return {
       strong: behind,
       rest: `${
         age ? ` (last fetch ${age})` : ' (never fetched)'
-      } — can't reach origin. Start uses the current HEAD.`
+      } — ${why}. Start uses the current HEAD.`
     }
   }
   return null
