@@ -37,8 +37,12 @@ export function worktreeHomeOf(root: string): string {
   return `${root}/${SESSION_WORKTREES_FOLDER}`
 }
 
+export function runFolderNamesOf(slug: string): RegExp {
+  return new RegExp(`^${slug}-\\d{6}-\\d{4}(-.+)?$`)
+}
+
 export function isRunFolderOf(slug: string, name: string): boolean {
-  return new RegExp(`^${slug}-\\d{6}-\\d{4}(-.+)?$`).test(name)
+  return runFolderNamesOf(slug).test(name)
 }
 
 export function cronBackend(job: { backend?: unknown }): BackendId | undefined {
