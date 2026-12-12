@@ -484,11 +484,7 @@ export function WorktreeSessionDialog({
         <PullConfirm
           count={confirm}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => {
-            if (primary === 'pull') return void doPull(confirmBackend.current)
-            setConfirm(null)
-            launch(aim, confirmBackend.current)
-          }}
+          onConfirm={() => void doPull(confirmBackend.current)}
         />
       )}
     </>
