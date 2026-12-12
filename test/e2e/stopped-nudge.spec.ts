@@ -300,10 +300,14 @@ test.describe(() => {
         }
         await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
-        if (backend === 'claude')
+        if (backend === 'claude' || backend === 'agy')
           await expect
             .poll(
-              () => terminalText(page, tabId).then((t) => t.split('dialog on screen').length - 1),
+              () =>
+                terminalText(page, tabId).then(
+                  (t) =>
+                    t.split(backend === 'claude' ? 'dialog on screen' : 'Question 1/1:').length - 1
+                ),
               {
                 timeout: 15_000
               }
@@ -316,6 +320,9 @@ test.describe(() => {
           setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
         )
         expect(nudgesSent()).toBe(2)
+
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
       } finally {
         await quitAndClose(app)
       }
@@ -591,6 +598,48 @@ test.describe(() => {
         await quitAndClose(app)
       }
     })
+
+  test('a agy session on another machine that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge until the owner speaks again', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    installOnTheMachine(env, 'agy')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      asksWhenKoloftSpeaks(machineHome(env), 'agy')
+      const tabId = await startRemoteTab(page, env, 'agy')
+      const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Question 1/1:')
+      expect(nudgesSent()).toBe(1)
+
+      await typeInto(page, tabId, '1')
+      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+      await expect
+        .poll(() => terminalText(page, tabId).then((t) => t.split('Question 1/1:').length - 1), {
+          timeout: 30_000
+        })
+        .toBe(2)
+
+      await typeInto(page, tabId, '\x1b')
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      await new Promise((r) =>
+        setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+      )
+      expect(nudgesSent()).toBe(2)
+
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 })
 
 const stillRunsThereAfterKoloftQuits = (backend: BackendId): boolean =>
