@@ -200,7 +200,7 @@ import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
 import { extOf } from '@shared/preview'
-import { parkedItemName } from '@shared/backgroundItem'
+import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
   aPageOnTheMachineAsks,
@@ -3354,7 +3354,7 @@ app.whenReady().then(() => {
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
       if (!sessionId || leftBehind(sessionId)) return []
-      return parked.map(parkedItemName)
+      return parked.map(waitedOnItemName)
     },
     whatIsLeft: whatClosingTheRunWouldLose,
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,

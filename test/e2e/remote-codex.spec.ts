@@ -28,6 +28,7 @@ import {
   processAlive,
   readCalls,
   runIn,
+  closeActiveTab,
   sendShortcut,
   ERASED_BY_COMMAND_BACKSPACE,
   FAKE_SESSION_TITLE,
@@ -49,6 +50,7 @@ import {
 import {
   addRemoteWorkspace,
   breakConnection,
+  codexServerAlive as serverAlive,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -133,14 +135,6 @@ function historyListings(env: E2EEnv): number {
     'fake-codex-wire.jsonl'
   ).filter(({ direction, frame }) => direction === 'client' && frame.method === 'thread/list')
     .length
-}
-
-function serverAlive(env: E2EEnv, tabId: string): boolean {
-  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
-    .split('\n')
-    .some(
-      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
-    )
 }
 
 function shellOfTheCodexOnTheMachine(
@@ -871,13 +865,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'cc-shared')
 
       await switchToRow(page, claudeRow)
-      await sendShortcut(app, 'shortcut:close-tab')
-      const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-      if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-        await confirm
-          .locator('button', { hasText: /^Close$/ })
-          .first()
-          .click()
+      await closeActiveTab(app, page)
       await expect(claudeRow).toHaveClass(/cold/, { timeout: 90_000 })
       expect(fs.existsSync(path.join(tree, '.git'))).toBe(true)
 
