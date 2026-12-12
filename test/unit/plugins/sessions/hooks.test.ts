@@ -78,7 +78,12 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return {
+    ...envOutsideATab(),
+    TMPDIR: base,
+    ...extraEnv,
+    PATH: `${stubBin}:${process.env.PATH}`
+  }
 }
 
 function fire(
@@ -442,8 +447,16 @@ esac
     expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
 
     expect(fire('tabFail', event, failed)).toBe('')
-    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(readStatusLog('tabFail')).toMatchObject([
+      { event: 'stop-failed', message: 'API Error: Request rejected (429)' }
+    ])
     expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+
+    expect(fire('tabFail', event, { hook_event_name: 'StopFailure', error: 'rate_limit' })).toBe('')
+    expect(readStatusLog('tabFail')[1]).toMatchObject({
+      event: 'stop-failed',
+      message: 'rate_limit'
+    })
   })
 
   // CC§5
