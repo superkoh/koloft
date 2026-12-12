@@ -1246,7 +1246,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
   const forceCloseSession = async (id: string): Promise<void> => {
     const r = await window.api.sessions.forceClose(id)
-    if (!r.ok && rowStillRuns(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
+    if (!r.ok && !r.ownerToldWhy && rowStillRuns(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
   }
 
   const rowStillRuns = (id: string): boolean => {
@@ -1256,6 +1256,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       w.rows.some((r) => r.id === id && !endedTabOf(r, st.tabs, st.sessions) && lookNow.running(r))
     )
   }
+
+  useEffect(() => {
+    if (confirmOrphan && !rowStillRuns(confirmOrphan)) setConfirmOrphan(null)
+  }, [confirmOrphan, listedRows, listedClaimed, sessions, storeTabs])
 
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)
