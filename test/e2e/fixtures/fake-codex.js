@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const readline = require('readline')
-const { execFile, spawnSync } = require('child_process')
+const { execFile, spawn, spawnSync } = require('child_process')
 
 const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
@@ -285,6 +285,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let active
     let activeTurn
     let pendingApproval
+    const spawnedChildren = new Map()
+    const backgroundTerminals = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame))
@@ -505,6 +507,43 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         runTool(tool, command, () => complete(thread, turn))
         return
       }
+      // CODEX§4
+      const leftRunning = /^\/bg (.+)$/s.exec(text)
+      if (leftRunning) {
+        const command = leftRunning[1].trim()
+        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
+        const item = {
+          type: 'commandExecution',
+          id: 'bg-' + turn.id,
+          status: 'inProgress',
+          command,
+          cwd: thread.cwd,
+          processId: String(child.pid),
+          source: 'unifiedExecStartup'
+        }
+        const ended = (status, exitCode) =>
+          event('item/completed', {
+            threadId: thread.id,
+            turnId: turn.id,
+            item: { ...item, status, exitCode }
+          })
+        backgroundTerminals.set(item.processId, { child, threadId: thread.id, ended })
+        event('item/started', { threadId: thread.id, turnId: turn.id, item })
+        child.stdout.on('data', (d) =>
+          event('item/commandExecution/outputDelta', {
+            threadId: thread.id,
+            turnId: turn.id,
+            itemId: item.id,
+            delta: String(d)
+          })
+        )
+        child.on('exit', (code) => {
+          if (backgroundTerminals.delete(item.processId))
+            ended(code === 0 ? 'completed' : 'failed', code)
+        })
+        setTimeout(() => complete(thread, turn), 120)
+        return
+      }
       // CODEX§26
       if (text.includes('call the probe tool')) {
         pendingApproval = { id: 'tool-approval-' + turn.id, thread, turn }
@@ -603,6 +642,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text.includes('spawn child')) {
         // CODEX§4
         const childId = crypto.randomUUID()
+        spawnedChildren.set(thread.id, childId)
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -622,6 +662,24 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
           Number(read('fake-codex-child-ms', '4000'))
         )
+      } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
+        const childId = spawnedChildren.get(thread.id)
+        // CODEX§4
+        event('item/completed', {
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'collabAgentToolCall',
+            id: 'close-' + turn.id,
+            tool: 'closeAgent',
+            status: 'completed',
+            senderThreadId: thread.id,
+            receiverThreadIds: [childId],
+            agentsStates: { [childId]: { status: 'shutdown' } }
+          }
+        })
+        spawnedChildren.delete(thread.id)
+        setTimeout(() => complete(thread, turn), 120)
       } else if (text.startsWith('spawn task ')) {
         // CODEX§4
         const childId = crypto.randomUUID()
@@ -649,7 +707,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
-      else if (!text.includes('hold')) setTimeout(() => complete(thread, turn), 120)
+      else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
+        setTimeout(() => complete(thread, turn), 120)
     }
     return (line) => {
       let frame
@@ -847,6 +906,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         }, 120)
         return
       }
+      // CODEX§4
+      if (method === 'thread/backgroundTerminals/terminate') {
+        const running = backgroundTerminals.get(p.processId)
+        const terminated = running?.threadId === p.threadId
+        if (terminated) {
+          backgroundTerminals.delete(p.processId)
+          running.child.kill()
+        }
+        result(id, { terminated })
+        if (terminated) running.ended('failed', -1)
+        return
+      }
       if (method === 'turn/interrupt') {
         result(id, {})
         pendingApproval = undefined
@@ -1041,6 +1112,9 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  // CODEX§42
+  process.stdout.write('\x1b[?2004h\x1b[?1004h')
+  process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))
   process.stdin.setRawMode?.(true)
   const resume = argv.indexOf('resume')
   if (resume >= 0 && flag('fake-codex-confirm-resume')) {
@@ -1354,13 +1428,14 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~)/)) {
+        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~|\x1b\[[IO])/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {
             typed += part
             process.stdout.write(part.replace(/\n/g, '\r\n'))
-          } else if (typeIn(part) === 'stop') return
+          } else if (part === '\x1b[I' || part === '\x1b[O') continue
+          else if (typeIn(part) === 'stop') return
         }
       })
     } catch (error) {
