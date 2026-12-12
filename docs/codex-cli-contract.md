@@ -1399,7 +1399,8 @@ saw `KOLOFT_TAB_ID`, `KOLOFT_PORT_OFFSET`, `KOLOFT_CODEX_REPLY_LANGUAGE` and the
 device-code sign-in (openai/codex#66372; it needs a real sign-in, and `login
 --help` did not change); `thread/environment/attach`, `thread/metadata/list` and
 `fs/createUniqueDirectory`; steering during compaction (openai/codex#66531); the `exec
---json` changes (openai/codex#65606, #66223), as Assist reads plain stdout; a real model
+--json` changes (openai/codex#65606, #66223), as Assist then read plain stdout (it
+reads `--json` since §43); a real model
 opening a skill from its name alone; remote hook input in chunks (openai/codex#65892,
 the machine side); MCP servers that reject discovery (openai/codex#65734, #65753,
 #65754, #65755; the probe's MCP server answered `initialize`); long MCP results in
@@ -6383,3 +6384,55 @@ screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
+
+## 43. A one-shot whose model is at capacity: the words come only in `exec --json`
+
+2026-12-11, codex-cli 0.177.1 (darwin-arm64 npm package), Assist's exact `exec` argv in a
+throwaway `CODEX_HOME` with an API-key login, `-c openai_base_url=…` pointed at a stand-in
+Responses server; one run per cell.
+
+- **The shape the real service sends.** On 2026-12-11 a real `codex exec` run on 0.177.1,
+  with `RUST_LOG`, logged `retrying response stream … error_kind="server_overloaded"`
+  (§7, issue #3277). The stand-in gets that same log line only by answering the sampling
+  request inside the WebSocket with `{"type":"error","status":503,"error":{"code":
+  "server_is_overloaded","message":"Selected model is at capacity. Please try a different
+  model.","headers":{"Retry-After":"300"}}}`, the shape `codex-rs/core/tests/suite/
+  retry_after.rs` uses at tag `rust-v0.177.1`.
+- **The real service, seen the same morning.** `test/unit/sessionRoute.real.test.ts` on
+  0.177.1 with a copied ChatGPT login: 19 of its 24 Codex lines answered; in the other 5
+  the route model `gpt-6.1-sol` and then `gpt-6-luna` each printed `{"type":"error",
+  "message":"Reconnecting... 1/5 (Selected model is at capacity. Please try a different
+  model.)"}` on stdout 7–9 s after start (4 runs read through a logging wrapper), with
+  nothing else after `turn.started`; Koloft stopped each run there.
+- **With `--json`, stdout says it in half a second, then nothing for the wait.** The run
+  printed `{"type":"error","message":"Reconnecting... 1/5 (Selected model is at capacity.
+  Please try a different model.)"}` 0.5 s after start and then nothing until it was
+  stopped at 20 s; Codex's own log said `delay=299.99s`, so the next try comes after five
+  minutes, as §41 measured on 0.169.0.
+- **Without `--json` the reason never shows.** stderr said only `ERROR: Reconnecting...
+  1/5` and stdout stayed empty; with `RUST_LOG=codex_core=warn` stderr adds the
+  `error_kind="server_overloaded"` line, still without the words.
+- **With no `Retry-After` the run ends at once.** `--json`: `{"type":"error",…}` and
+  `{"type":"turn.failed",…}` with the same words, exit 1 in 1 s; plain: `ERROR: Selected
+  model is at capacity. …` on stderr, exit 1.
+- **A 503 on the WebSocket handshake itself says nothing on stdout, even with `--json`.**
+  With `Retry-After: 300` the run waited silently (`--json` too); only `RUST_LOG` showed
+  the words, in a `startup_prewarm` warning, and `responses_retry` named
+  `error_kind="unexpected_status" http_status_code=503`. Not seen from the real service.
+- **Why Koloft stops a run on the model every account takes too:** every real wait
+  measured so far was 300 s or more (§41: 302–374 s in 8 runs), longer than Assist's
+  15–30 s, so waiting would only give the same empty answer later.
+- **An answer under `--json`.** A real run (ChatGPT login copied with a dummy refresh
+  token, the default model) ended `{"type":"item.completed","item":{"id":"item_0",
+  "type":"agent_message","text":"pong","phase":"final_answer"}}`, then
+  `{"type":"turn.completed",…}`, exit 0. A model the account lacks (`-m gpt-4.1-nano`)
+  still ends at once with exit 1 and "The 'gpt-4.1-nano' model is not supported when using
+  Codex with a ChatGPT account." in an `error` event and in `turn.failed` on stdout.
+- **Koloft's ⌘P route job through `koloftAssist`, the stand-in busy on every model but
+  `gpt-6-luna`:** the `gpt-6.1-sol` run was stopped 0.2 s after it started and the
+  `gpt-6-luna` run answered; the whole job took under a second.
+
+Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (the
+`--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
+`koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
+runs it once more on the model every account takes.
