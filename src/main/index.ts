@@ -61,6 +61,11 @@ import {
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
 import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
+import {
+  flushPendingNudges,
+  loadLastRunPendingNudges,
+  savePendingNudges
+} from './pendingNudgesFile'
 import { route, dockBadgeText, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
@@ -195,7 +200,7 @@ import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
 import { extOf } from '@shared/preview'
-import { parkedItemName } from '@shared/backgroundItem'
+import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
   aPageOnTheMachineAsks,
@@ -343,7 +348,8 @@ import {
   NUDGED_AFTER_QUIET_MS,
   ONLY_WAITING_CHECKED_EVERY_MS,
   koloftPrompt,
-  nudgeWords
+  nudgeWords,
+  type AnswerReader
 } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
@@ -377,7 +383,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
-import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
+import { forgetAnOuterKoloftsShell } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -456,7 +462,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -473,12 +479,24 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
-  turnEnded: (tabId, turn, endedAfterTheNextBegan) =>
+  turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
+      const error = turn.error ?? ''
+      runtime.markFailedIfEnded(tabId, error)
+      if (runtime.statusOf(tabId) !== 'working') {
+        attention.onTurnFailed(tabId, turn.error, attentionSubjectOf(tabId))
+        cronRunner?.onTurnFailed(tabId, error)
+      }
+    }
+    const res = nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
     announceNow(TURN_ENDED, {
       tabId,
       turn,
-      ...nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
-    }),
+      ...res,
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
+    })
+    nudge.settleOwed(tabId)
+  },
   prompted: (tabId) => {
     consumeOutletDedupe(tabId)
     nudge.turnStarted(tabId)
@@ -489,8 +507,11 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     const session = sessionOfTab(tabId)
     if (session) sessionAccounts?.note([session])
     if (!idleCompaction) attention.bound(tabId, key)
-    if (startedOver) nudge.forget(tabId)
+    if (startedOver) nudge.forget(tabId, true)
     followItsAsk(tabId)
+    const sleepingTab = sleepers.tabOf(key)
+    if (sleepingTab && keyPressedAt.has(sleepingTab)) nudge.ownerTookOver(tabId, key)
+    else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
     startedSessions.bound(tabId, key)
@@ -549,18 +570,26 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
   statusOf: (tabId) => (sessionOfTab(tabId)?.alive ? runtime.statusOf(tabId) : undefined),
+  sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId || undefined,
+  alreadyAsking: (tabId) => attention.asksAgainOnceOpened(tabId) || attention.hasAsk(tabId),
+  onOwedChanged: savePendingNudges,
+  lastRunOwed: loadLastRunPendingNudges(),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
   ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
-  stopped: (tabId) => ({
-    koloftsOwn: butlerSide(tabId),
-    closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    ...whereItsReplyWent(tabId),
-    openStarter: sessionCommand.openStarterOf(tabId)
-  }),
+  stopped: (tabId) => {
+    const notClosedBecause = cronRunner?.whyNotClosed(tabId)
+    return {
+      koloftsOwn: butlerSide(tabId),
+      closesItselfWhenDone: !notClosedBecause && !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
+      notClosedBecause,
+      ...whereItsReplyWent(tabId),
+      openStarter: sessionCommand.openStarterOf(tabId)
+    }
+  },
   note: (tabId, what) => {
     nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
     nudgeLog(`${sessionOfTab(tabId)?.sessionId || tabId} ${what}`)
@@ -627,12 +656,15 @@ runtimeDeps.heldTabs = () => {
       discordBinding?.channelOfTab(s.tabId) ||
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
-      cronRunner?.holdsOpenRunThatClosesItself(s.tabId)
+      cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
+      attention.waitsOnAnother(s.tabId) ||
+      nudge.waitedBeforeNudge(s.tabId)
     )
       held.add(s.tabId)
   return held
 }
-runtimeDeps.needsUser = (id) => attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)
+runtimeDeps.needsUser = (id) =>
+  (attention.waitsOnApproval(id) && !sleepsWithItsQuestion(id)) || attention.hasFailedTurn(id)
 let leftovers: Record<string, LeftoverProcess[]> = {}
 const leftBehind = (sessionId: string): boolean => !!leftovers[sessionId]?.length
 const LEFTOVER_SCAN_MS = 30_000
@@ -830,6 +862,7 @@ function sleepTab(tabId: string): void {
   if (!s?.sessionId) return killTabFromMain(tabId)
   sleepers.add(tabId, openTabOf(s))
   attention.sleepsAsking(tabId)
+  sessionCommand.stopWaiting(tabId)
   sendToRenderer(CH.tab.slept, tabId)
   void stopTabProcess(tabId)
   tabLifecycle.emit('slept')
@@ -848,7 +881,10 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (keyPressedAt.has(oldId)) attention.askedAgain(newId)
+    if (keyPressedAt.has(oldId)) {
+      attention.askedAgain(newId)
+      nudge.ownerTookOver(newId, tab.sessionId)
+    }
     if (tab.tabIds) carryTabIds(newId, tab.tabIds, tab.startedUnder)
     void askAgainIfKoloftClosedItsQuestion(newId)
   }
@@ -866,6 +902,9 @@ function markedSessionsOf(wsPath: string): string[] {
     .flatMap((e) =>
       e.sessionId && workspaceMgr?.workspaceOf(e.sessionId) === wsPath ? [e.sessionId] : []
     )
+}
+function owedSessionsOf(wsPath: string): string[] {
+  return nudge.owedList().filter((id) => workspaceMgr?.workspaceOf(id) === wsPath)
 }
 function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
@@ -898,9 +937,9 @@ function followItsAsk(tabId: string): void {
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
-  const shown = shownAskKindOf(tabId)
+  const shown = askOnScreenOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return nudge.dialogShows(tabId, shown)
 }
 async function closeTheQuestionOfANudge(
   tabId: string,
@@ -915,7 +954,7 @@ async function closeTheQuestionOfANudge(
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
-    shownAskKindOf(tabId) === 'questions' &&
+    askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -1144,6 +1183,7 @@ const recentOutlets = new Map<string, number>()
 
 function consumeOutletDedupe(tabId: string): void {
   recentOutlets.delete(`${tabId}:turn-done`)
+  recentOutlets.delete(`${tabId}:turn-failed`)
   recentOutlets.delete(`${tabId}:approval`)
   recentOutlets.delete(`${tabId}:exited`)
 }
@@ -1234,7 +1274,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
-forgetAnOuterKoloftsShellFiles(process.env)
+forgetAnOuterKoloftsShell(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
@@ -1849,11 +1889,11 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
+  failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
-  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
-    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
+  answer: answerSession,
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1941,19 +1981,15 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId)
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false,
-  askId?: string,
-  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
+  reader: AnswerReader
 ): Promise<string | undefined> {
-  return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
-    : STILL_STARTING
+  return sessionAsks ? sessionAsks.answerSession(tabId, reply, reader) : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -2747,7 +2783,10 @@ app.whenReady().then(() => {
   runtime.on('status', (t: StateChanged) => {
     ptyMgr.wakeReady(t.tabId)
     announceNow(STATE_CHANGED, t)
-    if (t.next === 'waiting' || t.next === 'idle') void askAgainIfKoloftClosedItsQuestion(t.tabId)
+    if (t.next === 'waiting' || t.next === 'idle') {
+      void askAgainIfKoloftClosedItsQuestion(t.tabId)
+      nudge.becameQuiet(t.tabId)
+    }
   })
 
   const userData = app.getPath('userData')
@@ -2908,6 +2947,7 @@ app.whenReady().then(() => {
         const stillThere = (key: string): boolean => sessionBackends.sessionStillThere(key, ids)
         butler?.forgetGone(stillThere)
         attention.forgetLastRunGone(stillThere)
+        nudge.forgetLastRunGone(stillThere)
       },
       memberDropped: (sessionId, why) => droppedSessionsLog(`${sessionId} ${why}`)
     })
@@ -3075,7 +3115,7 @@ app.whenReady().then(() => {
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
     openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
-    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId }),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3312,7 +3352,7 @@ app.whenReady().then(() => {
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
       if (!sessionId || leftBehind(sessionId)) return []
-      return parked.map(parkedItemName)
+      return parked.map(waitedOnItemName)
     },
     whatIsLeft: whatClosingTheRunWouldLose,
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
@@ -3328,6 +3368,7 @@ app.whenReady().then(() => {
       const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
     },
+    failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
@@ -3473,6 +3514,7 @@ app.on('before-quit', (e) => {
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
+  flushPendingNudges()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -3840,7 +3882,10 @@ function killTabPty(tabId: string, restarting = false): Promise<boolean> {
   if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
-    if (!restarting) sessionCommand.tabClosed(tabId)
+    if (!restarting) {
+      sessionCommand.tabClosed(tabId)
+      nudge.forgetSession(sleeper.sessionId)
+    }
     forgetSleeper(tabId)
     const tree = projectInfoFor(sleeper.cwd).treeRoot
     const resource = restarting ? undefined : sessionBackends.worktreeRecords.at(sleeper.kind, tree)
@@ -3878,6 +3923,7 @@ function archiveSession(id: string): boolean {
   if (archived) {
     koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
+    nudge.forgetSession(id)
     startedSessions.forget(id)
     readerDocs.forget(id)
   }
@@ -4138,6 +4184,7 @@ const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
+  nudge.forget(tabId, true)
   nudgeDeps.note(tabId, 'not told: closed itself once done')
   const session = sessionOfTab(tabId)
   if (session) await closeSessionFully(session, cronRunTree(root, worktree))
@@ -4724,7 +4771,7 @@ function registerIpc(): void {
     if (ownerTyped(data)) ownerTouched(live)
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
-    if (typesWords(data)) wordsTypedAt.set(live, now)
+    if (typesWords(data) && !asksTheOwner(live)) wordsTypedAt.set(live, now)
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -5001,19 +5048,23 @@ function registerIpc(): void {
   )
   ipcMain.handle(CH.workspace.remove, (_e, p: string) => {
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
       for (const id of marked) attention.clearSession(id)
+      for (const id of owed) nudge.forgetSession(id)
     }
     return r
   })
   ipcMain.handle(CH.workspace.removeConfirmed, async (_e, p: string) => {
     await sessionBackends.beforeWorkspaceRemoved(p)
     const marked = markedSessionsOf(p)
+    const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
     for (const id of marked) attention.clearSession(id)
+    for (const id of owed) nudge.forgetSession(id)
   })
   ipcMain.handle(CH.palette.savePicture, (_e, dataUrl: unknown) =>
     typeof dataUrl === 'string' ? savePastedPicture(dataUrl) : null
@@ -5184,7 +5235,13 @@ const startedPlugins: PluginsStarted = startPlugins(
         attention: {
           stateChanged: ({ tabId, prev, next }) => {
             followItsAsk(tabId)
-            attention.onStatusChange(tabId, prev, next, attentionSubjectOf(tabId))
+            attention.onStatusChange(
+              tabId,
+              prev,
+              next,
+              attentionSubjectOf(tabId),
+              runtime.failedTurn(tabId)
+            )
           }
         }
       },
@@ -5420,7 +5477,8 @@ const startedPlugins: PluginsStarted = startPlugins(
       nameOf: (tabId, backend) => sessionOfTab(tabId)?.title || `${BACKEND_LABEL[backend]} session`,
       turns: (key, n) => sessionBackends.turns(key, n),
       status: (tabId) => runtime.statusOf(tabId),
-      asksTheOwner
+      asksTheOwner,
+      failedTurn: (tabId) => runtime.failedTurn(tabId)
     },
     todo: todoCommand,
     passwords: {

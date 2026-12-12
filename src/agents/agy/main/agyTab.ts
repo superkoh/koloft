@@ -292,7 +292,9 @@ export const AGY_HELD_ELSEWHERE_EXIT = 1
 const AGY_SEND = 'send'
 const AGY_RENAME = 'rename'
 const AGY_CANCEL_STEP = 'cancel-step'
-export type AgyApiAction = typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP
+const AGY_LIST_TASKS = 'tasks'
+export type AgyApiAction =
+  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -386,17 +388,20 @@ const oneCall = {
     'UpdateConversationAnnotations',
     { cascadeId, annotations: { title: text }, mergeAnnotations: true }
   ],
-  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }]
+  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
+  '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
 }[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
   if (oneCall) {
+    let reply
     try {
       await post(port, 'GetStatus', {})
-      await post(port, ...oneCall())
-      process.exit(0)
+      reply = await post(port, ...oneCall())
     } catch {
       continue
     }
+    await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
+    process.exit(0)
   }
   let cascadeConfig
   try {
