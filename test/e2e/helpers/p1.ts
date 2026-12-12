@@ -513,11 +513,22 @@ export async function sendShortcut(app: ElectronApplication, channel: string): P
   }, channel)
 }
 
+const A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS = 30_000
+
 export async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
+  const active = page.locator('.ws .ws-tab.active').first()
+  await active.click()
+  const tabId = await active.getAttribute('data-tab-id')
+  if (!tabId) throw new Error('the active row has no open tab to close')
+  const tab = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
   const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect
+    .poll(async () => (await confirm.isVisible()) || (await tab.count()) === 0, {
+      timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS
+    })
+    .toBe(true)
+  if (await confirm.isVisible())
     await confirm
       .locator('button', { hasText: /^Close$/ })
       .first()
