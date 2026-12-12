@@ -27,6 +27,9 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
     slash: { closed: say('slash.closed') },
     nudge: { forget: say('nudge.forget') },
     onlyWaiting: { forget: say('onlyWaiting.forget') },
+    replies: {
+      tabClosed: say('replies.tabClosed')
+    },
     asks: () => ({ forget: say('asks.forget') }),
     instructionAsks: () => ({ forget: say('instructionAsks.forget') })
   })
@@ -76,6 +79,7 @@ describe('what each plugin lets go of when a tab ends', () => {
       'slash.closed t1',
       'nudge.forget t1 true',
       'onlyWaiting.forget t1',
+      'replies.tabClosed t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
       'digest.forget t1',
@@ -85,6 +89,19 @@ describe('what each plugin lets go of when a tab ends', () => {
       'secrets.forget t1',
       'rooms.closed t1'
     ])
+  })
+
+  it('a closed tab forgets all reply state, while sleep, restart, quit or an unexpected exit keep it so waking or reattaching still delivers replies', () => {
+    for (const [over, expected] of [
+      [{ asleep: true, sessionGoesOn: true }, []],
+      [{ crashed: true, unexpected: true }, []],
+      [{}, ['replies.tabClosed t1']],
+      [{ sessionGoesOn: true }, []]
+    ] as const) {
+      const { moments, calls } = wired()
+      void moments.announce(TAB_EXITED, exitOf(over))
+      expect(calls.filter((c) => c.startsWith('replies.'))).toEqual(expected)
+    }
   })
 
   it('a room only forgets a tab whose session goes on (asleep, restarting or Koloft quitting), and is marked stopped when its session stopped unexpectedly', () => {
