@@ -2054,6 +2054,28 @@ function slashCommand(command, argument) {
       ].join('\n')
     )
   if (command === '/help') return openPanel('help', helpText())
+  // AGY§13
+  if (command === '/tasks') {
+    const tasks = tasksOf(conversation.id)
+    return openPanel(
+      'tasks',
+      [
+        'Background tasks',
+        ...tasks.map((t, i) => `${i ? '  ' : '> '}${t.task.description}`),
+        'k kill · esc'
+      ].join('\n'),
+      (key) => {
+        if (key !== 'k' || !tasks.length) return false
+        const { taskId } = tasks[0].task
+        backgroundTasks.delete(taskId)
+        backgroundChildren.get(taskId)?.kill()
+        panel = null
+        say(`Killed ${tasks[0].task.description}`)
+        runScripts()
+        return true
+      }
+    )
+  }
   if (command === '/config') return openPanel('config', JSON.stringify(readSettings(), null, 2))
   if (command === '/artifact') {
     if (!review) return say('No artifacts to review')
@@ -2083,7 +2105,8 @@ const INSTANT_COMMANDS = new Set([
   '/model',
   '/help',
   '/config',
-  '/artifact'
+  '/artifact',
+  '/tasks'
 ])
 function handleLine(text, origin = {}) {
   if (text.startsWith('!')) return shellEscape(text.slice(1))

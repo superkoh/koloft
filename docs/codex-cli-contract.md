@@ -2415,10 +2415,15 @@ the bundled model catalog from Codex 0.169.1 on. With a ChatGPT login, `model/li
 returned them on 0.169.0 and on 0.170.0 alike (2026-11-18), with `gpt-6.2-sol` marked
 `isDefault: true` in place of `gpt-6.1-sol`, so a `thread/start` with no model runs on
 it. Both offer efforts `low` … `ultra`; the context window is 500000 for `gpt-6.2-sol`
-and 272000 for `gpt-6.2-astra`. The page now also lists 30-minute and 12-hour
-cache-write prices (about 1.25 and 2.5 times the input price), but Codex reported
-`cache_write_input_tokens` 0 in every record of a fresh home's turns on 0.164.0 and
-0.165.0 (2026-10-28), so Koloft prices cache writes at 0. The page lists
+and 272000 for `gpt-6.2-astra`. **`gpt-6.3-astra` 8 / 0.40 / 40, long context (>272K)
+16 / 0.80 / 60**, the same as `gpt-6.2-astra` (the same page, read on 2026-12-12 through
+the same summarizing web fetch, twice). Codex 0.177.3's `codex debug models --bundled`
+lists it first, with visibility `list` and `context_window` 272000 (2026-12-12, the
+0.177.3 darwin-arm64 npm package's binary); 0.169.0's bundled catalog does not have it.
+OpenAI's pricing page now also lists 30-minute and 12-hour cache-write prices (about
+1.25 and 2.5 times the input price), but Codex reported `cache_write_input_tokens` 0 in
+every record of a fresh home's turns on 0.164.0 and 0.165.0 (2026-10-28), so Koloft
+prices cache writes at 0. The page lists
 a higher "long context" price for prompts above 272K tokens; Codex's window on this Mac
 (258400 on the wire, 272000 in `~/.codex/models_cache.json`) stays below it, so only
 the short-context price is used — **no longer true for `gpt-6.1-sol`**: on 2026-10-16
@@ -3459,6 +3464,48 @@ request held the whole text as one exact string (SHA-256 matched).
 holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, curly quotes
 and an emoji (23,942 bytes in all): the one `/v1/responses` request held it as one exact
 string, last in its item, 2 of 2 runs, each on a new tab.
+
+**What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
+codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
+`CODEX_HOME` whose model provider was a local HTTP server that never answered (no
+account); one run of each case unless a bullet says more.
+- A real TUI on `--remote` behind a logging relay: Enter on an idle thread sent
+  `turn/start`, and Enter while that turn ran sent `turn/steer` with `expectedTurnId` set
+  to it. Both carried a fresh `clientUserMessageId` (a UUID); the TUI's own title turn on
+  a temporary thread sent `null`. The server's `userMessage` item for the `turn/start`
+  carried that id as `clientId`. The `thread/started` of that title thread, sent to the
+  same connection after the person's, had `ephemeral: true` and `threadSource:
+  "thread_title"`; the person's had `ephemeral: false` and `"user"` (2 runs).
+- A Node client sent `turn/start` and `turn/steer` (each with a `clientUserMessageId`),
+  then `ws.terminate()`d. A second connection's `thread/resume` answered `active` with
+  the running turn `inProgress` and its `userMessage` (`clientId` kept). The steer,
+  answered `{turnId}` but not yet read by the model, was in no item. After
+  `turn/interrupt`, a `turn/steer` was answered `-32600 "no active turn to steer"`, and
+  `thread/read` showed only the first `userMessage`: steers the model never read are gone.
+- The real TUI behind a relay that, at a set moment, stopped passing frames both ways
+  (holding the TUI's `turn/start` and `turn/steer`), then opened a second connection,
+  sent `initialize`, `initialized` and `thread/resume` itself, sent the held frames again
+  unchanged and passed frames again:
+  - A `turn/start` typed 3 s after the stop on a thread with no turn yet, sent again
+    50 s later (and 10 s later in a second run): the TUI took the late answer and the
+    turn ran. That `thread/resume` was answered `-32600 "no rollout found for thread id
+    <id>"`; the `turn/start` sent after it on the same connection was answered, and then
+    only `thread/status/changed` came: no `turn/started`, item or error frame. In a third
+    run the relay sent `thread/resume` again 1 s after that answer: it answered `active`
+    with the new turn `inProgress`, and the turn's later frames (`error`,
+    `turn/completed` `failed` once the stand-in model failed) came on that connection.
+  - A `turn/steer` typed while a turn ran; while frames were stopped the relay sent
+    `turn/interrupt` on the old connection, so the turn ended unseen by the TUI. The
+    `thread/resume` reply held the turn `interrupted`, `initialTurnsPage` and the
+    cursors, and was followed by `deprecationNotice` "Full-history hydration is
+    deprecated for paginated threads; use `excludeTurns: true`, then page with
+    `thread/turns/list` and `thread/items/list`." The steer sent again was answered
+    `-32600 "no active turn to steer"`, and the TUI at once sent a `turn/start` with the
+    same text, which ran; its next Enter went out as `turn/steer` of that new turn.
+  - The same with nothing typed while frames were stopped: after the relay's own
+    `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
+    went out as `turn/steer` of it; refused the same way, the TUI sent the words as
+    `turn/start`.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
@@ -6380,6 +6427,10 @@ outside the repo), re-read 2026-12-10. At start Codex sets `?2004h ?1004h ?1049h
 ?1002h ?1003h ?1006h`. After a one-row shrink and the size put back (ADR-0007) it redraws
 and sends only `?25l ?25h`: a terminal that starts empty then shows Codex on the main
 screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste.
+
+Re-checked 2026-12-11 on Codex 0.177.0: the real TUI started in a temp `CODEX_HOME` with a
+made-up API key, every byte its pty wrote in its first 10 s. It sets the same modes at
+start, in the same order, with `?1007l` after `?1049h`.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.

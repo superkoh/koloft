@@ -139,7 +139,7 @@ describe('verify', () => {
     })
   })
 
-  it('runs every CI check, plugin imports included, then names each unit test that failed', async () => {
+  it('runs every CI check, plugin imports included, then names each unit test that failed, under it its error without the stack, its paths relative to the checkout', async () => {
     const { dir } = checkout()
     const result = await lv.verify(dir, {
       runScript: async (script, _d, _t, args = []) => {
@@ -154,7 +154,14 @@ describe('verify', () => {
                 status: 'failed',
                 assertionResults: [
                   { status: 'passed', fullName: 'a works' },
-                  { status: 'failed', fullName: 'a breaks' }
+                  {
+                    status: 'failed',
+                    fullName: 'a breaks',
+                    failureMessages: [
+                      `Error: ENOENT: no such file ${dir}/x.txt from ${os.homedir()}/.koloft\nat least one more line\n    at ${dir}/test/unit/a.test.ts:3:1`
+                    ]
+                  },
+                  { status: 'failed', fullName: 'a breaks with no message' }
                 ]
               }
             ]
@@ -166,7 +173,12 @@ describe('verify', () => {
     expect(result.steps.map((s) => s.name)).toContain('check:plugin-imports')
     expect(result.ok).toBe(false)
     expect(result.steps.find((s) => s.name === 'test:unit')!.failure).toBe(
-      'test/unit/a.test.ts › a breaks'
+      [
+        'test/unit/a.test.ts › a breaks',
+        '  Error: ENOENT: no such file ./x.txt from ~/.koloft',
+        '  at least one more line',
+        'test/unit/a.test.ts › a breaks with no message'
+      ].join('\n')
     )
   })
 

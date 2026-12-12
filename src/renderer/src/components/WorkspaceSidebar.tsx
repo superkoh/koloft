@@ -1246,16 +1246,24 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
   const forceCloseSession = async (id: string): Promise<void> => {
     const r = await window.api.sessions.forceClose(id)
-    if (!r.ok && rowStillRuns(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
+    if (!r.ok && !r.ownerToldWhy && rowStillOrphaned(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
   }
 
-  const rowStillRuns = (id: string): boolean => {
+  const rowStillOrphaned = (id: string): boolean => {
     const st = useStore.getState()
-    const lookNow = rowLookups(st.sessions, st.tabs, [])
     return everyWorkspaceRows(shownRows(st)).some((w) =>
-      w.rows.some((r) => r.id === id && !endedTabOf(r, st.tabs, st.sessions) && lookNow.running(r))
+      w.rows.some(
+        (r) =>
+          r.id === id &&
+          !endedTabOf(r, st.tabs, st.sessions) &&
+          isOrphanRow(r, st.sessions, st.tabs)
+      )
     )
   }
+
+  useEffect(() => {
+    if (confirmOrphan && !rowStillOrphaned(confirmOrphan)) setConfirmOrphan(null)
+  }, [confirmOrphan, listedRows, listedClaimed, sessions, storeTabs])
 
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)

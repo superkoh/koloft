@@ -880,7 +880,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           else begin()
           return
         }
-        startTurn(thread, text, null, (turn) => result(id, { turn }))
+        startTurn(thread, text, p.clientUserMessageId ?? null, (turn) => result(id, { turn }))
         return
       }
       // CODEX§21
@@ -1112,6 +1112,9 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  // CODEX§42
+  process.stdout.write('\x1b[?2004h\x1b[?1004h')
+  process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))
   process.stdin.setRawMode?.(true)
   const resume = argv.indexOf('resume')
   if (resume >= 0 && flag('fake-codex-confirm-resume')) {
@@ -1170,7 +1173,11 @@ async function startTui() {
       ws.send(JSON.stringify({ id: requestId, method, params }))
     })
   const prompt = (text) =>
-    send('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
+    send('turn/start', {
+      threadId: thread.id,
+      clientUserMessageId: crypto.randomUUID(),
+      input: [{ type: 'text', text }]
+    })
   setInterval(() => {
     if (leaving || working || !thread || !flag('fake-codex-ask-later')) return
     fs.rmSync(file('fake-codex-ask-later'), { force: true })
@@ -1425,13 +1432,14 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~)/)) {
+        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~|\x1b\[[IO])/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {
             typed += part
             process.stdout.write(part.replace(/\n/g, '\r\n'))
-          } else if (typeIn(part) === 'stop') return
+          } else if (part === '\x1b[I' || part === '\x1b[O') continue
+          else if (typeIn(part) === 'stop') return
         }
       })
     } catch (error) {
