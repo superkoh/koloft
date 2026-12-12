@@ -624,3 +624,13 @@ describe('the rows every agent gives for a workspace', () => {
     )
   })
 })
+
+describe('turn-ended lastReply forwarding', () => {
+  it('passes lastReply from SessionEvent.turn-ended straight into SessionLifecycle.turnEnded without altering turn.reply', () => {
+    const lc = lifecycle()
+    const registry = new SessionBackends(lc)
+    const turn = { said: [], reply: 'Step 1.\n\nDone.', at: 1 }
+    registry.observe('tab-1', { type: 'turn-ended', turn, lastReply: 'Done.' })
+    expect(lc.turnEnded).toHaveBeenCalledWith('tab-1', turn, false, 'Done.')
+  })
+})

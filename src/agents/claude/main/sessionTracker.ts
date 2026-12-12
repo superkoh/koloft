@@ -556,7 +556,9 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'command-output': [CommandOutput & { tabId: string }]
-  'turn-ended': [{ tabId: string; turn: TalkTurn; endedAfterTheNextBegan?: boolean }]
+  'turn-ended': [
+    { tabId: string; turn: TalkTurn; lastReply?: string; endedAfterTheNextBegan?: boolean }
+  ]
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
@@ -920,12 +922,15 @@ export class SessionTracker extends EventEmitter<{
     }
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
       t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
-    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
+    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn)) {
+      const lastReply = t.turns.lastReply(turn)
       this.emit('turn-ended', {
         tabId: t.info.tabId,
         turn: { ...turn, said: [...turn.said] },
+        ...(lastReply !== turn.reply && { lastReply }),
         ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
       })
+    }
   }
 
   private judgeReported(t: Tracked, holding = true): boolean {
@@ -1870,10 +1875,12 @@ export class SessionTracker extends EventEmitter<{
     }
     const pieces = claudeTurnPieces(obj)
     for (const piece of pieces) {
-      if (piece === 'tool') t.replyDone = false
-      else {
+      if (piece === 'tool') {
+        t.replyDone = false
+        t.turns.toolUsed()
+      } else {
         const before = t.turns.open()
-        t.turns.add(piece.line, piece.midTurn)
+        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
           if (stop) {
