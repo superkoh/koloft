@@ -1650,21 +1650,14 @@ async function isHeldWhileTheOtherWorkRuns(
 
 const WHAT_A_HELPER_SENDS_BACK = 'the tests pass, sent back once'
 const A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK = 'fake-claude-task-line'
-const A_STARTERS_TURN_OUTLASTING_ITS_HELPERS_FIRST_MS = '30000'
-const A_TURN_THAT_KEEPS_IT_WORKING_WHILE_MESSAGES_COME_IN: Record<
-  BackendId,
-  { line: string; lastsAsLongAsThisFileSays?: string }
-> = {
+const A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS = 'go-later'
+const A_TURN_ONLY_ESC_ENDS: Record<BackendId, { line: string; lengthFile?: string }> = {
   claude: { line: '/hold' },
-  codex: { line: '/busy', lastsAsLongAsThisFileSays: 'fake-codex-busy-ms' },
-  agy: { line: 'keep me working', lastsAsLongAsThisFileSays: 'fake-agy-delay' }
+  // CODEX§25
+  codex: { line: 'hold' },
+  // AGY§10
+  agy: { line: 'a long turn', lengthFile: 'fake-agy-delay' }
 }
-const A_KOLOFT_LINE_IS_A_TURN_OF_ITS_OWN: Record<BackendId, boolean> = {
-  claude: false,
-  codex: true,
-  agy: true
-}
-const A_KOLOFT_LINES_OWN_TURN_ENDS_WITHIN_MS = 3_000
 const WHAT_CODEX_SAID_BACK = '"direction":"server"'
 const A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS = 15_000
 
@@ -1793,16 +1786,14 @@ test.describe(() => {
         const starterSessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
         const home = kind.remote ? machineHome(env) : env.home
         await expect.poll(() => statusOf(page, tabId), { timeout: 60_000 }).toBe('waiting')
-        for (const where of new Set([env.home, home])) {
-          fs.writeFileSync(
-            path.join(where, A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK),
-            `/run koloft session send ${starterSessionId} ${WHAT_A_HELPER_SENDS_BACK}`
-          )
-          fs.writeFileSync(
-            path.join(where, HOW_LONG_A_HELPER_WAITS_BEFORE_IT_BINDS),
-            A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS
-          )
+        const homes = [...new Set([env.home, home])]
+        const inEveryHome = (file: string, write?: string): void => {
+          for (const where of homes)
+            if (write === undefined) fs.rmSync(path.join(where, file), { force: true })
+            else fs.writeFileSync(path.join(where, file), write)
         }
+        const report = `/run koloft session send ${starterSessionId} ${WHAT_A_HELPER_SENDS_BACK}`
+        inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK, `/later ${report}`)
 
         expect(
           await koloftInSession(
@@ -1811,32 +1802,38 @@ test.describe(() => {
             `session new ${picksFor('claude')} --backend claude -- help me`
           )
         ).toBe('0')
-        if (A_KOLOFT_LINE_IS_A_TURN_OF_ITS_OWN[kind.backend])
-          await page.waitForTimeout(A_KOLOFT_LINES_OWN_TURN_ENDS_WITHIN_MS)
-        await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
-        const busy = A_TURN_THAT_KEEPS_IT_WORKING_WHILE_MESSAGES_COME_IN[kind.backend]
-        const howLong = busy.lastsAsLongAsThisFileSays
-          ? path.join(home, busy.lastsAsLongAsThisFileSays)
-          : undefined
-        if (howLong) fs.writeFileSync(howLong, A_STARTERS_TURN_OUTLASTING_ITS_HELPERS_FIRST_MS)
-        await typeInto(page, tabId, busy.line + '\r')
-        await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('working')
-        if (howLong) fs.rmSync(howLong)
-
         const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
+        await expect
+          .poll(() => terminalText(page, helperTab), { timeout: 90_000 })
+          .toContain('armed /run koloft')
+        inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK)
+
+        await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
+        const busy = A_TURN_ONLY_ESC_ENDS[kind.backend]
+        const length = busy.lengthFile && path.join(home, busy.lengthFile)
+        if (length) fs.writeFileSync(length, A_TURN_ONLY_ESC_ENDS_MS)
+        await typeInto(page, tabId, busy.line + '\r')
+        await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('working')
+
+        inEveryHome(A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS, '')
+        await expect
+          .poll(() => terminalText(page, helperTab), { timeout: 60_000 })
+          .toContain('ran koloft session send')
         await expect
           .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
             timeout: 60_000
           })
           .toBe(true)
+        inEveryHome(A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS)
         expect(await statusOf(page, tabId)).toBe('working')
 
+        if (length) fs.rmSync(length)
+        await typeInto(page, tabId, '\x1b')
         await expect
           .poll(() => timesHandedOver(kind.backend, home), { timeout: 90_000 })
           .toBeGreaterThan(0)
-        if (!howLong) await typeInto(page, tabId, '\x1b')
         await expect.poll(() => statusOf(page, tabId), { timeout: 90_000 }).not.toBe('working')
         await page.waitForTimeout(A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS)
         expect(timesHandedOver(kind.backend, home)).toBe(1)
