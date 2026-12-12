@@ -22,7 +22,7 @@ const writeEverythingIn = (reads: WhatTheUserReads): string =>
   `Write everything the user reads — ${reads.all} — in `
 const WHATEVER_ELSE = ', whatever language tool output, files or your earlier replies use.'
 const replyLanguageAfterQuote = (reads: WhatTheUserReads): string =>
-  `». ${writeEverythingIn(reads)}the language of that message${WHATEVER_ELSE}`
+  `». ${writeEverythingIn(reads)}the language of that message (if it is English, in English)${WHATEVER_ELSE}`
 export const REPLY_LANGUAGE_AFTER_QUOTE = replyLanguageAfterQuote(NOTES_AND_REPLY)
 const writeInTheNamedLanguage = (reads: WhatTheUserReads): string =>
   `${shq('The user writes ')}"$lang"${shq(`. ${writeEverythingIn(reads)}`)}"$lang"${shq(WHATEVER_ELSE)}`
