@@ -64,7 +64,7 @@
         <div class="kicker">Features</div>
         <h1>Everything Koloft does, <em>and where it works.</em></h1>
         <p>
-          34 features, grouped by what you are doing. Where it matters, a card says whether it works
+          35 features, grouped by what you are doing. Where it matters, a card says whether it works
           with Claude Code and Codex on your Mac, and in a remote folder over SSH. Koloft also runs
           Google's Antigravity CLI; the
           <a href="../sessions/">docs pages</a> say what each does for it.
@@ -224,7 +224,7 @@
               Breathing orange: working. Amber: waiting for your OK, or for a password, a code or a
               sign-in. Green: its turn is done. A red dot means it is your move, and stays until the
               session works again. In the sidebar, a short line under an open row says what it did
-              last, or what it asks.
+              last, what it asks, or the error that stopped its turn.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -233,6 +233,26 @@
             </ul>
             <p class="fnote">Remote rows can update up to a few seconds late.</p>
             <a class="more" href="../sessions/#lights"
+              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
+            ></a>
+          </article>
+          <article class="fcard">
+            <div class="ftop">
+              <svg class="icon" aria-hidden="true"><use href="../icons.svg#sessions" /></svg>
+              <h3>Background commands, and a Stop button</h3>
+            </div>
+            <p>
+              Click the mark on a row to see what its session left running, and stop one command
+              with one click. When a background command has seemed to only wait for 30 minutes and
+              its turn is over, Koloft asks its session once to check it; after that it shows as
+              waiting, not working.
+            </p>
+            <ul class="kinds">
+              <li class="yes">✓ Claude Code</li>
+              <li class="yes">✓ Codex</li>
+              <li class="yes">✓ Remote</li>
+            </ul>
+            <a class="more" href="../sessions/#background"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -332,27 +352,6 @@
             </ul>
 
             <a class="more" href="../sessions/#keep-running"
-              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
-            ></a>
-          </article>
-          <article class="fcard">
-            <div class="ftop">
-              <svg class="icon" aria-hidden="true"><use href="../icons.svg#moon" /></svg>
-              <h3>Work goes on through the night</h3>
-            </div>
-            <p>
-              Click the moon at the bottom of the sidebar before bed. Sessions go on without you:
-              Koloft answers their questions by telling them to pick what they recommend, gives
-              their OKs, and tells them to leave for you only what cannot be undone. When you are
-              back, your butler tells you what happened, if anything did.
-            </p>
-            <ul class="kinds">
-              <li class="yes">✓ Claude Code</li>
-              <li class="yes">✓ Codex</li>
-              <li class="yes">✓ Remote</li>
-            </ul>
-
-            <a class="more" href="../sessions/#asleep"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>

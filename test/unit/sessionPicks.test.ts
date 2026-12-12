@@ -49,13 +49,13 @@ function claudePickerWithItsAllowance(left: boolean): AccountPicker {
 }
 
 const STAND_IN_OF: Record<AgentId, (left: boolean) => ModelPick | null> = {
-  claude: (left) => claudePickerWithItsAllowance(left).standInForTheVeryHardModel(),
+  claude: (left) => claudePickerWithItsAllowance(left).standInForTheStrongestModel(),
   codex: () => null,
   agy: () => null
 }
 
 const factsFor = (backend: AgentId, left: boolean, listed?: ListedModel[]): PickFacts => ({
-  standInForTheVeryHardModel: STAND_IN_OF[backend](left),
+  standInForTheStrongestModel: STAND_IN_OF[backend](left),
   ...(listed && { listed })
 })
 
@@ -66,9 +66,9 @@ const listsOf = (backend: AgentId): [string, ListedModel[] | undefined][] => [
   ['unread', undefined],
   ['lists every named model', everyNamedModel(backend)],
   [
-    'lacks the very hard model',
+    'lacks the strongest model',
     everyNamedModel(backend).filter(
-      (m) => !m.id.endsWith(`-${TIER_PICKS[backend]['very hard'].model}`)
+      (m) => !m.id.endsWith(`-${agentManifest(backend).strongestModelFamily}`)
     )
   ]
 ]
@@ -76,6 +76,7 @@ const listsOf = (backend: AgentId): [string, ListedModel[] | undefined][] => [
 const modelsAsked = (backend: AgentId): string[] => [
   ...new Set([
     ...TASK_TIERS.map((tier) => TIER_PICKS[backend][tier].model),
+    agentManifest(backend).strongestModelFamily,
     ...NAMED_MODELS[backend].map((m) => m.id),
     ...(FULL_IDS_ASKED[backend] ?? [])
   ])
@@ -97,7 +98,7 @@ function everyPickOf(backend: AgentId): string {
   return rows.join('\n') + '\n'
 }
 
-describe('every pick koloft session new resolves, with and without the very hard model’s own allowance', () => {
+describe('every pick koloft session new resolves, with and without the strongest model’s own allowance', () => {
   for (const backend of AGENT_IDS)
     it(`${backend}: each model and effort asked, allowance left or not, the account’s models read or not`, async () => {
       await expect(everyPickOf(backend)).toMatchFileSnapshot(`${PINNED}/${backend}.txt`)
@@ -165,7 +166,7 @@ describe('the models an account lists', () => {
     )
     for (const tier of TASK_TIERS) {
       const asked = TIER_PICKS.agy[tier]
-      const ran = resolvePick('agy', asked, { standInForTheVeryHardModel: null, listed })
+      const ran = resolvePick('agy', asked, { standInForTheStrongestModel: null, listed })
       expect(ran, tier).toMatchObject({ ok: true, pick: { effort: asked.effort } })
       expect(ran, tier).not.toHaveProperty('note')
     }

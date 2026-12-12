@@ -45,10 +45,12 @@ export interface ChannelDeps {
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
   stopLeftover(sessionId: string, pid: number): Promise<boolean>
+  stopBackground(tabId: string, itemId: string): Promise<string | null>
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
   lookedAt(tabId: string | null): void
+  pagesWaiting(tabIds: string[]): void
   readDefaults(
     workspacePath: string
   ): Promise<Omit<Extract<SessionDefaultsRead, { ok: true }>, 'ok'>>
@@ -60,6 +62,7 @@ export interface ChannelDeps {
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
+const NO_COMMAND_NAMED = 'Koloft was not told which command to stop.'
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   const { backends } = deps
@@ -121,6 +124,10 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       ? deps.stopLeftover(sessionId, pid)
       : false
   )
+  ipc.handle(CHANNELS.stopBackground, (tabId: unknown, itemId: unknown) => {
+    const both = ids(tabId, itemId)
+    return both ? deps.stopBackground(...both) : NO_COMMAND_NAMED
+  })
   ipc.handle(CHANNELS.resumePlan, (id: unknown): Promise<ResumePlan> => {
     if (typeof id !== 'string' || !id) {
       return Promise.resolve({ action: 'unavailable', reason: 'not-found' })
@@ -134,6 +141,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
     deps.lookedAt(typeof id === 'string' && id ? id : null)
+  })
+  ipc.on(CHANNELS.pagesWaiting, (tabIds: unknown) => {
+    if (Array.isArray(tabIds)) deps.pagesWaiting(tabIds.filter((id) => typeof id === 'string'))
   })
   ipc.handle(CHANNELS.defaultsRead, async (workspacePath: string): Promise<SessionDefaultsRead> => {
     try {

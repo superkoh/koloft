@@ -61,11 +61,12 @@ function live(sessionId: string, tabId: string, title: string): SessionInfo {
   } as SessionInfo
 }
 
-const calls = (sessionId: string): AttentionEvent => ({
+const mark = (sessionId: string, more: Partial<AttentionEvent> = {}): AttentionEvent => ({
   tabId: 'none',
   sessionId,
   kind: 'turn-done',
-  at: 0
+  at: 0,
+  ...more
 })
 
 const action = (label: string): PaletteAction => ({
@@ -77,14 +78,20 @@ const action = (label: string): PaletteAction => ({
 })
 
 describe('command palette: session rows', () => {
-  it('walks the sidebar order — workspaces in order, each parent before its children — and a session that needs you only gets the dot, not a place at the top', () => {
+  it('walks the sidebar order — workspaces in order, each parent before its children — and a session that asks you only gets the dot, one with unseen news the ring and one with seen news nothing, never a place at the top', () => {
     const rows = [
       ws(`${HOME}/a`, [row('a1'), row('a2-child', { parentId: 'a1' }), row('a3')]),
       ws(`${HOME}/b`, [row('b1')])
     ]
-    const items = paletteSessions(rows, [], [], [calls('b1')])
+    const marks = [mark('b1', { kind: 'approval' }), mark('a3'), mark('a1', { seen: true })]
+    const items = paletteSessions(rows, [], [], marks)
     expect(items.map((i) => i.row.id)).toEqual(['a1', 'a2-child', 'a3', 'b1'])
-    expect(items.map((i) => i.calling)).toEqual([false, false, false, true])
+    expect(items.map((i) => i.callingClass)).toEqual([
+      undefined,
+      undefined,
+      'ws-tab-unread just-done',
+      'ws-tab-unread'
+    ])
   })
 
   it('shows the live title of a running session, and the saved one while the live title is still the placeholder', () => {

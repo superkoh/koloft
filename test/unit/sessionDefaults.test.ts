@@ -116,7 +116,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
       resolvePick(
         'agy',
         { model: 'flash', effort: 'low' },
-        { standInForTheVeryHardModel: null, listed: signedIn }
+        { standInForTheStrongestModel: null, listed: signedIn }
       )
     ).toEqual({
       ok: true,

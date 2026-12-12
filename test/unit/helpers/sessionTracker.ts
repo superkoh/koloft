@@ -1,0 +1,125 @@
+import { beforeAll, afterAll, afterEach } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import type { ClaudeSessionInfo as SessionInfo } from '../../../src/agents/claude/main/claudeSessionInfo'
+import { encodeCwd } from '@shared/cwdKey'
+
+export type SessionTracker = import('../../../src/agents/claude/main/sessionTracker').SessionTracker
+export let trackerWiredAsTheAppWiresIt: typeof import('./claudeRunState').trackerWiredAsTheAppWiresIt
+export let runtimeOf: typeof import('./claudeRunState').runtimeOf
+export let scratchpadDirFor: typeof import('../../../src/agents/claude/main/sessionTracker').scratchpadDirFor
+export let classifyUserPrompt: typeof import('../../../src/agents/claude/main/sessionTracker').classifyUserPrompt
+export let transcriptTurns: typeof import('../../../src/agents/claude/main/sessionTracker').transcriptTurns
+export let lastTurnsOfLines: typeof import('../../../src/agents/claude/main/sessionTracker').lastTurnsOfLines
+export let TRANSCRIPT_TAIL_FIRST_READ_BYTES: number
+export let home: string
+export let projectsRoot: string
+export const RELOCATE_SETTLE_STRETCHED_PAST_THE_500MS_FILE_POLL_MS = '2000'
+export const TURN_TEXT_WAIT_SHORTENED_MS = 1500
+export const READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES = '100'
+
+export const trackers: SessionTracker[] = []
+
+export function newTracker(): SessionTracker {
+  const t = trackerWiredAsTheAppWiresIt()
+  trackers.push(t)
+  return t
+}
+
+export function makeWorkspace(files: Record<string, string>): string {
+  const cwd = fs.mkdtempSync(path.join(home, 'ws-'))
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(cwd, rel)
+    fs.mkdirSync(path.dirname(full), { recursive: true })
+    fs.writeFileSync(full, content)
+  }
+  return fs.realpathSync(cwd)
+}
+
+export function writeJsonl(cwd: string, sessionId: string, lines: unknown[]): string {
+  const dir = path.join(projectsRoot, encodeCwd(cwd))
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, sessionId + '.jsonl')
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  return file
+}
+
+export function writeSubagentJsonl(
+  cwd: string,
+  sessionId: string,
+  name: string,
+  lines: unknown[]
+): string {
+  const dir = path.join(projectsRoot, encodeCwd(cwd), sessionId, 'subagents')
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  return file
+}
+
+export const HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS = 15000
+
+export function waitFor(
+  tracker: SessionTracker,
+  pred: (s: SessionInfo) => boolean,
+  timeoutMs = HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+): Promise<SessionInfo> {
+  return new Promise((resolve, reject) => {
+    const done = (s: SessionInfo): void => {
+      clearTimeout(to)
+      tracker.off('update', onUpdate)
+      resolve(s)
+    }
+    const onUpdate = (list: SessionInfo[]): void => {
+      const m = list.find(pred)
+      if (m) done(m)
+    }
+    const to = setTimeout(() => {
+      tracker.off('update', onUpdate)
+      reject(new Error('timed out waiting for session update'))
+    }, timeoutMs)
+    tracker.on('update', onUpdate)
+    const cur = (tracker as unknown as { list(): SessionInfo[] }).list().find(pred)
+    if (cur) done(cur)
+  })
+}
+
+export function repoWithWorktree(name: string): { repo: string; wt: string } {
+  const repo = makeWorkspace({})
+  fs.mkdirSync(path.join(repo, '.git', 'worktrees', name), { recursive: true })
+  const wt = path.join(repo, '.claude', 'worktrees', name)
+  fs.mkdirSync(wt, { recursive: true })
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', name)}\n`)
+  return { repo, wt }
+}
+
+export const SID = '11111111-1111-4111-8111-111111111111'
+
+export function useSessionTrackers(): void {
+  beforeAll(async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-tracker-home-'))
+    process.env.HOME = home
+    process.env.KOLOFT_RELOCATE_SETTLE_MS = RELOCATE_SETTLE_STRETCHED_PAST_THE_500MS_FILE_POLL_MS
+    process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(TURN_TEXT_WAIT_SHORTENED_MS)
+    process.env.KOLOFT_APPEND_READ_CHUNK_BYTES = READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES
+    projectsRoot = path.join(home, '.claude', 'projects')
+    ;({
+      scratchpadDirFor,
+      classifyUserPrompt,
+      transcriptTurns,
+      lastTurnsOfLines,
+      TRANSCRIPT_TAIL_FIRST_READ_BYTES
+    } = await import('../../../src/agents/claude/main/sessionTracker'))
+    ;({ trackerWiredAsTheAppWiresIt, runtimeOf } = await import('./claudeRunState'))
+  })
+  afterAll(async () => {
+    fs.rmSync(home, { recursive: true, force: true })
+    const { app } = await import('electron')
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
+  })
+  afterEach(() => {
+    for (const t of trackers) for (const s of t.list()) t.untrack(s.tabId)
+    trackers.length = 0
+  })
+}

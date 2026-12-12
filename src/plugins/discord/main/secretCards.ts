@@ -12,7 +12,6 @@ const SHORT_TEXT = 1
 const TEXT_INPUT = 4
 const ACTION_ROW = 1
 const LONGEST_SECRET = 4000
-export const A_CARD_REACHES_DISCORD_WITHIN_MS = 60_000
 
 export const PLAIN_TEXT_WARNING =
   '-# What you type shows on your screen as plain text. Koloft passes it on itself: the session never sees it, and it does not stay in this chat.'
@@ -60,7 +59,6 @@ type CardAnswer = { typed: string } | { passed: true } | { ended: 'declined' }
 export interface AsksShownOnCards {
   pendingAsk: (id: string) => CardAsk | undefined
   answerFromElsewhere: (id: string, answer: CardAnswer) => void
-  notShownElsewhere: (id: string) => void
 }
 
 export interface PlacedCard {
@@ -96,12 +94,11 @@ export class SecretCards {
 
   constructor(private d: SecretCardDeps) {}
 
-  asked(id: string, ask: CardAsk): boolean {
-    if (!this.d.cardWanted(ask.tabId)) return false
+  asked(id: string, ask: CardAsk): void {
+    if (!this.d.cardWanted(ask.tabId)) return
     const shown: Shown = { ask }
     this.shown.set(id, shown)
-    void this.placeCard(id, shown)
-    return true
+    void this.placeFirstCard(id, shown)
   }
 
   ended(id: string, how: HowItEnded, ask: CardAsk): void {
@@ -117,8 +114,7 @@ export class SecretCards {
     const shown = [...this.shown]
     this.shown.clear()
     await Promise.all(
-      shown.map(([id, s]) => {
-        this.d.asks.notShownElsewhere(id)
+      shown.map(([, s]) => {
         if (s.footer) return undefined
         s.footer = footer
         return s.placed ? this.editCard(s) : undefined
@@ -126,24 +122,15 @@ export class SecretCards {
     )
   }
 
-  private waiting(id: string): boolean {
-    return this.d.asks.pendingAsk(id) !== undefined
+  onDiscord(tabId: string): 'posted' | undefined {
+    const posted = [...this.shown].some(
+      ([id, s]) => !!s.placed && (this.d.asks.pendingAsk(id) ?? s.ask).tabId === tabId
+    )
+    return posted ? 'posted' : undefined
   }
 
-  private async placeCard(id: string, shown: Shown): Promise<void> {
-    let marked = false
-    const markInKoloft = (): void => {
-      if (!marked) this.d.asks.notShownElsewhere(id)
-      marked = true
-    }
-    const late = setTimeout(markInKoloft, A_CARD_REACHES_DISCORD_WITHIN_MS)
-    let posted = false
-    try {
-      posted = await this.placeFirstCard(id, shown)
-    } finally {
-      clearTimeout(late)
-      if (!posted) markInKoloft()
-    }
+  private waiting(id: string): boolean {
+    return this.d.asks.pendingAsk(id) !== undefined
   }
 
   private placeFirstCard(id: string, shown: Shown): Promise<boolean> {

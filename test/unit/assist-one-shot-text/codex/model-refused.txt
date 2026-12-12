@@ -13,7 +13,7 @@ argv:
   "-m"
   "gpt-6.1-sol"
   "-c"
-  "model_reasoning_effort=\"medium\""
+  "model_reasoning_effort=\"low\""
   "-C"
   "<tmp>"
   "-"

@@ -7,6 +7,10 @@ export function markAttached(tabId: string, attached: boolean): void {
   else tabsThatAttached.delete(tabId)
 }
 
+export function attachedToAnAgentThatKeptRunning(tabId: string): boolean {
+  return tabsThatAttached.has(tabId)
+}
+
 export function agentStartedUnder(tabId: string, carried: string | undefined): string | undefined {
   return tabsThatAttached.has(tabId) ? carried : tabId
 }
