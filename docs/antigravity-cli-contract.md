@@ -1427,6 +1427,33 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
   `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
   "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
+  - **What a skipped or cancelled `ask_question` writes to the transcript, hooks, 7501
+    and the local API** (2026-12-11, agy 1.5.29 darwin arm64 on macOS, a fresh
+    `--gemini_dir` with `WSL_INTEROP=1`, `AGY_CLI_OSC7501=on`, a python pty against a
+    fake Gemini server, one run each):
+    - Skipping every question with Esc (single-select, multi-select, or two questions
+      skipped in turn) writes the `GENERIC` result step as `status: "DONE"` with
+      `content` `"Created At: …\nCompleted At: …\nA1: User Skipped"` (or `A1: User
+      Skipped\nA2: User Skipped`), fires `PostToolUse` with `error: ""` and `result`
+      holding the same `A1: …` text, sends 7501 `working` then `done`, and ends with a
+      normal `Stop` (`terminationReason: "NO_TOOL_CALL"`). `GetCascadeTrajectory` marks
+      each skipped question with `"skipped": true` (whereas typing `"User Skipped"` into
+      "Your answer:" records `"writeInResponse": "User Skipped"` while writing the same
+      `A1: User Skipped` line to the transcript and `PostToolUse.result`).
+    - Skipping only one of two questions writes `A1: Apple\nA2: User Skipped` or
+      `A1: User Skipped\nA2: Large`; pressing Esc inside "Your answer:" and then picking
+      an option writes `A1: Banana`; submitting an empty write-in or an unticked
+      multi-select writes `A1: `.
+    - Cancelling via `HandleCascadeUserInteraction` (`askQuestion: { cancelled: true }`)
+      writes the `GENERIC` step as `status: "ERROR"`, `error: "user cancelled
+      ask_question"`, `content` ending in `"Encountered error in step execution: user
+      cancelled ask_question"`, fires `PostToolUse` with `error: "user cancelled
+      ask_question"` and `result: ""`, and the model still answers and finishes with
+      7501 `done` and `Stop` (`NO_TOOL_CALL`).
+    - Koloft dependent: `TranscriptFollower` marks a turn `cutShort: 'interrupted'` when
+      its last `ask_question` result either is `ERROR` with `"user cancelled
+      ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
+      both local and remote Antigravity tabs stop nudging until the owner speaks again.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
