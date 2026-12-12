@@ -473,8 +473,13 @@ export function agyTrustsTheProjectAndFindsKoloftsNode(
   )
 }
 
-export function servePageOnTarget(lab: SshLab, port: number, html: string): void {
-  const server = `require('http').createServer((q, s) => s.end(${JSON.stringify(html)})).listen(${port}, '127.0.0.1')`
+export function servePageOnTarget(
+  lab: SshLab,
+  port: number,
+  html: string,
+  host = '127.0.0.1'
+): void {
+  const server = `require('http').createServer((q, s) => s.end(${JSON.stringify(html)})).listen(${port}, '${host}')`
   dk(labExec(lab.target, ['node', '-e', server], ['-d', '-u', 'kuser']))
 }
 
