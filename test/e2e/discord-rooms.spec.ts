@@ -11,6 +11,7 @@ import {
   terminalText,
   waitBooted,
   waitConductorStarted,
+  waitRemoteFakeClaudeStartupTurnsEnded,
   picksFor,
   type AgentName
 } from './helpers/p1'
@@ -23,6 +24,7 @@ import {
   installRemoteAgy,
   killFakeRemote,
   machineHome,
+  mirrorProjectsRoot,
   promptContextsOnTheMachine,
   REMOTE_HOST,
   REMOTE_WS_NAME
@@ -419,6 +421,10 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
             timeout: STARTS_AND_ANSWERS_MS
           })
           .toBe('waiting')
+        if (remote && backend === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [
+            session.sessionId
+          ])
         await page.evaluate((id) => window.api.terminal.write(id, 'half written'), session.tabId)
         fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
         const room = await theRoom(fake)
