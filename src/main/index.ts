@@ -3200,6 +3200,8 @@ app.whenReady().then(() => {
     ...tabState,
     asks,
     handOver: handOverNow,
+    turnOver: (tabId) => runtime.turnOver(tabId),
+    ownerTookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
     link,
     download: async (url) => {
       const res = await fetch(url)

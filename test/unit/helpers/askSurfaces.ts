@@ -252,6 +252,8 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      turnOver: (tabId) => this.runtime.turnOver(tabId),
+      ownerTookOver: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {
