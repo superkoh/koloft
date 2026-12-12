@@ -276,25 +276,35 @@ export class SessionRuntime extends EventEmitter<{
     e.closeTimer = undefined
   }
 
-  // CODEX§4
-  private async tryAutoClose(tabId: string, e: RuntimeEntry): Promise<void> {
-    e.closeTimer = undefined
-    const held =
+  private keptAwake(tabId: string, e: RuntimeEntry): boolean {
+    return (
       tabId === this.activeTabId?.() ||
       this.holdsWork(e) ||
       e.failed !== undefined ||
       !!this.heldTabs?.().has(tabId) ||
       !!this.needsUser?.(tabId)
-    if (held) {
+    )
+  }
+
+  // CODEX§4
+  private async tryAutoClose(tabId: string, e: RuntimeEntry): Promise<void> {
+    const timerBeingChecked = e.closeTimer
+    if (this.keptAwake(tabId, e)) {
       this.armClose(tabId, e)
       return
     }
-    const running = await this.workStillRunning(tabId)
-    if (this.entries.get(tabId) !== e || !sleepsFrom(e.status) || e.closeTimer) return
-    if (running) {
+    const running = await this.workStillRunning(tabId).catch(() => true)
+    if (
+      this.entries.get(tabId) !== e ||
+      !sleepsFrom(e.status) ||
+      e.closeTimer !== timerBeingChecked
+    )
+      return
+    if (running || this.keptAwake(tabId, e)) {
       this.armClose(tabId, e)
       return
     }
+    e.closeTimer = undefined
     this.emit('auto-close', { tabId })
   }
 }

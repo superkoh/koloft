@@ -125,6 +125,56 @@ describe('a session left asking goes to sleep only when what it asks need not ke
     asking.forget(TAB)
   })
 
+  it('a same-status update while the half-hour check still asks whether work runs does not put the sleep off by another half hour', async () => {
+    vi.useFakeTimers()
+    const asking = new SessionRuntime()
+    let answer: (running: boolean) => void = () => {}
+    asking.workStillRunning = () => new Promise((resolve) => (answer = resolve))
+    const slept: string[] = []
+    asking.on('auto-close', ({ tabId }) => slept.push(tabId))
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    asking.showDialog(TAB, false)
+    answer(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(slept).toEqual([TAB])
+    asking.forget(TAB)
+  })
+
+  it('background work listed while the half-hour check still asks whether work runs keeps the tab awake', async () => {
+    vi.useFakeTimers()
+    const asking = new SessionRuntime()
+    let answer: (running: boolean) => void = () => {}
+    asking.workStillRunning = () => new Promise((resolve) => (answer = resolve))
+    const slept: string[] = []
+    asking.on('auto-close', ({ tabId }) => slept.push(tabId))
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    asking.setBackground(TAB, [{ id: 'srv', kind: 'server', label: 'dev', state: 'waiting' }])
+    answer(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(slept).toEqual([])
+    asking.forget(TAB)
+  })
+
+  it('a half-hour check that fails to learn whether work runs tries again a half hour later, so the tab still goes to sleep', async () => {
+    vi.useFakeTimers()
+    const asking = new SessionRuntime()
+    let checks = 0
+    asking.workStillRunning = async () => {
+      if (checks++ === 0) throw new Error('ps failed')
+      return false
+    }
+    const slept: string[] = []
+    asking.on('auto-close', ({ tabId }) => slept.push(tabId))
+    asking.recordTurn(TAB, 'input')
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([])
+    await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([TAB])
+    asking.forget(TAB)
+  })
+
   it('a session whose turn stopped on an error does not auto-sleep, keeps its error across idle updates, and sleeps again once a later turn succeeds', async () => {
     vi.useFakeTimers()
     const rt = new SessionRuntime()
