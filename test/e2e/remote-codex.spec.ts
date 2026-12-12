@@ -50,6 +50,7 @@ import {
 import {
   addRemoteWorkspace,
   breakConnection,
+  codexServerAlive as serverAlive,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -134,14 +135,6 @@ function historyListings(env: E2EEnv): number {
     'fake-codex-wire.jsonl'
   ).filter(({ direction, frame }) => direction === 'client' && frame.method === 'thread/list')
     .length
-}
-
-function serverAlive(env: E2EEnv, tabId: string): boolean {
-  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
-    .split('\n')
-    .some(
-      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
-    )
 }
 
 function shellOfTheCodexOnTheMachine(

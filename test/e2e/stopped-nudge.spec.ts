@@ -1585,6 +1585,174 @@ test.describe(() => {
   })
 })
 
+const A_COMMAND_OUTLASTING_THE_CASE = 'sleep 600'
+const WORK_IT_LEAVES_RUNNING: Record<BackendId, string> = {
+  claude: '/bg-monitor 2.1.329',
+  codex: `/bg ${A_COMMAND_OUTLASTING_THE_CASE}`,
+  agy: `/bg ${A_COMMAND_OUTLASTING_THE_CASE}`
+}
+const A_QUIET_COMMAND_IS_NAMED_TO_ITS_SESSION_AFTER_MS = 1_000
+const A_CASE_WITH_OTHER_WORK_TAKES_MS = 300_000
+const AN_EARLIER_TURNS_NOTE_LANDS_WITHIN_MS = LEFT_ALONE_FOR_MS
+
+async function endsTheWorkItLeftRunning(
+  page: Page,
+  tabId: string,
+  backend: BackendId
+): Promise<void> {
+  if (backend === 'claude') return typeInto(page, tabId, '/loop-stop\r')
+  await rowByTab(page, tabId).locator('button.ws-tab-parked[aria-label]').click()
+  await page
+    .locator('.tbu-pop.parked')
+    .getByRole('button', { name: `Stop ${A_COMMAND_OUTLASTING_THE_CASE}` })
+    .click()
+}
+
+const statusOf = async (page: Page, tabId: string) =>
+  (await sessionAsMainSeesIt(page, tabId))?.status
+
+const markAt = async (page: Page, tabId: string): Promise<number> =>
+  (await markOfTab(page, tabId))?.at ?? 0
+
+const waitsOnWorkItLeft = async (page: Page, tabId: string): Promise<boolean> =>
+  !!(await sessionAsMainSeesIt(page, tabId))?.background?.some(
+    (b) => b.kind === 'monitor' || b.kind === 'waiter'
+  )
+
+const HOW_LONG_A_HELPER_WAITS_BEFORE_IT_BINDS = 'fake-claude-delay'
+const A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS = '10000'
+
+async function launchFor(kind: TabKind, env: E2EEnv) {
+  const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+  return { app, page: await app.firstWindow() }
+}
+
+async function isHeldWhileTheOtherWorkRuns(
+  page: Page,
+  env: E2EEnv,
+  tabId: string,
+  sessionId: string
+): Promise<number> {
+  await expect.poll(() => statusOf(page, tabId), { timeout: 60_000 }).toBe('waiting')
+  await page.waitForTimeout(AN_EARLIER_TURNS_NOTE_LANDS_WITHIN_MS)
+  const heldBefore = timesNoted(env, sessionId, 'held: waits-on-other-work')
+  const toldBefore = timesNoted(env, sessionId, 'told to ask the owner')
+  await doesATurnThatEndsAsUsual(page, tabId)
+  await expect
+    .poll(() => timesNoted(env, sessionId, 'held: waits-on-other-work'), {
+      timeout: A_NUDGE_ARRIVES_WITHIN_MS
+    })
+    .toBeGreaterThan(heldBefore)
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(toldBefore)
+  return toldBefore
+}
+
+async function isToldOnceItEnds(env: E2EEnv, sessionId: string, toldBefore: number) {
+  await expect
+    .poll(() => timesNoted(env, sessionId, 'told to ask the owner'), {
+      timeout: A_NUDGE_ARRIVES_WITHIN_MS
+    })
+    .toBeGreaterThan(toldBefore)
+}
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_CASE_WITH_OTHER_WORK_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND) {
+    test(`a ${kindName(kind)} session whose turn ends while background work it left still runs is not told to ask the owner, and is told once that work ends`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_QUIET_COMMAND_IS_NAMED_TO_ITS_SESSION_AFTER_MS)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchFor(kind, env)
+      try {
+        await waitBooted(page)
+        const tabId = kind.remote
+          ? await startRemoteTab(page, env, kind.backend)
+          : await startLocalTab(page, kind.backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+
+        await typeInto(page, tabId, WORK_IT_LEAVES_RUNNING[kind.backend] + '\r')
+        await expect.poll(() => waitsOnWorkItLeft(page, tabId), { timeout: 90_000 }).toBe(true)
+        const toldBefore = await isHeldWhileTheOtherWorkRuns(page, env, tabId, sessionId)
+
+        await endsTheWorkItLeftRunning(page, tabId, kind.backend)
+        await expect.poll(() => waitsOnWorkItLeft(page, tabId), { timeout: 60_000 }).toBe(false)
+        await isToldOnceItEnds(env, sessionId, toldBefore)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    test(`a ${kindName(kind)} session whose turn ends while the session it started still works is not told to ask the owner, and is told once that session stops`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchFor(kind, env)
+      try {
+        await waitBooted(page)
+        const tabId = kind.remote
+          ? await startRemoteTab(page, env, kind.backend)
+          : await startLocalTab(page, kind.backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        const home = kind.remote ? machineHome(env) : env.home
+        await expect.poll(() => statusOf(page, tabId), { timeout: 60_000 }).toBe('waiting')
+        let beforeTheHelpersFirstTurn = await markAt(page, tabId)
+        const helperBindsLate =
+          kind.backend === 'codex'
+            ? path.join(home, HOW_LONG_A_HELPER_WAITS_BEFORE_IT_BINDS)
+            : undefined
+        if (helperBindsLate)
+          fs.writeFileSync(helperBindsLate, A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS)
+
+        expect(
+          await koloftInSession(
+            page,
+            tabId,
+            `session new ${picksFor('claude')} --backend claude -- help me`
+          )
+        ).toBe('0')
+        if (helperBindsLate) {
+          await expect
+            .poll(() => markAt(page, tabId), { timeout: 30_000 })
+            .toBeGreaterThan(beforeTheHelpersFirstTurn)
+          await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
+          beforeTheHelpersFirstTurn = await markAt(page, tabId)
+        }
+        const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
+        await expect(helper).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        if (helperBindsLate) fs.rmSync(helperBindsLate)
+        const helperTab = (await helper.getAttribute('data-tab-id'))!
+        await expect
+          .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
+            timeout: 60_000
+          })
+          .toBe(true)
+        await expect
+          .poll(() => markAt(page, tabId), { timeout: 60_000 })
+          .toBeGreaterThan(beforeTheHelpersFirstTurn)
+        await typeInto(page, helperTab, '/hold\r')
+        await expect.poll(() => statusOf(page, helperTab), { timeout: 60_000 }).toBe('working')
+
+        const toldBefore = await isHeldWhileTheOtherWorkRuns(page, env, tabId, sessionId)
+
+        await typeInto(page, helperTab, '\x1b')
+        await expect.poll(() => statusOf(page, helperTab), { timeout: 60_000 }).not.toBe('working')
+        await isToldOnceItEnds(env, sessionId, toldBefore)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+})
+
 test.describe(() => {
   test.setTimeout(A_REMOTE_CASE_TAKES_MS)
   test.afterEach(({ env }) => killFakeRemote(env))

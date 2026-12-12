@@ -128,6 +128,14 @@ export function rsyncCalls(env: E2EEnv): string[][] {
     })
 }
 
+export function codexServerAlive(env: E2EEnv, tabId: string): boolean {
+  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
+    .split('\n')
+    .some(
+      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
+    )
+}
+
 export function liveTmuxSessions(env: E2EEnv): string[] {
   const dir = path.join(stateDir(env), 'alive')
   if (!fs.existsSync(dir)) return []
