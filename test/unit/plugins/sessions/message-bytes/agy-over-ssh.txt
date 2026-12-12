@@ -216,17 +216,20 @@ const oneCall = {
     '\''UpdateConversationAnnotations'\'',
     { cascadeId, annotations: { title: text }, mergeAnnotations: true }
   ],
-  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }]
+  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }],
+  '\''tasks'\'': () => ['\''ListBackgroundTasks'\'', { cascadeId }]
 }[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
   if (oneCall) {
+    let reply
     try {
       await post(port, '\''GetStatus'\'', {})
-      await post(port, ...oneCall())
-      process.exit(0)
+      reply = await post(port, ...oneCall())
     } catch {
       continue
     }
+    await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
+    process.exit(0)
   }
   let cascadeConfig
   try {

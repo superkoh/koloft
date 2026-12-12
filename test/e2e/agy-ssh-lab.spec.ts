@@ -930,6 +930,56 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  // AGY§13 AGY§16
+  test('E-SSH-A18: of two background commands a REAL agy on the Linux machine left running, the one killed from its /tasks leaves the row at once while the other stays (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    await withLab(
+      env,
+      async ({ page }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        const row = rowOfTab(page, tabId)
+        const running = row.locator('.ws-tab-parked')
+        await runIn(page, centerTerm(page), 'run_command: sleep 900')
+        await expect(running).toHaveText('↻ 1', { timeout: A_TURN_THROUGH_THE_MIRROR_MS * 2 })
+        await runIn(page, centerTerm(page), 'run_command: sleep 901')
+        await expect(running).toHaveText('↻ 2', { timeout: A_TURN_THROUGH_THE_MIRROR_MS * 2 })
+        await expect
+          .poll(async () => (await terminalText(page, tabId)).split(STAND_IN_REPLY).length - 1, {
+            timeout: A_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(2)
+        await page.evaluate((id) => window.api.terminal.write(id, '/tasks\r'), tabId)
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+          .toContain('k Kill Task')
+        await page.evaluate((id) => window.api.terminal.write(id, 'k'), tabId)
+        await expect(running).toHaveText('↻ 1', { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      },
+      (lab) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          TURN_LONGER_THAN_A_MIRROR_PULL_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      }
+    )
+  })
+
   // AGY§16 AGY§29
   test('E-SSH-A12: a REAL agy on the Linux machine, started from ⌘P with the title Assist gave, takes that title in its own list there, and its row keeps it while open, once its tab is closed and after Koloft starts again (downloads agy, spends nothing)', async ({
     env
