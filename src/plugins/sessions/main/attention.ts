@@ -28,6 +28,7 @@ export class AttentionTracker {
   private pending = new Map<string, AttentionEvent>()
   private askKeptThroughWorking = new Set<string>()
   private readonly marksOfLastRun = new Set<AttentionEvent>()
+  private readonly sessionItAttachedTo = new Map<string, string>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
   turnIsItsStarters: (tabId: string) => boolean = () => false
@@ -65,6 +66,8 @@ export class AttentionTracker {
   }
 
   bound(tabId: string, sessionId: string): void {
+    if (this.outlivesKoloft(tabId) && !this.sessionItAttachedTo.has(tabId))
+      this.sessionItAttachedTo.set(tabId, sessionId)
     const carried = this.list().find((e) => e.sessionId === sessionId)
     if (!carried) return
     const askingHere = this.pending.get(tabId)
@@ -145,7 +148,7 @@ export class AttentionTracker {
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
-      const mayAskAgain = itsAskMayStillShow(cur) && this.outlivesKoloft(tabId)
+      const mayAskAgain = itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId, cur.sessionId)
       if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
       else this.askKeptThroughWorking.add(tabId)
       return
@@ -204,9 +207,15 @@ export class AttentionTracker {
 
   asksAgainOnceOpened(tabId: string): boolean {
     const cur = this.pending.get(tabId)
-    if (!cur || cur.kind === 'approval') return false
+    if (!cur || cur.kind === 'approval' || this.itsAgentStillShowsIt(tabId, cur.sessionId))
+      return false
     if (cur.questionOfANudge) return true
-    return !!cur.questionInFull && !cur.stoppedByRestart && !this.outlivesKoloft(tabId)
+    return !!cur.questionInFull && !cur.stoppedByRestart
+  }
+
+  private itsAgentStillShowsIt(tabId: string, sessionId: string | undefined): boolean {
+    if (!this.outlivesKoloft(tabId) || this.asleep(tabId)) return false
+    return (this.sessionItAttachedTo.get(tabId) ?? sessionId) === sessionId
   }
 
   questionToAskAgain(tabId: string): { question?: string; itsOwn: boolean } {
@@ -238,9 +247,14 @@ export class AttentionTracker {
 
   clear(tabId: string, boundTo?: string): void {
     const cur = this.pending.get(tabId)
-    const itsSessionIsToBeAskedAgain =
-      !!boundTo && cur?.sessionId === boundTo && this.asksAgainOnceOpened(tabId)
-    if (!itsSessionIsToBeAskedAgain && !this.asleep(tabId)) this.drop(tabId)
+    const itsSessionStillAsks =
+      !!boundTo &&
+      cur?.sessionId === boundTo &&
+      (this.asksAgainOnceOpened(tabId) ||
+        (cur.kind !== 'approval' &&
+          itsAskMayStillShow(cur) &&
+          this.itsAgentStillShowsIt(tabId, boundTo)))
+    if (!itsSessionStillAsks && !this.asleep(tabId)) this.drop(tabId)
   }
 
   private drop(tabId: string): void {
@@ -252,6 +266,7 @@ export class AttentionTracker {
   }
 
   tabStopping(tabId: string, restarting: boolean): void {
+    this.sessionItAttachedTo.delete(tabId)
     const cur = this.pending.get(tabId)
     const parked = tabId + PARKED_WHILE_ITS_TAB_RESTARTS
     if (!restarting) this.drop(parked)
