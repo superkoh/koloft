@@ -1044,6 +1044,9 @@ move entries: full sweep of all 965 on-disk transcripts plus live probes, 2026-0
   any other path mis-creates a same-named NEW worktree — so "open an existing
   worktree" must cd into its checkout and run bare `claude`, never `-w`. A bare
   `-w` with no name invents a random three-word name.
+- **A `-w` name may hold letters, digits, dots, underscores and dashes** (claude 2.1.340
+  and 2.1.346 for macOS, read 2026-12-11 from each binary with `rg -a`: the refusal "each "/"-separated segment
+  must be non-empty and contain only letters, digits, dots, underscores, and dashes").
 - **`-w` copies the files `.worktreeinclude` names into a NEW worktree; nothing else
   does.** The file sits at the repo root and holds `.gitignore`-style patterns (blank
   lines and `#` lines skipped); a file is copied only when it matches a pattern AND git
