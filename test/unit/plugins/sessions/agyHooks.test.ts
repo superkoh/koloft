@@ -276,6 +276,13 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     hook('Stop', { conversationId: C1 }, env)
     expect(ephemeral(transcriptWith('look around'))).toMatch(/^The user's latest/)
 
+    // AGY§22
+    fs.writeFileSync(notice, noticeLine('(From Koloft:) origin/main moved.'))
+    expect(
+      hook('Stop', { conversationId: C1, terminationReason: 'ERROR', error: '429 limit' }, env)
+    ).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
+
     fs.writeFileSync(notice, noticeLine('(From Koloft:) main moved.'))
     expect(ephemeral(path.join(dir, 'missing.jsonl'))).toBe('(From Koloft:) main moved.\n\n')
     const nextTurn = hook(

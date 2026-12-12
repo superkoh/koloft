@@ -2,6 +2,7 @@ import type { PendingAsk } from '@core/agent/ask'
 import type { SessionStatus } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import {
+  askTheOwnerAboutNotClosing,
   askTheOwnerWhatIsNext,
   askYourQuestionAgain,
   reportToYourStarter
@@ -10,15 +11,18 @@ import {
 export const NUDGED_AFTER_QUIET_MS = 5_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
 const A_CLOSED_DIALOG = ''
+const NUDGED_AT_MOST_WITHOUT_DOING_IT = 2
 
 export type Nudge =
   | { ask: 'the-owner' }
+  | { ask: 'about-not-closing'; why: string }
   | { ask: 'again'; question?: string }
   | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
   koloftsOwn: boolean
   closesItselfWhenDone: boolean
+  notClosedBecause?: string
   replyWentElsewhere: boolean
   replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
@@ -41,26 +45,37 @@ function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   return null
 }
 
-function nudgeFor(s: StoppedSession): Nudge {
-  return s.openStarter
-    ? { report: 'to-its-starter', starterSessionId: s.openStarter }
-    : { ask: 'the-owner' }
+const mayChangeLater = (why: WhyNotNudged): boolean =>
+  why === 'its-reply-went-to-its-open-starter' || why === 'closes-itself-when-done'
+
+function nudgeFor(s: StoppedSession, alreadyToldNotClosed?: string): Nudge {
+  if (s.openStarter) return { report: 'to-its-starter', starterSessionId: s.openStarter }
+  if (s.notClosedBecause && s.notClosedBecause !== alreadyToldNotClosed)
+    return { ask: 'about-not-closing', why: s.notClosedBecause }
+  return { ask: 'the-owner' }
 }
 
-const whatWasTold = (nudge: Nudge): string =>
-  'ask' in nudge ? 'told to ask the owner' : 'told to report to its starter'
+const whatWasTold = (nudge: Nudge): string => {
+  if (!('ask' in nudge)) return 'told to report to its starter'
+  if (nudge.ask === 'about-not-closing')
+    return `told to ask the owner about not closing: ${nudge.why}`
+  return 'told to ask the owner'
+}
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
-  return nudge.ask === 'again'
-    ? askYourQuestionAgain(questionTool, nudge.question)
-    : askTheOwnerWhatIsNext(questionTool)
+  if (nudge.ask === 'again') return askYourQuestionAgain(questionTool, nudge.question)
+  if (nudge.ask === 'about-not-closing') return askTheOwnerAboutNotClosing(questionTool, nudge.why)
+  return askTheOwnerWhatIsNext(questionTool)
 }
 
 export interface StoppedNudgeDeps {
   now(): number
   quietMs: number
   statusOf(tabId: string): SessionStatus | undefined
+  sessionIdOf(tabId: string): string | undefined
+  alreadyAsking(tabId: string): boolean
+  onOwedChanged(sessionIds: string[]): void
   ownerHasUnsentWords(tabId: string): boolean
   ownerSentAPromptAt(tabId: string): number | undefined
   koloftSpokeToItAt(tabId: string): number | undefined
@@ -76,31 +91,119 @@ export class StoppedNudge {
   private toldAt = new Map<string, number>()
   private startedByANudge = new Set<string>()
   private askedInItsTurn = new Set<string>()
-  private workedAfterAnyQuestion = new Set<string>()
+  private workedInItsTurn = new Set<string>()
   private toldToReport = new Set<string>()
+  private toldToAskAgain = new Set<string>()
+  private reportedInItsTurn = new Set<string>()
+  private nudgedWithoutDoingIt = new Map<string, number>()
   private itsAskIsANudges = new Map<string, boolean>()
   private turnSeen = new Set<string>()
   private toldToAskItsOwnAgain = new Set<string>()
   private openDialogReadYet = new Map<string, boolean>()
   private questionOfItsTurn = new Map<string, string>()
   private lastNoted = new Map<string, string>()
-  private waitsForItsStarterToGo = new Set<string>()
+  private lookedAtOncePerWait = new Set<string>()
+  private waitedOnOtherWork = new Set<string>()
+  private toldNotClosed = new Map<string, string>()
+  private owedSessions = new Set<string>()
+  private owedOfLastRun = new Set<string>()
+  private sessionByTab = new Map<string, string>()
+  private awaitingQuietOnBind = new Set<string>()
+  private closedQuestionForAMessage = new Set<string>()
 
-  constructor(private readonly d: StoppedNudgeDeps) {}
+  constructor(
+    private readonly d: StoppedNudgeDeps,
+    lastRunOwed: Iterable<string> = []
+  ) {
+    for (const id of lastRunOwed) {
+      this.owedSessions.add(id)
+      this.owedOfLastRun.add(id)
+    }
+  }
+
+  private sessionOf(tabId: string): string | undefined {
+    const cached = this.sessionByTab.get(tabId)
+    if (cached) return cached
+    const id = this.d.sessionIdOf(tabId)
+    if (id) this.sessionByTab.set(tabId, id)
+    return id
+  }
+
+  private owe(sessionId: string | undefined): void {
+    if (!sessionId) return
+    const added = !this.owedSessions.has(sessionId)
+    this.owedSessions.add(sessionId)
+    this.owedOfLastRun.delete(sessionId)
+    if (added) this.d.onOwedChanged([...this.owedSessions])
+  }
+
+  private clearOwed(sessionId: string | undefined): void {
+    if (!sessionId) return
+    this.owedOfLastRun.delete(sessionId)
+    if (this.owedSessions.delete(sessionId)) this.d.onOwedChanged([...this.owedSessions])
+  }
+
+  private clearOwedForTab(tabId: string): void {
+    if (!this.owedSessions.size) return
+    this.clearOwed(this.sessionOf(tabId))
+  }
+
+  private resumeOwed(tabId: string, sessionId: string | undefined): void {
+    if (!sessionId || !this.owedSessions.has(sessionId)) return
+    if (this.quietSince.has(tabId) || this.toldJustNow(tabId) || this.startedByANudge.has(tabId))
+      return
+    if (this.d.alreadyAsking(tabId)) return this.clearOwed(sessionId)
+    const why = whyNotNudged(this.d.stopped(tabId))
+    if (why && !mayChangeLater(why)) return this.clearOwed(sessionId)
+    const status = this.d.statusOf(tabId)
+    if (status !== 'waiting' && status !== 'idle') {
+      this.awaitingQuietOnBind.add(tabId)
+      return
+    }
+    this.awaitingQuietOnBind.delete(tabId)
+    this.quietSince.set(tabId, this.d.now())
+    this.d.note(tabId, 'woke without having asked')
+  }
+
+  private resetTab(tabId: string): void {
+    this.noLongerOnTheList(tabId)
+    this.awaitingQuietOnBind.delete(tabId)
+    this.toldAt.delete(tabId)
+    this.startedByANudge.delete(tabId)
+    this.askedInItsTurn.delete(tabId)
+    this.workedInItsTurn.delete(tabId)
+    this.toldToReport.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
+    this.reportedInItsTurn.delete(tabId)
+    this.nudgedWithoutDoingIt.delete(tabId)
+    this.itsAskIsANudges.delete(tabId)
+    this.turnSeen.delete(tabId)
+    this.toldToAskItsOwnAgain.delete(tabId)
+    this.questionOfItsTurn.delete(tabId)
+    this.openDialogReadYet.delete(tabId)
+    this.toldNotClosed.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
+  }
 
   turnStarted(tabId: string): void {
     this.noLongerOnTheList(tabId)
+    this.awaitingQuietOnBind.delete(tabId)
     this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.questionOfItsTurn.delete(tabId)
-    this.workedAfterAnyQuestion.delete(tabId)
+    this.workedInItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
     this.startedByANudge.delete(tabId)
     this.toldToReport.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
+    this.reportedInItsTurn.delete(tabId)
+    this.nudgedWithoutDoingIt.delete(tabId)
+    this.clearOwedForTab(tabId)
   }
 
   private wentOnAfterItsQuestion(tabId: string): boolean {
@@ -122,7 +225,8 @@ export class StoppedNudge {
 
   private noLongerOnTheList(tabId: string): void {
     this.quietSince.delete(tabId)
-    this.waitsForItsStarterToGo.delete(tabId)
+    this.lookedAtOncePerWait.delete(tabId)
+    this.waitedOnOtherWork.delete(tabId)
     this.lastNoted.delete(tabId)
   }
 
@@ -139,7 +243,9 @@ export class StoppedNudge {
   dialogOpened(tabId: string): void {
     this.openDialogReadYet.set(tabId, false)
     this.askedInItsTurn.add(tabId)
-    this.workedAfterAnyQuestion.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
+    this.awaitingQuietOnBind.delete(tabId)
+    this.clearOwedForTab(tabId)
   }
 
   dialogShows(tabId: string, ask: PendingAsk): boolean | undefined {
@@ -169,15 +275,11 @@ export class StoppedNudge {
   }
 
   didSomething(tabId: string): void {
-    this.workedAfterAnyQuestion.add(tabId)
+    this.workedInItsTurn.add(tabId)
   }
 
-  private askedForANudgeAndThenOnlyTalked(tabId: string): boolean {
-    return (
-      this.startedByANudge.has(tabId) &&
-      this.askedInItsTurn.has(tabId) &&
-      !this.workedAfterAnyQuestion.has(tabId)
-    )
+  reportedToStarter(tabId: string): void {
+    this.reportedInItsTurn.add(tabId)
   }
 
   inANudgedTurn(tabId: string): boolean {
@@ -186,7 +288,7 @@ export class StoppedNudge {
 
   onlyAnswersANudge(tabId: string): boolean {
     if (!this.startedByANudge.has(tabId) || this.askedInItsTurn.has(tabId)) return false
-    return this.toldToReport.has(tabId) || !this.workedAfterAnyQuestion.has(tabId)
+    return this.toldToReport.has(tabId) || !this.workedInItsTurn.has(tabId)
   }
 
   turnEnded(
@@ -197,19 +299,103 @@ export class StoppedNudge {
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
-    const reportedForANudge = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
+    const inNudgedReportTurn = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
+    const reported = this.reportedInItsTurn.delete(tabId)
     this.noLongerOnTheList(tabId)
-    if (turn.cutShort || endedAfterTheNextBegan || onlyAnsweredANudge || reportedForANudge) {
-      const why = turn.cutShort
-        ? `its-turn-was-${turn.cutShort}`
-        : endedAfterTheNextBegan
-          ? 'its-turn-ended-after-the-next-began'
-          : onlyAnsweredANudge
-            ? 'it-answered-a-nudge-without-asking'
-            : 'it-reported-to-its-starter'
+    this.awaitingQuietOnBind.delete(tabId)
+    const closedByKoloft = this.closedQuestionForAMessage.delete(tabId)
+    const cutShort = closedByKoloft && turn.cutShort === 'interrupted' ? undefined : turn.cutShort
+    if (cutShort || endedAfterTheNextBegan) {
+      this.nudgedWithoutDoingIt.delete(tabId)
+      if (!endedAfterTheNextBegan) this.clearOwedForTab(tabId)
+      const why = cutShort ? `its-turn-was-${cutShort}` : 'its-turn-ended-after-the-next-began'
       this.d.note(tabId, `not told: ${why}`)
-    } else this.quietSince.set(tabId, this.d.now())
+      return { onlyAnsweredANudge }
+    }
+    if (inNudgedReportTurn && reported) {
+      this.nudgedWithoutDoingIt.delete(tabId)
+      this.clearOwedForTab(tabId)
+      this.d.note(tabId, 'not told: it-reported-to-its-starter')
+      return { onlyAnsweredANudge }
+    }
+    if (inNudgedReportTurn || onlyAnsweredANudge) {
+      if (this.toldToAskAgain.has(tabId)) {
+        this.nudgedWithoutDoingIt.delete(tabId)
+        this.clearOwedForTab(tabId)
+        this.d.note(tabId, 'not told: it-answered-a-nudge-without-asking')
+        return { onlyAnsweredANudge }
+      }
+      const tries = (this.nudgedWithoutDoingIt.get(tabId) ?? 0) + 1
+      if (tries >= NUDGED_AT_MOST_WITHOUT_DOING_IT) {
+        this.nudgedWithoutDoingIt.delete(tabId)
+        this.clearOwedForTab(tabId)
+        this.d.note(
+          tabId,
+          `not told: ${
+            inNudgedReportTurn
+              ? 'it-answered-a-nudge-without-reporting'
+              : 'it-answered-a-nudge-without-asking'
+          }`
+        )
+        return { onlyAnsweredANudge }
+      }
+      this.nudgedWithoutDoingIt.set(tabId, tries)
+    } else {
+      this.nudgedWithoutDoingIt.delete(tabId)
+    }
+    this.quietSince.set(tabId, this.d.now())
+    this.owe(this.sessionOf(tabId))
     return { onlyAnsweredANudge }
+  }
+
+  settleOwed(tabId: string): void {
+    if (!this.quietSince.has(tabId)) return
+    const why = whyNotNudged(this.d.stopped(tabId))
+    if (why && !mayChangeLater(why)) this.clearOwedForTab(tabId)
+  }
+
+  sessionBound(tabId: string, sessionId: string): void {
+    const prev = this.sessionByTab.get(tabId)
+    this.sessionByTab.set(tabId, sessionId)
+    if (prev && prev !== sessionId) {
+      this.resetTab(tabId)
+      this.clearOwed(prev)
+      this.resumeOwed(tabId, sessionId)
+      return
+    }
+    if (prev === sessionId) return
+    if (this.quietSince.has(tabId)) this.owe(sessionId)
+    else this.resumeOwed(tabId, sessionId)
+  }
+
+  becameQuiet(tabId: string): void {
+    if (!this.awaitingQuietOnBind.delete(tabId)) return
+    this.resumeOwed(tabId, this.sessionOf(tabId))
+  }
+
+  ownerTookOver(tabId: string, sessionId?: string): void {
+    if (sessionId) this.sessionByTab.set(tabId, sessionId)
+    this.noLongerOnTheList(tabId)
+    this.awaitingQuietOnBind.delete(tabId)
+    this.clearOwed(sessionId ?? this.sessionOf(tabId))
+  }
+
+  forgetSession(sessionId: string): void {
+    this.clearOwed(sessionId)
+  }
+
+  owedList(): string[] {
+    return [...this.owedSessions]
+  }
+
+  forgetLastRunGone(stillThere: (sessionId: string) => boolean): void {
+    let changed = false
+    for (const id of [...this.owedOfLastRun]) {
+      if (stillThere(id)) continue
+      this.owedOfLastRun.delete(id)
+      if (this.owedSessions.delete(id)) changed = true
+    }
+    if (changed) this.d.onOwedChanged([...this.owedSessions])
   }
 
   questionClosedForAMessage(tabId: string): void {
@@ -218,12 +404,17 @@ export class StoppedNudge {
     this.askedInItsTurn.delete(tabId)
     this.questionOfItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
+    this.toldToAskAgain.delete(tabId)
+    this.reportedInItsTurn.delete(tabId)
+    this.nudgedWithoutDoingIt.delete(tabId)
+    this.closedQuestionForAMessage.add(tabId)
     this.d.note(tabId, 'its question was closed for a message')
   }
 
   leftWithoutItsQuestion(tabId: string): void {
     this.d.note(tabId, 'the message its question was closed for did not arrive')
     this.quietSince.set(tabId, this.d.now())
+    this.owe(this.sessionOf(tabId))
   }
 
   willNudge(tabId: string): boolean {
@@ -231,18 +422,15 @@ export class StoppedNudge {
     return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
   }
 
-  forget(tabId: string): void {
-    this.noLongerOnTheList(tabId)
-    this.toldAt.delete(tabId)
-    this.startedByANudge.delete(tabId)
-    this.askedInItsTurn.delete(tabId)
-    this.workedAfterAnyQuestion.delete(tabId)
-    this.toldToReport.delete(tabId)
-    this.itsAskIsANudges.delete(tabId)
-    this.turnSeen.delete(tabId)
-    this.toldToAskItsOwnAgain.delete(tabId)
-    this.questionOfItsTurn.delete(tabId)
-    this.openDialogReadYet.delete(tabId)
+  waitedBeforeNudge(tabId: string): boolean {
+    return this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)
+  }
+
+  forget(tabId: string, dropOwed = false): void {
+    const sessionId = dropOwed ? this.sessionByTab.get(tabId) : undefined
+    this.resetTab(tabId)
+    this.sessionByTab.delete(tabId)
+    if (dropOwed) this.clearOwed(sessionId)
   }
 
   private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
@@ -254,10 +442,15 @@ export class StoppedNudge {
   }
 
   check(): void {
+    for (const tabId of [...this.awaitingQuietOnBind]) {
+      const status = this.d.statusOf(tabId)
+      if (status !== 'waiting' && status !== 'idle') continue
+      this.awaitingQuietOnBind.delete(tabId)
+      this.resumeOwed(tabId, this.sessionOf(tabId))
+    }
     const now = this.d.now()
     for (const [tabId, since] of this.quietSince) {
-      const itsStarterIsLookedAtOncePerWait = this.waitsForItsStarterToGo.has(tabId)
-      if (itsStarterIsLookedAtOncePerWait && now - since < this.d.quietMs) continue
+      if (this.lookedAtOncePerWait.has(tabId) && now - since < this.d.quietMs) continue
       const status = this.d.statusOf(tabId)
       if (status === undefined) {
         this.noLongerOnTheList(tabId)
@@ -265,6 +458,8 @@ export class StoppedNudge {
       }
       const held = this.whyHeld(tabId, status)
       if (held) {
+        if (held === 'waits-on-other-work') this.waitedOnOtherWork.add(tabId)
+        this.lookedAtOncePerWait.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `held: ${held}`)
         continue
@@ -276,19 +471,21 @@ export class StoppedNudge {
       )
       if (now - leftAloneSince < this.d.quietMs) continue
       const stopped = this.d.stopped(tabId)
-      const why = this.whyNotNudgedNow(tabId, stopped)
-      if (why === 'its-reply-went-to-its-open-starter') {
-        this.waitsForItsStarterToGo.add(tabId)
+      const why = whyNotNudged(stopped)
+      if (why && mayChangeLater(why)) {
+        this.lookedAtOncePerWait.add(tabId)
+        this.waitedOnOtherWork.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `not told: ${why}`)
         continue
       }
       this.noLongerOnTheList(tabId)
       if (why) {
+        this.clearOwedForTab(tabId)
         this.d.note(tabId, `not told: ${why}`)
         continue
       }
-      const nudge = nudgeFor(stopped)
+      const nudge = nudgeFor(stopped, this.alreadyToldNotClosed(tabId))
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
@@ -302,30 +499,39 @@ export class StoppedNudge {
     this.d.note(tabId, what)
   }
 
-  private whyNotNudgedNow(
-    tabId: string,
-    stopped: StoppedSession
-  ): WhyNotNudged | 'it-asked-and-the-owner-only-talked' | null {
-    if (this.askedForANudgeAndThenOnlyTalked(tabId)) return 'it-asked-and-the-owner-only-talked'
-    return whyNotNudged(stopped)
+  private alreadyToldNotClosed(tabId: string): string | undefined {
+    return this.nudgedWithoutDoingIt.has(tabId) ? undefined : this.toldNotClosed.get(tabId)
   }
 
   private nudgeOf(tabId: string): Nudge | null {
     const stopped = this.d.stopped(tabId)
-    return this.whyNotNudgedNow(tabId, stopped) ? null : nudgeFor(stopped)
+    return whyNotNudged(stopped) ? null : nudgeFor(stopped, this.alreadyToldNotClosed(tabId))
   }
 
   private tell(tabId: string, nudge: Nudge): Promise<boolean> {
     const at = this.d.now()
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldAt.set(tabId, at)
+    this.closedQuestionForAMessage.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.questionOfItsTurn.delete(tabId)
-    this.workedAfterAnyQuestion.delete(tabId)
+    this.workedInItsTurn.delete(tabId)
+    this.reportedInItsTurn.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
+    if ('ask' in nudge && nudge.ask === 'again') this.toldToAskAgain.add(tabId)
+    else this.toldToAskAgain.delete(tabId)
+    const isAboutNotClosing = 'ask' in nudge && nudge.ask === 'about-not-closing'
+    const prevNotClosed = this.toldNotClosed.get(tabId)
+    if (isAboutNotClosing) this.toldNotClosed.set(tabId, nudge.why)
     const notTold = (): false => {
-      if (this.toldAt.get(tabId) === at) this.toldAt.delete(tabId)
+      if (this.toldAt.get(tabId) === at) {
+        this.toldAt.delete(tabId)
+        if (isAboutNotClosing) {
+          if (prevNotClosed === undefined) this.toldNotClosed.delete(tabId)
+          else this.toldNotClosed.set(tabId, prevNotClosed)
+        }
+      }
       return false
     }
     return this.d.tell(tabId, nudge).then((told) => told || notTold(), notTold)

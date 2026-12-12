@@ -707,7 +707,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
-      else if (!text.includes('hold')) setTimeout(() => complete(thread, turn), 120)
+      else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
+        setTimeout(() => complete(thread, turn), 120)
     }
     return (line) => {
       let frame

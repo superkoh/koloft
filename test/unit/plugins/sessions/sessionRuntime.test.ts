@@ -124,4 +124,27 @@ describe('a session left asking goes to sleep only when what it asks need not ke
     expect(slept).toEqual([TAB])
     asking.forget(TAB)
   })
+
+  it('a session whose turn stopped on an error does not auto-sleep, keeps its error across idle updates, and sleeps again once a later turn succeeds', async () => {
+    vi.useFakeTimers()
+    const rt = new SessionRuntime()
+    const slept: string[] = []
+    rt.on('auto-close', ({ tabId }) => slept.push(tabId))
+    rt.recordTurn(TAB, 'working')
+    rt.recordTurn(TAB, 'ended', false, '429 rate limit')
+    expect(rt.failedTurn(TAB)).toBe('429 rate limit')
+
+    rt.recordTurn(TAB, 'ended')
+    expect(rt.failedTurn(TAB)).toBe('429 rate limit')
+
+    await vi.advanceTimersByTimeAsync(3 * HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([])
+
+    rt.recordTurn(TAB, 'working')
+    expect(rt.failedTurn(TAB)).toBeUndefined()
+    rt.recordTurn(TAB, 'ended')
+    await vi.advanceTimersByTimeAsync(2 * HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([TAB])
+    rt.forget(TAB)
+  })
 })

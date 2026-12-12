@@ -47,8 +47,8 @@ export function NotificationsPane(): JSX.Element {
       </div>
       <div className="set-row">
         <div className="set-lab">
-          <b>Session exited unexpectedly</b>
-          <small>A session died without a graceful goodbye.</small>
+          <b>Session failed or exited</b>
+          <small>A turn stopped on an error, or a session died without a graceful goodbye.</small>
         </div>
         <Switch checked={settings.notifyExited} onChange={(on) => update({ notifyExited: on })} />
       </div>
