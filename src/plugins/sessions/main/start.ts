@@ -1,4 +1,4 @@
-import type { MadeLater } from '@core/moment'
+import type { MadeLater, Turn } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
 import * as appHelpers from './appHelpers'
 import { AttentionTracker, type SavedMark } from './attention'
@@ -57,7 +57,7 @@ export interface SessionsStartDeps {
   sessionSync: SessionSyncDeps
   attention: AttentionDeps
   session: SessionVerbDeps
-  eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies'>
+  eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies' | 'lastReplyOf'>
   commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session'>
   eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge' | 'replies'>
   channels: Omit<ChannelDeps, 'instructionAsks' | 'backends'>
@@ -87,7 +87,15 @@ export const start: PluginStart<
     }
 > = ({ commands, moments, ipc }, d) => {
   const runtime = Object.assign(new SessionRuntime(), d.runtime)
-  const sessionBackends = Object.assign(new SessionBackends(d.backendLifecycle), d.backendHooks)
+  const lastReplyByTurn = new WeakMap<Turn, string>()
+  const lifecycle: SessionLifecycle = {
+    ...d.backendLifecycle,
+    turnEnded: (tabId, turn, endedAfterTheNextBegan, lastReply) => {
+      if (lastReply !== undefined) lastReplyByTurn.set(turn, lastReply)
+      d.backendLifecycle.turnEnded(tabId, turn, endedAfterTheNextBegan, lastReply)
+    }
+  }
+  const sessionBackends = Object.assign(new SessionBackends(lifecycle), d.backendHooks)
   wireRunState(runtime, sessionBackends)
   const startedSessions = new StartedSessions(d.startedSessionsFile)
   const nudge = new StoppedNudge(d.nudge, d.nudge.lastRunOwed)
@@ -110,6 +118,7 @@ export const start: PluginStart<
   const turnsTaken = followEachTurn(moments, {
     ...d.eachTurn,
     replies: sessionCommand,
+    lastReplyOf: (turn) => lastReplyByTurn.get(turn),
     slash,
     asks: asksBuilt
   })

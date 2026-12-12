@@ -138,7 +138,12 @@ function harness(
     tabId: string,
     reply: string,
     said?: string,
-    extra?: { cutShort?: 'failed'; error?: string; endedAfterTheNextBegan?: boolean }
+    extra?: {
+      cutShort?: 'failed'
+      error?: string
+      endedAfterTheNextBegan?: boolean
+      lastReply?: string
+    }
   ) => boolean
   turnStopped: (tabId: string) => void
   stopWaiting: (tabId: string) => void
@@ -339,7 +344,8 @@ function harness(
           ...(extra?.cutShort && { cutShort: extra.cutShort }),
           ...(extra?.error && { error: extra.error })
         },
-        extra?.endedAfterTheNextBegan
+        extra?.endedAfterTheNextBegan,
+        extra?.lastReply
       ),
     turnStopped: inner.turnStopped,
     stopWaiting: inner.stopWaiting,
@@ -1845,6 +1851,171 @@ describe('koloft session send', () => {
       expect(delivered()[0]).toContain('done')
       expect(delivered()[0]).not.toContain('All done.')
     }
+  })
+
+  it('hands a child session’s starter only the last spoken segment of the turn, keeps failed-turn error reasons, single-paragraph turns and empty-turn fallback, and leaves non-starter consumers with the full turn reply', async () => {
+    const childKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
+    ]
+    for (const kind of childKinds) {
+      const ws = kind.remote ? 'ssh://box/work/app' : WS
+      const all = [
+        session('me', 'claude', { title: 'Lead', cwd: WS }),
+        session('new-tab', kind.backend, {
+          title: 'Check docs',
+          cwd: ws,
+          ...(kind.remote && { host: 'ssh', remote: kind.remote })
+        })
+      ]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+      })
+      await h.verb(['new', '--backend', kind.backend, ...PICKED, '--', 'find it'], from('me'))
+      expect(
+        h.turnEnded(
+          'new-tab',
+          'Reading files...\n\nRunning tests...\n\nAll done.\n\nDetails.',
+          undefined,
+          {
+            lastReply: 'All done.\n\nDetails.'
+          }
+        )
+      ).toBe(true)
+      await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+      expect(h.lines[0].line).toContain('All done.\\n\\nDetails.')
+      expect(h.lines[0].line).not.toContain('Reading files...')
+      expect(h.lines[0].line).not.toContain('Running tests...')
+    }
+
+    const closedStarterRow = row('me-session', { running: true })
+    const closedAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const hClosed = harness(closedAll, {}, [], {
+      sidebar: sidebar([[WS, [closedStarterRow]]])
+    })
+    await hClosed.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    closedAll[0] = { ...closedAll[0], alive: false }
+    closedStarterRow.running = false
+    expect(
+      hClosed.turnEnded('new-tab', 'Working on it...\n\nFinal answer.', undefined, {
+        lastReply: 'Final answer.'
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(hClosed.lines).toHaveLength(1))
+    expect(hClosed.lines[0].line).toContain('Final answer.')
+    expect(hClosed.lines[0].line).not.toContain('Working on it...')
+
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      h.turnEnded('new-tab', 'Single paragraph.', undefined, { lastReply: 'Single paragraph.' })
+    ).toBe(true)
+    expect(h.turnEnded('new-tab', 'Step 1.\n\nStep 2.', undefined, { lastReply: 'Step 2.' })).toBe(
+      true
+    )
+    expect(h.turnEnded('new-tab', '', undefined, { lastReply: '' })).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Checking logs...\n\nHalfway there.', undefined, {
+        cutShort: 'failed',
+        error: 'Error 500: internal',
+        lastReply: 'Halfway there.'
+      })
+    ).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Checking logs...\n\nAPI Error: 429', undefined, {
+        cutShort: 'failed',
+        error: 'API Error: 429',
+        lastReply: 'API Error: 429'
+      })
+    ).toBe(true)
+    expect(
+      h.turnEnded('new-tab', '', undefined, {
+        cutShort: 'failed',
+        error: 'Error 503',
+        lastReply: ''
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(6))
+    expect(h.lines[0].line).toContain('Single paragraph.')
+    expect(h.lines[1].line).toContain('Step 2.')
+    expect(h.lines[1].line).not.toContain('Step 1.')
+    expect(h.lines[2].line).toContain('(It ended its turn without a reply.)')
+    expect(h.lines[3].line).toContain('Halfway there.\\n\\nTurn failed: Error 500: internal')
+    expect(h.lines[3].line).not.toContain('Checking logs...')
+    expect(h.lines[4].line).toContain('Turn failed: API Error: 429')
+    expect(h.lines[4].line).not.toContain('Checking logs...')
+    expect(h.lines[5].line).toContain('Turn failed: Error 503')
+
+    const butlerAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('other', 'claude', { title: 'Unrelated' }),
+      session('new-tab', 'claude', { title: 'Helper', cwd: BUTLER_FOLDER })
+    ]
+    const hButler = harness(butlerAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([[WS, [row('other-session', { running: true })]]])
+    })
+    await hButler.startHelper(butlerAll[0], {
+      prompt: 'Check status',
+      name: 'Helper',
+      ownerWords: 'Check status',
+      backend: 'claude'
+    })
+    expect(
+      hButler.turnEnded('new-tab', 'Looking...\n\nHelper done.', undefined, {
+        lastReply: 'Helper done.'
+      })
+    ).toBe(true)
+    expect((await hButler.verb(['send', 'other-session', 'update?'], from('butler'))).exit).toBe(0)
+    expect(
+      hButler.turnEnded('other', 'Checking...\n\nFull unrelated reply.', ownerSays('update?'), {
+        lastReply: 'Full unrelated reply.'
+      })
+    ).toBe(true)
+    const inboxReplies: string[] = []
+    await hButler.startForReply(
+      undefined,
+      { workspace: WS, task: 'Run from inbox' },
+      'default',
+      (reply) => inboxReplies.push(reply)
+    )
+    expect(
+      hButler.turnEnded('new-tab', 'Inbox progress...\n\nInbox done.', undefined, {
+        lastReply: 'Inbox done.'
+      })
+    ).toBe(true)
+    await vi.waitFor(() =>
+      expect(hButler.lines.filter((l) => l.tabId === 'butler')).toHaveLength(2)
+    )
+    const toButler = hButler.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+    expect(toButler[0]).toContain('Helper done.')
+    expect(toButler[0]).not.toContain('Looking...')
+    expect(toButler[1]).toContain('Checking...\\n\\nFull unrelated reply.')
+    expect(inboxReplies).toEqual(['Inbox progress...\n\nInbox done.'])
   })
 
   it('reporting to an open starter marks the child as having reported whether sent via koloft session send or SendMessage, while sending to another session or failing validation does not', async () => {

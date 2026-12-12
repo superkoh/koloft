@@ -47,21 +47,54 @@ export function formatFailedTurnReply(
 
 export const MAX_READ_TURNS = 20
 
+export class ReplyTails {
+  private states = new WeakMap<Turn, { afterTool: string; lastNonEmpty: string }>()
+
+  spoke(turn: Turn, text: string): void {
+    if (!text.trim()) return
+    const state = this.states.get(turn) ?? { afterTool: '', lastNonEmpty: '' }
+    state.afterTool = state.afterTool ? `${state.afterTool}\n\n${text}` : text
+    state.lastNonEmpty = state.afterTool
+    this.states.set(turn, state)
+  }
+
+  toolUsed(turn: Turn): void {
+    const state = this.states.get(turn)
+    if (state) state.afterTool = ''
+  }
+
+  lastReply(turn: Turn): string {
+    const state = this.states.get(turn)
+    return state ? state.afterTool || state.lastNonEmpty : ''
+  }
+}
+
 export class TurnLog {
   private turns: Turn[] = []
   private ended = new WeakSet<Turn>()
+  private tails = new ReplyTails()
 
-  add(line: SaidLine, joinsOpenTurn = false): void {
+  add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
     const open = this.open()
     if (line.who === 'assistant') {
       const turn = open ?? this.start()
       turn.reply = turn.reply ? `${turn.reply}\n\n${line.text}` : line.text
+      if (recordTail) this.tails.spoke(turn, line.text)
       turn.at = line.at
       return
     }
     const turn = open && (joinsOpenTurn || !open.reply) ? open : this.start()
     turn.said.push(line)
     turn.at = line.at
+  }
+
+  toolUsed(): void {
+    const open = this.open()
+    if (open) this.tails.toolUsed(open)
+  }
+
+  lastReply(turn: Turn): string {
+    return this.tails.lastReply(turn)
   }
 
   open(): Turn | undefined {

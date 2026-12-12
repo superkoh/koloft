@@ -6938,10 +6938,11 @@ claude, kept also in the tmux session's environment (`src/main/remote/launch.ts`
 
 Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
 reads a worded `thinking` block of an `"updates"` record as an `assistant` line, like a
-`text` block, so `koloft session read`, a reply handed to the session that asked, and
-Discord carry it; such a line never ends the reply, since a tool call or a `text` block
-follows it. `messageText` in `src/agents/claude/main/messageText.ts` does the same for
-session search.
+`text` block, so `koloft session read`, Discord, and an unrelated owed reply carry it
+(a child's starter gets only the text after the last tool call, falling back to the last
+spoken segment before a trailing tool call); such a line never ends the reply, since a tool
+call or a `text` block follows it. `messageText` in `src/agents/claude/main/messageText.ts`
+does the same for session search.
 
 ## §37 Told in its instructions to end each turn asking, it asks
 

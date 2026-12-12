@@ -3855,6 +3855,16 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
 - That the TUI's ephemeral title thread (section 17, its own `temporary-structured-…` id)
   never sends items under the session's thread id is inferred from section 17, not
   re-run here: no TUI was attached in this probe.
+- **`ThreadItem` variants in the generated app-server schema.** Checked on 2026-12-12 with
+  `codex-cli 0.177.3` (`codex app-server generate-json-schema`,
+  `v2/ItemCompletedNotification.json` `definitions.ThreadItem.oneOf`): 19 variants in total
+  — 8 non-tool items (`userMessage`, `hookPrompt`, `agentMessage`, `plan`, `reasoning`,
+  `enteredReviewMode`, `exitedReviewMode`, `contextCompaction`) and 11 tool/activity items
+  (`commandExecution`, `fileChange`, `mcpToolCall`, `dynamicToolCall`,
+  `collabAgentToolCall`, `subAgentActivity`, `webSearch`, `imageView`, `sleep`,
+  `imageGeneration`, `functionCallOutput`). Koloft treats starting any of those 11 items
+  (for `subAgentActivity`, only `kind: "started"`) as a tool call boundary when separating
+  a turn's closing reply from earlier progress commentary.
 
 ## 20. A question the model asks, and an MCP server's form
 

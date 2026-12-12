@@ -3,7 +3,7 @@ import os from 'os'
 import path from 'path'
 import readline from 'readline'
 import { fileURLToPath } from 'url'
-import type { SaidLine, Turn } from '@shared/turns'
+import { ReplyTails, type SaidLine, type Turn } from '@shared/turns'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { nonEmptyString, record } from '@core/unknownValue'
 import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
@@ -427,15 +427,25 @@ export async function readAgyTurns(file: string, n: number): Promise<Turn[]> {
   return turns.slice(-n)
 }
 
-function addToTurns(turns: Turn[], step: TranscriptStep): void {
+function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): void {
   const said = saidOf(step)
-  if (!said) return
-  const open = turns[turns.length - 1]
-  if (said.who === 'owner' || !open) turns.push({ said: [], reply: '', at: said.at })
-  const turn = turns[turns.length - 1]
-  if (said.who === 'owner') turn.said.push(said)
-  else turn.reply = turn.reply ? `${turn.reply}\n\n${said.text}` : said.text
-  turn.at = said.at
+  if (said) {
+    const open = turns[turns.length - 1]
+    if (said.who === 'owner' || !open) turns.push({ said: [], reply: '', at: said.at })
+    const turn = turns[turns.length - 1]
+    if (said.who === 'owner') turn.said.push(said)
+    else {
+      turn.reply = turn.reply ? `${turn.reply}\n\n${said.text}` : said.text
+      tails?.spoke(turn, said.text)
+    }
+    turn.at = said.at
+  }
+  const hasToolCalls =
+    step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
+  if (hasToolCalls || step.type === 'GENERIC') {
+    const open = turns[turns.length - 1]
+    if (open) tails?.toolUsed(open)
+  }
 }
 
 // AGY§8
@@ -553,6 +563,8 @@ export class TranscriptFollower {
   private turns: Turn[] = []
   private tokens: TokenTotals = { input: 0, output: 0, cacheRead: 0 }
   private toldReply = new WeakMap<Turn, string>()
+  private tails = new ReplyTails()
+  private snapshotLastReplies = new WeakMap<Turn, string>()
   private pendingTools: string[] = []
   private pendingToolIndex = 0
   private historyUnread: boolean
@@ -572,6 +584,10 @@ export class TranscriptFollower {
     const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded))
     this.reading = read.catch(() => undefined)
     return read
+  }
+
+  lastReply(turn: Turn): string {
+    return this.snapshotLastReplies.get(turn) ?? ''
   }
 
   private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
@@ -611,8 +627,14 @@ export class TranscriptFollower {
     const due = onlyEnded ? ended : last ? [...ended, last] : ended
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
+    const snapshots = turns.map((turn) => {
+      const copy: Turn = { ...turn, said: [...turn.said] }
+      this.snapshotLastReplies.set(copy, this.tails.lastReply(turn))
+      this.tails.toolUsed(turn)
+      return copy
+    })
     return {
-      turns: turns.map((turn) => ({ ...turn, said: [...turn.said] })),
+      turns: snapshots,
       tokens: { ...this.tokens }
     }
   }
@@ -634,7 +656,7 @@ export class TranscriptFollower {
         : []
       this.pendingToolIndex = 0
     }
-    addToTurns(this.turns, step)
+    addToTurns(this.turns, step, this.tails)
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
     this.tokens.input += step.inputTokens

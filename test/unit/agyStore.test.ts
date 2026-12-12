@@ -576,4 +576,65 @@ describe('the transcript (AGY§8)', () => {
       ['Command printed that.', undefined]
     ])
   })
+
+  // AGY§8
+  it('tracks lastReply per turn as the text after the last tool call, falling back to the last spoken segment before a trailing tool call', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const readCall = { name: 'read_file', args: { Path: '/repo/a.ts' } }
+    const writeCall = { name: 'write_file', args: { Path: '/repo/b.ts' } }
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('multi-step') },
+      { type: 'PLANNER_RESPONSE', content: 'Checking a.ts.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'contents' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.\n\nSummary here.' },
+      { type: 'USER_INPUT', content: ownerTyped('single') },
+      { type: 'PLANNER_RESPONSE', content: 'Only one reply.' },
+      { type: 'USER_INPUT', content: ownerTyped('ends on tool') },
+      { type: 'PLANNER_RESPONSE', content: 'Step 1.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'PLANNER_RESPONSE', content: 'Step 2.', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'USER_INPUT', content: ownerTyped('tool only') },
+      { type: 'PLANNER_RESPONSE', content: '', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    ])
+
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Checking a.ts.\n\nDone.\n\nSummary here.', 'Done.\n\nSummary here.'],
+      ['Only one reply.', 'Only one reply.'],
+      ['Step 1.\n\nStep 2.', 'Step 2.'],
+      ['', '']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('bg task') },
+      { type: 'PLANNER_RESPONSE', content: 'Started the tests, I will report.' }
+    ])
+    const first = (await follower.catchUp()).turns
+    expect(first.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.', 'Started the tests, I will report.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'SYSTEM_MESSAGE', content: 'Background task finished.' },
+      { type: 'PLANNER_RESPONSE', content: 'All tests pass.' }
+    ])
+    const woken = (await follower.catchUp()).turns
+    expect(woken.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.\n\nAll tests pass.', 'All tests pass.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('blocked stop') },
+      { type: 'PLANNER_RESPONSE', content: 'Full report: A, B, C.' },
+      { type: 'SYSTEM_MESSAGE', content: 'Stop hook blocked termination.' },
+      { type: 'PLANNER_RESPONSE', content: 'Noted.' }
+    ])
+    const keptBeforeStop = (await follower.catchUp()).turns
+    expect(keptBeforeStop.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Full report: A, B, C.\n\nNoted.', 'Full report: A, B, C.\n\nNoted.']
+    ])
+  })
 })
