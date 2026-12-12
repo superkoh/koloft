@@ -348,7 +348,8 @@ import {
   NUDGED_AFTER_QUIET_MS,
   ONLY_WAITING_CHECKED_EVERY_MS,
   koloftPrompt,
-  nudgeWords
+  nudgeWords,
+  type AnswerReader
 } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
@@ -1891,8 +1892,7 @@ const sessionDeps: SessionVerbDeps = {
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
-  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
-    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
+  answer: answerSession,
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1980,19 +1980,15 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId)
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false,
-  askId?: string,
-  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
+  reader: AnswerReader
 ): Promise<string | undefined> {
-  return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
-    : STILL_STARTING
+  return sessionAsks ? sessionAsks.answerSession(tabId, reply, reader) : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -3117,7 +3113,7 @@ app.whenReady().then(() => {
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
     openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
-    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId }),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)

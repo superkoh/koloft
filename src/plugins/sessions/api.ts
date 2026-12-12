@@ -22,7 +22,7 @@ export {
 export { RepliesOwed, type ReplyListener } from './main/repliesOwed'
 export { ANSWER_NOT_TAKEN, PLAN_IS_IN_ITS_SESSION } from './main/dialog'
 export type { Question } from '@core/agent/ask'
-export { NO_LONGER_OPEN, SHOWS_NO_DIALOG } from './main/sessionAsks'
+export { NO_LONGER_OPEN, SHOWS_NO_DIALOG, type AnswerReader } from './main/sessionAsks'
 export { NUDGED_AFTER_QUIET_MS, nudgeWords } from './main/stoppedNudge'
 export { ONLY_WAITING_CHECKED_EVERY_MS } from './main/onlyWaiting'
 export { HandOver, type HandOverDeps, type HandingMarks, type Recipient } from './main/handOver'

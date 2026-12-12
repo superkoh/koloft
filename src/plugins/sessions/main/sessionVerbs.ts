@@ -37,7 +37,7 @@ import {
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
-import type { SaysWords } from './sessionAsks'
+import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
@@ -413,8 +413,7 @@ export interface SessionVerbDeps extends Pick<
   answer(
     tabId: string,
     reply: string,
-    byTheOverseer: boolean,
-    sayAsItsOwnMessage: SaysWords
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>>
   ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
@@ -1471,7 +1470,7 @@ export function sessionVerb(
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () => d.answer(tab, text, d.overseer.is(caller.tabId), sayAsTheCallersMessage),
+        () => d.answer(tab, text, { byASession: true, sayAsItsOwnMessage: sayAsTheCallersMessage }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
