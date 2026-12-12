@@ -28,6 +28,7 @@ import {
   processAlive,
   readCalls,
   runIn,
+  closeActiveTab,
   sendShortcut,
   ERASED_BY_COMMAND_BACKSPACE,
   FAKE_SESSION_TITLE,
@@ -49,6 +50,7 @@ import {
 import {
   addRemoteWorkspace,
   breakConnection,
+  codexServerAlive as serverAlive,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -65,6 +67,7 @@ import {
   AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
+  backgroundTerminalsEnded,
   codexPromptsSent,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -132,14 +135,6 @@ function historyListings(env: E2EEnv): number {
     'fake-codex-wire.jsonl'
   ).filter(({ direction, frame }) => direction === 'client' && frame.method === 'thread/list')
     .length
-}
-
-function serverAlive(env: E2EEnv, tabId: string): boolean {
-  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
-    .split('\n')
-    .some(
-      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
-    )
 }
 
 function shellOfTheCodexOnTheMachine(
@@ -299,6 +294,29 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .toEqual([
           { type: 'chatgptAuthTokens', accessToken: 'roomy-access-token', accountId: 'roomy' }
         ])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background on the machine is stopped from its row's card: Koloft asks the app-server there to end it, it says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const badge = wsRows(page, REMOTE_WS_NAME).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 30_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+      expect(
+        backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true])
     } finally {
       await quitAndClose(app)
     }
@@ -558,7 +576,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-19: a remote Codex whose screen on this Mac is killed after its session started keeps its tab saying so, turns its row cold reading “killed (signal 9)”, ends its app-server on the machine and raises the “exited” mark — a red dot on its row and an OS notification — as a local Codex does; ⇧⌘R resumes the same thread on a new server there', async ({
+  test('E-RC-19: a remote Codex whose screen on this Mac is killed after its session started keeps its tab saying so, turns its row cold reading “killed (signal 9)”, ends its app-server on the machine and raises the “exited” mark — a hollow ring on its row and an OS notification — as a local Codex does; ⇧⌘R resumes the same thread on a new server there', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -584,7 +602,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect
         .poll(async () => (await pendingAttention(page)).map((a) => a.kind), { timeout: 30_000 })
         .toEqual(['exited'])
-      await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       const [exited] = await pendingAttention(page)
       expect((await osOutlets(app)).notifications).toContainEqual({
         title: exited.title,
@@ -847,13 +865,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'cc-shared')
 
       await switchToRow(page, claudeRow)
-      await sendShortcut(app, 'shortcut:close-tab')
-      const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-      if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-        await confirm
-          .locator('button', { hasText: /^Close$/ })
-          .first()
-          .click()
+      await closeActiveTab(app, page)
       await expect(claudeRow).toHaveClass(/cold/, { timeout: 90_000 })
       expect(fs.existsSync(path.join(tree, '.git'))).toBe(true)
 
@@ -1024,7 +1036,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, red dot and tab stay — and clicking it wakes the same thread on a new server there', async ({
+  test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -1044,10 +1056,10 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const asleepTab = await remoteRow.getAttribute('data-tab-id')
       expect(asleepTab).toBe(first.tabId)
 
-      await expect(remoteRow.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       await expect.poll(() => serverAlive(env, first.tabId!), { timeout: 60_000 }).toBe(false)
       await expect(remoteRow).toHaveClass(/\bst-idle\b/)
-      await expect(remoteRow.locator('.ws-tab-unread')).toHaveCount(1)
+      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       expect(await termIds(page)).toContain(asleepTab)
       expect(tuiCalls(env)).toHaveLength(1)
 

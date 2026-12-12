@@ -119,6 +119,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   endOnTheMachine(host: string, key: string): void
   goneFromTheMachine(host: string, key: string): boolean
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
+  stopBackground(tabId: string, itemId: string): Promise<string | null>
 }
 
 export interface MachineReach {
@@ -132,11 +133,12 @@ const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 
 export interface SessionLifecycle {
   prompted(tabId: string): void
+  didSomething(tabId: string): void
   bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
   exited(tabId: string, subject: AttentionSubject): void
-  clearAttention(tabId: string): void
+  clearAttention(tabId: string, boundTo?: string): void
   open(tabId: string, target: string): void
-  turnEnded(tabId: string, turn: Turn): void
+  turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean): void
   asked(tabId: string, id: string): void
 }
 
@@ -150,6 +152,7 @@ export class SessionBackends {
   private questionsAsked = 0
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
+  endsItsTurnsQuietly: (sessionId: string) => boolean = () => false
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
@@ -175,18 +178,21 @@ export class SessionBackends {
     switch (event.type) {
       case 'bound':
         this.cleanExitAt.delete(tabId)
-        if (!event.idleCompaction) this.lifecycle.clearAttention(tabId)
+        if (!event.idleCompaction) this.lifecycle.clearAttention(tabId, event.key)
         return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction, !!event.startedOver)
       case 'exited':
         return this.exited(tabId, event.clean, { title: event.title, sessionId: event.sessionId })
       case 'open':
         return this.lifecycle.open(tabId, event.target)
       case 'turn-ended':
-        return this.lifecycle.turnEnded(tabId, event.turn)
+        return this.lifecycle.turnEnded(tabId, event.turn, !!event.endedAfterTheNextBegan)
       case 'asked':
         return this.lifecycle.asked(tabId, String(++this.questionsAsked))
       case 'prompt':
         this.lifecycle.prompted(tabId)
+        break
+      case 'did':
+        if (event.what !== undefined) this.lifecycle.didSomething(tabId)
     }
     this.ownerOfTab(tabId)?.observe(tabId, event)
   }
@@ -240,8 +246,9 @@ export class SessionBackends {
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
+    const quietTurnEnds = request.quietTurnEnds || this.endsItsTurnsQuietly(request.sessionId)
     return (
-      this.ownerOfSession(request.sessionId)?.resume(request) ??
+      this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
     )
   }
@@ -279,6 +286,13 @@ export class SessionBackends {
     return session
       ? this.get(session.backendId).showsAPanel(tabId, screen)
       : Promise.resolve(undefined)
+  }
+
+  stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const owner = this.ownerOfTab(tabId)
+    return owner
+      ? owner.stopBackground(tabId, itemId)
+      : Promise.resolve('That session is no longer open.')
   }
 
   availability(
@@ -516,7 +530,11 @@ export class SessionBackends {
       (!options.resumeSessionId && this.turnedOff(options.kind)) ||
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
-    return this.get(options.kind).create(options)
+    const quietTurnEnds =
+      options.quietTurnEnds ||
+      options.scheduled ||
+      (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
+    return this.get(options.kind).create({ ...options, quietTurnEnds })
   }
 
   // ADR-0030

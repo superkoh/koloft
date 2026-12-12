@@ -756,7 +756,7 @@ test.describe('pool surfaces: the aggregate is the mean of exactly the measured 
   })
 })
 
-test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable runs on opus at xhigh, and the reply says so', async ({
+test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable runs on opus at max, and the reply says so', async ({
   env
 }) => {
   test.setTimeout(150_000)
@@ -780,11 +780,11 @@ test('E4c: once no account has fable allowance left, a session that koloft sessi
       'koloft session new --model fable --effort high -- go'
     )
     expect(reply.trimEnd()).toMatch(
-      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort max\.$/
     )
     const kid = (await waitForCalls(env, 2, 60_000))[1]
     expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('opus')
-    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('xhigh')
+    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('max')
   } finally {
     await app.close().catch(() => {})
     await mock.close()

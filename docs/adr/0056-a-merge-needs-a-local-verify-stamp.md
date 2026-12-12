@@ -20,7 +20,8 @@ An agent's own `gh pr merge` meets a hook first (ADR-0053) that names what is mi
 the command to hand the PR in; when GitHub does not answer it in five seconds it lets
 the command through, since the ruleset still stops it. CI runs only on pushes to
 `main`, after the merge, as the one run on a clean machine and the oldest Node the app
-supports; the run going is never cancelled, and the merger and the hook report a red one.
+supports; the run going is never cancelled, and the merger and the hook report a red one
+without stopping the merge.
 **Rejected**:
 - Keeping the wait for branch CI and `--admin`: slow, and it skips "up to date".
 - Each PR verified on its own: at about ten minutes each, 40 a day is seven hours, and
@@ -46,6 +47,12 @@ supports; the run going is never cancelled, and the merger and the hook report a
   that GitHub itself would let through.
 - Stamping a failure too: a false failure would cover a success on the same commit,
   and a failing status shows as failed CI in Koloft.
+- Skipping a lone PR's verification on the push hook's checks: they run on the files
+  on disk, uncommitted ones too, leave no record, and run no unit test, the bulk of the
+  verification (162 of 172 s on a lone PR).
+- Stopping the merger when `main`'s CI is red: spurious CI failures (such as no macOS
+  runner or timing) would block batches already verified on this Mac; the merger reports
+  the red run and still merges, stopping only when `main` fails `local-verify` itself.
 
 **The merger** (`--merge`):
 - One merger per Mac, held by a lock that names its process, so a dead merger frees it
@@ -60,6 +67,21 @@ supports; the run going is never cancelled, and the merger and the hook report a
   happened. So a list handed in on another Mac never reaches the merger.
 - A `--no-e2e` reason whose head moved on stops counting, as a spec list does: the
   reason was given for code that has since changed.
+- A batch of one PR, not split from a batch that failed, is not verified again when its e2e record also says the CI checks
+  and every unit test passed on its head, and that head holds the very files of `main`
+  with the PR merged in: the batch would run the same checks on the same files. Files
+  alone do not settle it, as the checks ran on the session's node_modules, so `--e2e`
+  claims them only when node_modules matches the checkout's package-lock.json, as the
+  merger's own install would; and a PR that changes the scripts that write the record
+  is verified, as those scripts are the PR's own, not the copy of `main`'s the merger
+  trusts. The stamp says it went by the PR record, its ledger entry
+  names the record, and the nightly audit lists each such merge, as a record is a
+  comment anyone signed in as the owner can write. `--e2e` runs the
+  checks and unit tests beside its specs, so the record adds no wait (an e2e run of
+  seven minutes took 1–2% longer beside them, and passed); `--no-e2e` does
+  not run them, as there it would only move the wait from the hand-in to the record,
+  and double it whenever `main` moved meanwhile (most hand-ins: 32 of 45 merges on the
+  first day of the ledger).
 - A release holds the same lock, for at most a set time, from its version bump to its
   push, since it pushes straight to `main` and a merge meanwhile would leave its stamped
   commit behind.

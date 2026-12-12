@@ -4,11 +4,11 @@ export const STAMP_CONTEXT = 'local-verify'
 export const STAMP_DESCRIPTION_MAX_CHARS = 140 // PLATFORM§32
 const SHORT_SHA = 7
 
-export function stampDescription({ batch, batches, base, checks, e2e }) {
+export function stampDescription({ batch, batches, base, checks, unit, e2e }) {
   const text = [
     `batch ${batch}/${batches} of ${base.slice(0, SHORT_SHA)}`,
     `checks ${checks}`,
-    'unit all',
+    `unit ${unit}`,
     `e2e ${e2e}`
   ].join(' · ')
   const chars = [...text]

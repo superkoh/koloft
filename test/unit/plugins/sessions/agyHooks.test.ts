@@ -54,7 +54,7 @@ function run(command: string, input: string, env: Record<string, string> = {}): 
   const res = spawnSync('/bin/sh', ['-c', command], {
     input,
     encoding: 'utf8',
-    env: { ...BASE_ENV, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
+    env: { ...BASE_ENV, TMPDIR: dir, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
     timeout: CHILD_TIMEOUT_MS
   })
   if (res.error)
@@ -275,6 +275,13 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(ephemeral(transcriptWith('look around'))).toBe(told)
     hook('Stop', { conversationId: C1 }, env)
     expect(ephemeral(transcriptWith('look around'))).toMatch(/^The user's latest/)
+
+    // AGY§22
+    fs.writeFileSync(notice, noticeLine('(From Koloft:) origin/main moved.'))
+    expect(
+      hook('Stop', { conversationId: C1, terminationReason: 'ERROR', error: '429 limit' }, env)
+    ).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
 
     fs.writeFileSync(notice, noticeLine('(From Koloft:) main moved.'))
     expect(ephemeral(path.join(dir, 'missing.jsonl'))).toBe('(From Koloft:) main moved.\n\n')

@@ -1,4 +1,5 @@
 import type { SessionEvent } from '@shared/sessionEvent'
+import { turnErrorLine } from '@shared/turns'
 import { OscBodies } from './oscCwd'
 
 const PROGRAM_STATUS = '7501;'
@@ -56,14 +57,16 @@ export class ProgramStatusParser {
   }
 }
 
-export function statusEvent({ state, kind }: ProgramStatus): SessionEvent | undefined {
+export function statusEvent({ state, kind, msg }: ProgramStatus): SessionEvent | undefined {
   switch (state) {
     case 'working':
       return { type: 'prompt' }
     case 'idle':
     case 'done':
-    case 'error':
       return { type: 'stop' }
+    // AGY§10 AGY§22
+    case 'error':
+      return { type: 'stop', failed: turnErrorLine(msg) }
     case 'blocked':
       return { type: 'notify', need: kind === 'permission' ? 'approval' : 'input' }
   }

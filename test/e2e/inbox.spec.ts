@@ -6,7 +6,7 @@ import {
   expect,
   launchApp,
   osOutlets,
-  pretendWindowFocused,
+  ownerWatchesTheWindow,
   quitAndClose,
   triggerRestart
 } from './helpers/app'
@@ -52,12 +52,6 @@ const ONE_TURN_AND_SOME_MS = 10_000
 function inboxCard(page: Page, title: string | RegExp) {
   return page.locator('.inbox-page .ibx-item', {
     has: page.locator('.ibx-what', { hasText: title })
-  })
-}
-
-function cardQuoting(page: Page, words: RegExp) {
-  return page.locator('.inbox-page .ibx-item', {
-    has: page.locator('.ibx-quote', { hasText: words })
   })
 }
 
@@ -546,13 +540,14 @@ test('a plan an Antigravity session waits on is a card quoting the whole plan; A
 
 test('the sidebar Inbox edge stays still while nothing new arrives, turns once when a card comes in, then rests again — and a reload with that card still waiting does not turn it', async ({
   app,
-  page
+  page,
+  env
 }) => {
   const entry = page.locator('.ibx-entry')
   const turning = (): Promise<number> =>
     entry.evaluate((el) => el.getAnimations().filter((a) => !(a instanceof CSSTransition)).length)
   await waitBooted(page)
-  await pretendWindowFocused(app)
+  await ownerWatchesTheWindow(app, env)
   await startSessionIn(page, 'ws-a')
   const row = wsRows(page, 'ws-a').first()
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
@@ -638,81 +633,7 @@ test('a session that stopped unexpectedly is a card; Start it again resumes it i
   )
 })
 
-test('a session that ends its turn waiting on the owner is a card with its last words; a reply typed on the card reaches it, and one typed in its tab closes the card', async ({
-  page,
-  env
-}) => {
-  await waitBooted(page)
-  await startSessionIn(page, 'ws-a')
-  const row = wsRows(page, 'ws-a').first()
-  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
-  const tabId = (await row.getAttribute('data-tab-id')) as string
-
-  await runIn(page, centerTerm(page), '/answer Shall I merge it?')
-  await openInbox(page)
-  const card = cardQuoting(page, /Answer to: Shall I merge it\?/)
-  await expect(card.locator('.ibx-what')).toContainText('finished and waits for you', {
-    timeout: 15_000
-  })
-  await card.locator('.ibx-input').fill('yes, squash it')
-  await card.locator('.ibx-btn', { hasText: 'Send' }).click()
-  await expect
-    .poll(() => peerMessages(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
-    .toContain('«yes, squash it»')
-  await expect(await doneStatus(page, 'finished and waits for you')).toContainText('Replied')
-
-  await typeInto(page, tabId, '/answer Which branch?')
-  await page.locator('.ibx-seg button[data-tab="needs-you"]').click()
-  await expect(cardQuoting(page, /Answer to: Which branch\?/)).toBeVisible({ timeout: 15_000 })
-  await typeInto(page, tabId, 'main')
-  await expect(await doneStatus(page, 'finished and waits for you')).toContainText('It went on', {
-    timeout: 15_000
-  })
-})
-
-const A_TURN_LONGER_THAN_ONE_MIRROR_PULL_MS = '5000'
-const ASSIST_OFFERS_REPLIES = 'ACT\nQ: Merge PR #12?\n- Merge it\n- Not yet\n'
-
 const A_CARD_SHOWS_WITHIN_MS = 30_000
-
-async function pickNotYet(
-  page: Page,
-  quoted: RegExp,
-  showsWithinMs = A_CARD_SHOWS_WITHIN_MS
-): Promise<void> {
-  await openInbox(page)
-  const card = cardQuoting(page, quoted)
-  await expect(card.locator('.ibx-q')).toContainText('Merge PR #12?', { timeout: showsWithinMs })
-  await card.locator('.ibx-choice', { hasText: 'Not yet' }).click()
-}
-
-for (const remote of [false, true]) {
-  test(`a finished turn of a ${remote ? 'remote ' : ''}Claude Code session the Assist offers replies for shows them as picks on its card, and one click sends the pick to the session`, async ({
-    env
-  }) => {
-    fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), ASSIST_OFFERS_REPLIES)
-    if (remote) installFakeRemote(env)
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      if (remote) await addRemoteWorkspace(page, env)
-      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
-      await startSessionIn(page, ws, { remote })
-      await expect(wsRows(page, ws).first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await runIn(page, centerTerm(page), '/answer Shall I merge PR #12?')
-      await pickNotYet(page, /Answer to: Shall I merge PR #12\?/)
-      await expect
-        .poll(() => peerMessages(env, remote ? machineHome(env) : env.home), {
-          timeout: ANSWER_WAITS_FOR_THE_UNDO_MS
-        })
-        .toContain('Merge PR #12? «Not yet»')
-      await expect(await doneStatus(page, 'finished and waits for you')).toContainText('Replied')
-    } finally {
-      await quitAndClose(app)
-    }
-  })
-}
 
 const fileText = (file: string): string =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
@@ -729,7 +650,6 @@ const OTHER_AGENTS = [
     askTitle: 'wants to run a command',
     answerAfterRestart: allowOn,
     messageAfterRestart: ALLOW_AFTER_STOP,
-    said: /Codex fixture answered: Shall I merge PR #12\?/,
     got: async (env: E2EEnv) => fileText(path.join(env.home, 'fake-codex-wire.jsonl'))
   },
   {
@@ -744,14 +664,13 @@ const OTHER_AGENTS = [
     askTitle: 'asks a question',
     answerAfterRestart: (card: Locator) => card.locator('.ibx-choice', { hasText: 'Green' }),
     messageAfterRestart: 'Which colour? «Green»',
-    said: /Answer to: Shall I merge PR #12\?/,
     got: async (env: E2EEnv) => fileText(path.join(env.home, 'fake-agy-api.jsonl'))
   }
 ] as const
 
 const A_RESUMED_SESSION_TAKES_A_MESSAGE_MS = 60_000
 
-test('a question and a finished turn of Claude Code still waiting on the owner stay in Needs you across a Koloft restart, and a pick on the question then reaches the resumed session as a message', async ({
+test('a question of Claude Code still waiting on the owner stays in Needs you across a Koloft restart, and a pick on it then reaches the resumed session as a message; a finished turn gets no card, before the restart or after', async ({
   env
 }) => {
   test.setTimeout(180_000)
@@ -768,8 +687,8 @@ test('a question and a finished turn of Claude Code still waiting on the owner s
     await runIn(page, centerTerm(page), '/ask Which colour?|Red|Green')
     await expect(asker).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
     await openInbox(page)
-    await expect(inboxCard(page, 'finished and waits for you')).toBeVisible({ timeout: 15_000 })
     await expect(inboxCard(page, 'asks a question')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.inbox-page .ibx-item')).toHaveCount(1)
   } finally {
     await quitAndClose(app)
   }
@@ -780,9 +699,9 @@ test('a question and a finished turn of Claude Code still waiting on the owner s
     const page = await app.firstWindow()
     await waitBooted(page)
     await openInbox(page)
-    await expect(inboxCard(page, 'finished and waits for you')).toBeVisible({ timeout: 15_000 })
     const question = inboxCard(page, 'asks a question')
     await expect(question).toContainText(ASKED_BEFORE_IT_STOPPED, { timeout: 15_000 })
+    await expect(page.locator('.inbox-page .ibx-item')).toHaveCount(1)
     await question.locator('.ibx-choice', { hasText: 'Green' }).click()
     await expect
       .poll(() => peerMessages(env), { timeout: A_RESUMED_SESSION_TAKES_A_MESSAGE_MS })
@@ -1002,40 +921,6 @@ for (const agent of OTHER_AGENTS) {
       }
     )
   })
-
-  test(`a finished turn of a session in ${agent.name} still waiting on the owner stays in Needs you across a Koloft restart`, async ({
-    env
-  }) => {
-    test.setTimeout(150_000)
-    await acrossARestart(
-      env,
-      agent,
-      'Shall I merge PR #12?',
-      (page) => expect(cardQuoting(page, agent.said)).toBeVisible({ timeout: 30_000 }),
-      (page) => expect(cardQuoting(page, agent.said)).toBeVisible({ timeout: 15_000 })
-    )
-  })
-
-  test(`a finished turn of a session in ${agent.name} the Assist offers replies for shows them as picks on its card, and one click sends the pick to the session`, async ({
-    env
-  }) => {
-    fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), ASSIST_OFFERS_REPLIES)
-    agent.install(env)
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      await newSessionInWith(page, 'ws-a', agent.name)
-      await sayToTheAgent(page, agent, 'Shall I merge PR #12?')
-      await pickNotYet(page, agent.said)
-      await expect
-        .poll(() => agent.got(env), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
-        .toContain('Merge PR #12? «Not yet»')
-      await expect(await doneStatus(page, 'finished and waits for you')).toContainText('Replied')
-    } finally {
-      await quitAndClose(app)
-    }
-  })
 }
 
 type AgentOnTheMachine = (typeof OTHER_AGENTS_ON_THE_MACHINE)[number]
@@ -1046,9 +931,6 @@ const A_RESTARTED_TAB_ATTACHES_WITHIN_MS = 90_000
 
 const machineCodexClientFrames = (env: E2EEnv): CodexClientFrame[] =>
   codexClientFrames(machineHome(env))
-
-const saidBy = (agent: AgentOnTheMachine): RegExp =>
-  OTHER_AGENTS.find((a) => a.name === agent.label)!.said
 
 const pickedInItsTerminal =
   (pick: string) =>
@@ -1062,7 +944,6 @@ const ASKS: Record<
     pick: string
     answered: (env: E2EEnv, page: Page, tabId: string) => Promise<boolean>
     got: (env: E2EEnv, page: Page, tabId: string) => Promise<string>
-    turnHold?: string
     questionOutlivesKoloft?: false
   }
 > = {
@@ -1080,8 +961,7 @@ const ASKS: Record<
     askLine: '/ask Which colour?|Red|Green',
     pick: 'Green',
     answered: pickedInItsTerminal('Green'),
-    got: async (env) => JSON.stringify(machineAgyApiCalls(env)),
-    turnHold: 'fake-agy-delay'
+    got: async (env) => JSON.stringify(machineAgyApiCalls(env))
   }
 }
 
@@ -1146,34 +1026,6 @@ test.describe(() => {
           .toBe(true)
         await showDone(page)
         await expect(card.locator('.ibx-dstat')).toContainText('Answered')
-      } finally {
-        await quitAndClose(app)
-      }
-    })
-
-    test(`a finished turn of a remote ${agent.label} session the Assist offers replies for shows them as picks on its card, and one click sends the pick to the session on the machine`, async ({
-      env
-    }) => {
-      const { app, page } = await launchWith(env, agent)
-      try {
-        const { tabId } = await startOnTheMachine(page, env, agent)
-        fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), ASSIST_OFFERS_REPLIES)
-        if (asks.turnHold)
-          fs.writeFileSync(
-            path.join(machineHome(env), asks.turnHold),
-            A_TURN_LONGER_THAN_ONE_MIRROR_PULL_MS
-          )
-        await typeInto(page, tabId, 'Shall I merge PR #12?')
-        await pickNotYet(page, saidBy(agent), ON_THE_MACHINE_WITHIN_MS)
-        await expect
-          .poll(() => asks.got(env, page, tabId), { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
-          .toContain('Merge PR #12? «Not yet»')
-        await showDone(page)
-        await expect(
-          inboxCard(page, 'finished and waits for you').filter({
-            has: page.locator('.ibx-dstat', { hasText: 'Replied' })
-          })
-        ).toHaveCount(1)
       } finally {
         await quitAndClose(app)
       }
