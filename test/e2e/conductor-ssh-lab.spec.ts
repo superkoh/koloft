@@ -14,6 +14,7 @@ import {
   terminalText,
   termIds,
   waitBooted,
+  waitStartupTurnOver,
   wsGroup
 } from './helpers/p1'
 import {
@@ -45,6 +46,7 @@ const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
 const PAST_THE_PASTE_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1000
+const PAST_THE_WAIT_FOR_THE_TEXT_OF_A_REMOTE_TURN_THAT_ENDED_ON_A_TOOL_CALL_MS = 7000
 const A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
 const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
@@ -180,6 +182,10 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
       () => undefined,
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
+        await waitStartupTurnOver(page, 'kt-key')
+        await page.waitForTimeout(
+          PAST_THE_WAIT_FOR_THE_TEXT_OF_A_REMOTE_TURN_THAT_ENDED_ON_A_TOOL_CALL_MS
+        )
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
           (s) => s.alive && !s.overseer
         )!
