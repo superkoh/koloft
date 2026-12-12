@@ -16,7 +16,7 @@ import {
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
-import { TurnLog, type SaidLine, type TurnCutShort } from '@shared/turns'
+import { TurnLog, turnErrorLine, type SaidLine, type TurnCutShort } from '@shared/turns'
 import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
@@ -121,7 +121,15 @@ export function codexTurns(turns: unknown): TurnLog {
       if (line) log.add(line, true)
     }
     const open = log.open()
-    if (open) log.end(open)
+    if (open) {
+      const cutShort = TURN_CUT_SHORT[String(turn.status)]
+      if (cutShort) open.cutShort = cutShort
+      if (cutShort === 'failed') {
+        const error = turnErrorLine(nonEmptyString(record(turn.error).message))
+        if (error) open.error = error
+      }
+      log.end(open)
+    }
   }
   return log
 }
@@ -251,6 +259,8 @@ export class CodexObservation {
   private longContextSurchargeUsd = 0
   private mainTurn: Turn = 'ended'
   private publishedTurn?: Turn
+  private lastTurnError?: string
+  private pendingStopFailed?: string
   private waitingForInput = false
   private unanswered = false
   private roots = new Set<string>()
@@ -348,6 +358,8 @@ export class CodexObservation {
     this.approvalAsks.clear()
     this.editing.clear()
     this.waitingForInput = false
+    this.lastTurnError = undefined
+    this.pendingStopFailed = undefined
     this.mainTurn = 'ended'
   }
 
@@ -552,6 +564,8 @@ export class CodexObservation {
       if (typeof turn.id === 'string') this.liveTurns.add(turn.id)
       this.waitingForInput = false
       this.unanswered = false
+      this.lastTurnError = undefined
+      this.pendingStopFailed = undefined
       this.mainTurn = 'working'
       this.publishActivity()
       if (this.planReady) {
@@ -576,16 +590,38 @@ export class CodexObservation {
       }
       this.waitingForInput = false
       this.markBackgroundCommands(this.threadId)
+      // CODEX§3 CODEX§39
+      const cutShort = TURN_CUT_SHORT[String(turn.status)]
+      const turnError =
+        cutShort === 'failed'
+          ? turnErrorLine(nonEmptyString(record(turn.error).message) ?? this.lastTurnError)
+          : undefined
+      this.pendingStopFailed = turnError
       // CODEX§32
       this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
       this.publishActivity()
+      this.pendingStopFailed = undefined
       const finished = this.turns.open()
-      // CODEX§3 CODEX§39
-      const cutShort = TURN_CUT_SHORT[String(turn.status)]
       if (finished && this.turns.end(finished))
         this.emit({
           type: 'turn-ended',
-          turn: { ...finished, said: [...finished.said], ...(cutShort && { cutShort }) }
+          turn: {
+            ...finished,
+            said: [...finished.said],
+            ...(cutShort && { cutShort }),
+            ...(turnError && { error: turnError })
+          }
+        })
+      else if (cutShort === 'failed')
+        this.emit({
+          type: 'turn-ended',
+          turn: {
+            said: [],
+            reply: '',
+            at: Date.now(),
+            cutShort: 'failed',
+            ...(turnError && { error: turnError })
+          }
         })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
@@ -617,9 +653,11 @@ export class CodexObservation {
       })
     } else if (method === 'error' && p.willRetry !== true) {
       // CODEX§39
+      const message = String(record(p.error).message ?? 'Codex reported an error.')
+      this.lastTurnError = turnErrorLine(message)
       this.emit({
         type: 'turn-failed',
-        message: String(record(p.error).message ?? 'Codex reported an error.')
+        message
       })
     }
   }
@@ -884,6 +922,10 @@ export class CodexObservation {
             : this.mainTurn
     if (turn === this.publishedTurn) return
     this.publishedTurn = turn
-    this.emit(TURN_EVENT[turn])
+    this.emit(
+      turn === 'ended' && this.pendingStopFailed !== undefined
+        ? { type: 'stop', failed: this.pendingStopFailed }
+        : TURN_EVENT[turn]
+    )
   }
 }

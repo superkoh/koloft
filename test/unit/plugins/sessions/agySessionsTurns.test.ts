@@ -101,8 +101,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       { type: 'prompt' },
       { type: 'notify', need: 'approval' },
       { type: 'notify', need: 'input' },
-      { type: 'stop' }
+      { type: 'stop', failed: 'Error 500' }
     ])
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toContainEqual({
+        type: 'turn-ended',
+        turn: expect.objectContaining({ cutShort: 'failed', error: 'Error 500' })
+      })
+    )
   })
 
   it('names a new conversation with the title agy makes up for it in its list, without waiting for a /rename', async () => {
@@ -1153,5 +1159,32 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
     })
     await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+  })
+
+  // AGY§12 AGY§22
+  it('a local Stop hook with terminationReason ERROR carries its error onto the stream IDLE stop before OSC 7501 error lands', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    say(id, state('working'))
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
+
+    hook(id, 'Stop', {
+      conversationId: A,
+      terminationReason: 'ERROR',
+      error: 'Error 429: quota exceeded',
+      fullyIdle: true
+    })
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+    expect(runtime.failedTurn(id)).toBe('Error 429: quota exceeded')
   })
 })
