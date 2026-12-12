@@ -134,6 +134,10 @@ function harness(
 ): {
   verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
   turnEnded: (tabId: string, reply: string, said?: string) => boolean
+  turnStopped: (tabId: string) => void
+  turnStarted: (tabId: string) => void
+  tabSlept: (tabId: string) => void
+  owesItsReply: (tabId: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
@@ -326,6 +330,10 @@ function harness(
         reply,
         at: 1
       }),
+    turnStopped: inner.turnStopped,
+    turnStarted: inner.turnStarted,
+    tabSlept: inner.tabSlept,
+    owesItsReply: inner.owesItsReply,
     waitsOnAnother: inner.waitsOnAnother,
     turnIsItsStarters: inner.turnIsItsStarters,
     ownerTookOver: inner.ownerTookOver,
@@ -1120,6 +1128,113 @@ describe('koloft session send', () => {
     cx.tabId = 'cx-moved'
     moveTab('cx', 'cx-moved')
     expect(waitsOnAnother(me)).toBe(true)
+  })
+
+  it('the sender stops waiting once the target stops without a normal turn end, or sleeps and wakes on a new tab id, even when the target later works on something else', async () => {
+    const all = sessions()
+    const cx = all.find((s) => s.tabId === 'cx')!
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const h = harness(all)
+    cx.status = 'working'
+    expect((await h.verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+
+    cx.status = 'waiting'
+    h.turnStopped('cx')
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+
+    expect((await h.verb(['send', 'cx', 'Run', 'again'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+    cx.alive = false
+    h.tabSlept('cx')
+    cx.tabId = 'cx-woken'
+    h.moveTab('cx', 'cx-woken')
+    cx.alive = true
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+  })
+
+  it('a reply owed to a caller is cleared for later work once the target stops without a normal turn end or sleeps, while normal and queued-turn replies still land', async () => {
+    const all = [
+      session('butler', 'claude', {
+        sessionId: 'cond-id',
+        title: 'Butler',
+        cwd: '/conductors/global'
+      }),
+      session('fix', 'claude', { sessionId: 'fix-id', title: 'fix-login', status: 'working' }),
+      session('cx', 'codex', {
+        sessionId: `codex:local:${CODEX_THREAD}`,
+        nativeSessionId: CODEX_THREAD,
+        title: 'docs-links',
+        status: 'working'
+      })
+    ]
+    const h = harness(all, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'cond-id',
+          name: 'Butler',
+          backend: 'claude',
+          remote: false,
+          tabId: 'butler',
+          overseer: true,
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('fix-id', { title: 'fix-login', running: true }),
+            row(`codex:local:${CODEX_THREAD}`, {
+              backendId: 'codex',
+              nativeSessionId: CODEX_THREAD,
+              title: 'docs-links',
+              running: true
+            })
+          ]
+        ]
+      ])
+    })
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    await h.verb(['send', 'fix-login', 'first task'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStopped('fix')
+    expect(h.owesItsReply('fix')).toBe(true)
+    expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(1))
+
+    await h.verb(['send', 'fix-login', 'cut short'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStopped('fix')
+    h.turnStarted('fix')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.owesItsReply('fix')).toBe(false)
+    expect(h.turnEnded('fix', 'Unrelated next turn.')).toBe(false)
+    expect(toButler()).toHaveLength(1)
+
+    await h.verb(['send', CODEX_THREAD, 'queued task'], from('butler'))
+    h.turnStopped('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStarted('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStopped('cx')
+    h.turnStarted('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('cx', 'Unrelated codex turn.', ownerSays('queued task'))).toBe(false)
+    expect(toButler()).toHaveLength(1)
+
+    await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.tabSlept('fix')
+    all[1].tabId = 'fix-woken'
+    h.moveTab('fix', 'fix-woken')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('fix-woken', 'After waking.')).toBe(false)
+    expect(toButler()).toHaveLength(1)
   })
 
   it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {

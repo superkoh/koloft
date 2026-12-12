@@ -178,6 +178,7 @@ export class AskSurfaces {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
       nudge: { asked: () => {} },
+      replies: { turnStopped: () => {}, turnStarted: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({

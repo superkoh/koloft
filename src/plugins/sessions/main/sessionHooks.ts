@@ -25,6 +25,7 @@ export function forgetAsksOfEndedTabs(
     slash: { closed(tabId: string): void }
     nudge: Pick<StoppedNudge, 'forget'>
     onlyWaiting: Pick<OnlyWaiting, 'forget'>
+    replies: { tabSlept(tabId: string): void; tabClosed(tabId: string): void }
     asks: MadeLater<{ forget(tabId: string): void }>
     instructionAsks: MadeLater<{ forget(tabId: string): void }>
   }
@@ -34,6 +35,10 @@ export function forgetAsksOfEndedTabs(
     d.nudge.forget(tabId, !sessionGoesOn && !unexpected)
   )
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.onlyWaiting.forget(tabId))
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId, asleep, sessionGoesOn }) => {
+    if (asleep) d.replies.tabSlept(tabId)
+    else if (!sessionGoesOn) d.replies.tabClosed(tabId)
+  })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))
 }
@@ -70,6 +75,7 @@ export function followEachState(
     asks: MadeLater<Pick<SessionAsks, 'dialogGone'>>
     slash: Pick<SlashCommands, 'turnOver'>
     nudge: Pick<StoppedNudge, 'asked'>
+    replies: { turnStopped(tabId: string): void; turnStarted(tabId: string): void }
     attention: { stateChanged(edge: StateChanged): void }
   }
 ): void {
@@ -78,6 +84,11 @@ export function followEachState(
   })
   moments.listen(plugin.id, STATE_CHANGED, ({ tabId, prev }) => {
     if (prev === 'approval') d.asks()?.dialogGone(tabId, false)
+  })
+  moments.listen(plugin.id, STATE_CHANGED, ({ tabId, prev, next }) => {
+    if ((prev === 'working' || prev === 'approval') && (next === 'waiting' || next === 'idle'))
+      d.replies.turnStopped(tabId)
+    else if (next === 'working' && prev !== 'approval') d.replies.turnStarted(tabId)
   })
   moments.listen(plugin.id, STATE_CHANGED, (edge) => d.attention.stateChanged(edge))
   moments.listen(plugin.id, TOOL_DONE, ({ tabId, endsTheAsk }) => {

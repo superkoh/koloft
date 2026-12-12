@@ -32,6 +32,10 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     }),
     slash: { turnOver: say('slash.turnOver') },
     nudge: { asked: say('nudge.asked') },
+    replies: {
+      turnStopped: say('replies.turnStopped'),
+      turnStarted: say('replies.turnStarted')
+    },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
         say('attention.stateChanged')(tabId, prev, next)
@@ -78,11 +82,31 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     void moments.announce(STATE_CHANGED, { tabId: 't1', prev: 'approval', next: 'waiting' })
     expect(calls).toEqual([
       'asks.dialogGone t1 false',
+      'replies.turnStopped t1',
       'attention.stateChanged t1 approval waiting',
       'cron.onStatus t1 approval waiting',
       'relay.stoppedAsking t1',
       'typing.refresh t1'
     ])
+  })
+
+  it('a session stopping clears who is waiting on it, and a new turn starting tells replies only when not continuing from an ask', () => {
+    for (const [edge, expected] of [
+      [{ tabId: 't1', prev: 'working', next: 'waiting' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: 'working', next: 'idle' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: 'approval', next: 'idle' }, ['replies.turnStopped t1']],
+      [{ tabId: 't1', prev: undefined, next: 'working' }, ['replies.turnStarted t1']],
+      [{ tabId: 't1', prev: 'waiting', next: 'working' }, ['replies.turnStarted t1']],
+      [{ tabId: 't1', prev: 'idle', next: 'working' }, ['replies.turnStarted t1']],
+      [{ tabId: 't1', prev: 'waiting', next: 'idle' }, []],
+      [{ tabId: 't1', prev: 'working', next: 'approval' }, []],
+      [{ tabId: 't1', prev: 'approval', next: 'working' }, []],
+      [{ tabId: 't1', prev: undefined, next: 'waiting' }, []]
+    ] as const) {
+      const { moments, calls } = wired()
+      void moments.announce(STATE_CHANGED, edge)
+      expect(calls.filter((c) => c.startsWith('replies.'))).toEqual(expected)
+    }
   })
 
   it('a question tells the nudger the session asked before attention marks it; on a tab the owner answers on Discord it sends the agent’s question as a card, or a note when it cannot be read', async () => {
