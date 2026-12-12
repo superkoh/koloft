@@ -984,6 +984,16 @@ async function everyCase(kind: Kind): Promise<string> {
   )
 
   out.push(
+    section(
+      'Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can)',
+      [
+        `delivered: ${await s.handOver.tell(s.recipient, `${FROM_KOLOFT}Could not deliver to ${WITH_THE_CLOSING_TAG}`)}`,
+        ...(await s.drain())
+      ]
+    )
+  )
+
+  out.push(
     section("Koloft's own notice, holding </cross-session-message>", [
       `delivered: ${await s.tellFromKoloft(TARGET_TAB, WITH_THE_CLOSING_TAG)}`,
       `told to the sender later: ${s.undelivered.splice(0).join(' | ') || '(nothing)'}`,

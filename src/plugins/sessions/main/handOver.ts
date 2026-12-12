@@ -1,7 +1,7 @@
 import type { BackendId } from '@shared/types'
 import { errorText } from '@core/errorText'
 import type { MessageToSend, ModeClass, SendOutcome } from '@core/agent/sessionBackends'
-import { textItCannotHold } from './messageText'
+import { cannotHoldRefusal, spelledApart, textItCannotHold } from './messageText'
 
 const PROMPT_SETTLES_AFTER_BIND_MS = 1000
 const RECIPIENT_GETS_READY_WITHIN_MS = 10 * 60_000
@@ -9,6 +9,11 @@ const RECIPIENT_GETS_READY_WITHIN_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+const asItsAgentTakesIt = (backend: BackendId | undefined, said: string): string => {
+  const cannotHold = backend && textItCannotHold(backend, said)
+  return cannotHold ? said.replaceAll(cannotHold, spelledApart(cannotHold)) : said
+}
 
 export interface Recipient {
   key: string
@@ -27,7 +32,7 @@ export interface Words extends Partial<HandingMarks> {
   clientId: string
   text(): Promise<string>
   typeAsCommand?(tab: string, command: string): Promise<void>
-  saysWhereOwnerIs?: boolean
+  koloftWroteIt?: boolean
   settle(failed?: string): void
 }
 
@@ -59,7 +64,7 @@ export class HandOver {
       this.hand(to, {
         clientId: `koloft-notice-${++this.told}`,
         text: async () => text,
-        saysWhereOwnerIs: true,
+        koloftWroteIt: true,
         ...marks,
         settle: (failed) => resolve(!failed)
       })
@@ -96,11 +101,13 @@ export class HandOver {
   private async deliver(to: Recipient, words: Words): Promise<void> {
     const tab = await this.readyTab(to)
     const first = !this.d.boundKey(tab)
-    const said = await words.text()
-    const text = words.saysWhereOwnerIs && to.ownerIsWhere ? `${said} ${to.ownerIsWhere()}` : said
+    const wrote = await words.text()
+    const backend = this.d.backendOf(tab)
+    const said = words.koloftWroteIt ? asItsAgentTakesIt(backend, wrote) : wrote
+    const text = words.koloftWroteIt && to.ownerIsWhere ? `${said} ${to.ownerIsWhere()}` : said
     words.handing?.(tab, said)
     try {
-      await this.handTo(tab, words, text)
+      await this.handTo(tab, backend, words, text)
     } catch (error) {
       words.notHanded?.(tab, said)
       throw error
@@ -109,11 +116,15 @@ export class HandOver {
     if (first) await this.d.ready(tab, () => !!this.d.boundKey(tab), FIRST_PROMPT_BINDS_WITHIN_MS)
   }
 
-  private async handTo(tab: string, words: Words, text: string): Promise<void> {
+  private async handTo(
+    tab: string,
+    backend: BackendId | undefined,
+    words: Words,
+    text: string
+  ): Promise<void> {
     if (words.typeAsCommand) return words.typeAsCommand(tab, text)
-    const backend = this.d.backendOf(tab)
     const cannotHold = backend && textItCannotHold(backend, text)
-    if (cannotHold) throw new Error(`Koloft cannot hand over a message holding ${cannotHold}.`)
+    if (cannotHold) throw new Error(`Koloft cannot hand it over: ${cannotHoldRefusal(cannotHold)}`)
     const outcome = backend
       ? await this.d.send(backend, tab, {
           text,

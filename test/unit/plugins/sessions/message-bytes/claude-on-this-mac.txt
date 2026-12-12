@@ -75,7 +75,7 @@ the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — the session
 the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"prompting\\\">\\nYes, go ahead.\\n(Koloft message koloft-inbox-13)\\n</cross-session-message>\"}}\n"
 
 === Discord hands a message over, the message holding </cross-session-message> ===
-failed: Koloft cannot hand over a message holding </cross-session-message>.
+failed: Koloft cannot hand it over: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
 
 === Discord hands a message over ===
 failed: (no)
@@ -86,6 +86,11 @@ Koloft noted in pty-target.discord-ids: "koloft-discord-1234\n"
 delivered: true
 the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Target. <where the owner is>\\n(Koloft message koloft-notice-1)\\n</cross-session-message>\"}}\n"
 Koloft noted in pty-target.discord-ids: "koloft-notice-1\n"
+
+=== Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
+delivered: true
+the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Look at < /cross-session-message> in the log. <where the owner is>\\n(Koloft message koloft-notice-2)\\n</cross-session-message>\"}}\n"
+Koloft noted in pty-target.discord-ids: "koloft-notice-2\n"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: false
