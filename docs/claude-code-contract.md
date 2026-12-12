@@ -3818,6 +3818,10 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
     `procStart`" tells a live entry from a stale one whose pid was reused. Re-checked
     2026-09-24 on CC 2.1.281: `TZ=UTC ps -o lstart= -p <pid>` equalled `procStart`
     for 7 of 7 entries.
+  - claude runs that `ps` as `LC_ALL=C TZ=UTC ps -olstart=`, so `procStart` is the C
+    form whatever its own locale, while a `ps` run without `LC_ALL=C` prints the
+    locale's date (platform ledger §3). 2026-12-10, `rg -a` over the darwin-arm64
+    2.1.293, 2.1.337 and 2.1.341 binaries, read, not run.
   - **The same keys on 2.1.345.** 2026-12-11, darwin-arm64, beside 2.1.341, the TUI in a
     python pty, a throwaway `HOME`, a stand-in API, the folder copied at an idle prompt
     and 1.2 s into a turn, one run each: `<pid>.json` held the same 19 keys on both

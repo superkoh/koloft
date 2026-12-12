@@ -440,7 +440,7 @@ export function runClaudeElsewhere(env: E2EEnv, sessionId: string, home = env.ho
   const pid = other.pid
   if (!pid) throw new Error('could not start the stand-in claude process')
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, TZ: 'UTC' }
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
   })
     .toString()
     .trim()

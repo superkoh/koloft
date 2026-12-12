@@ -21,7 +21,7 @@ import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
@@ -162,7 +162,9 @@ export const start: StartAgent = (koloft) => {
       writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
-        const r = await k.machines.machine(host).sh(LIVE_REGISTRY_ON_A_MACHINE_SH, [])
+        const r = await k.machines
+          .machine(host)
+          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
