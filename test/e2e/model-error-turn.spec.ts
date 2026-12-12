@@ -32,6 +32,7 @@ import {
   newSessionInWith,
   processAlive,
   runIn,
+  setNextSessionTitle,
   startSessionIn,
   terminalText,
   waitBooted,
@@ -55,6 +56,8 @@ import {
   REMOTE_WS_NAME,
   tmuxName
 } from './helpers/remote'
+import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
+import type { BackendId } from '../../src/shared/types'
 
 const CODEX_RETRIES_BEFORE_IT_FAILS = 2
 const A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS = 12_000
@@ -63,11 +66,13 @@ const A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 12_000
 const A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS = 240_000
 const A_LOCAL_CASE_STARTS_THREE_TABS_AND_WAITS_OUT_A_SLEEP_WITHIN_MS = 120_000
 const A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS = 15_000
+const A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_AND_TWO_LOCAL_STARTS_MS = 30_000
 const AGY_SPEAK_THEN_FAIL_WAITS_ITS_DELAY_TIMES = 2
 const CLAUDE_RATE_LIMITED = 'API Error: Request rejected (429)'
 const CODEX_STREAM_CUT =
   'stream disconnected before completion: Transport error: network error: error decoding response body'
 const AGY_EXECUTOR_ERROR = 'agent executor error'
+const AGY_MODEL_SERVER_ERROR = 'Error 500'
 const WAITING_TO_IDLE_MS = 1_000
 const IDLE_TO_SLEEP_MS = 3_000
 const PAST_SLEEP_WINDOW_MS = 4_500
@@ -268,7 +273,7 @@ for (const remote of [false, true]) {
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await expect.poll(() => attentionOf(page, tabId)).toBeUndefined()
       await expect.poll(() => terminalText(page, tabId), { timeout }).toContain(AGY_EXECUTOR_ERROR)
-      await expectFailedRow(page, row, tabId, 'Error 500', timeout)
+      await expectFailedRow(page, row, tabId, AGY_MODEL_SERVER_ERROR, timeout)
 
       await runIn(page, centerTerm(page), '/busy')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
@@ -281,140 +286,128 @@ for (const remote of [false, true]) {
   })
 }
 
-interface FailingTab {
-  tabId: string
-  awake: () => boolean
-}
+const tabIdOf = async (row: Locator): Promise<string> => (await row.getAttribute('data-tab-id'))!
 
-function remoteAgentAwake(env: E2EEnv, sessionId: string): () => boolean {
+const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function remoteTabAwake(env: E2EEnv, sessionId: string): () => boolean {
   return () =>
     killLines(env, sessionId).length === 0 && liveTmuxSessions(env).includes(tmuxName(sessionId))
 }
 
-const FAILING_TAB_KINDS: {
-  kind: string
-  remote: boolean
-  install: (env: E2EEnv) => void
-  picksAnAgent: boolean
-  start: (page: Page, env: E2EEnv) => Promise<FailingTab>
-  failingTurn: string
-  holdItsTurn: (home: string, ms: number) => void
-  reason: string
-}[] = [false, true].flatMap((remote) => {
-  const where = remote ? 'remote ' : ''
-  return [
-    {
-      kind: `${where}Claude`,
-      remote,
-      install: () => {},
-      picksAnAgent: false,
-      start: async (page: Page, env: E2EEnv): Promise<FailingTab> => {
-        const tabId = (await (await startClaudeTab(page, env, remote)).getAttribute('data-tab-id'))!
-        const [call] = await waitForCalls(env, 1)
-        return {
-          tabId,
-          awake: remote ? remoteAgentAwake(env, call.sessionId) : () => processAlive(call.pid)
-        }
-      },
-      failingTurn: '/rate-limited',
-      holdItsTurn: (home, ms) =>
-        fs.writeFileSync(path.join(home, 'fake-claude-busy-ms'), String(ms)),
-      reason: CLAUDE_RATE_LIMITED
+const FAILING_TURN_OF: Record<
+  BackendId,
+  {
+    start: (
+      page: Page,
+      env: E2EEnv,
+      remote: boolean
+    ) => Promise<{ tabId: string; awake: () => boolean }>
+    line: string
+    holdFile: string
+    holdWaitedTimes: number
+    reason: string
+  }
+> = {
+  claude: {
+    start: async (page, env, remote) => {
+      if (!remote) setNextSessionTitle(env, 'Failed A')
+      const tabId = await tabIdOf(await startClaudeTab(page, env, remote))
+      const [call] = await waitForCalls(env, 1)
+      return {
+        tabId,
+        awake: remote ? remoteTabAwake(env, call.sessionId) : () => processAlive(call.pid)
+      }
     },
-    {
-      kind: `${where}Codex`,
-      remote,
-      install: remote ? installCodexOnFakeRemote : installCodex,
-      picksAnAgent: true,
-      start: async (page: Page, env: E2EEnv): Promise<FailingTab> => {
-        const tabId = (await (await startCodexTab(page, env, remote)).getAttribute('data-tab-id'))!
-        if (remote) return { tabId, awake: () => codexServerAlive(env, tabId) }
-        const [call] = codexCalls(env)
-        return { tabId, awake: () => processAlive(call.pid) }
-      },
-      failingTurn: '/stream-drops',
-      holdItsTurn: (home, ms) =>
-        fs.writeFileSync(path.join(home, 'fake-codex-busy-ms'), String(ms)),
-      reason: CODEX_STREAM_CUT
+    line: '/rate-limited',
+    holdFile: 'fake-claude-busy-ms',
+    holdWaitedTimes: 1,
+    reason: CLAUDE_RATE_LIMITED
+  },
+  codex: {
+    start: async (page, env, remote) => {
+      const tabId = await tabIdOf(await startCodexTab(page, env, remote))
+      if (remote) return { tabId, awake: () => codexServerAlive(env, tabId) }
+      const [call] = codexCalls(env)
+      return { tabId, awake: () => processAlive(call.pid) }
     },
-    {
-      kind: `${where}Antigravity`,
-      remote,
-      install: (env: E2EEnv) => {
-        installAgy(env)
-        if (remote) installRemoteAgy(env)
-        else trustInAgy(env, env.workspaces.a)
-      },
-      picksAnAgent: true,
-      start: async (page: Page, env: E2EEnv): Promise<FailingTab> => {
-        const tabId = (await (await startAgyTab(page, env, remote)).getAttribute('data-tab-id'))!
-        if (remote) {
-          const { id } = await boundRemoteSession(page, 'agy')
-          return { tabId, awake: remoteAgentAwake(env, id) }
-        }
-        const [call] = agySessionCalls(env)
-        return { tabId, awake: () => processAlive(call.pid) }
-      },
-      failingTurn: '/speak-then-fail',
-      holdItsTurn: (home, ms) =>
-        fs.writeFileSync(
-          path.join(home, 'fake-agy-delay'),
-          String(ms / AGY_SPEAK_THEN_FAIL_WAITS_ITS_DELAY_TIMES)
-        ),
-      reason: 'Error 500'
-    }
-  ]
-})
+    line: '/stream-drops',
+    holdFile: 'fake-codex-busy-ms',
+    holdWaitedTimes: 1,
+    reason: CODEX_STREAM_CUT
+  },
+  agy: {
+    start: async (page, env, remote) => {
+      const tabId = await tabIdOf(await startAgyTab(page, env, remote))
+      if (remote)
+        return { tabId, awake: remoteTabAwake(env, (await boundRemoteSession(page, 'agy')).id) }
+      const [call] = agySessionCalls(env)
+      return { tabId, awake: () => processAlive(call.pid) }
+    },
+    line: '/speak-then-fail',
+    holdFile: 'fake-agy-delay',
+    holdWaitedTimes: AGY_SPEAK_THEN_FAIL_WAITS_ITS_DELAY_TIMES,
+    reason: AGY_MODEL_SERVER_ERROR
+  }
+}
 
-for (const k of FAILING_TAB_KINDS) {
-  const timeout = k.remote ? 60_000 : 25_000
+const EVERY_TAB_KIND: TabKind[] = [
+  { backend: 'claude', remote: false, install: () => {} },
+  ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE
+]
 
-  test(`a background ${k.kind} session whose turn stops on an error notifies with the failure reason, stays awake while an ordinary idle tab sleeps, and creates no Inbox card`, async ({
+for (const kind of EVERY_TAB_KIND) {
+  const failing = FAILING_TURN_OF[kind.backend]
+  const timeout = kind.remote ? 60_000 : 25_000
+
+  test(`a background ${kindName(kind)} session whose turn stops on an error notifies with the failure reason, stays awake while an ordinary idle tab sleeps, and creates no Inbox card`, async ({
     env
   }) => {
     test.setTimeout(
-      k.remote
+      kind.remote
         ? A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS
         : A_LOCAL_CASE_STARTS_THREE_TABS_AND_WAITS_OUT_A_SLEEP_WITHIN_MS
     )
     env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
     env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
-    if (k.remote) installFakeRemote(env)
-    k.install(env)
+    if (kind.remote) installFakeRemote(env)
+    kind.install(env)
     seedSettings(env, { hintsOff: true, notifyTurnDone: false })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
 
-      const failed = await k.start(page, env)
+      const failed = await failing.start(page, env, kind.remote)
       const failedRow = page.locator(`.ws .ws-tab[data-tab-id="${failed.tabId}"]`)
-      k.holdItsTurn(agentHome(env, k.remote), A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS)
-      await runIn(page, centerTerm(page), k.failingTurn)
+      const held = kind.remote
+        ? A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_AND_TWO_LOCAL_STARTS_MS
+        : A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS
+      fs.writeFileSync(
+        path.join(agentHome(env, kind.remote), failing.holdFile),
+        String(held / failing.holdWaitedTimes)
+      )
+      await runIn(page, centerTerm(page), failing.line)
       await expect(failedRow).toHaveClass(/\bst-working\b/, { timeout })
 
-      const claude = k.picksAnAgent ? { method: 'Claude' as const } : {}
+      const claude = kind.backend === 'claude' ? {} : { method: 'Claude' as const }
       const claudeLaunchesBefore = (await waitForCalls(env, 0)).length
       await startSessionIn(page, 'ws-b', claude)
       const idle = (await waitForCalls(env, claudeLaunchesBefore + 1))[claudeLaunchesBefore]
       await startSessionIn(page, 'ws-a', claude)
+      expect(await attentionOf(page, failed.tabId)).toBeUndefined()
 
-      await expectFailedRow(page, failedRow, failed.tabId, k.reason, timeout)
+      await expectFailedRow(page, failedRow, failed.tabId, failing.reason, timeout)
       await expect(failedRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
-      const title = (await failedRow.locator('.ws-tab-title').textContent())!
       await expect
-        .poll(
-          async () =>
-            (await osOutlets(app)).notifications.some(
-              (n) =>
-                n.title === title && n.body.includes('turn failed: ') && n.body.includes(k.reason)
-            ),
-          { timeout: 15_000 }
-        )
-        .toBe(true)
+        .poll(async () => (await osOutlets(app)).notifications, { timeout: 15_000 })
+        .toContainEqual({
+          title: (await failedRow.locator('.ws-tab-title').textContent())!,
+          body: expect.stringMatching(new RegExp(`turn failed: .*${literally(failing.reason)}`))
+        })
 
       await expect.poll(() => processAlive(idle.pid), { timeout: 30_000 }).toBe(false)
-      await page.waitForTimeout(k.remote ? PAST_A_REMOTE_SLEEP_WINDOW_MS : PAST_SLEEP_WINDOW_MS)
+      await page.waitForTimeout(kind.remote ? PAST_A_REMOTE_SLEEP_WINDOW_MS : PAST_SLEEP_WINDOW_MS)
       expect(failed.awake()).toBe(true)
       await expect(failedRow).toHaveClass(/\bfailed\b/)
 
