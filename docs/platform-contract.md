@@ -1125,9 +1125,42 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     transparent (a clip on a red button inside it came back all 0,0,0,0), also with
     `captureBeyondViewport`. The guest's own `webContents.capturePage(rect)`, with
     `rect` in the viewport's DIP, drew it (centre pixel the button's red).
-- **An agent's click inside a cross-origin iframe does not land through the relay**
-  (measured the same day: Playwright's `frame.click()` on a button in such an iframe
-  left the page's click counter at 0, with no element pick running).
+- **Where Playwright sends input for a frame, and what an in-page copy of it needs.**
+  Measured 2026-12-10, Electron 43.9.1 / macOS 27.2.1, in the built app (e2e BB-69,
+  `cdp-log.txt`), a page on `127.0.0.1` holding a same-origin iframe and one from
+  `localhost` (its own target), with a Playwright client through the relay:
+  - `frame.click()`, `frame.fill()` and `frame.press()` in either iframe send every
+    `Input.dispatchMouseEvent`, `Input.insertText` and `Input.dispatchKeyEvent` on the
+    page's own (root) session, the mouse point in the top page's viewport. Run as a
+    script there, `document.elementFromPoint` gives the `<iframe>` element, and after
+    the focus moved into a frame `document.activeElement` is that `<iframe>`, for the
+    out-of-process frame too. Fired at the `<iframe>`, the click ran the parent's
+    `body` click handler and none in the frame; the text went nowhere.
+  - `Runtime.evaluate` handing back that `<iframe>` as a node, `DOM.describeNode
+    {objectId}` gives the frame's id in `node.frameId` (for the out-of-process frame,
+    its target id, the one in the client's `Target.attachedToTarget`), and
+    `DOM.getBoxModel {objectId}`'s `content` quad its place in the viewport of the
+    topmost frame of that process, not of the frame that holds it: for a same-origin
+    iframe inside a same-origin iframe, taking the outer frame's corner off first and
+    then the inner one's missed the button; taking only the inner one's corner off
+    the top page's point hit it. The same script, run with the point so moved on the
+    frame's own session (out of process, where its own viewport starts again) or in
+    `Page.createIsolatedWorld {frameId}` (same process), clicked and typed in the frame.
+  - A click inside a frame leaves the parent's `document.activeElement` where it was
+    unless something focuses the `<iframe>`: with an `<input>` of the parent focused,
+    a click on plain text in the frame and then `keyboard.type` put the text in the
+    parent's input. `focus()` on the `<iframe>` at the press moved it there.
+  - On the out-of-process frame's session, `execCommand('insertText')` in its focused
+    field typed, but `execCommand('delete')` for a Backspace removed nothing until
+    `Emulation.setFocusEmulationEnabled {enabled: true}` was sent on that session too
+    (one run each way); Playwright sends it on the root session only.
+  - A cross-origin iframe with a 7 px border and 23 px padding made Playwright's own
+    hit check before the click report "`<html>` intercepts pointer events" and retry
+    until its timeout; with no border or padding it went on. The offset is
+    Playwright's own: its out-of-process frame's `_framePosition`
+    (`playwright-core/lib/coreBundle.js` in the version this repo pins) answers the
+    `<iframe>`'s `boundingBox()`, its border box, with neither border nor padding
+    added (read in the source, not traced on the wire).
 - **Real input into an iframe of a guest, and a picture of it.** Measured 2026-11-11,
   Electron 43.8.6 / macOS 27.0, by a scratch main script: a host page with two
   `<webview>`s (one with a visible box, one `visibility:hidden`), each showing a page
