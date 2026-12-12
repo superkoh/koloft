@@ -63,6 +63,7 @@ interface RuntimeEntry extends StatusSignals {
   status?: SessionStatus
   since: number
   turnSince: number
+  failed?: string
   wakeupPending: boolean
   toldToCheck: Set<string>
   compactingFrom?: { turn: Turn; heldByBackground: boolean }
@@ -106,18 +107,37 @@ export class SessionRuntime extends EventEmitter<{
     return this.entries.get(tabId)?.turnSince ?? 0
   }
 
+  failedTurn(tabId: string): string | undefined {
+    return this.entries.get(tabId)?.failed
+  }
+
+  markFailedIfEnded(tabId: string, error: string): void {
+    const e = this.entries.get(tabId)
+    if (!e || e.turn !== 'ended') return
+    if (e.failed === undefined || (!e.failed && error)) e.failed = error
+  }
+
+  clearFailed(tabId: string): void {
+    const e = this.entries.get(tabId)
+    if (e) e.failed = undefined
+  }
+
   isHeldByBackground(tabId: string): boolean {
     const e = this.entries.get(tabId)
     return !!e && e.turn === 'ended' && e.heldByBackground
   }
 
-  recordTurn(tabId: string, turn: Turn, heldByBackground = false): void {
+  recordTurn(tabId: string, turn: Turn, heldByBackground = false, failed?: string): void {
     const e = this.entry(tabId)
     const wasOver = this.turnOver(tabId)
+    const wasEnded = e.turn === 'ended'
     e.compactingFrom = undefined
     if (e.turn !== turn) e.turnSince = Date.now()
     e.turn = turn
     e.heldByBackground = heldByBackground
+    if (turn !== 'ended') e.failed = undefined
+    else if (!wasEnded) e.failed = failed
+    else if (failed !== undefined) e.failed = failed || e.failed
     e.restingSince = undefined
     this.disarmClose(e)
     this.evaluate(tabId, e, Date.now())
@@ -262,6 +282,7 @@ export class SessionRuntime extends EventEmitter<{
     const held =
       tabId === this.activeTabId?.() ||
       this.holdsWork(e) ||
+      e.failed !== undefined ||
       !!this.heldTabs?.().has(tabId) ||
       !!this.needsUser?.(tabId)
     if (held) {

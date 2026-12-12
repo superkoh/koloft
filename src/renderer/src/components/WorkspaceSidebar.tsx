@@ -36,6 +36,7 @@ import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
   askedBeforeItStopped,
+  failedTurnLine,
   backgroundStopKey,
   stopButtonLabel,
   type BackgroundStop,
@@ -271,6 +272,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree,
   memory,
   activity,
+  activityTitle,
   actions
 }: {
   id: string
@@ -295,6 +297,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree: string
   memory: string | undefined
   activity: string | undefined
+  activityTitle: string | undefined
   actions: SidebarActions
 }): JSX.Element {
   const mq = useMarquee()
@@ -374,7 +377,11 @@ const SessionRowView = memo(function SessionRowView({
         <span>{worktree}</span>
         {memory !== undefined && <span>{memory}</span>}
       </div>
-      {activity !== undefined && <div className="ws-tab-act">{activity}</div>}
+      {activity !== undefined && (
+        <div className="ws-tab-act" title={activityTitle}>
+          {activity}
+        </div>
+      )}
     </div>
   )
 })
@@ -1311,13 +1318,20 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
       const asked = askedBeforeItStopped(shownCls, calling)
+      const failed = failedTurnLine(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
         <Fragment key={row.id}>
           <SessionRowView
             id={row.id}
-            className={'ws-tab ' + shownCls + (asked ? ' asked' : '') + (active ? ' active' : '')}
+            className={
+              'ws-tab ' +
+              shownCls +
+              (asked ? ' asked' : '') +
+              (failed ? ' failed' : '') +
+              (active ? ' active' : '')
+            }
             tabId={tabId}
             tooltip={
               ended
@@ -1346,7 +1360,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={asked ?? rowActivityLine(shownCls, sess)}
+            activity={asked ?? failed ?? rowActivityLine(shownCls, sess)}
+            activityTitle={failed}
             actions={actions}
           />
           {node.children.length > 0 && !folded && (
