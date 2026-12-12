@@ -47,6 +47,29 @@ describe('which sidebar rows a scheduled job started', () => {
   })
 })
 
+describe("rows a job's History names as its runs", () => {
+  const renamed: CronJob = {
+    ...job('nightly report'),
+    history: [
+      { dueAt: 1, state: 'closed', sessionId: 'ran-in-the-folder' },
+      { dueAt: 2, state: 'closed', worktree: 'nightly-261211-1650' },
+      { dueAt: 3, state: 'closed', worktree: 'a-long-name-cut-short-261211-1651-4e9f' }
+    ]
+  }
+  const started = startedByAJob({ jobs: [renamed], live: [], folders: {}, notes: {} })
+
+  it('marks a closed run that ran in the workspace folder itself, by its session id', () => {
+    expect(started(WS, { id: 'ran-in-the-folder', worktree: 'main' }, undefined)).toBe(true)
+    expect(started(WS, { id: 'someone-else', worktree: 'main' }, undefined)).toBe(false)
+  })
+
+  it('marks a run folder named under an earlier name of the job, or with a shortened name', () => {
+    expect(started(WS, rowIn('nightly-261211-1650'), undefined)).toBe(true)
+    expect(started(WS, rowIn('a-long-name-cut-short-261211-1651-4e9f'), undefined)).toBe(true)
+    expect(started('/other-ws', rowIn('nightly-261211-1650'), undefined)).toBe(false)
+  })
+})
+
 describe('the scheduled-job mark on a sidebar row', () => {
   it('says on hover that a scheduled job started the session', () => {
     const { container } = render(<CronMark />)
