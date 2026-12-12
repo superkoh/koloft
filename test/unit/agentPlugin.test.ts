@@ -6,6 +6,8 @@ import {
   agentPluginFiles,
   docsPluginFiles,
   keepSkillsIn,
+  projectPromptFile,
+  removeUnusedPromptFiles,
   writeDocsPlugin
 } from '../../src/main/agentPlugin'
 import { knowPluginStates } from '../../src/core/switches'
@@ -65,5 +67,21 @@ describe("the skills Koloft keeps in an Antigravity account's skills folder", ()
     }
     keepSkillsIn(skills, true)
     expect(fs.readdirSync(skills).sort()).toEqual(['koloft', 'koloft-docs'])
+  })
+})
+
+describe('the prompt files Koloft writes for workspaces with rules', () => {
+  // CC§5
+  it('a file no launch has used for over a day goes when Koloft starts, and one a launch used since stays', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-prompts-'))
+    roots.push(userData)
+    const kept = projectPromptFile('claude', userData, 'rules still saved')!
+    const gone = projectPromptFile('claude', userData, 'rules since changed')!
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+    for (const file of [kept, gone]) fs.utimesSync(file, twoDaysAgo, twoDaysAgo)
+    expect(projectPromptFile('claude', userData, 'rules still saved')).toBe(kept)
+    await removeUnusedPromptFiles(userData)
+    expect(fs.existsSync(kept)).toBe(true)
+    expect(fs.existsSync(gone)).toBe(false)
   })
 })
