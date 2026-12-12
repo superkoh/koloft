@@ -18,6 +18,7 @@ import {
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
 import {
   addRemoteWorkspace,
+  agyReady,
   installCodexOnFakeRemote,
   installFakeRemote,
   installRemoteAgy,
@@ -100,6 +101,14 @@ async function sessionOf(page: Page, backend: BackendId): Promise<SessionInfo> {
     )
     .toBe(true)
   return found!
+}
+
+async function itsTurnHasEnded(page: Page, sessionId: string): Promise<void> {
+  await expect
+    .poll(async () => (await pendingAttention(page)).some((e) => e.sessionId === sessionId), {
+      timeout: STARTS_AND_ANSWERS_MS
+    })
+    .toBe(true)
 }
 
 async function talkedToInItsRoom(
@@ -321,8 +330,12 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           async (page, fake, app) => {
             if (backend === 'claude') await startSessionIn(page, ws, { remote })
             else await newSessionInWith(page, ws, AGENT_NAME[backend])
-            if (backend === 'agy') await runIn(page, centerTerm(page), 'warm up')
+            if (backend === 'agy') {
+              await agyReady(page)
+              await runIn(page, centerTerm(page), 'warm up')
+            }
             const first = await sessionOf(page, backend)
+            await itsTurnHasEnded(page, first.sessionId)
             await expect
               .poll(async () => (await sessionOf(page, backend)).status, {
                 timeout: STARTS_AND_ANSWERS_MS
@@ -355,13 +368,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
               .not.toBe(first.sessionId)
             const cleared = await sessionOf(page, backend)
             if (!idComesWithTheFirstTurn) await turnWhileOff()
-            await expect
-              .poll(
-                async () =>
-                  (await pendingAttention(page)).some((e) => e.sessionId === cleared.sessionId),
-                { timeout: STARTS_AND_ANSWERS_MS }
-              )
-              .toBe(true)
+            await itsTurnHasEnded(page, cleared.sessionId)
 
             await page.evaluate(() => window.api.settings.set({ pluginsOn: { discord: true } }))
             await expect.poll(() => fake.identifies, { timeout: STARTS_AND_ANSWERS_MS }).toBe(2)
