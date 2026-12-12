@@ -314,7 +314,7 @@ describe('U-LINE-*: the launch line', () => {
     }
   })
 
-  it("reconnects only on ssh’s own link-broke code, turning claude's mouse and paste modes off before the notice, and reconnecting attaches", async () => {
+  it("reconnects only on ssh’s own link-broke code, turning the agent's mouse, focus-report and paste modes off before the notice, so a click while it waits types nothing into the next attach, and reconnecting attaches", async () => {
     const r = remote()
     const st = stage(r, { 'run.sh': 'x' }, spec())
     r.fail(4, SSH_LINK_BROKE_EXIT)
@@ -323,6 +323,7 @@ describe('U-LINE-*: the launch line', () => {
     await callsReach(r, 6)
     expect(r.argv(5).at(-1)).toContain(`T.sh" attach`)
     expect(res.stdout).toContain('\u001b[?1000l')
+    expect(res.stdout).toContain('\u001b[?1004l')
     expect(res.stdout).toContain('\u001b[?2004l')
     expect(res.stdout.indexOf('\u001b[?1000l')).toBeLessThan(
       res.stdout.indexOf('connection lost, reconnecting')

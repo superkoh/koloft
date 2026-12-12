@@ -146,6 +146,34 @@ async function connectedButler(
   return opened
 }
 
+const ASK_HOOK_GIVES_UP_AFTER_S = 4
+const ASK_HOOK_GIVE_UP_IS_LOGGED_BY_MS = (ASK_HOOK_GIVES_UP_AFTER_S + 2) * 1000
+
+function questionCards(fake: FakeDiscord, words: string): FakePost[] {
+  return fake.posted.filter(
+    (p) => p.channelId === CHANNEL && p.content.startsWith('❓') && p.content.includes(words)
+  )
+}
+
+function hookQuestionFiles(env: E2EEnv, tabId: string): string[] {
+  return fs
+    .readdirSync(path.join(env.userData, 'hook-sessions'))
+    .filter((f) => f.startsWith(`${tabId}.`) && /\.(ask|answer)\.json$/.test(f))
+}
+
+async function askWhenTheOwnerWrites(
+  env: E2EEnv,
+  fake: FakeDiscord,
+  line: string,
+  asked: () => boolean
+): Promise<void> {
+  const sentinel = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
+  fs.writeFileSync(sentinel, line)
+  fake.say(OWNER, 'over to you')
+  await expect.poll(asked, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe(true)
+  fs.rmSync(sentinel)
+}
+
 function said(fake: FakeDiscord): string[] {
   return fake.posted.filter((p) => p.channelId === CHANNEL).map((p) => p.content)
 }
@@ -742,6 +770,40 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
+  test('the butler’s question its waiting hook holds, answered yes at the Mac, is no longer open while the command runs: the hook is let go, so it never gives up and posts the question again, and the owner’s next message from the channel reaches the butler instead of being taken as an answer', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    env.launchEnv.KOLOFT_ASK_GIVES_UP_AFTER_S = String(ASK_HOOK_GIVES_UP_AFTER_S)
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
+      const cards = (): FakePost[] => questionCards(fake, 'slow make test')
+      await askWhenTheOwnerWrites(env, fake, '/bash slow make test', () => cards().length > 0)
+      const hookStarted = Date.now()
+      expect(hookQuestionFiles(env, butlerTab)).toHaveLength(1)
+      await page.evaluate((id) => window.api.terminal.write(id, '1'), butlerTab)
+      await expect.poll(() => hookQuestionFiles(env, butlerTab)).toEqual([])
+      fake.say(OWNER, 'hello while it runs')
+      await expect
+        .poll(() =>
+          said(fake).some((p) => p.startsWith('Peer said:') && p.includes('hello while it runs'))
+        )
+        .toBe(true)
+      await page.waitForTimeout(
+        Math.max(0, hookStarted + ASK_HOOK_GIVE_UP_IS_LOGGED_BY_MS - Date.now())
+      )
+      fs.writeFileSync(path.join(env.home, 'go-run'), '')
+      await expect.poll(() => said(fake)).toContain('Ran: slow make test')
+      expect(cards()).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
   test('a helper the butler starts in its own folder sends what it shows with koloft open to the butler’s channel and asks its question there, on a card that names it as the butler’s helper, and a press on the card’s button answers the helper, whose reply reaches the channel only as the butler passes it on', async ({
     env
   }) => {
@@ -751,6 +813,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)
     try {
+      fs.writeFileSync(path.join(env.home, 'fake-claude-open-before-ask'), shot)
+      fs.writeFileSync(
+        path.join(env.home, 'fake-claude-task-line'),
+        '/ask Merge #41?|Merge|Leave it'
+      )
       fake.say(
         OWNER,
         `/koloft session new ${picksFor('claude')} --name Tidy -- Sort out the to-dos.`
@@ -761,27 +828,18 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       }
       await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
       const { tabId: tab, sessionId: helperId } = (await helper())!
-      await page.evaluate(([id, file]) => window.api.terminal.write(id, `/koloft open ${file}\r`), [
-        tab,
-        shot
-      ] as const)
-      await expect
-        .poll(() => terminalText(page, tab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain('koloft exit=0')
-      expect(uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)])).toEqual([
-        [CHANNEL, ['a screenshot']]
-      ])
-      await page.evaluate(
-        (id) => window.api.terminal.write(id, '/ask Merge #41?|Merge|Leave it\r'),
-        tab
-      )
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nMerge #41?\n1. Merge"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
         .toBe(true)
-      const [merge] = fake.posted.find((p) => p.content.startsWith(card))!.buttons!
+      expect(uploads(fake).map((p) => [p.channelId, p.files.map((f) => f.text)])).toEqual([
+        [CHANNEL, ['a screenshot']]
+      ])
+      const cardPost = fake.posted.find((p) => p.content.startsWith(card))!
+      expect(fake.posted.indexOf(uploads(fake)[0])).toBeLessThan(fake.posted.indexOf(cardPost))
+      const [merge] = cardPost.buttons!
       fake.press(OWNER, merge, CHANNEL)
       await expect
         .poll(() => terminalText(page, tab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })

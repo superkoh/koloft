@@ -1,9 +1,29 @@
 export const askTheOwnerWhatIsNext = (questionTool: string): string =>
   `Your turn ended and nobody has spoken to you for a while. Ask the owner what comes next with ${questionTool}, in the owner's language. If work toward your task is left, offer the next steps you would take, your pick first. If the task is done, ask whether to close this session (koloft session close), and offer first the concrete things still worth doing, never a bare "keep this session". Never put closing or deleting as the first option. Do nothing else in this turn.`
 
+export const askTheOwnerAboutNotClosing = (questionTool: string, why: string): string =>
+  `This scheduled run is set to close when done, but Koloft could not close it: ${why}. Tell the owner what is holding it open and ask what to do with ${questionTool}, in the owner's language, unless the task says not to ask. Offer concrete options, your pick first, and never put deleting or discarding work as the first option. Do nothing else in this turn.`
+
 export const askYourQuestionAgain = (questionTool: string, question?: string): string =>
   `Koloft closed your open question; the owner did not dismiss it. Ask it again with ${questionTool}.` +
   (question ? ` Your record of this conversation may not hold it. It was:\n${question}` : '')
+
+const listOf = (commands: { id: string; label: string }[]): string =>
+  commands.map((c) => `- ${c.id} · ${c.label.replace(/\s*\n\s*/g, ' ')}`).join('\n')
+
+// CC§40
+export const checkYourWaitingCommands = (
+  commands: { id: string; label: string }[],
+  quietMinutes: number
+): string =>
+  `These background commands have used no CPU and printed nothing for ${quietMinutes} minutes:\n${listOf(commands)}\nFor each one, check whether what it waits for can still happen.`
+
+// CODEX§4 AGY§13
+export const checkYourLongOpenCommands = (
+  commands: { id: string; label: string }[],
+  openMinutes: number
+): string =>
+  `These background commands are still running ${openMinutes} minutes after your turn ended:\n${listOf(commands)}\nFor each one, check whether what it waits for can still happen.`
 
 export const reportToYourStarter = (starterSessionId: string): string =>
   `You stopped, and the session that started you has not heard how it went. Send it your result, or what you are stuck on: koloft session send ${starterSessionId} "<your result>".`

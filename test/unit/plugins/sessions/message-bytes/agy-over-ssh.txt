@@ -211,15 +211,18 @@ const post = async (port, method, body) => {
   if (r.status !== 200) throw new Error(t)
   return t ? JSON.parse(t) : {}
 }
+const oneCall = {
+  '\''rename'\'': () => [
+    '\''UpdateConversationAnnotations'\'',
+    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
+  ],
+  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }]
+}[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
-  if (action === '\''rename'\'') {
+  if (oneCall) {
     try {
       await post(port, '\''GetStatus'\'', {})
-      await post(port, '\''UpdateConversationAnnotations'\'', {
-        cascadeId,
-        annotations: { title: text },
-        mergeAnnotations: true
-      })
+      await post(port, ...oneCall())
       process.exit(0)
     } catch {
       continue
