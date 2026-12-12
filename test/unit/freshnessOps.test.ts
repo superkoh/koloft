@@ -122,7 +122,7 @@ describe('freshLineState', () => {
   it('names the machine as the reason, never offering the pull, while a remote machine is not connected', () => {
     expect(freshLineState(f(), false, 'create', NOW, true)).toBe('machine-away')
     expect(freshLineState(f({ state: 'error' }), false, 'create', NOW, true)).toBe('machine-away')
-    expect(freshLineState(f({ dirty: true }), false, 'create', NOW, true)).toBe('stale-blocked')
+    expect(freshLineState(f({ dirty: true }), false, 'create', NOW, true)).toBe('machine-away')
     expect(freshLineState(f({ behind: 0, fetchedAt: NOW - MIN }), false, 'main', NOW, true)).toBe(
       'ok'
     )
