@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import { expect } from './app'
+import { expect, test } from './app'
 import type { E2EEnv, FakeGhCheck } from './env'
 import { centerTerm, encodeCwd, layoutOnDisk, withMember } from './p1'
 import { assertFixtureDir } from './fixtureGuard'
@@ -660,6 +660,49 @@ export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
     } else lastReply = replyTextsOf(record).at(-1) ?? lastReply
   }
   return ended
+}
+
+const A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS = 1_000
+const A_QUESTION_LINE = 'Asks: '
+const A_QUESTION_WITH_NO_TEXT_LINE = 'Asks you a question'
+const A_PLAN_LINE = 'Asks: Approve this plan?'
+
+// CC§14 CC§37
+export function declineEachQuestionThatEndsATurn(page: Page): () => void {
+  let looking = true
+  const escSent = new Set<string>()
+  void (async () => {
+    while (looking) {
+      const asking = await page
+        .evaluate(() =>
+          window.api.sessions
+            .list()
+            .then((all) => all.flatMap((s) => (s.asking ? [[s.tabId, s.asking]] : [])))
+        )
+        .catch((): string[][] => [])
+      if (page.isClosed()) return
+      const questions = asking.filter(
+        ([, line]) =>
+          (line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE) ||
+          line === A_QUESTION_WITH_NO_TEXT_LINE
+      )
+      const open = new Set(questions.map(([tabId, line]) => `${tabId}\n${line}`))
+      for (const key of escSent) if (!open.has(key)) escSent.delete(key)
+      for (const [tabId, line] of questions) {
+        const key = `${tabId}\n${line}`
+        if (escSent.has(key)) continue
+        escSent.add(key)
+        test.info().annotations.push({ type: 'declined with Esc', description: line })
+        await page
+          .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
+          .catch(() => undefined)
+      }
+      await new Promise((r) => setTimeout(r, A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS))
+    }
+  })()
+  return () => {
+    looking = false
+  }
 }
 
 export function claudeToolResultsIn(jsonl: string): string[] {
