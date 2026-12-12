@@ -2160,8 +2160,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ' && git init -q && git add -A && git commit -qm base' +
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
-        const stopDeclining = declineEachQuestionThatEndsATurn(page)
-        try {
+        await decliningEachClosingQuestion(page, async () => {
           const session = await newRealSessionOnKtKey(page, lab)
           const { transcript } = session
           const prompts = (): string[] => claudePromptsIn(transcript())
@@ -2230,11 +2229,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           console.log(
             `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(endedTurns().at(-1))}`
           )
-          expect(endedTurns().at(-1)?.trim()).toBe('ERESOLVE')
+          expect(lastReplyOfAnEndedTurn(session)).toBe('ERESOLVE')
           expect(prompts()).toHaveLength(promptsBefore + 1)
-        } finally {
-          stopDeclining()
-        }
+        })
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
