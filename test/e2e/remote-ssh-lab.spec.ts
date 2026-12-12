@@ -181,6 +181,7 @@ const REAL_CODEX_AUTH = process.env.KOLOFT_SMOKE_CODEX_AUTH ?? ''
 const A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS = 300_000
 const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
 const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
 // CODEX§16
@@ -2726,10 +2727,23 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           expect(openedMixed).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedAfterTheMixedOpen).toContain(title)
 
-          const threadOfTheTab = async (): Promise<string> =>
+          const sessionOfTheTab = async () =>
             (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
-              ?.sessionId ?? ''
+          const threadOfTheTab = async (): Promise<string> =>
+            (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
+          // CODEX§21
+          const turnEndedOnCodexsOwnScreenWithNothingAsked = async (): Promise<boolean> => {
+            const session = await sessionOfTheTab()
+            return (
+              session?.turnOver === true &&
+              session.status !== 'approval' &&
+              (await terminalText(page, tabId)).includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
+            )
+          }
+          await expect
+            .poll(turnEndedOnCodexsOwnScreenWithNothingAsked, { timeout: 60_000 })
+            .toBe(true)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)

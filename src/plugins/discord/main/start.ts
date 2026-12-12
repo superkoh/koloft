@@ -85,6 +85,7 @@ export interface DiscordStartDeps {
   turns(key: string, n: number): Promise<{ reply: string }[]>
   status: RelayDeps['status']
   asksTheOwner(tabId: string): boolean
+  failedTurn(tabId: string): string | undefined
 }
 
 type LinkBuildDeps = Omit<
@@ -288,6 +289,9 @@ export const start: PluginStart<
   function stateWords(tabId: string | undefined): string {
     if (!tabId || d.status(tabId) === undefined) return 'It is starting up.'
     if (d.asksTheOwner(tabId)) return 'It is waiting for you: its question is below.'
+    const failed = d.failedTurn(tabId)
+    if (failed !== undefined && d.status(tabId) !== 'working')
+      return failed ? `Its turn failed: ${failed}` : 'Its turn failed.'
     return d.status(tabId) === 'working' ? 'It is working.' : 'It finished its turn.'
   }
 
