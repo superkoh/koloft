@@ -832,6 +832,27 @@ Unless a bullet below says more, it is inferred, not checked.
   hooks that read the transcript missing the last reply in Claude Desktop; SubagentStop
   hooks now wait for it too". The minimum and 2.1.330 both flush late, so the poll stays;
   that every version between them does too is **inferred, not checked**.
+- **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
+  closes.** The screen shows the reply and the question, but the message's `assistant`
+  records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;
+  they land, with the timestamps of when they were made, only once the question is
+  answered or turned down with Esc. Other times the same records land within seconds,
+  while the question is still open. 2026-12-12, CC 2.1.346 and 2.1.293 (the minimum),
+  Linux, the real model (Sonnet 5.5) on the Docker SSH lab machine, Koloft's own session
+  prompt (which ends each turn with a question, §37), the e2e case E-SSH-10 (one
+  pasted message asking for a one-word reply), `wc -l` and `ls -li` of the jsonl every
+  4 s from Enter on: held back in 5 of 11 runs on 2.1.346 and 2 of 5 on 2.1.293. In the
+  4 held runs that were sampled (2 per build) the file did not grow for 90 s after the
+  records' own timestamps, its inode did not change, and the records landed within 3 s
+  of Esc, followed by the `[Request interrupted by user for tool use]` record. In the
+  runs that passed they landed within 4 s of Enter, before the question was answered.
+  What decides between the two was not found.
+
+  Koloft dependents: the real-model e2e cases read a reply only from a turn that ended,
+  declining its closing question first (`declineEachQuestionThatEndsATurn` and
+  `claudeLastRepliesOfEndedTurnsIn` in `test/e2e/helpers/workbench.ts`). A reader of the
+  transcript while a question is open, such as `koloft session read`, may miss the reply
+  above it (**inferred, not checked**).
 - **A Stop always ends a turn with lines of its own: no Stop comes twice, or after its
   turn has already ended.** Each Stop that runs a hook writes a `stop_hook_summary`
   record after its turn's records. Sweep of every main transcript on a dev Mac
