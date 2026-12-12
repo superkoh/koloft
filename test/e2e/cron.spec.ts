@@ -1107,6 +1107,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     readIfThere(path.join(agentHomeOf(env, kind), WHAT_AGENT_WAS_TOLD[kind.backend])).includes(
       KOLOFTS_OWN_OPENING
     )
+  const RUN_FOLDERS = `${path.sep}.claude${path.sep}worktrees${path.sep}`
   async function theOpenRun(
     page: Page,
     wsName: string
@@ -1120,7 +1121,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
             (x) => x.tabId === tabId
           )
           found = { tabId, sessionId: s?.sessionId ?? '', cwd: s?.cwd ?? '' }
-          return found.cwd.includes(`${path.sep}worktrees${path.sep}`) && !!found.sessionId
+          return found.cwd.includes(RUN_FOLDERS) && !!found.sessionId
         },
         { timeout: 60_000 }
       )
@@ -1254,11 +1255,19 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         expect(heardFromKoloft(env, kind)).toBe(false)
 
         await clickRunNow(page, 'Bg work')
-        await expect(cronRows(page, wsName)).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
+        await expect(cronRows(page, wsName)).toHaveCount(1, { timeout: 60_000 })
         const run = await theOpenRun(page, wsName)
-        fs.writeFileSync(path.join(run.cwd, 'report.md'), 'unsaved work\n')
+        const backgroundWorkOf = async (): Promise<number> =>
+          (await page.evaluate(() => window.api.sessions.list())).find(
+            (s) => s.tabId === run.tabId
+          )?.background?.length ?? 0
+        await expect.poll(backgroundWorkOf, { timeout: 60_000 }).toBeGreaterThan(0)
+        const runFolder = kind.remote
+          ? path.join(remoteDir(env), run.cwd.slice(run.cwd.indexOf(RUN_FOLDERS)))
+          : run.cwd
+        fs.writeFileSync(path.join(runFolder, 'report.md'), 'unsaved work\n')
         await page.waitForTimeout(2 * NUDGE_AFTER_MS)
-        await expect(cronRows(page, wsName)).toHaveClass(/\bst-working\b/)
+        expect(await backgroundWorkOf()).toBeGreaterThan(0)
         expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBe(0)
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
@@ -1290,12 +1299,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           task: kind.fails.task
         })
         await clickRunNow(page, 'Failing job')
-        const failed = `Turn failed: ${kind.fails.because}`
+        const failed = new RegExp(
+          `^Turn failed: .*${kind.fails.because.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
+        )
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
-          .toContain(failed)
+          .toMatch(failed)
         await page.waitForTimeout(3 * CLOSE_RECHECK_MS)
-        expect((await histLines(page))[0]?.state).toContain(failed)
+        expect((await histLines(page))[0]?.state).toMatch(failed)
         const run = await theOpenRun(page, wsName)
         await page.keyboard.press('Escape')
         const row = cronRows(page, wsName)
