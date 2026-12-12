@@ -67,6 +67,7 @@ import {
   gitInit,
   layoutOnDisk,
   menuItemTexts,
+  nativeIdInRow,
   newSessionInWith,
   oneStillRunning,
   openMenu,
@@ -499,10 +500,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     bound?: (page: Page) => Promise<unknown>
   }[] = [{ label: 'Claude' }, ...OTHER_AGENTS_ON_THE_MACHINE]
   for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
-    test(`after /clear in a ${agent.label} tab on the machine, Changes' Ownership ▸ This session wrote drops the files the old session wrote, and lists only what the new session writes`, async ({
+    test(`after /clear in a ${agent.label} tab on the machine, Changes' Ownership ▸ This session wrote drops the files the old session wrote, and lists only what the new session writes, and a /resume back to the old session lists its files again before it writes anything`, async ({
       env
     }) => {
-      test.setTimeout(300_000)
+      test.setTimeout(420_000)
       agent.install?.(env)
       seedSettings(env, { hintsOff: true })
       const { app, page } = await launchWithRemote(env)
@@ -533,15 +534,29 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         await pickChip(page, 'Ownership', 'session')
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual(['old-session.txt'])
 
-        const old = await sessionInRow(page, row)
+        const tab = page.locator(`.ws-tab[data-tab-id="${await row.getAttribute('data-tab-id')}"]`)
+        const old = await sessionInRow(page, tab)
+        const oldNative = await nativeIdInRow(page, tab)
+        expect(oldNative).toBeTruthy()
         await runIn(page, centerTerm(page), '/clear')
-        await untilTheRowHoldsANewSession(page, row, old, A_CLI_STEP_FINISHES_WITHIN_MS)
+        await untilTheRowHoldsANewSession(page, tab, old, A_CLI_STEP_FINISHES_WITHIN_MS)
         await expect.poll(() => shownPaths(page), { timeout: 30_000 }).toEqual([])
 
         await runIn(page, centerTerm(page), '/write new-session.txt')
         await expect
           .poll(() => shownPaths(page), { timeout: A_WRITE_REACHES_CHANGES_MS })
           .toEqual(['new-session.txt'])
+        if (agent.label === 'Claude')
+          await expect(centerTerm(page)).toContainText('wrote new-session.txt', {
+            timeout: A_CLI_STEP_FINISHES_WITHIN_MS
+          })
+
+        const cleared = await sessionInRow(page, tab)
+        await runIn(page, centerTerm(page), `/resume ${oldNative}`)
+        await untilTheRowHoldsANewSession(page, tab, cleared, A_CLI_STEP_FINISHES_WITHIN_MS)
+        await expect
+          .poll(() => shownPaths(page), { timeout: A_WRITE_REACHES_CHANGES_MS })
+          .toEqual(['old-session.txt'])
       } finally {
         await quitAndClose(app)
       }
