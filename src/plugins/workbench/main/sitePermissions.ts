@@ -139,7 +139,8 @@ export class SitePermissions {
       if (decision.tell) {
         this.d.push(CHANNELS.permissionRefused, {
           origin: decision.origin,
-          permission: decision.permission
+          permission: decision.permission,
+          guestId: page.id
         })
       }
       return
