@@ -483,4 +483,92 @@ describe('the transcript (AGY§8)', () => {
       killed: true
     })
   })
+
+  // AGY§14
+  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question or cancelled, and clears it on the next turn', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('one question') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Okay, pausing.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Okay, pausing.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('two questions') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Both skipped.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Both skipped.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('cancelled via api') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      {
+        type: 'GENERIC',
+        status: 'ERROR',
+        error: 'user cancelled ask_question',
+        content: stamped('Encountered error in step execution: user cancelled ask_question')
+      },
+      { type: 'PLANNER_RESPONSE', content: 'Cancelled.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('carry on') },
+      { type: 'PLANNER_RESPONSE', content: 'Back to work.' }
+    ])
+    const [next] = (await follower.catchUp()).turns
+    expect(next.reply).toBe('Back to work.')
+    expect(next.cutShort).toBeUndefined()
+  })
+
+  // AGY§14
+  it('does not mark a turn interrupted when any question was answered, when a later ask_question in the same turn was answered, or when another tool printed User Skipped', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const cmdCall = { name: 'run_command', args: { CommandLine: 'echo' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('partial skip') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Apple\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Apple.' },
+      { type: 'USER_INPUT', content: ownerTyped('empty answer') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: ') },
+      { type: 'PLANNER_RESPONSE', content: 'Got empty.' },
+      { type: 'USER_INPUT', content: ownerTyped('skipped then answered') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Banana') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Banana.' },
+      { type: 'USER_INPUT', content: ownerTyped('other tool') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [cmdCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Command printed that.' }
+    ])
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, t.cutShort])).toEqual([
+      ['Using Apple.', undefined],
+      ['Got empty.', undefined],
+      ['Using Banana.', undefined],
+      ['Command printed that.', undefined]
+    ])
+  })
 })
