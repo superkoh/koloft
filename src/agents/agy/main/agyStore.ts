@@ -442,7 +442,7 @@ function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): vo
   }
   const hasToolCalls =
     step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
-  if (hasToolCalls || step.type === 'GENERIC' || step.type === 'SYSTEM_MESSAGE') {
+  if (hasToolCalls || step.type === 'GENERIC') {
     const open = turns[turns.length - 1]
     if (open) tails?.toolUsed(open)
   }

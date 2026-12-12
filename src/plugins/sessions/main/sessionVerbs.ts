@@ -1353,7 +1353,6 @@ export function sessionVerb(
     }
     const handTo = (owner: string, reply?: string): boolean => {
       const body = reply ?? (isStarterOwner(owner) ? starterReply : (failedReply ?? turn.reply))
-      if (!body.trim()) return false
       const to = sessionTarget(d, owner)
       if (!to) return false
       if (!session) return false

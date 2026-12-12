@@ -625,5 +625,16 @@ describe('the transcript (AGY§8)', () => {
     expect(woken.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
       ['Started the tests, I will report.\n\nAll tests pass.', 'All tests pass.']
     ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('blocked stop') },
+      { type: 'PLANNER_RESPONSE', content: 'Full report: A, B, C.' },
+      { type: 'SYSTEM_MESSAGE', content: 'Stop hook blocked termination.' },
+      { type: 'PLANNER_RESPONSE', content: 'Noted.' }
+    ])
+    const keptBeforeStop = (await follower.catchUp()).turns
+    expect(keptBeforeStop.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Full report: A, B, C.\n\nNoted.', 'Full report: A, B, C.\n\nNoted.']
+    ])
   })
 })
