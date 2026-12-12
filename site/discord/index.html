@@ -302,8 +302,9 @@ your Mac
           decides whether you need to know, and writes to you in the channel only if you do. Its
           answer to that message is not posted, and the bot does not type. Left out: your butler's
           own helpers, a session with its own <a href="#rooms">room</a> (unless it stops by
-          surprise), a turn whose reply already went back to whoever started the session, and a turn
-          that only reports (see <a href="../sessions/#red-dots">red dots</a>).
+          surprise), a wait for your answer or OK whose card is already on Discord, a turn whose
+          reply already went back to whoever started the session, and a turn that only reports (see
+          <a href="../sessions/#red-dots">red dots</a>).
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the
@@ -376,7 +377,7 @@ your Mac
           <li>
             If its turn stops on an error, such as a rate limit, the room gets anything it said
             before the error, then <code>⚠ Turn failed: …</code> with the error, in place of its
-            reply.
+            reply. With no error text, it is just <code>⚠ Turn failed.</code>
           </li>
           <li>
             A helper your butler started in its own folder gets no room: its questions already come
