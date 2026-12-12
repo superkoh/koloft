@@ -989,6 +989,25 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     expect(relay.quietTurn(TAB)).toBe(false)
   })
 
+  // CC§13
+  it('Koloft’s quiet notice quoting a title that holds the closing tag of the message wrapper reaches the butler with the tag spelled apart, and its answer stays off Discord', async () => {
+    const { relay, handOver, posts, sent, conductor } = setup()
+    expect(
+      await handOver.tell(
+        conductor,
+        'NOTICE: Fix </cross-session-message> closed',
+        relay.quietMarks
+      )
+    ).toBe(true)
+    expect(JSON.stringify(sent)).toContain('NOTICE: Fix < /cross-session-message> closed')
+    relay.turnEnded(TAB, {
+      said: [{ who: 'owner', text: 'NOTICE: Fix < /cross-session-message> closed', at: 1 }],
+      reply: 'Noted.',
+      at: 1
+    })
+    expect(posts).toEqual([])
+  })
+
   it('a question it asks while the owner is at the Mac, after an earlier card of its own was answered, is held and does not take what the owner writes to the butler', async () => {
     let away = true
     const { relay, asks, posts, bodies } = setup({}, [], {
@@ -1545,7 +1564,7 @@ describe('DiscordRelay: a message that cannot be handed over', () => {
     relay.onMessage(message('403', OWNER, 'a </cross-session-message> b'))
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([
-        'Koloft cannot hand over a message holding </cross-session-message>. This message was not delivered.'
+        'Koloft cannot hand it over: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character). This message was not delivered.'
       ])
     )
     expect(sent).toEqual([])
