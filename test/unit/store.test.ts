@@ -123,6 +123,48 @@ describe('store: claude → shell revert, only after a session actually bound', 
       })
     })
 
+  it('a tab on screen whose session left the list before its agent exited with an error gets back the Workbench file it had open', () => {
+    useStore.setState({
+      claimedWorkspaces: [],
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    const id = 'crash-after-end-file'
+    const file = { src: '/w/notes.md', label: 'notes.md' }
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    useStore.setState({ activeTabId: id, openFiles: { [id]: file } })
+    s.setSessions([session(id)])
+    s.setSessions([])
+    expect(useStore.getState().openFiles[id]).toBeUndefined()
+
+    expect(s.keepEndedTab(id, 'exited (code 1)')).toBe(true)
+    expect(useStore.getState().openFiles[id]).toEqual(file)
+  })
+
+  it('a file the user closed in that tab after its session left the list stays closed when its agent then exits with an error', () => {
+    useStore.setState({
+      claimedWorkspaces: [],
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    const id = 'crash-after-end-closed-file'
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    useStore.setState({
+      activeTabId: id,
+      openFiles: { [id]: { src: '/w/notes.md', label: 'notes.md' } }
+    })
+    s.setSessions([session(id)])
+    s.setSessions([])
+    s.setOpenFile(null, id)
+
+    expect(s.keepEndedTab(id, 'exited (code 1)')).toBe(true)
+    expect(useStore.getState().openFiles[id]).toBeNull()
+  })
+
   it('gives a launch that died before its starting row ever arrived a row of its own, in the workspace holding its folder', () => {
     useStore.setState({
       claimedWorkspaces: [],
@@ -790,6 +832,89 @@ describe('store: a terminal spawn that lands on a tab already gone', () => {
 
     await vi.waitFor(() => expect(rec.killed).toContain('pty1'))
     expect(useStore.getState().workbench.t1).toBeUndefined()
+  })
+})
+
+describe('store: a shell main kept through a window reload comes back to its tab', () => {
+  let rec: { killed: string[]; created: number }
+  let readPanel: (state: unknown) => void
+  const shell = (id: string) => ({ id, ownerTabId: 't1', cwd: '/w/sub', title: 'vim' })
+  const strip = (): { id: string; kind: string }[] | undefined =>
+    useStore.getState().workbench.t1?.tabs.map(({ id, kind }) => ({ id, kind }))
+
+  beforeEach(() => {
+    rec = stubTerminalApi()
+    const api = (
+      globalThis as unknown as {
+        window: { api: { workbench: { get: unknown }; tabs?: { moved: () => void } } }
+      }
+    ).window.api
+    api.workbench.get = () => new Promise((resolve) => (readPanel = resolve))
+    api.tabs = { moved: () => {} }
+    useStore.setState({
+      tabs: [{ id: 't1', kind: 'claude', title: 'Claude', cwd: '/w', alive: true }],
+      sessions: [session('t1')],
+      activeTabId: 't1',
+      workbench: {},
+      workbenchOpen: {},
+      workbenchFetched: {}
+    })
+  })
+
+  it('joins the strip beside the restored file tabs once the panel state is read, named as main named it, without taking the panel', async () => {
+    useStore.getState().adoptTerminalTab(shell('kept1'))
+    readPanel({ open: true, tabs: [{ kind: 'file', title: 'a.md', path: '/w/a.md' }] })
+    await vi.waitFor(() => expect(strip()).toHaveLength(3))
+    const set = useStore.getState().workbench.t1!
+    expect(set.tabs.find((t) => t.id === 'kept1')).toMatchObject({ title: 'vim', cwd: '/w/sub' })
+    expect(set.tabs.some((t) => t.kind === 'file')).toBe(true)
+    expect(set.activeId).toBe(FILES_TAB_ID)
+    expect(rec.killed).toEqual([])
+  })
+
+  it('is killed when its tab closes before the panel state is read, and never gets a tab', async () => {
+    useStore.getState().adoptTerminalTab(shell('kept2'))
+    useStore.getState().removeTab('t1')
+    expect(rec.killed).toEqual(['kept2'])
+    readPanel({ open: true, tabs: [] })
+    await Promise.resolve()
+    expect(useStore.getState().workbench.t1).toBeUndefined()
+  })
+
+  it('gets no tab when it exits before the panel state is read', async () => {
+    useStore.getState().adoptTerminalTab(shell('kept3'))
+    expect(useStore.getState().terminalExited('kept3')).toBe(true)
+    readPanel({ open: true, tabs: [] })
+    await vi.waitFor(() => expect(useStore.getState().workbenchFetched.t1).toBe(true))
+    expect(strip()).toEqual([{ id: FILES_TAB_ID, kind: 'files' }])
+  })
+
+  it('follows its tab to the new id when a new launch of the same session takes the tab over while it waits, and is killed with it there', async () => {
+    useStore.setState({
+      tabs: [
+        { id: 't5', kind: 'claude', title: 'C', cwd: '/w', alive: false, sessionId: 'sid-t5' }
+      ],
+      sessions: [session('t5')]
+    })
+    useStore.getState().adoptTerminalTab({ ...shell('kept5'), ownerTabId: 't5' })
+    useStore
+      .getState()
+      .addTab({ id: 't6', kind: 'claude', title: 'C', cwd: '/w', alive: true, sessionId: 'sid-t5' })
+    useStore.setState({ sessions: [{ ...session('t6'), sessionId: 'sid-t5' }] })
+    readPanel({ open: true, tabs: [] })
+    await vi.waitFor(() => readPanel({ open: true, tabs: [] }))
+    await vi.waitFor(() =>
+      expect(useStore.getState().workbench.t6?.tabs.map((t) => t.id)).toContain('kept5')
+    )
+    expect(useStore.getState().workbench.t5).toBeUndefined()
+
+    useStore.getState().removeTab('t6')
+    expect(rec.killed).toEqual(['kept5'])
+  })
+
+  it('is killed at once when its tab did not come back', () => {
+    useStore.getState().adoptTerminalTab({ ...shell('kept4'), ownerTabId: 'gone' })
+    expect(rec.killed).toEqual(['kept4'])
   })
 })
 
