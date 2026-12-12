@@ -574,15 +574,81 @@ export function claudeRepliesIn(jsonl: string): string[] {
   return jsonlRecords(jsonl).flatMap(replyTextsOf)
 }
 
-// CC§2 CC§21
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion'
+
+function questionsAskedIn(record: TranscriptRecord): [string, string][] {
+  const content = record.type === 'assistant' ? record.message?.content : undefined
+  return Array.isArray(content)
+    ? content.flatMap(
+        (part: {
+          type?: string
+          id?: string
+          name?: string
+          input?: { questions?: { question?: unknown }[] }
+        }) =>
+          part?.type === 'tool_use' && part.name === CLAUDE_QUESTION_TOOL && part.id
+            ? [
+                [
+                  part.id,
+                  (part.input?.questions ?? [])
+                    .map((q) => (typeof q?.question === 'string' ? q.question : ''))
+                    .join('\n')
+                ] as [string, string]
+              ]
+            : []
+      )
+    : []
+}
+
+function declinedQuestionIn(
+  record: TranscriptRecord,
+  asked: Map<string, string>
+): string | undefined {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  if (!Array.isArray(content)) return undefined
+  const declined = content.find(
+    (part: { type?: string; tool_use_id?: string; is_error?: boolean }) =>
+      part?.type === 'tool_result' && part.is_error === true && asked.has(part.tool_use_id ?? '')
+  ) as { tool_use_id: string } | undefined
+  return declined && asked.get(declined.tool_use_id)
+}
+
+const CLAUDE_TOOL_INTERRUPT = '[Request interrupted by user for tool use]'
+
+function isToolInterrupt(record: TranscriptRecord): boolean {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (part: { type?: string; text?: unknown }) =>
+        part?.type === 'text' && part.text === CLAUDE_TOOL_INTERRUPT
+    )
+  )
+}
+
+// CC§2 CC§14 CC§21 CC§37
 export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
   const ended: string[] = []
   let lastReply = ''
   let stopWasBlocked = false
+  const asked = new Map<string, string>()
+  let declinedBeforeItsInterrupt: string | undefined
   for (const record of jsonlRecords(jsonl)) {
-    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string')
+    for (const [id, question] of questionsAskedIn(record)) asked.set(id, question)
+    const declined = declinedQuestionIn(record, asked)
+    if (declined !== undefined) {
+      declinedBeforeItsInterrupt = declined
+      continue
+    }
+    if (declinedBeforeItsInterrupt !== undefined && isToolInterrupt(record)) {
+      ended.push(lastReply || declinedBeforeItsInterrupt)
+      declinedBeforeItsInterrupt = undefined
+      continue
+    }
+    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string') {
       lastReply = ''
-    else if (
+      declinedBeforeItsInterrupt = undefined
+    } else if (
       record.attachment?.type === 'hook_blocking_error' &&
       record.attachment.hookEvent === 'Stop'
     )
@@ -590,6 +656,7 @@ export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
     else if (record.type === 'system' && record.subtype === 'stop_hook_summary') {
       if (!stopWasBlocked) ended.push(lastReply)
       stopWasBlocked = false
+      declinedBeforeItsInterrupt = undefined
     } else lastReply = replyTextsOf(record).at(-1) ?? lastReply
   }
   return ended
