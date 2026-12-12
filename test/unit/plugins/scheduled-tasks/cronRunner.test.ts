@@ -2757,6 +2757,28 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.jobs[0].waitFrom).toBe(at(10, 40))
   })
 
+  it(`a "Close it" job with ${RUNS_LEFT_WAITING_AT_MOST} runs left waiting on work they left is skipped and told once per wait, not on every tick`, async () => {
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    h.runner.start()
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.notify.mockClear()
+
+    await h.tick(at(10, 30))
+    await h.tick(at(10, 31))
+    await h.tick(at(10, 32))
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST)
+    await h.tick(at(11, 0))
+    expect(h.notify).toHaveBeenCalledTimes(2)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST)
+  })
+
   it('a run that could not start waits the whole time again before the next try', async () => {
     const h = makeHarness([makeJob(after(30))])
     h.flags.dir = false

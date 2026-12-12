@@ -590,6 +590,7 @@ export class CronRunner {
       (r) => r.jobId === job.id && r.closing === 'after-parked-work'
     ).length
     if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
+    if (!manual) this.restartWait(job.id)
     const newest = job.history[0]
     if (newest?.state === 'skipped' && newest.runsStillWaiting) {
       newest.count = (newest.count ?? 1) + 1
