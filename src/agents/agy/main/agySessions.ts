@@ -2973,22 +2973,36 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       return
     }
     const { turns, tokens: t } = read
+    const emitTurn = (
+      turn: (typeof turns)[number],
+      extra?: { lastReply?: string; endedAfterTheNextBegan?: true }
+    ): void => {
+      const lastReply = extra?.lastReply
+      this.deps.events(run.tabId, {
+        type: 'turn-ended',
+        turn,
+        ...(lastReply !== undefined && lastReply !== turn.reply && { lastReply }),
+        ...(extra?.endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+      })
+    }
     if (failed !== undefined) {
       const last = turns.at(-1)
       for (const turn of turns.slice(0, -1))
-        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
-      this.deps.events(run.tabId, {
-        type: 'turn-ended',
-        turn: {
+        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+      emitTurn(
+        {
           ...(last ?? { said: [], reply: '', at: Date.now() }),
           cutShort: 'failed',
           ...(failed && { error: failed })
         },
-        ...(nextBegan && { endedAfterTheNextBegan: true })
-      })
+        {
+          lastReply: last ? run.transcript.lastReply(last) : '',
+          ...(nextBegan && { endedAfterTheNextBegan: true })
+        }
+      )
     } else {
       for (const turn of turns)
-        if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
     }
     const tokens = {
       inTok: t.input,

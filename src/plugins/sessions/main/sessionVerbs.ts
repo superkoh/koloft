@@ -1023,7 +1023,12 @@ export function sessionVerb(
   reportedToStarter: (tabId: string) => void
 ): {
   verb: AgentVerb
-  turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan?: boolean): boolean
+  turnEnded(
+    tabId: string,
+    turn: Turn,
+    endedAfterTheNextBegan?: boolean,
+    lastReply?: string
+  ): boolean
   turnStopped(tabId: string): void
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
@@ -1314,7 +1319,12 @@ export function sessionVerb(
     repliesOwed.stopWaiting(tabId)
   }
 
-  const turnEnded = (tabId: string, turn: Turn, endedAfterTheNextBegan = false): boolean => {
+  const turnEnded = (
+    tabId: string,
+    turn: Turn,
+    endedAfterTheNextBegan = false,
+    lastReply?: string
+  ): boolean => {
     if (!endedAfterTheNextBegan) messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
     const starter = openStarterOf(tabId)
@@ -1322,12 +1332,33 @@ export function sessionVerb(
     if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
       repliesOwed.forgetSession(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
-    const handTo = (owner: string, reply = failedReply ?? turn.reply): boolean => {
+    const starterBody = lastReply ?? turn.reply
+    const starterFailedReply =
+      turn.cutShort === 'failed'
+        ? formatFailedTurnReply({ reply: starterBody, error: turn.error })
+        : undefined
+    const starterReply = starterFailedReply ?? starterBody
+    const isStarterOwner = (owner: string): boolean => {
+      if (owner === starter?.sessionId) return true
+      const session = d.allSessions().find((s) => s.tabId === tabId)
+      const starters = d.startedSessions.startersOf({
+        sessionId: session?.sessionId ?? tabId,
+        tabId
+      })
+      return (
+        starters.includes(owner) ||
+        (d.overseer.target(owner) !== undefined &&
+          starters.some((id) => d.overseer.target(id) !== undefined))
+      )
+    }
+    const handTo = (owner: string, reply?: string): boolean => {
+      const body = reply ?? (isStarterOwner(owner) ? starterReply : (failedReply ?? turn.reply))
+      if (!body.trim()) return false
       const to = sessionTarget(d, owner)
       if (!to) return false
       const session = d.allSessions().find((s) => s.tabId === tabId)
       if (!session) return false
-      deliverOrReport({ tabId, session }, to, sessionSays(session, reply))
+      deliverOrReport({ tabId, session }, to, sessionSays(session, body))
       if (owner === starter?.sessionId) replyHandedToItsStarter.set(tabId, starter.tabId)
       return true
     }
@@ -1336,7 +1367,7 @@ export function sessionVerb(
     if (!starter || !forItsStarter || reported) return false
     return handTo(
       starter.sessionId,
-      failedReply ?? (turn.reply.trim() ? turn.reply : ENDED_WITHOUT_A_REPLY)
+      starterFailedReply ?? (starterBody.trim() ? starterBody : ENDED_WITHOUT_A_REPLY)
     )
   }
 

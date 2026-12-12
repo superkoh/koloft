@@ -925,4 +925,119 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(did).toEqual(['Ran npm test'])
     }
   )
+
+  it('turn-ended keeps the full reply and carries lastReply as the text after the last tool call, falling back to the last spoken segment before a trailing tool call', async () => {
+    for (const remote of [false, true]) {
+      const cwd = remote ? '/home/me/proj' : makeWorkspace({})
+      const remoteProjects = remote ? fs.mkdtempSync(path.join(home, 'remote-claude-')) : ''
+      const tracker = newTracker()
+      const ended: {
+        turn: { reply: string; cutShort?: string; error?: string }
+        lastReply?: string
+      }[] = []
+      tracker.on('turn-ended', (e) => ended.push(e))
+      const tabId = remote ? 'tabRemoteTail' : 'tabLocalTail'
+      const sid = remote
+        ? '77777777-7777-4777-8777-777777777777'
+        : '88888888-8888-4888-8888-888888888888'
+      let file: string
+      if (remote) {
+        tracker.track(tabId, cwd, {
+          host: 'devbox',
+          projectsRoot: remoteProjects,
+          tmuxName: 'k-remote'
+        })
+        const dir = path.join(remoteProjects, encodeCwd(cwd))
+        fs.mkdirSync(dir, { recursive: true })
+        file = path.join(dir, `${sid}.jsonl`)
+        fs.writeFileSync(
+          file,
+          [human('earlier', 1), said(text('old'), 2)].map((r) => JSON.stringify(r)).join('\n') +
+            '\n'
+        )
+      } else {
+        tracker.track(tabId, cwd)
+        file = writeJsonl(cwd, sid, [human('earlier', 1), said(text('old'), 2)])
+      }
+      tracker.bindSession(tabId, file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === tabId && x.title === 'earlier')
+
+      fs.appendFileSync(
+        file,
+        [
+          human('check and summarize', 10),
+          said(text('Checking files.'), 11),
+          said(bash, 12),
+          toolResult(13),
+          said(text('Summary part 1.\n\nSummary part 2.'), 14)
+        ]
+          .map((r) => JSON.stringify(r))
+          .join('\n') + '\n'
+      )
+      tracker.receive(tabId, { type: 'stop' })
+      await expect.poll(() => ended.length).toBe(1)
+      expect(ended[0].turn.reply).toBe('Checking files.\n\nSummary part 1.\n\nSummary part 2.')
+      expect(ended[0].lastReply).toBe('Summary part 1.\n\nSummary part 2.')
+
+      fs.appendFileSync(
+        file,
+        [human('one paragraph', 20), said(text('Only one.'), 21)]
+          .map((r) => JSON.stringify(r))
+          .join('\n') + '\n'
+      )
+      tracker.receive(tabId, { type: 'stop' })
+      await expect.poll(() => ended.length).toBe(2)
+      expect(ended[1].turn.reply).toBe('Only one.')
+      expect(ended[1].lastReply).toBeUndefined()
+
+      fs.appendFileSync(
+        file,
+        [
+          human('ends on a tool', 30),
+          said(text('Step 1.'), 31),
+          said(bash, 32),
+          toolResult(33),
+          said(text('Step 2 before final tool.'), 34),
+          said(bash, 35),
+          toolResult(36)
+        ]
+          .map((r) => JSON.stringify(r))
+          .join('\n') + '\n'
+      )
+      tracker.receive(tabId, { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(3)
+      expect(ended[2].turn.reply).toBe('Step 1.\n\nStep 2 before final tool.')
+      expect(ended[2].lastReply).toBe('Step 2 before final tool.')
+
+      fs.appendFileSync(
+        file,
+        [human('tool only', 40), said(bash, 41), toolResult(42)]
+          .map((r) => JSON.stringify(r))
+          .join('\n') + '\n'
+      )
+      tracker.receive(tabId, { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(4)
+      expect(ended[3].turn.reply).toBe('')
+      expect(ended[3].lastReply).toBeUndefined()
+
+      fs.appendFileSync(
+        file,
+        [
+          human('hits rate limit after tool', 50),
+          said(text('Reading logs.'), 51),
+          said(bash, 52),
+          toolResult(53),
+          said(text('API Error: 429 rate limit'), 54, { isApiErrorMessage: true })
+        ]
+          .map((r) => JSON.stringify(r))
+          .join('\n') + '\n'
+      )
+      tracker.receive(tabId, { type: 'stop', failed: 'API Error: 429 rate limit' })
+      await expect.poll(() => ended.length).toBe(5)
+      expect(ended[4].turn.reply).toBe('Reading logs.\n\nAPI Error: 429 rate limit')
+      expect(ended[4].turn.cutShort).toBe('failed')
+      expect(ended[4].turn.error).toBe('API Error: 429 rate limit')
+      expect(ended[4].lastReply).toBe('API Error: 429 rate limit')
+    }
+  })
 })

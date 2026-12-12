@@ -576,4 +576,36 @@ describe('the transcript (AGY§8)', () => {
       ['Command printed that.', undefined]
     ])
   })
+
+  // AGY§8
+  it('tracks lastReply per turn as the text after the last tool call, falling back to the last spoken segment before a trailing tool call', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const readCall = { name: 'read_file', args: { Path: '/repo/a.ts' } }
+    const writeCall = { name: 'write_file', args: { Path: '/repo/b.ts' } }
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('multi-step') },
+      { type: 'PLANNER_RESPONSE', content: 'Checking a.ts.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'contents' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.\n\nSummary here.' },
+      { type: 'USER_INPUT', content: ownerTyped('single') },
+      { type: 'PLANNER_RESPONSE', content: 'Only one reply.' },
+      { type: 'USER_INPUT', content: ownerTyped('ends on tool') },
+      { type: 'PLANNER_RESPONSE', content: 'Step 1.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'PLANNER_RESPONSE', content: 'Step 2.', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'USER_INPUT', content: ownerTyped('tool only') },
+      { type: 'PLANNER_RESPONSE', content: '', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    ])
+
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Checking a.ts.\n\nDone.\n\nSummary here.', 'Done.\n\nSummary here.'],
+      ['Only one reply.', 'Only one reply.'],
+      ['Step 1.\n\nStep 2.', 'Step 2.'],
+      ['', '']
+    ])
+  })
 })

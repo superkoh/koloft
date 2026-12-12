@@ -111,6 +111,24 @@ function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | nu
   return text ? { who: 'owner', text, at } : null
 }
 
+const CODEX_TOOL_ITEMS: ReadonlySet<string> = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'collabAgentToolCall',
+  'subAgentActivity',
+  'webSearch',
+  'imageView',
+  'sleep',
+  'imageGeneration',
+  'functionCallOutput'
+])
+
+function isCodexToolItem(item: Record<string, unknown>): boolean {
+  return typeof item.type === 'string' && CODEX_TOOL_ITEMS.has(item.type)
+}
+
 // CODEX§19
 export function codexTurns(turns: unknown): TurnLog {
   const log = new TurnLog()
@@ -119,6 +137,7 @@ export function codexTurns(turns: unknown): TurnLog {
     for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
       const line = codexTurnLine(item, at)
       if (line) log.add(line, true)
+      else if (isCodexToolItem(item)) log.toolUsed()
     }
     const open = log.open()
     if (open) {
@@ -523,13 +542,26 @@ export class CodexObservation {
         if (typeof p.turnId === 'string') sent.turnId = p.turnId
       }
     }
+    const itemBelongsToOpenTurn =
+      typeof p.turnId !== 'string' || this.liveTurns.size === 0 || this.liveTurns.has(p.turnId)
+    if (
+      method === 'item/started' &&
+      !ownedChild &&
+      itemBelongsToOpenTurn &&
+      isCodexToolItem(item)
+    ) {
+      this.turns.toolUsed()
+    }
     if (method === 'item/completed') {
       if (this.noteFiles(item, true)) this.publishFiles()
       if (item.type === 'commandExecution') void this.noteShellWrites()
       this.observeOpen(item)
       const at = typeof p.completedAtMs === 'number' ? p.completedAtMs : Date.now()
-      const line = ownedChild ? null : codexTurnLine(item, at)
-      if (line) this.turns.add(line, true)
+      if (!ownedChild) {
+        const line = codexTurnLine(item, at)
+        if (line) this.turns.add(line, true)
+        else if (itemBelongsToOpenTurn && isCodexToolItem(item)) this.turns.toolUsed()
+      }
     }
     // CODEX§3
     if (id !== undefined && method && asksTheOwner(method)) {
@@ -602,7 +634,8 @@ export class CodexObservation {
       this.publishActivity()
       this.pendingStopFailed = undefined
       const finished = this.turns.open()
-      if (finished && this.turns.end(finished))
+      if (finished && this.turns.end(finished)) {
+        const lastReply = this.turns.lastReply(finished)
         this.emit({
           type: 'turn-ended',
           turn: {
@@ -610,9 +643,10 @@ export class CodexObservation {
             said: [...finished.said],
             ...(cutShort && { cutShort }),
             ...(turnError && { error: turnError })
-          }
+          },
+          ...(lastReply !== finished.reply && { lastReply })
         })
-      else if (cutShort === 'failed')
+      } else if (cutShort === 'failed')
         this.emit({
           type: 'turn-ended',
           turn: {
