@@ -14,6 +14,7 @@ import {
   type SessionVerbDeps,
   type Target
 } from '../../../../src/plugins/sessions/main/sessionVerbs'
+import { RepliesOwed } from '../../../../src/plugins/sessions/main/repliesOwed'
 import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
 import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
@@ -139,6 +140,9 @@ function harness(
     said?: string,
     extra?: { cutShort?: 'failed'; error?: string }
   ) => boolean
+  turnStopped: (tabId: string) => void
+  stopWaiting: (tabId: string) => void
+  owesItsReply: (tabId: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
@@ -332,6 +336,9 @@ function harness(
         at: 1,
         ...extra
       }),
+    turnStopped: inner.turnStopped,
+    stopWaiting: inner.stopWaiting,
+    owesItsReply: inner.owesItsReply,
     waitsOnAnother: inner.waitsOnAnother,
     turnIsItsStarters: inner.turnIsItsStarters,
     ownerTookOver: inner.ownerTookOver,
@@ -1126,6 +1133,138 @@ describe('koloft session send', () => {
     cx.tabId = 'cx-moved'
     moveTab('cx', 'cx-moved')
     expect(waitsOnAnother(me)).toBe(true)
+  })
+
+  it('the sender stops waiting once the target stops without a normal turn end, or sleeps and wakes on a new tab id, even when the target later works on something else', async () => {
+    const all = sessions()
+    const cx = all.find((s) => s.tabId === 'cx')!
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const h = harness(all)
+    cx.status = 'working'
+    expect((await h.verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+
+    cx.status = 'waiting'
+    h.turnStopped('cx')
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+
+    expect((await h.verb(['send', 'cx', 'Run', 'again'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+    cx.alive = false
+    h.stopWaiting('cx')
+    cx.tabId = 'cx-woken'
+    h.moveTab('cx', 'cx-woken')
+    cx.alive = true
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+  })
+
+  it('stopping or sleeping clears waiting without losing reply delivery, queued turns, Inbox listeners, or the guard against double-reporting a helper', async () => {
+    const all = [
+      session('butler', 'claude', {
+        sessionId: 'cond-id',
+        title: 'Butler',
+        cwd: '/conductors/global'
+      }),
+      session('fix', 'claude', { sessionId: 'fix-id', title: 'fix-login', status: 'working' }),
+      session('cx', 'codex', {
+        sessionId: `codex:local:${CODEX_THREAD}`,
+        nativeSessionId: CODEX_THREAD,
+        title: 'docs-links',
+        status: 'working'
+      }),
+      session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'helper',
+        status: 'working'
+      })
+    ]
+    const h = harness(all, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'cond-id',
+          name: 'Butler',
+          backend: 'claude',
+          remote: false,
+          tabId: 'butler',
+          overseer: true,
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('fix-id', { title: 'fix-login', running: true }),
+            row(`codex:local:${CODEX_THREAD}`, {
+              backendId: 'codex',
+              nativeSessionId: CODEX_THREAD,
+              title: 'docs-links',
+              running: true
+            }),
+            row('new-id', { title: 'helper', running: true })
+          ]
+        ]
+      ])
+    })
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    await h.verb(['send', 'fix-login', 'first task'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStopped('fix')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.owesItsReply('fix')).toBe(true)
+    expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(1))
+
+    await h.verb(['send', CODEX_THREAD, 'first queued'], from('butler'))
+    await h.verb(['send', CODEX_THREAD, 'second queued'], from('butler'))
+    h.turnStopped('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of earlier turn.', ownerSays('first queued'))).toBe(false)
+    h.turnStopped('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of second queued.', ownerSays('second queued'))).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
+
+    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'help'], from('butler'))
+    h.startedSessions.bound('new-tab', 'new-id')
+    h.sentItself('butler', 'new-id')
+    h.turnStopped('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Closing words after SendMessage.')).toBe(false)
+    expect(toButler()).toHaveLength(2)
+
+    const listenerReplies: string[] = []
+    await h.startForReply(undefined, { task: 'card work', workspace: WS }, 'default', (r) =>
+      listenerReplies.push(r)
+    )
+    await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.stopWaiting('fix')
+    h.stopWaiting('new-tab')
+    all[1].tabId = 'fix-woken'
+    all[3].tabId = 'new-woken'
+    h.moveTab('fix', 'fix-woken')
+    h.moveTab('new-tab', 'new-woken')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-woken', 'Card answer after waking.')).toBe(true)
+    expect(listenerReplies).toEqual(['Card answer after waking.'])
+    expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(3))
+
+    const owed = new RepliesOwed()
+    owed.oweSession('t1', { owner: 'a' })
+    await expect(
+      owed.owing('t1', { owner: 'a' }, async () => {
+        owed.stopWaiting('t1')
+        throw new Error('send failed')
+      })
+    ).rejects.toThrow('send failed')
+    expect(owed.waitsOnSession('t1', 'a')).toBe(false)
+    expect(owed.owesSession('t1', 'a')).toBe(true)
   })
 
   it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {
