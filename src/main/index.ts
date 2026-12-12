@@ -460,7 +460,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -935,9 +935,9 @@ function followItsAsk(tabId: string): void {
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
-  const shown = shownAskKindOf(tabId)
+  const shown = askOnScreenOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return nudge.dialogShows(tabId, shown)
 }
 async function closeTheQuestionOfANudge(
   tabId: string,
@@ -952,7 +952,7 @@ async function closeTheQuestionOfANudge(
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
-    shownAskKindOf(tabId) === 'questions' &&
+    askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
