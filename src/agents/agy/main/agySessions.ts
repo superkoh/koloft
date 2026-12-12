@@ -119,7 +119,9 @@ import { agyFoldersToMirror } from './agyMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
+import type { SummaryRow } from './agyStore'
 import {
+  AgyMachineOutOfReach,
   agyConversations,
   agyConversationTitle,
   agyHeldElsewhere,
@@ -891,6 +893,41 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       ],
       listedHosts
     }
+  }
+
+  private relisting = new Map<string, Promise<boolean>>()
+
+  relistMachine(host: string): Promise<boolean> {
+    const listed = (this.relisting.get(host) ?? Promise.resolve(true)).then(() =>
+      this.listMachine(host)
+    )
+    this.relisting.set(host, listed)
+    return listed
+  }
+
+  // AGY§8
+  private async listMachine(host: string): Promise<boolean> {
+    await this.refreshing
+    const { remote } = this.deps
+    if (this.shuttingDown || !remote.connected(host)) return false
+    const startedAt = Date.now()
+    let rows: SummaryRow[]
+    try {
+      rows = await agyConversations(remote.machine(host))
+    } catch (error) {
+      return !(error instanceof AgyMachineOutOfReach)
+    }
+    if (this.shuttingDown || (this.listedAt.get(host) ?? 0) > startedAt) return true
+    const entries = historyEntries(rows).map((e) => ({ ...e, cwd: remote.keyed(host, e.cwd) }))
+    this.remoteHistory.set(host, entries)
+    this.history = new Map([
+      ...[...this.history].filter(([key]) => hostOfKey(key) !== host),
+      ...entries.map((entry): [string, HistoryEntry] => [agySessionKey(entry.id, host), entry])
+    ])
+    this.listedAt.set(host, startedAt)
+    this.rememberListedTitles(startedAt, host)
+    this.changed()
+    return true
   }
 
   async transcriptExists(key: string): Promise<boolean> {
