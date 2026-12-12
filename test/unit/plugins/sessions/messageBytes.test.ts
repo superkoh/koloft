@@ -307,7 +307,7 @@ async function writeLineAndSeeItTaken(
 
 const procStart = (): string =>
   execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
-    env: { ...process.env, TZ: 'UTC' },
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
     encoding: 'utf8'
   }).trim()
 
@@ -558,8 +558,9 @@ async function stage(kind: Kind): Promise<Stage> {
         liveClaudeRegistryOn: async () =>
           JSON.stringify({
             sessionId: TARGET_SESSION,
+            procStart: '54022809',
             messagingSocketPath: SOCKET_ON_THE_MACHINE
-          }) + '\0',
+          }) + '\x0054022809\0',
         whenMessagingSocket: (sessionId, ms) => whenMessagingSocket(sessionId, ms, registry),
         whenMessagingSocketOnMachine: async (sessionId, ms, readLiveRegistry) => {
           const { whenMessagingSocketOnMachine } =
@@ -982,6 +983,16 @@ async function everyCase(kind: Kind): Promise<string> {
       `delivered: ${await s.handOver.tell(s.recipient, `${FROM_KOLOFT}Could not deliver to Target.`)}`,
       ...(await s.drain())
     ])
+  )
+
+  out.push(
+    section(
+      'Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can)',
+      [
+        `delivered: ${await s.handOver.tell(s.recipient, `${FROM_KOLOFT}Could not deliver to ${WITH_THE_CLOSING_TAG}`)}`,
+        ...(await s.drain())
+      ]
+    )
   )
 
   out.push(

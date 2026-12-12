@@ -296,7 +296,10 @@ export function tabEvictedNotice(title: string): string {
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
 const watchedSessionEndedIn = new Set<string>()
-const agentBeforeSessionEnded = new Map<string, Pick<Tab, 'kind' | 'title'>>()
+const agentBeforeSessionEnded = new Map<
+  string,
+  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
+>()
 const restarting = new Set<string>()
 const restartedPtys = new Set<string>()
 const RESTART_COOLDOWN_MS = 1000
@@ -373,7 +376,9 @@ export function tabEverBound(tabId: string): boolean {
 
 export function tabAsItsAgent(tab: Tab | undefined): Tab | undefined {
   const agent = tab && agentBeforeSessionEnded.get(tab.id)
-  return agent ? { ...tab, ...agent, sessionId: lastSessionId.get(tab.id) } : tab
+  return agent
+    ? { ...tab, kind: agent.kind, title: agent.title, sessionId: lastSessionId.get(tab.id) }
+    : tab
 }
 
 export interface LandingAfterClose {
@@ -880,13 +885,17 @@ export const useStore = create<AppState>((set, get) => ({
         .find(({ row }) => row.id === id || row.id === sessionId) ??
       (tab && rowOfTab(s, tab))
     if (!at || !tab) return false
+    const openFile = agentBeforeSessionEnded.get(id)?.openFile
     agentBeforeSessionEnded.delete(id)
     set({
       tabs: s.tabs.map((t) =>
         t.id === id
           ? { ...tab, alive: false, resuming: undefined, sessionId, ended: { note, ...at } }
           : t
-      )
+      ),
+      ...(openFile && s.openFiles[id] === undefined
+        ? { openFiles: { ...s.openFiles, [id]: openFile } }
+        : {})
     })
     return true
   },
@@ -1087,7 +1096,11 @@ export const useStore = create<AppState>((set, get) => ({
             if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
               watchedSessionEndedIn.add(t.id)
           }
-          agentBeforeSessionEnded.set(t.id, { kind: t.kind, title: t.title })
+          agentBeforeSessionEnded.set(t.id, {
+            kind: t.kind,
+            title: t.title,
+            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined
+          })
           return { ...t, kind: 'shell' as TabKind, sessionId: undefined, title: 'Terminal' }
         }
         return t

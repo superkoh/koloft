@@ -3,7 +3,7 @@ import type { BrowserPermissionAsk, BrowserPermissionRefusal } from '@shared/typ
 
 const PERMISSION_REFUSAL_NOTICE_MS = 4000
 
-export function useBrowserPermissions(): {
+export function useBrowserPermissions(refusalIsHere: (r: BrowserPermissionRefusal) => boolean): {
   asks: readonly BrowserPermissionAsk[]
   refusal: BrowserPermissionRefusal | null
   answer: (id: string, granted: boolean) => void
@@ -14,10 +14,14 @@ export function useBrowserPermissions(): {
   const [refusal, setRefusal] = useState<BrowserPermissionRefusal | null>(null)
   const asksNow = useRef(asks)
   asksNow.current = asks
+  const isHere = useRef(refusalIsHere)
+  isHere.current = refusalIsHere
 
   useEffect(() => {
     const offAsk = window.api.browser.onPermissionAsk((next) => setAsks((all) => [...all, next]))
-    const offRefused = window.api.browser.onPermissionRefused((r) => setRefusal(r))
+    const offRefused = window.api.browser.onPermissionRefused((r) => {
+      if (isHere.current(r)) setRefusal(r)
+    })
     const offDrop = window.api.browser.onPermissionDrop((id) =>
       setAsks((all) => all.filter((a) => a.id !== id))
     )
