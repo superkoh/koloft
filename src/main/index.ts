@@ -381,7 +381,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
-import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
+import { forgetAnOuterKoloftsShell } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -1272,7 +1272,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
-forgetAnOuterKoloftsShellFiles(process.env)
+forgetAnOuterKoloftsShell(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
