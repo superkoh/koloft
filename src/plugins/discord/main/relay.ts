@@ -115,13 +115,27 @@ function failedTurnDiscordText(turn: Turn): string {
   return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
+interface Typed {
+  quiet: boolean
+  said: string
+}
+
+interface RunningTurn {
+  quiet: boolean
+  took: Typed[]
+}
+
+const inTurn = (turn: Turn, typed: Typed): boolean =>
+  turn.said.some((line) => line.text.includes(typed.said))
+
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
-  private quietTurns = new Set<string>()
+  private typedNotStarted = new Map<string, Typed[]>()
+  private running = new Map<string, RunningTurn>()
   private answering = new Map<string, DiscordAnswer>()
   private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
@@ -153,18 +167,39 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
+  private typing(tab: string, typed: Typed): Typed {
+    this.typedNotStarted.set(tab, [...(this.typedNotStarted.get(tab) ?? []), typed])
+    return typed
+  }
+
+  private notTyped(tab: string, typed: Typed | undefined): void {
+    const left = (this.typedNotStarted.get(tab) ?? []).filter((t) => t !== typed)
+    this.typedNotStarted.set(tab, left)
+  }
+
+  plainMarks(): HandingMarks {
+    let typed: Typed | undefined
+    return {
+      handing: (tab, said) => void (typed = this.typing(tab, { quiet: false, said })),
+      notHanded: (tab) => this.notTyped(tab, typed)
+    }
+  }
+
   private answerMarks(answer: DiscordAnswer): HandingMarks {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
     let turnsEnded = 0
+    const order = this.plainMarks()
     return {
-      handing: (tab) => {
+      handing: (tab, said) => {
+        order.handing(tab, said)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)
         turnsEnded = this.turnsEnded.get(tab) ?? 0
       },
-      notHanded: (tab) => {
+      notHanded: (tab, said) => {
+        order.notHanded(tab, said)
         if (this.answering.get(tab) !== set) return
         const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
         if (before && !turnUsedUp) this.answering.set(tab, before)
@@ -323,19 +358,45 @@ export class DiscordRelay {
     })
   }
 
-  readonly quietMarks: HandingMarks = {
-    handing: (tab, said) => {
-      this.quietTurns.add(tab)
-      this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
-    },
-    notHanded: (tab, said) => {
-      this.quietTurns.delete(tab)
-      this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+  quietMarks(): HandingMarks {
+    let typed: Typed | undefined
+    return {
+      handing: (tab, said) => {
+        typed = this.typing(tab, { quiet: true, said })
+        this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
+      },
+      notHanded: (tab, said) => {
+        this.notTyped(tab, typed)
+        this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+      }
     }
   }
 
   quietTurn(tab: string): boolean {
-    return this.quietTurns.has(tab)
+    return this.running.get(tab)?.quiet ?? false
+  }
+
+  turnStarted(tab: string): void {
+    const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
+    this.typedNotStarted.set(tab, rest)
+    const run = this.running.get(tab)
+    if (!run) return void this.running.set(tab, { quiet: !!next?.quiet, took: next ? [next] : [] })
+    if (next) run.took.push(next)
+    if (!next?.quiet) run.quiet = false
+  }
+
+  startedOver(tab: string): void {
+    this.typedNotStarted.delete(tab)
+    this.running.delete(tab)
+  }
+
+  private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
+    const run = this.running.get(tab)
+    if (run && endedAfterTheNextBegan) run.took = run.took.filter((t) => !inTurn(turn, t))
+    else this.running.delete(tab)
+    const waiting = this.typedNotStarted.get(tab) ?? []
+    const lastTaken = waiting.findLastIndex((t) => inTurn(turn, t))
+    this.typedNotStarted.set(tab, waiting.slice(lastTaken + 1))
   }
 
   private async textOf(m: DiscordMessage): Promise<string> {
@@ -353,9 +414,14 @@ export class DiscordRelay {
     return `(attached file: ${JSON.stringify(file)})`
   }
 
-  turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge = false): void {
+  turnEnded(
+    tabId: string,
+    turn: Turn,
+    onlyAnsweredANudge = false,
+    endedAfterTheNextBegan = false
+  ): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
-    this.quietTurns.delete(tabId)
+    this.typedSeenEnding(tabId, turn, endedAfterTheNextBegan)
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
     const reaches = answers || this.reaches(tabId)
@@ -526,7 +592,7 @@ export class DiscordRelay {
     this.turnsEnded.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
-    this.quietTurns.delete(tab)
+    this.startedOver(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
     this.sending.delete(tab)

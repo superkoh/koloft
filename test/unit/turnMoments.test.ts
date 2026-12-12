@@ -78,6 +78,8 @@ function wired(
   )
   discordFollowsEachTurn(moments, {
     relay: () => ({
+      turnStarted: say('relay.turnStarted'),
+      startedOver: say('relay.startedOver'),
       turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
         say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
@@ -154,10 +156,24 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     expect(turns.tookTheTurn('t1')).toBe(false)
   })
 
-  it('a new turn tells the away digest', () => {
+  it('a new turn tells the away digest, and Discord, which looks again at whether to show typing', () => {
     const { moments, calls } = wired()
     void moments.announce(TURN_STARTED, 't1')
-    expect(calls).toEqual(['digest.prompted t1'])
+    expect(calls).toEqual(['digest.prompted t1', 'relay.turnStarted t1', 'typing.refresh t1'])
+  })
+
+  it('Discord hears that a tab started over, and nothing else of a bind tells it so', async () => {
+    for (const startedOver of [false, true]) {
+      const { moments, calls, settle } = wired()
+      void moments.announce(SESSION_BOUND, {
+        tabId: 't1',
+        key: 'k1',
+        idleCompaction: false,
+        startedOver
+      })
+      await settle()
+      expect(calls.includes('relay.startedOver t1')).toBe(startedOver)
+    }
   })
 
   it('a question reaches the Inbox; before the asks exist it also shows on its row', () => {

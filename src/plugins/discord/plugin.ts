@@ -7,7 +7,8 @@ import {
   STATE_CHANGED,
   TAB_EXITED,
   TOOL_DONE,
-  TURN_ENDED
+  TURN_ENDED,
+  TURN_STARTED
 } from '@core/moment'
 import { TEXT } from './prompts/text'
 import { TEXT as SKILL_TEXT } from './skill/text'
@@ -41,6 +42,7 @@ export const plugin: PluginManifest = {
       SESSION_STARTED.name,
       TAB_EXITED.name,
       TURN_ENDED.name,
+      TURN_STARTED.name,
       SESSION_BOUND.name,
       STATE_CHANGED.name,
       TOOL_DONE.name,

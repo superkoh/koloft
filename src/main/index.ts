@@ -1902,7 +1902,8 @@ const sessionDeps: SessionVerbDeps = {
     if (channelId && discordRelay?.reaches(butlerTab ?? callerTab))
       discordRelay.say(channelId, `⚠ ${text}`)
     else sendToRenderer(CH.toast.show, text)
-    if (callerChannel) void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`)
+    if (callerChannel)
+      void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`, discordRelay?.plainMarks())
   },
   command: async (callerTab, target, text, tellCaller) =>
     target.overseer && discordBinding?.channelOfTab(callerTab) && discordRelay?.reaches(callerTab)
@@ -3025,13 +3026,13 @@ app.whenReady().then(() => {
     rowsChanged: () => workspaceMgr?.refresh(),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
-      (await handOver?.tell(butlerRecipient(), text, discordRelay?.quietMarks)) ?? false,
+      (await handOver?.tell(butlerRecipient(), text, discordRelay?.quietMarks())) ?? false,
     news: [TODO_NEWS, GUIDE_MOVED_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(
         butlerWhileOpen(),
         text,
-        discordOn() ? discordRelay?.quietMarks : undefined
+        discordOn() ? discordRelay?.quietMarks() : undefined
       )) ?? false,
     pluginsOn: switchesThatAct,
     pluginsNews: (changed, lines) =>
@@ -3223,7 +3224,7 @@ app.whenReady().then(() => {
       const tab = butlerNow.liveTab()
       return handOverNow.delivering(BUTLER_RECIPIENT) || (!!tab && !asks.takesCommand(tab))
     },
-    tell: (text) => handOverNow.tell(butlerRecipient(), text, discordRelay?.quietMarks),
+    tell: (text) => handOverNow.tell(butlerRecipient(), text, discordRelay?.quietMarks()),
     now: Date.now,
     gatherMs: cronTestMs('KOLOFT_AWAY_DIGEST_MS', DIGEST_GATHERS_MS)
   })
@@ -4012,7 +4013,8 @@ async function leftOnceRemovalsEnd(
 
 function tellTheOwner(text: string): void {
   sendToRenderer(CH.toast.show, text)
-  if (handOver && ownerAway()) void handOver.tell(butlerRecipient(), `[Koloft] ${text}`)
+  if (handOver && ownerAway())
+    void handOver.tell(butlerRecipient(), `[Koloft] ${text}`, discordRelay?.plainMarks())
 }
 
 async function closeSessionFully(

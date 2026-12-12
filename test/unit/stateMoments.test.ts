@@ -60,6 +60,8 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   )
   discordFollowsEachTurn<string>(moments, {
     relay: () => ({
+      turnStarted: () => {},
+      startedOver: () => {},
       turnEnded: () => {},
       stoppedAsking: say('relay.stoppedAsking'),
       askedAtItsState: say('relay.askedAtItsState')
