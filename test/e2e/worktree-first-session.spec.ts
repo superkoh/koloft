@@ -14,7 +14,7 @@ import {
   picksFor,
   resumedId,
   runIn,
-  sendShortcut,
+  closeActiveTab,
   terminalText,
   waitBooted,
   waitForCalls,
@@ -124,14 +124,8 @@ test.describe('the first session in a newly added repo is a worktree session', (
       expect(first.portOffset).toBe(String(portOffset('feat2')))
 
       await row.click()
-      await sendShortcut(app, 'shortcut:close-tab')
-      const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-      if (await confirm.isVisible({ timeout: 4000 }).catch(() => false)) {
-        await confirm
-          .locator('.btn-primary, button', { hasText: /^Close$/ })
-          .first()
-          .click()
-      }
+      await expect(row).toHaveClass(/\bactive\b/)
+      await closeActiveTab(app, page)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
       const wtDir = path.join(ws, '.claude', 'worktrees', 'feat2')
       execFileSync('git', ['-C', ws, 'worktree', 'remove', '--force', '--force', wtDir])

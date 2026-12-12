@@ -88,64 +88,64 @@
 --model carbon --effort max · no allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen at xhigh.
 --model carbon --effort max · no allowance left · lists every named model → refused: gemini-4-carbon does not take --effort max; it takes low, medium, high.
 --model carbon --effort max · no allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh · says: This account has no carbon model, so it runs on gemini-4-neon at xhigh.
---model gemini-4-carbon --effort low · allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort low · allowance left · unread → --model gemini-4-hydrogen --effort low · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort low · allowance left · lists every named model → --model gemini-4-carbon --effort low
---model gemini-4-carbon --effort low · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort low · no allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort low · allowance left · lacks the strongest model → --model gemini-4-neon --effort low · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort low · no allowance left · unread → --model gemini-4-hydrogen --effort low · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort low · no allowance left · lists every named model → --model gemini-4-carbon --effort low
---model gemini-4-carbon --effort low · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort medium · allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort low · no allowance left · lacks the strongest model → --model gemini-4-neon --effort low · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort medium · allowance left · unread → --model gemini-4-hydrogen --effort medium · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort medium · allowance left · lists every named model → --model gemini-4-carbon --effort medium
---model gemini-4-carbon --effort medium · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort medium · no allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort medium · allowance left · lacks the strongest model → --model gemini-4-neon --effort medium · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort medium · no allowance left · unread → --model gemini-4-hydrogen --effort medium · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort medium · no allowance left · lists every named model → --model gemini-4-carbon --effort medium
---model gemini-4-carbon --effort medium · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort high · allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort medium · no allowance left · lacks the strongest model → --model gemini-4-neon --effort medium · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort high · allowance left · unread → --model gemini-4-hydrogen --effort high · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort high · allowance left · lists every named model → --model gemini-4-carbon --effort high
---model gemini-4-carbon --effort high · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort high · no allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort high · allowance left · lacks the strongest model → --model gemini-4-neon --effort high · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort high · no allowance left · unread → --model gemini-4-hydrogen --effort high · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort high · no allowance left · lists every named model → --model gemini-4-carbon --effort high
---model gemini-4-carbon --effort high · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort xhigh · allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort high · no allowance left · lacks the strongest model → --model gemini-4-neon --effort high · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort xhigh · allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort xhigh · allowance left · lists every named model → refused: gemini-4-carbon does not take --effort xhigh; it takes low, medium, high.
---model gemini-4-carbon --effort xhigh · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort xhigh · no allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort xhigh · allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort xhigh · no allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-carbon --effort xhigh · no allowance left · lists every named model → refused: gemini-4-carbon does not take --effort xhigh; it takes low, medium, high.
---model gemini-4-carbon --effort xhigh · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort max · allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort xhigh · no allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.
+--model gemini-4-carbon --effort max · allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen at xhigh.
 --model gemini-4-carbon --effort max · allowance left · lists every named model → refused: gemini-4-carbon does not take --effort max; it takes low, medium, high.
---model gemini-4-carbon --effort max · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-carbon --effort max · no allowance left · unread → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort max · allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon at xhigh.
+--model gemini-4-carbon --effort max · no allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen at xhigh.
 --model gemini-4-carbon --effort max · no allowance left · lists every named model → refused: gemini-4-carbon does not take --effort max; it takes low, medium, high.
---model gemini-4-carbon --effort max · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-4-carbon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
---model gemini-4-neon --effort low · allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-carbon --effort max · no allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh · says: This account has no gemini-4-carbon model, so it runs on gemini-4-neon at xhigh.
+--model gemini-4-neon --effort low · allowance left · unread → --model gemini-4-hydrogen --effort low · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort low · allowance left · lists every named model → --model gemini-4-neon --effort low
 --model gemini-4-neon --effort low · allowance left · lacks the strongest model → --model gemini-4-neon --effort low
---model gemini-4-neon --effort low · no allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort low · no allowance left · unread → --model gemini-4-hydrogen --effort low · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort low · no allowance left · lists every named model → --model gemini-4-neon --effort low
 --model gemini-4-neon --effort low · no allowance left · lacks the strongest model → --model gemini-4-neon --effort low
---model gemini-4-neon --effort medium · allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort medium · allowance left · unread → --model gemini-4-hydrogen --effort medium · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort medium · allowance left · lists every named model → --model gemini-4-neon --effort medium
 --model gemini-4-neon --effort medium · allowance left · lacks the strongest model → --model gemini-4-neon --effort medium
---model gemini-4-neon --effort medium · no allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort medium · no allowance left · unread → --model gemini-4-hydrogen --effort medium · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort medium · no allowance left · lists every named model → --model gemini-4-neon --effort medium
 --model gemini-4-neon --effort medium · no allowance left · lacks the strongest model → --model gemini-4-neon --effort medium
---model gemini-4-neon --effort high · allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort high · allowance left · unread → --model gemini-4-hydrogen --effort high · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort high · allowance left · lists every named model → --model gemini-4-neon --effort high
 --model gemini-4-neon --effort high · allowance left · lacks the strongest model → --model gemini-4-neon --effort high
---model gemini-4-neon --effort high · no allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort high · no allowance left · unread → --model gemini-4-hydrogen --effort high · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort high · no allowance left · lists every named model → --model gemini-4-neon --effort high
 --model gemini-4-neon --effort high · no allowance left · lacks the strongest model → --model gemini-4-neon --effort high
---model gemini-4-neon --effort xhigh · allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort xhigh · allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort xhigh · allowance left · lists every named model → --model gemini-4-neon --effort xhigh
 --model gemini-4-neon --effort xhigh · allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh
---model gemini-4-neon --effort xhigh · no allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort xhigh · no allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen.
 --model gemini-4-neon --effort xhigh · no allowance left · lists every named model → --model gemini-4-neon --effort xhigh
 --model gemini-4-neon --effort xhigh · no allowance left · lacks the strongest model → --model gemini-4-neon --effort xhigh
---model gemini-4-neon --effort max · allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort max · allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen at xhigh.
 --model gemini-4-neon --effort max · allowance left · lists every named model → refused: gemini-4-neon does not take --effort max; it takes low, medium, high, xhigh.
 --model gemini-4-neon --effort max · allowance left · lacks the strongest model → refused: gemini-4-neon does not take --effort max; it takes low, medium, high, xhigh.
---model gemini-4-neon --effort max · no allowance left · unread → refused: Antigravity has no model "gemini-4-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-4-neon --effort max · no allowance left · unread → --model gemini-4-hydrogen --effort xhigh · says: Koloft could not read this account's models, so it runs on gemini-4-hydrogen at xhigh.
 --model gemini-4-neon --effort max · no allowance left · lists every named model → refused: gemini-4-neon does not take --effort max; it takes low, medium, high, xhigh.
 --model gemini-4-neon --effort max · no allowance left · lacks the strongest model → refused: gemini-4-neon does not take --effort max; it takes low, medium, high, xhigh.
 --model gemini-4-hydrogen --effort low · allowance left · unread → --model gemini-4-hydrogen --effort low
@@ -178,3 +178,33 @@
 --model gemini-4-hydrogen --effort max · no allowance left · unread → refused: gemini-4-hydrogen does not take --effort max; it takes low, medium, high, xhigh.
 --model gemini-4-hydrogen --effort max · no allowance left · lists every named model → refused: gemini-4-hydrogen does not take --effort max; it takes low, medium, high, xhigh.
 --model gemini-4-hydrogen --effort max · no allowance left · lacks the strongest model → refused: gemini-4-hydrogen does not take --effort max; it takes low, medium, high, xhigh.
+--model gemini-9-neon --effort low · allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort low · allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort low · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort low · no allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort low · no allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort low · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · no allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · no allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort medium · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · no allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · no allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort high · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · no allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · no allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort xhigh · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · no allowance left · unread → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · no allowance left · lists every named model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-carbon (low|medium|high), gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).
+--model gemini-9-neon --effort max · no allowance left · lacks the strongest model → refused: Antigravity has no model "gemini-9-neon" for this account; it has gemini-4-neon (low|medium|high|xhigh), gemini-4-hydrogen (low|medium|high|xhigh).

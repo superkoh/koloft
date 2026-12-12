@@ -68,5 +68,9 @@ This session is not {{butler-name}} itself: {{butler-name}} started you in its o
   {
     slot: 'butler-lines-came',
     text: 'After this conversation began, Koloft added to your instructions:{{lines}} There is nothing to answer now.'
+  },
+  {
+    slot: 'butler-lines-gone',
+    text: 'After this conversation began, Koloft took out of your instructions:{{lines}} These no longer hold: do not act on them. There is nothing to answer now.'
   }
 ]
