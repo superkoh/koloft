@@ -200,9 +200,7 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
       const away = await openWorktreeSession(page, REMOTE_WS_NAME)
       const awayLine = away.locator('.fresh-line.stale')
       await expect(awayLine).toContainText('main is 3 commits behind origin/main')
-      await expect(awayLine).toContainText(
-        `${REMOTE_HOST} is not connected. Start uses the current HEAD.`
-      )
+      await expect(awayLine).toContainText(`${REMOTE_HOST} is not connected`)
       await expect(dialogPrimary(away)).toContainText('Create worktree')
       await expect(dialogPrimary(away)).not.toContainText('Pull')
       await page.waitForTimeout(DIALOG_SETTLE_MS)

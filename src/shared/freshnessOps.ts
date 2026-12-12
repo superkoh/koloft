@@ -37,16 +37,21 @@ export function freshLineState(
   f: WorkspaceFreshness | null | undefined,
   inFlight: boolean,
   choiceKind: 'main' | 'create' | 'existing',
-  now: number
+  now: number,
+  machineAway: boolean
 ): FreshLineState {
   if (choiceKind === 'existing') return 'hidden'
   if (inFlight) return 'checking'
   if (!freshnessShown(f)) return 'hidden'
-  if (f.state === 'error') return f.behind > 0 ? 'offline' : 'hidden'
+  if (f.state === 'error') {
+    if (f.behind === 0) return 'hidden'
+    return machineAway ? 'machine-away' : 'offline'
+  }
   if (f.behind === 0) {
     return f.fetchedAt !== null && now - f.fetchedAt <= FRESH_WINDOW_MS ? 'ok' : 'hidden'
   }
-  return canPull(f) ? 'stale-pullable' : 'stale-blocked'
+  if (!canPull(f)) return 'stale-blocked'
+  return machineAway ? 'machine-away' : 'stale-pullable'
 }
 
 export function ageLabel(ms: number, now: number): string {

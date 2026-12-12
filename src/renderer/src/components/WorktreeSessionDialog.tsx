@@ -20,7 +20,6 @@ import {
   freshLineCopy,
   isDimmed,
   itemAim,
-  lineWithMachine,
   moveHot,
   primaryKind,
   primaryLabel,
@@ -148,8 +147,11 @@ export function WorktreeSessionDialog({
   const freshness = ws.workspace.freshness ?? fetched
   const now = Date.now()
   const remote = ws.workspace.remote
-  const line = lineWithMachine(
-    freshLineState(freshness, checking, worktreeBaseMode(aim), now),
+  const line = freshLineState(
+    freshness,
+    checking,
+    worktreeBaseMode(aim),
+    now,
     !!remote && !remote.connected
   )
   const primary = primaryKind(line, phase)
@@ -482,7 +484,9 @@ export function WorktreeSessionDialog({
         <PullConfirm
           count={confirm}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => void doPull(confirmBackend.current)}
+          onConfirm={() =>
+            primary === 'pull' ? void doPull(confirmBackend.current) : setConfirm(null)
+          }
         />
       )}
     </>

@@ -83,41 +83,56 @@ describe('canPull', () => {
 
 describe('freshLineState', () => {
   it('never renders for an existing worktree choice, whatever the data', () => {
-    expect(freshLineState(f(), false, 'existing', NOW)).toBe('hidden')
-    expect(freshLineState(f(), true, 'existing', NOW)).toBe('hidden')
+    expect(freshLineState(f(), false, 'existing', NOW, false)).toBe('hidden')
+    expect(freshLineState(f(), true, 'existing', NOW, false)).toBe('hidden')
   })
 
   it('shows checking while a fetch is in flight', () => {
-    expect(freshLineState(undefined, true, 'main', NOW)).toBe('checking')
-    expect(freshLineState(f(), true, 'create', NOW)).toBe('checking')
+    expect(freshLineState(undefined, true, 'main', NOW, false)).toBe('checking')
+    expect(freshLineState(f(), true, 'create', NOW, false)).toBe('checking')
   })
 
   it('hides unknown and no-remote workspaces', () => {
-    expect(freshLineState(undefined, false, 'main', NOW)).toBe('hidden')
-    expect(freshLineState(null, false, 'main', NOW)).toBe('hidden')
-    expect(freshLineState(f({ state: 'none' }), false, 'main', NOW)).toBe('hidden')
+    expect(freshLineState(undefined, false, 'main', NOW, false)).toBe('hidden')
+    expect(freshLineState(null, false, 'main', NOW, false)).toBe('hidden')
+    expect(freshLineState(f({ state: 'none' }), false, 'main', NOW, false)).toBe('hidden')
   })
 
   it('greens only a fresh, in-sync measurement', () => {
-    expect(freshLineState(f({ behind: 0, fetchedAt: NOW - MIN }), false, 'main', NOW)).toBe('ok')
-    expect(freshLineState(f({ behind: 0, fetchedAt: NOW - 16 * MIN }), false, 'main', NOW)).toBe(
+    expect(freshLineState(f({ behind: 0, fetchedAt: NOW - MIN }), false, 'main', NOW, false)).toBe(
+      'ok'
+    )
+    expect(
+      freshLineState(f({ behind: 0, fetchedAt: NOW - 16 * MIN }), false, 'main', NOW, false)
+    ).toBe('hidden')
+    expect(freshLineState(f({ behind: 0, fetchedAt: null }), false, 'main', NOW, false)).toBe(
       'hidden'
     )
-    expect(freshLineState(f({ behind: 0, fetchedAt: null }), false, 'main', NOW)).toBe('hidden')
   })
 
   it('separates pullable from blocked staleness', () => {
-    expect(freshLineState(f(), false, 'main', NOW)).toBe('stale-pullable')
-    expect(freshLineState(f(), false, 'create', NOW)).toBe('stale-pullable')
-    expect(freshLineState(f({ dirty: true }), false, 'main', NOW)).toBe('stale-blocked')
-    expect(freshLineState(f({ onDefault: false }), false, 'main', NOW)).toBe('stale-blocked')
-    expect(freshLineState(f({ ahead: 1 }), false, 'main', NOW)).toBe('stale-blocked')
-    expect(freshLineState(f({ linked: true }), false, 'main', NOW)).toBe('stale-blocked')
+    expect(freshLineState(f(), false, 'main', NOW, false)).toBe('stale-pullable')
+    expect(freshLineState(f(), false, 'create', NOW, false)).toBe('stale-pullable')
+    expect(freshLineState(f({ dirty: true }), false, 'main', NOW, false)).toBe('stale-blocked')
+    expect(freshLineState(f({ onDefault: false }), false, 'main', NOW, false)).toBe('stale-blocked')
+    expect(freshLineState(f({ ahead: 1 }), false, 'main', NOW, false)).toBe('stale-blocked')
+    expect(freshLineState(f({ linked: true }), false, 'main', NOW, false)).toBe('stale-blocked')
+  })
+
+  it('names the machine as the reason, never offering the pull, while a remote machine is not connected', () => {
+    expect(freshLineState(f(), false, 'create', NOW, true)).toBe('machine-away')
+    expect(freshLineState(f({ state: 'error' }), false, 'create', NOW, true)).toBe('machine-away')
+    expect(freshLineState(f({ dirty: true }), false, 'create', NOW, true)).toBe('stale-blocked')
+    expect(freshLineState(f({ behind: 0, fetchedAt: NOW - MIN }), false, 'main', NOW, true)).toBe(
+      'ok'
+    )
   })
 
   it('offline never morphs into a pullable state', () => {
-    expect(freshLineState(f({ state: 'error' }), false, 'main', NOW)).toBe('offline')
-    expect(freshLineState(f({ state: 'error', behind: 0 }), false, 'main', NOW)).toBe('hidden')
+    expect(freshLineState(f({ state: 'error' }), false, 'main', NOW, false)).toBe('offline')
+    expect(freshLineState(f({ state: 'error', behind: 0 }), false, 'main', NOW, false)).toBe(
+      'hidden'
+    )
   })
 })
 

@@ -4,7 +4,6 @@ import {
   freshLineCopy,
   isDimmed,
   itemAim,
-  lineWithMachine,
   moveHot,
   pendingLaunch,
   pendingWorktree,
@@ -121,13 +120,6 @@ describe('primaryKind / primaryLabel (D6 button morph)', () => {
 
   it('never re-offers the pull after a failure — the brake is Start (D6)', () => {
     expect(primaryKind('stale-pullable', 'failed')).toBe('start')
-  })
-
-  it('never offers the pull while the remote machine is not connected, and leaves a local or connected workspace pullable', () => {
-    expect(primaryKind(lineWithMachine('stale-pullable', true), 'idle')).toBe('start')
-    expect(lineWithMachine('stale-pullable', false)).toBe('stale-pullable')
-    expect(lineWithMachine('stale-blocked', true)).toBe('stale-blocked')
-    expect(lineWithMachine('offline', true)).toBe('offline')
   })
 })
 
@@ -497,7 +489,7 @@ describe('worktree preparation recovery', () => {
 
   it('does not pull the repository before recovering a saved baseline', () => {
     const aim = worktreeAim([resource], resource.name, { where: 'field' })
-    const line = freshLineState(fresh(), false, worktreeBaseMode(aim), NOW)
+    const line = freshLineState(fresh(), false, worktreeBaseMode(aim), NOW, false)
     expect(line).toBe('hidden')
     expect(primaryKind(line, 'idle')).toBe('start')
   })
