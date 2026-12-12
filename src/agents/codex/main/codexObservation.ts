@@ -761,9 +761,12 @@ export class CodexObservation {
   private observeActivity(method: string | undefined, params: Record<string, unknown>): void {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
-    const root = this.roots.has(owner) ? owner : this.childRoots.get(owner)
-    if (!root) return
     const item = record(params.item)
+    const root = this.roots.has(owner)
+      ? owner
+      : (this.childRoots.get(owner) ??
+        this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root)
+    if (!root) return
     let changed = false
     if (
       (method === 'item/started' || method === 'item/completed') &&
@@ -777,8 +780,13 @@ export class CodexObservation {
         if (this.childRoots.get(id) !== root) continue
         const status = record(record(item.agentsStates)[id]).status
         const key = `agent:${id}`
-        if (status === 'shutdown' || status === 'notFound') {
+        // CODEX§4
+        const closed = item.tool === 'closeAgent' && item.status === 'completed'
+        if (closed || status === 'shutdown' || status === 'notFound') {
           this.activities.delete(key)
+          if (closed)
+            for (const activity of this.activities.values())
+              if (activity.owner === id) this.activities.delete(activity.id)
           this.childRoots.delete(id)
           this.childTurns.delete(id)
         } else {
@@ -822,6 +830,7 @@ export class CodexObservation {
         })
         changed = true
       } else if (item.kind === 'completed' || item.kind === 'interrupted') {
+        if (item.kind === 'completed') this.markBackgroundCommands(id)
         this.childRoots.delete(id)
         this.childTurns.delete(id)
         changed = this.activities.delete(key)
@@ -849,10 +858,7 @@ export class CodexObservation {
           owner,
           root,
           visible,
-          processId:
-            owner === this.threadId && typeof item.processId === 'string'
-              ? item.processId
-              : previous?.processId
+          processId: typeof item.processId === 'string' ? item.processId : previous?.processId
         })
         changed = true
       }

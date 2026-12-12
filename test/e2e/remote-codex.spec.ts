@@ -306,7 +306,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background on the machine is stopped from its row's card: Koloft asks the app-server there to end it, it says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card: Koloft asks the app-server there to end it in the thread that ran it, it says it did, and the row's badge goes", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -314,15 +314,22 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     try {
       await addRemoteWorkspace(page, env)
       await startRemoteCodex(page, env)
-      const badge = wsRows(page, REMOTE_WS_NAME).locator('.ws-tab-parked')
+      const row = wsRows(page, REMOTE_WS_NAME)
+      const badge = row.locator('.ws-tab-parked')
       await runIn(page, centerTerm(page), '/bg sleep 600')
       await expect(badge).toBeVisible({ timeout: 30_000 })
       await badge.click()
       await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
       await expect(badge).toHaveCount(0, { timeout: 30_000 })
+      await runIn(page, centerTerm(page), '/helper-bg sleep 700')
+      await expect(badge).toBeVisible({ timeout: 30_000 })
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
       expect(
         backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true])
+      ).toEqual([true, true])
     } finally {
       await quitAndClose(app)
     }
