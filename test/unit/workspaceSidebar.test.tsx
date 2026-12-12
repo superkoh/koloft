@@ -272,6 +272,28 @@ describe('WorkspaceSidebar (C2): the Session unreachable box', () => {
       )
     }
   })
+
+  it('adds no note when the session stopped on its own while Force Close was on its way', async () => {
+    const forceClose = vi.fn(async () => {
+      useStore.setState({ workspaceRows: [workspace('/repo', [row('orphan', 'claude', false)])] })
+      return { ok: false, ownerToldWhy: false }
+    })
+    Object.assign(window, {
+      api: { ...window.api, sessions: { ...window.api?.sessions, forceClose } }
+    })
+    openOnAnOrphan()
+
+    await act(async () => {
+      fireEvent.click(
+        [...unreachableBox()!.querySelectorAll('button')].find(
+          (b) => b.textContent === 'Force Close'
+        )!
+      )
+    })
+
+    expect(forceClose).toHaveBeenCalledWith('orphan')
+    expect(useStore.getState().toast).toBeNull()
+  })
 })
 
 describe('WorkspaceSidebar (C2): stopping a background command from its row’s card', () => {

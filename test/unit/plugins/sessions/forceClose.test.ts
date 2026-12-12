@@ -31,7 +31,7 @@ describe('Force Close answers whether the owner was already told why it failed',
     expect(await forceClose('s1')).toEqual({ ok: false, ownerToldWhy: true })
   })
 
-  it('a session with no tab to stop has been told nothing, so the sidebar may still warn', async () => {
+  it('a session with no tab, which Force Close tries to end on its machine, does not claim the owner was told why, so the sidebar may still warn', async () => {
     const forceClose = forceCloseWith({ endOnTheMachine: async () => false })
     expect(await forceClose('s1')).toEqual({ ok: false, ownerToldWhy: false })
   })
