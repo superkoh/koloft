@@ -57,6 +57,7 @@ import type { BackendId, CronFile, CronJob } from '../../src/shared/types'
 import { askOnlyWhatTheOwnerMustDecide } from '../../src/shared/cronHistory'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { FROM_KOLOFT } from '../../src/plugins/sessions/shared/messageOpenings'
 
 const gitWhere = (slug: string): string =>
   `A new copy of the repo every time — .claude/worktrees/${slug}-<date>-<time>, ` +
@@ -984,8 +985,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     return text.split(words).length - 1
   }
 
-  const BACKGROUND_WORK_MS = 20_000
-  const CLAUDE_RUN: Pick<HeldOpenKind, 'backend' | 'shell' | 'fails' | 'leavesBackgroundWork'> = {
+  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 45_000
+  type AgentWay = Omit<HeldOpenKind, 'agent' | 'remote' | 'setUp'>
+  const CLAUDE_RUN: AgentWay = {
     backend: 'claude',
     shell: '/run',
     fails: {
@@ -996,10 +998,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     leavesBackgroundWork: {
       task: '/bg-reported',
       prepare: (home) =>
-        fs.writeFileSync(path.join(home, 'fake-claude-bg-ms'), String(BACKGROUND_WORK_MS))
+        fs.writeFileSync(
+          path.join(home, 'fake-claude-bg-ms'),
+          String(BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS)
+        )
     }
   }
-  const CODEX_RUN: Pick<HeldOpenKind, 'backend' | 'shell' | 'fails' | 'leavesBackgroundWork'> = {
+  const LEFT_RUNNING_IN_THE_BACKGROUND = `/bg sleep ${BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS / 1000}`
+  const CODEX_RUN: AgentWay = {
     backend: 'codex',
     shell: '/sh',
     fails: {
@@ -1008,17 +1014,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         'stream disconnected before completion: Transport error: network error: error decoding response body',
       prepare: (home) => fs.writeFileSync(path.join(home, 'fake-codex-busy-ms'), '2000')
     },
-    leavesBackgroundWork: { task: `/bg sleep ${BACKGROUND_WORK_MS / 1000}` }
+    leavesBackgroundWork: { task: LEFT_RUNNING_IN_THE_BACKGROUND }
   }
-  const AGY_RUN: Pick<
-    HeldOpenKind,
-    'backend' | 'shell' | 'permission' | 'fails' | 'leavesBackgroundWork'
-  > = {
+  const AGY_RUN: AgentWay = {
     backend: 'agy',
     shell: '/bash',
     permission: 'Never ask',
     fails: { task: '/speak-then-fail', because: 'Error 500' },
-    leavesBackgroundWork: { task: `/bg sleep ${BACKGROUND_WORK_MS / 1000}` }
+    leavesBackgroundWork: { task: LEFT_RUNNING_IN_THE_BACKGROUND }
   }
   interface HeldOpenKind {
     agent?: NonNullable<JobSpec['agent']>
@@ -1102,10 +1105,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     readIfThere(path.join(env.userData, 'nudges.log')).split('\n')
   const timesNudgedAtAll = (env: E2EEnv): number =>
     nudgeLines(env).filter((l) => / told to /.test(l)).length
-  const KOLOFTS_OWN_OPENING = '(From Koloft:)'
   const heardFromKoloft = (env: E2EEnv, kind: HeldOpenKind): boolean =>
     readIfThere(path.join(agentHomeOf(env, kind), WHAT_AGENT_WAS_TOLD[kind.backend])).includes(
-      KOLOFTS_OWN_OPENING
+      FROM_KOLOFT
     )
   const RUN_FOLDERS = `${path.sep}.claude${path.sep}worktrees${path.sep}`
   async function theOpenRun(
@@ -1236,8 +1238,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const { app, page } = await launchForKind(env, kind)
       const wsName = wsOf(kind)
       const home = agentHomeOf(env, kind)
-      kind.leavesBackgroundWork.prepare?.(home)
       try {
+        kind.leavesBackgroundWork.prepare?.(home)
         await openKindsWorkspace(page, env, kind)
         const dlg = await openCron(page, wsName)
         await createClosingJob(dlg, {
@@ -1253,14 +1255,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           .toBe('Done — closed itself')
         expect(timesNudgedAtAll(env)).toBe(0)
         expect(heardFromKoloft(env, kind)).toBe(false)
+        await expect(cronRows(page, wsName)).toHaveCount(0, { timeout: 60_000 })
 
         await clickRunNow(page, 'Bg work')
         await expect(cronRows(page, wsName)).toHaveCount(1, { timeout: 60_000 })
         const run = await theOpenRun(page, wsName)
         const backgroundWorkOf = async (): Promise<number> =>
-          (await page.evaluate(() => window.api.sessions.list())).find(
-            (s) => s.tabId === run.tabId
-          )?.background?.length ?? 0
+          (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === run.tabId)
+            ?.background?.length ?? 0
         await expect.poll(backgroundWorkOf, { timeout: 60_000 }).toBeGreaterThan(0)
         const runFolder = kind.remote
           ? path.join(remoteDir(env), run.cwd.slice(run.cwd.indexOf(RUN_FOLDERS)))
@@ -1289,14 +1291,15 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       test.setTimeout(kind.remote ? 300_000 : 180_000)
       const { app, page } = await launchForKind(env, kind)
       const wsName = wsOf(kind)
-      kind.fails.prepare?.(agentHomeOf(env, kind))
       try {
+        kind.fails.prepare?.(agentHomeOf(env, kind))
         await openKindsWorkspace(page, env, kind)
         const dlg = await openCron(page, wsName)
         await createClosingJob(dlg, {
           agent: kind.agent,
           name: 'Failing job',
-          task: kind.fails.task
+          task: kind.fails.task,
+          permission: kind.permission
         })
         await clickRunNow(page, 'Failing job')
         const failed = new RegExp(
