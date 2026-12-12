@@ -36,29 +36,29 @@ export function writeAskpass(kit) {
 }
 
 export function sshArgs(ip, remote) {
-  return [
-    '-F',
-    '/dev/null',
-    '-o',
-    'UserKnownHostsFile=/dev/null',
-    '-o',
-    'StrictHostKeyChecking=no',
-    '-o',
-    'LogLevel=ERROR',
-    '-o',
-    'PubkeyAuthentication=no',
-    '-o',
-    'IdentityAgent=none',
-    '-o',
-    'PreferredAuthentications=password,keyboard-interactive',
-    '-o',
-    'NumberOfPasswordPrompts=1',
-    '-o',
-    'ConnectTimeout=5',
-    `${GUEST_LOGIN}@${ip}`,
-    remote
-  ]
+  return [...SSH_OPTIONS, `${GUEST_LOGIN}@${ip}`, remote]
 }
+
+export const SSH_OPTIONS = [
+  '-F',
+  '/dev/null',
+  '-o',
+  'UserKnownHostsFile=/dev/null',
+  '-o',
+  'StrictHostKeyChecking=no',
+  '-o',
+  'LogLevel=ERROR',
+  '-o',
+  'PubkeyAuthentication=no',
+  '-o',
+  'IdentityAgent=none',
+  '-o',
+  'PreferredAuthentications=password,keyboard-interactive',
+  '-o',
+  'NumberOfPasswordPrompts=1',
+  '-o',
+  'ConnectTimeout=5'
+]
 
 export function sshEnv(kit) {
   return {

@@ -102,19 +102,6 @@ function listedTests(scratch) {
   return tests
 }
 
-function shareRootOf() {
-  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-    cwd: ROOT,
-    encoding: 'utf8'
-  })
-  const shareRoot = r.status === 0 ? path.dirname(r.stdout.trim()) : ROOT
-  if (ROOT !== shareRoot && !ROOT.startsWith(shareRoot + path.sep))
-    throw new Error(
-      `this checkout (${ROOT}) is outside ${shareRoot}, the folder shared with the test VM; run e2e from a worktree inside it`
-    )
-  return shareRoot
-}
-
 function prefixLines(stream, prefix, out) {
   let rest = ''
   stream.setEncoding('utf8')
@@ -156,7 +143,6 @@ async function run(scratch) {
       ? [...withoutOption(withoutOption(args, '--shard'), '--output'), `--output=${output}/${half}`]
       : withoutOption(args, '--shard')
   const stdio = both ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit']
-  const shareRoot = shareRootOf()
   const hereReport = path.join(scratch, 'here.json')
   if (both) {
     const list = path.join(scratch, 'here.txt')
@@ -170,29 +156,36 @@ async function run(scratch) {
     prefixLines(local.stderr, '[mac] ', process.stderr)
     console.log(`e2e: ${vm.length} file(s) in the test VM, ${here.length} on this Mac`)
   }
-  const ip = await ensureVm(shareRoot, stop).catch((error) => {
+  const switches = runnerSwitches(TEST_DIR)
+  let guest = null
+  try {
+    const ip = await ensureVm(stop)
+    if (!stop.asked)
+      guest = runInVm({
+        ip,
+        cwd: ROOT,
+        output: path.resolve(ROOT, both ? `${output}/vm` : output),
+        playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
+        tests: testsOf(vm),
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([k]) => switches.has(k) || RUNNER_VARIABLES.includes(k)
+            )
+          ),
+          [ENTRY_MARK]: '1'
+        },
+        withReport: Boolean(wantedReport),
+        stdio
+      })
+  } catch (error) {
     for (const child of running) child.kill('SIGINT')
     throw error
-  })
-  if (stop.asked) {
+  }
+  if (!guest) {
     await Promise.all(hereDone)
     return stoppedCode()
   }
-  const switches = runnerSwitches(TEST_DIR)
-  const guest = runInVm({
-    ip,
-    cwd: ROOT,
-    playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
-    tests: testsOf(vm),
-    env: {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => switches.has(k) || RUNNER_VARIABLES.includes(k))
-      ),
-      [ENTRY_MARK]: '1'
-    },
-    withReport: Boolean(wantedReport),
-    stdio
-  })
   stop.actions.push(guest.stop)
   try {
     if (both) {
@@ -200,6 +193,7 @@ async function run(scratch) {
       prefixLines(guest.child.stderr, '[vm] ', process.stderr)
     }
     const codes = await Promise.all([exitOf(guest.child), ...hereDone])
+    guest.collectOutput()
     if (wantedReport) {
       const merged = mergeReports([readJson(guest.report), readJson(hereReport)])
       if (merged) fs.writeFileSync(wantedReport, JSON.stringify(merged))

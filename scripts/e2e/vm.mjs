@@ -10,6 +10,7 @@ import {
   GUEST_LOGIN,
   GUEST_SHARES,
   IP_WAIT_SECONDS,
+  SSH_OPTIONS,
   asGuestUser,
   quote,
   sleep,
@@ -27,7 +28,7 @@ const KIT = path.join(os.homedir(), 'Library', 'Caches', 'koloft-e2e-vm')
 const SHARED = path.join(KIT, 'shared')
 const GUEST_KIT = `${GUEST_SHARES}/kit`
 const GUEST_NODE = `${GUEST_HOME}/node`
-const SHARE_FILE = path.join(KIT, 'share-root')
+const READY_FILE = path.join(KIT, 'ready')
 const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
@@ -43,9 +44,8 @@ const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
-// PLATFORM§85
-const FORGET_FILE_NAMES_THE_HOST_MAY_HAVE_REPLACED =
-  'sudo sysctl kern.namecache_disabled=1 >/dev/null && sleep 1 && sudo sysctl kern.namecache_disabled=0 >/dev/null'
+const RSYNC = '/usr/bin/rsync'
+const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', '/.claude/worktrees', '/dist']
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -67,11 +67,9 @@ function stopVm() {
 function prepareScript() {
   return `#!/bin/zsh
 set -eu
-root=$1
-zone=$2
-nohup /bin/zsh "${GUEST_KIT}/idle.sh" </dev/null >/dev/null 2>&1 &
-mkdir -p "$(dirname "$root")"
-[ -L "$root" ] || ln -s "${GUEST_SHARES}/root" "$root"
+zone=$1
+cp "${GUEST_KIT}/idle.sh" /var/root/koloft-e2e-idle.sh
+nohup /bin/zsh /var/root/koloft-e2e-idle.sh </dev/null >/dev/null 2>&1 &
 ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
 cmp -s "${GUEST_KIT}/node" ${GUEST_NODE} || cp "${GUEST_KIT}/node" ${GUEST_NODE}
 chown ${GUEST_LOGIN} ${GUEST_NODE}
@@ -157,7 +155,7 @@ function shareOfThisMac() {
   return { cpus, memoryMb }
 }
 
-async function startAndPrepare(shareRoot) {
+async function startAndPrepare() {
   const { cpus, memoryMb } = shareOfThisMac()
   tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
   writeAskpass(KIT)
@@ -165,20 +163,12 @@ async function startAndPrepare(shareRoot) {
   fs.writeFileSync(path.join(SHARED, 'prepare.sh'), prepareScript())
   fs.writeFileSync(path.join(SHARED, 'idle.sh'), idleScript())
   fs.rmSync(CLOSING_FILE, { force: true })
-  fs.rmSync(SHARE_FILE, { force: true })
+  fs.rmSync(READY_FILE, { force: true })
   const log = fs.openSync(BOOT_LOG, 'w')
-  const vm = spawn(
-    'tart',
-    [
-      'run',
-      '--no-graphics',
-      '--no-audio',
-      `--dir=root:${shareRoot}`,
-      `--dir=kit:${SHARED}`,
-      VM_NAME
-    ],
-    { detached: true, stdio: ['ignore', log, log] }
-  )
+  const vm = spawn('tart', ['run', '--no-graphics', '--no-audio', `--dir=kit:${SHARED}`, VM_NAME], {
+    detached: true,
+    stdio: ['ignore', log, log]
+  })
   fs.closeSync(log)
   vm.unref()
   let exited = false
@@ -201,7 +191,7 @@ async function startAndPrepare(shareRoot) {
   const prepared = ssh(
     ip,
     KIT,
-    `sudo /bin/zsh ${quote(`${GUEST_KIT}/prepare.sh`)} ${quote(shareRoot)} ${quote(zone)}`,
+    `sudo /bin/zsh ${quote(`${GUEST_KIT}/prepare.sh`)} ${quote(zone)}`,
     { stdio: ['ignore', 'inherit', 'inherit'] }
   )
   if (prepared.status === NODE_DOES_NOT_START_IN_THE_VM)
@@ -210,14 +200,14 @@ async function startAndPrepare(shareRoot) {
     )
   if (prepared.status !== 0)
     throw new Error(`preparing ${VM_NAME} failed (exit ${prepared.status})`)
-  fs.writeFileSync(SHARE_FILE, shareRoot)
+  fs.writeFileSync(READY_FILE, '')
   return ip
 }
 
-async function boot(shareRoot, stop) {
+async function boot(stop) {
   stop.actions.push(stopVm)
   try {
-    return await startAndPrepare(shareRoot)
+    return await startAndPrepare()
   } catch (error) {
     stopVm()
     throw error
@@ -227,7 +217,7 @@ async function boot(shareRoot, stop) {
 }
 
 // ADR-0057
-export async function ensureVm(shareRoot, stop) {
+export async function ensureVm(stop) {
   return withLock(stop, async () => {
     fs.writeFileSync(LAST_USE_FILE, '')
     let state = vmState()
@@ -236,23 +226,42 @@ export async function ensureVm(shareRoot, stop) {
       state = await closingSettled(stop)
     }
     if (state === 'missing') create()
-    const shared = fs.existsSync(SHARE_FILE) ? fs.readFileSync(SHARE_FILE, 'utf8') : null
-    if (state === 'running' && shared === null) {
+    if (state === 'running' && !fs.existsSync(READY_FILE)) {
       console.log(`e2e: ${VM_NAME} is running but was never set up; starting it again`)
       stopVm()
       state = 'stopped'
     }
-    if (state !== 'running') return boot(shareRoot, stop)
-    if (shared !== shareRoot)
-      throw new Error(
-        `${VM_NAME} is running with ${shared} shared, not ${shareRoot}. It stops by itself ${IDLE_SECONDS_BEFORE_SHUTDOWN / 60} minutes after its last run; try again then, or stop it with \`tart stop ${VM_NAME}\` if nothing runs in it.`
-      )
+    if (state !== 'running') return boot(stop)
     return tart(['ip', VM_NAME])
   })
 }
 
+function rsync(from, to) {
+  return spawnSync(
+    RSYNC,
+    [
+      '-a',
+      '--delete',
+      ...NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`),
+      '-e',
+      ['ssh', ...SSH_OPTIONS].join(' '),
+      from,
+      to
+    ],
+    { env: sshEnv(KIT), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' }
+  )
+}
+
 // PLATFORM§85
-export function runInVm({ ip, cwd, playwrightArgs, tests, env, withReport, stdio }) {
+function copyIntoVm(ip, cwd) {
+  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
+  if (r.status !== 0) throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+}
+
+// PLATFORM§85
+export function runInVm({ ip, cwd, output, playwrightArgs, tests, env, withReport, stdio }) {
+  copyIntoVm(ip, cwd)
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   const runDir = path.join(SHARED, 'runs', runId)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
@@ -277,16 +286,17 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
   )
   const child = spawn(
     'ssh',
-    sshArgs(
-      ip,
-      `${FORGET_FILE_NAMES_THE_HOST_MAY_HAVE_REPLACED} && ${asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)}`
-    ),
+    sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
   return {
     child,
     report: path.join(runDir, 'report.json'),
     stop: () => ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`),
+    collectOutput: () => {
+      fs.mkdirSync(output, { recursive: true })
+      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
+    },
     forget: () => fs.rmSync(runDir, { recursive: true, force: true })
   }
 }

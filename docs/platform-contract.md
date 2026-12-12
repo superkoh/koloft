@@ -4849,18 +4849,22 @@ Koloft dependents: the script that stops a Claude Code background command
   (`tart set --display`) is enough. A `TMPDIR` shorter than the user's
   `getconf DARWIN_USER_TEMP_DIR` changes where a terminal line wraps, and one spec then
   misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
-  `/Volumes/My Shared Files/<name>`; a symlink at the host's own path to it lets a git
-  worktree's `.git` file, which holds absolute paths, resolve. Over SSH, each connection
-  is a process named `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+  `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
+  `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
 - **A shared file the host replaces stays "No such file" in the guest.** Once the guest
   has looked a path up, a host-side delete-and-write of that name (`npm run build`
   rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
   the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
-  loads a blank window. New names show at once. `purge` does not clear it; setting
-  `kern.namecache_disabled` to 1, waiting a second, then setting it to 0 does (back to 0 at once leaves it). Keeping
-  it at 1 makes a spec file take about 1.9 times as long (2.4 → 4.5 minutes). Found when a
-  full run after a build failed every VM test at `waitBooted`. (2026-12-11, the same
-  guest, tart 2.43.0.)
+  starts blank: after one build, 175 of the 187 files under `out/` could not be opened,
+  and every test failed at `waitBooted`. New names show at once. `purge` does not clear
+  it. `kern.namecache_disabled=1` hides it, but setting it back to 0 brings the stale
+  names back, and leaving it at 1 makes a spec file take about 1.9 times as long (2.4 →
+  4.5 minutes). Unmounting and mounting the share again (`umount -f`, then
+  `mount_virtiofs com.apple.virtio-fs.automount`) clears it, but breaks anything reading
+  the share at the time; mounting the same tag a second time fails with "Resource busy".
+  Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
+  about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
+  tart 2.43.0.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
