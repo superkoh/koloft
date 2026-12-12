@@ -28,6 +28,32 @@ describe('a session has finished all its work only once its turn ended and nothi
     expect(await runtime.stillWorking(TAB)).toBe(false)
   })
 
+  it('what a finished turn left behind is parked only while every item of it waits: one at work, one of unknown state, or a turn not over yet parks nothing', () => {
+    const server = { id: 's1', kind: 'server', label: 'npm run dev', state: 'waiting' } as const
+    const monitor = {
+      id: 'm1',
+      kind: 'monitor',
+      label: 'tail -f bot.log',
+      state: 'waiting'
+    } as const
+    runtime.recordTurn(TAB, 'ended')
+    expect(runtime.parkedWork(TAB)).toEqual([])
+    runtime.setBackground(TAB, [server, monitor])
+    expect(runtime.parkedWork(TAB)).toEqual([server, monitor])
+    for (const state of ['working', 'unknown'] as const) {
+      runtime.setBackground(TAB, [server, { id: 'c1', kind: 'command', label: 'npm test', state }])
+      expect(runtime.parkedWork(TAB), state).toEqual([])
+    }
+    runtime.setBackground(TAB, [server])
+    runtime.recordTurn(TAB, 'ended', true)
+    expect(runtime.parkedWork(TAB)).toEqual([])
+    runtime.recordTurn(TAB, 'input')
+    expect(runtime.parkedWork(TAB)).toEqual([])
+    runtime.showDialog(TAB, true)
+    runtime.recordTurn(TAB, 'ended')
+    expect(runtime.parkedWork(TAB)).toEqual([])
+  })
+
   it('a finished turn with a wakeup scheduled is not finished', async () => {
     runtime.recordTurn(TAB, 'ended')
     runtime.setWakeupPending(TAB, true)
@@ -97,5 +123,28 @@ describe('a session left asking goes to sleep only when what it asks need not ke
     await vi.advanceTimersByTimeAsync(HALF_AN_HOUR_AND_A_BIT_MS)
     expect(slept).toEqual([TAB])
     asking.forget(TAB)
+  })
+
+  it('a session whose turn stopped on an error does not auto-sleep, keeps its error across idle updates, and sleeps again once a later turn succeeds', async () => {
+    vi.useFakeTimers()
+    const rt = new SessionRuntime()
+    const slept: string[] = []
+    rt.on('auto-close', ({ tabId }) => slept.push(tabId))
+    rt.recordTurn(TAB, 'working')
+    rt.recordTurn(TAB, 'ended', false, '429 rate limit')
+    expect(rt.failedTurn(TAB)).toBe('429 rate limit')
+
+    rt.recordTurn(TAB, 'ended')
+    expect(rt.failedTurn(TAB)).toBe('429 rate limit')
+
+    await vi.advanceTimersByTimeAsync(3 * HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([])
+
+    rt.recordTurn(TAB, 'working')
+    expect(rt.failedTurn(TAB)).toBeUndefined()
+    rt.recordTurn(TAB, 'ended')
+    await vi.advanceTimersByTimeAsync(2 * HALF_AN_HOUR_AND_A_BIT_MS)
+    expect(slept).toEqual([TAB])
+    rt.forget(TAB)
   })
 })

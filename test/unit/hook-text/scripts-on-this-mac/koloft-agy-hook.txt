@@ -73,6 +73,7 @@ shell_key() {
 }
 shell_before() {
   [ -n "$2" ] || return 0
+  find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'koloft-shell-*' -type f -mtime +0 -exec rm -f {} + 2>/dev/null
   files_now "$1" | LC_ALL=C sort > "${TMPDIR:-/tmp}/koloft-shell-$2" 2>/dev/null
 }
 shell_wrote() {
@@ -103,7 +104,8 @@ case "$event:$input" in
     else input="${input%\}}$(shell_wrote "$where" "$key")}"; fi ;;
 esac
 if [ "$event" = "Stop" ]; then
-  keep_going_for_the_notice && exit 0
+  # AGY§22
+  case "$(printf '%s' "$input" | tr -d ' \n')" in *'"terminationReason":"ERROR"'*) ;; *) keep_going_for_the_notice && exit 0 ;; esac
   [ -n "$turn" ] && rm -f "$turn"
 fi
 [ -n "$log" ] && printf '{"event":"%s","input":%s}\n' "$event" "$(printf '%s' "$input" | tr -d '\n')" >> "$log" 2>/dev/null

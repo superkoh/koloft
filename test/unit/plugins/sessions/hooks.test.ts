@@ -78,7 +78,12 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return {
+    ...envOutsideATab(),
+    TMPDIR: base,
+    ...extraEnv,
+    PATH: `${stubBin}:${process.env.PATH}`
+  }
 }
 
 function fire(
@@ -442,8 +447,16 @@ esac
     expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
 
     expect(fire('tabFail', event, failed)).toBe('')
-    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(readStatusLog('tabFail')).toMatchObject([
+      { event: 'stop-failed', message: 'API Error: Request rejected (429)' }
+    ])
     expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+
+    expect(fire('tabFail', event, { hook_event_name: 'StopFailure', error: 'rate_limit' })).toBe('')
+    expect(readStatusLog('tabFail')[1]).toMatchObject({
+      event: 'stop-failed',
+      message: 'rate_limit'
+    })
   })
 
   // CC§5
@@ -1945,5 +1958,25 @@ describe("a shell command's written files", () => {
       event: 'shell-wrote',
       wrote: written(repo)
     })
+  })
+
+  it("a call's before hook removes a day-old snapshot a call with no after hook left, and keeps a fresh one and other files, also under dash", () => {
+    const repo = repoWithChanges()
+    const tmp = fs.mkdtempSync(path.join(base, 'shell-tmp-'))
+    const leftover = path.join(tmp, 'koloft-shell-call_old')
+    const fresh = path.join(tmp, 'koloft-shell-call_fresh')
+    const notOurs = path.join(tmp, 'someone-else')
+    for (const f of [leftover, fresh, notOurs]) fs.writeFileSync(f, 'x\n')
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    for (const f of [leftover, notOurs]) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
+    spawnSync('/bin/dash', [codexReplyLanguage, 'shell-before'], {
+      input: JSON.stringify({ session_id: 'th', cwd: repo, tool_use_id: 'call_new' }),
+      env: hookEnv({ TMPDIR: tmp })
+    })
+    expect(fs.readdirSync(tmp).sort()).toEqual([
+      'koloft-shell-call_fresh',
+      'koloft-shell-call_new',
+      'someone-else'
+    ])
   })
 })
