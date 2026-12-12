@@ -1601,7 +1601,7 @@ async function endsTheWorkItLeftRunning(
   backend: BackendId
 ): Promise<void> {
   if (backend === 'claude') return typeInto(page, tabId, '/loop-stop\r')
-  await rowByTab(page, tabId).locator('.ws-tab-parked').click()
+  await rowByTab(page, tabId).locator('button.ws-tab-parked[aria-label]').click()
   await page
     .locator('.tbu-pop.parked')
     .getByRole('button', { name: `Stop ${A_COMMAND_OUTLASTING_THE_CASE}` })
@@ -1722,7 +1722,7 @@ test.describe(() => {
         if (helperBindsLate) {
           await expect
             .poll(() => markAt(page, tabId), { timeout: 30_000 })
-            .not.toBe(beforeTheHelpersFirstTurn)
+            .toBeGreaterThan(beforeTheHelpersFirstTurn)
           await expect.poll(() => statusOf(page, tabId), { timeout: 30_000 }).toBe('waiting')
           beforeTheHelpersFirstTurn = await markAt(page, tabId)
         }
