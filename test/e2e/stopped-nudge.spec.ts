@@ -1473,8 +1473,13 @@ test.describe(() => {
       const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
 
       fs.writeFileSync(path.join(env.home, 'fake-agy-delay'), A_TURN_ONLY_ESC_ENDS_MS)
-      expect(await koloftInSession(page, tabA, `session send ${sessionB} check this`)).toBe('0')
+      await typeInto(page, tabA, `/run koloft session send ${sessionB} check this\r`)
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
+        .toBe(true)
+      const beforeEsc = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
 
       await typeInto(page, tabB, '\x1b')
       await expect
@@ -1483,10 +1488,15 @@ test.describe(() => {
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
 
       await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeEsc + 1)
+      await expect
         .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBeGreaterThanOrEqual(1)
+        .toBe(beforeQuiet + 1)
 
       await typeInto(page, tabB, 'another long turn\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
