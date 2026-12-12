@@ -44,6 +44,12 @@ const CODEX_RETRIES_BEFORE_IT_FAILS = 2
 const A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS = 12_000
 const A_LOCAL_TURN_SHOWS_WORKING_BEFORE_IT_ENDS_MS = 3_000
 const A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 12_000
+const A_REMOTE_AGY_START_MS = 60_000
+const AGY_PAUSES_TWICE_PER_HELD_TURN = 2
+const A_REMOTE_AGY_START_AND_TWO_HELD_TURNS_WITH_ROOM_MS =
+  2 *
+  (A_REMOTE_AGY_START_MS +
+    2 * AGY_PAUSES_TWICE_PER_HELD_TURN * A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS)
 const CLAUDE_RATE_LIMITED = 'API Error: Request rejected (429)'
 const CODEX_STREAM_CUT =
   'stream disconnected before completion: Transport error: network error: error decoding response body'
@@ -224,6 +230,7 @@ for (const remote of [false, true]) {
   test(`${remote ? 'a remote' : 'an'} Antigravity turn that a model server error ends marks the row turn-failed with its error reason, and the next turn clears it`, async ({
     env
   }) => {
+    if (remote) test.setTimeout(A_REMOTE_AGY_START_AND_TWO_HELD_TURNS_WITH_ROOM_MS)
     if (remote) installFakeRemote(env)
     installAgy(env)
     if (remote) installRemoteAgy(env)
