@@ -1237,6 +1237,63 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     ])
   })
 
+  it('a room opened again while its question card still waits behind a copy posts that card once; a room opened where the card was not headed gets it too', async () => {
+    const open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    let askedIn = CHANNEL
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open,
+      askChannelOf: () => askedIn
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    codexAsked(relay, TAB, open)
+    relay.roomOpened(TAB)
+    askedIn = '444'
+    relay.roomOpened(TAB)
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    const A_THIRD_CARD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_THIRD_CARD_POSTS_WITHIN_MS))
+    expect(posts).toHaveLength(2)
+  })
+
+  it('a room opened again while a card for a question already answered still waits behind a copy posts the question open now', async () => {
+    let open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    codexAsked(relay, TAB, open)
+    open = { id: 'q2', questions: [{ question: 'Which 2?', options: [{ label: 'A' }] }] }
+    relay.roomOpened(TAB)
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].text).toContain('Which 2?')
+  })
+
+  it('a room opened again after the session stopped waiting drops the card Koloft could not read that still waited behind a copy', async () => {
+    let waits = true
+    const { relay, posts } = setup({}, [], { inRoom: () => true, awaitsInput: () => waits })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.asksUnreadably(TAB)
+    waits = false
+    relay.roomOpened(TAB)
+    sent()
+    const A_STALE_CARD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_STALE_CARD_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+  })
+
   it('a copy that fails while a card waits for it does not keep that card or the next one from being posted', async () => {
     let open: CodexQuestion | undefined
     const { relay, posts } = setup({}, [], {
