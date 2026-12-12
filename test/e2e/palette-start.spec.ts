@@ -24,7 +24,6 @@ import {
   terminalText,
   waitBooted,
   waitForAllCalls,
-  waitStartupTurnOver,
   wsMenuTexts,
   wsRows,
   type ClaudeCall
@@ -36,6 +35,7 @@ import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
   installFakeRemote,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   machineAgyCalls,
   machineCodexLog,
@@ -948,7 +948,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
           expect(firstPrompt(call.argv)).toBe('check the deploy script')
           const row = titledRow(page, REMOTE_WS_NAME, 'Deploy check')
-          await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Deploy check')
+          const tabId = await row.getAttribute('data-tab-id', { timeout: 60_000 })
+          await itsFirstTurnHasEndedOnItsRow(page, tabId!)
+          await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
           // AGY§16 AGY§29
           await expect
             .poll(() => titleSentToTheAgent?.(env), { timeout: 30_000 })
