@@ -121,7 +121,7 @@ export function makeBatch({
           `local-verify did not merge this PR and took it out of the \`${label}\` queue:`,
           '',
           '```',
-          why,
+          why.replaceAll('```', "'''"),
           '```',
           '',
           `Fix it, then hand it in again with \`node scripts/local-verify.mjs --merge ${p.number}\`.`
