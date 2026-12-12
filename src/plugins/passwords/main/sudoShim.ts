@@ -70,3 +70,11 @@ export function writeSudoShims(dir: string, files: Record<string, string>): void
     fs.chmodSync(file, 0o755)
   }
 }
+
+export const writeSudoShimsWhereAnyTerminalIsTheOwners = (dir: string): void =>
+  writeSudoShims(dir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+
+export const writeAgentToolsSudoShims = (dir: string): void => writeSudoShims(dir, SUDO_SHIM_FILES)
+
+export const sudoShimFilesForTheMachine = (): Record<string, string> =>
+  passwordsOn() ? SUDO_SHIM_FILES : {}

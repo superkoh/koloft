@@ -16,9 +16,9 @@ import { SecretAsks, type SecretAsk, type SecretAskDeps } from './secretAsks'
 import { registerSecretCommand } from './secretVerb'
 import { forgetSecretAsksOfEndedTabs } from './sessionHooks'
 import {
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-  SUDO_SHIM_FILES,
-  writeSudoShims
+  sudoShimFilesForTheMachine,
+  writeAgentToolsSudoShims,
+  writeSudoShimsWhereAnyTerminalIsTheOwners
 } from './sudoShim'
 import { gridPictureHtml } from './tapGrid'
 
@@ -55,9 +55,9 @@ export const start: PluginStart<
   PasswordsStartDeps,
   {
     buildAsks: BuildLater<Pick<SecretAskDeps, 'owner'>, SecretAsks<OwnerAsk>>
-    writeSudoShims: typeof writeSudoShims
-    SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS: typeof SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS
-    SUDO_SHIM_FILES: typeof SUDO_SHIM_FILES
+    writeSudoShimsWhereAnyTerminalIsTheOwners: typeof writeSudoShimsWhereAnyTerminalIsTheOwners
+    writeAgentToolsSudoShims: typeof writeAgentToolsSudoShims
+    sudoShimFilesForTheMachine: typeof sudoShimFilesForTheMachine
   }
 > = ({ commands, moments, ipc }, d) => {
   let asks: SecretAsks<OwnerAsk> | null = null
@@ -73,8 +73,8 @@ export const start: PluginStart<
   registerChannels(ipc, built)
   return {
     buildAsks: ({ owner }) => (asks = new SecretAsks<OwnerAsk>({ show: pushAsks(ipc), owner })),
-    writeSudoShims,
-    SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-    SUDO_SHIM_FILES
+    writeSudoShimsWhereAnyTerminalIsTheOwners,
+    writeAgentToolsSudoShims,
+    sudoShimFilesForTheMachine
   }
 }

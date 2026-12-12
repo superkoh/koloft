@@ -11,7 +11,8 @@ import {
   REMOTE_AGENT_SHIM,
   writeAgentShim
 } from '../../src/main/agentShim'
-import { CANNOT_WRITE_THE_REQUEST, writeAgentToolsSudoShims } from './helpers/agentShims'
+import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'

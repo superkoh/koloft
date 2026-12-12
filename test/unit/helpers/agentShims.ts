@@ -18,20 +18,12 @@ import { accountsThatAreNeverAsked } from './agentAccounts'
 import { EVERY_AGENTS_ONE_SHOT } from './agentOneShots'
 import { PARTS_THE_TEST_DOES_NOT_USE } from './agentMainParts'
 import {
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-  SUDO_SHIM_FILES,
-  writeSudoShims
+  writeAgentToolsSudoShims,
+  writeSudoShimsWhereAnyTerminalIsTheOwners
 } from '../../../src/plugins/passwords/main/sudoShim'
-import { passwordsOn } from '../../../src/plugins/passwords/api'
 import { setupShim, type ShimPaths } from '../../../src/main/shim'
 import { startToolShim } from '../../../src/main/toolShim'
 import type { KoloftSessions } from '../../../src/main/agentServices'
-
-export const writeSudoShimsWhereAnyTerminalIsTheOwners = (dir: string): void =>
-  writeSudoShims(dir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-export const writeAgentToolsSudoShims = (dir: string): void => writeSudoShims(dir, SUDO_SHIM_FILES)
-export const sudoShimFilesForTheMachine = (): Record<string, string> =>
-  passwordsOn() ? SUDO_SHIM_FILES : {}
 
 export const setupShimAsKoloftDoes = (
   gitAuthDir: string,

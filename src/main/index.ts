@@ -220,7 +220,6 @@ import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shar
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { pidAlive } from './leftovers'
 import { startToolShim } from './toolShim'
-import type { WriteSudoShims } from './agentShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
@@ -1292,7 +1291,7 @@ function loginEnvReady(): Promise<void> {
 
 function machinePackage(): MachinePackage {
   if (machinePkg) return machinePkg
-  const pkgFiles = machinePackageFiles(agentsMain, passwordsOn() ? SUDO_SHIM_FILES : {})
+  const pkgFiles = machinePackageFiles(agentsMain, sudoShimFilesForTheMachine())
   return (machinePkg = buildMachinePackage(machinePackageBase(app.getPath('userData')), pkgFiles))
 }
 
@@ -5579,13 +5578,10 @@ const { koloftInbox, flushInbox } = startedPlugins.inbox
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
   buildAsks: buildSecretAsks,
-  writeSudoShims,
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-  SUDO_SHIM_FILES
+  writeSudoShimsWhereAnyTerminalIsTheOwners,
+  writeAgentToolsSudoShims,
+  sudoShimFilesForTheMachine
 } = startedPlugins.passwords
-const writeSudoShimsWhereAnyTerminalIsTheOwners: WriteSudoShims = (dir) =>
-  writeSudoShims(dir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
-const writeAgentToolsSudoShims: WriteSudoShims = (dir) => writeSudoShims(dir, SUDO_SHIM_FILES)
 const { buildButler, buildDigest } = startedPlugins.butler
 const {
   channels: {

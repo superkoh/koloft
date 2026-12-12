@@ -37,10 +37,8 @@ import {
 } from '../../src/main/remote/launch'
 import { machinePackageFiles } from '../../src/main/remote/machinePackageFiles'
 import { makeWorld, type World } from './helpers/agentTabs'
-import {
-  everyAgentWithItsOwnToolsAndMachinePackage,
-  sudoShimFilesForTheMachine
-} from './helpers/agentShims'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import { sudoShimFilesForTheMachine } from '../../src/plugins/passwords/main/sudoShim'
 
 const PINNED = './machine-package'
 const PROMPT_TEXT = path.join(__dirname, 'prompt-text')
