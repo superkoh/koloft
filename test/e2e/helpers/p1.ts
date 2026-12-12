@@ -328,7 +328,8 @@ export async function untilTheRowHoldsANewSession(
 
 export async function agyConversationOnceFirstTurnEnded(
   page: Page,
-  tabId?: string
+  tabId?: string,
+  timeout = 30_000
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -346,7 +347,7 @@ export async function agyConversationOnceFirstTurnEnded(
         found = s && { tabId: s.tabId, id: s.nativeSessionId! }
         return !!found
       },
-      { timeout: 30_000 }
+      { timeout }
     )
     .toBe(true)
   return found!
@@ -762,6 +763,35 @@ export async function waitStartupTurnOver(
     })
     .toBe(true)
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
+const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+
+function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
+  if (!fs.existsSync(mirrorProjects)) return ''
+  const file = fs
+    .readdirSync(mirrorProjects)
+    .map((dir) => path.join(mirrorProjects, dir, `${sessionId}.jsonl`))
+    .find((f) => fs.existsSync(f))
+  return file ? fs.readFileSync(file, 'utf8') : ''
+}
+
+export async function waitRemoteFakeClaudeStartupTurnsEnded(
+  page: Page,
+  mirrorProjects: string,
+  sessionIds: string[]
+): Promise<void> {
+  for (const sessionId of sessionIds)
+    await expect
+      .poll(() => mirroredOnThisMac(mirrorProjects, sessionId), {
+        timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+      })
+      .toContain(FAKE_STARTUP_REPLY)
+  await page.waitForTimeout(
+    PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
+  )
 }
 
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'

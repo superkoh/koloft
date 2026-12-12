@@ -272,86 +272,89 @@ async function bench(scene: Scene): Promise<Bench> {
   const turnsOf = new Map(everyone.map((c) => [c.sessionId, c.turns ?? []]))
   const read: string[] = []
 
-  const verbs = sessionVerb({
-    workspaceOf: (tab) => open.find((s) => s.tabId === tab)?.cwd,
-    allSessions: () => open,
-    tabOpen: (tab) => open.some((s) => s.tabId === tab),
-    pinnedWorkspaces: () => [
-      { path: world.repo, missing: false },
-      { path: ON_THE_MACHINE, missing: false }
-    ],
-    peerNames: () => async () => null,
-    turnedOff: () => null,
-    projectRules: async () => undefined,
-    pickFacts: async () => ({
-      standInForTheStrongestModel: null,
-      listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
-    }),
-    launch: async (options) => {
-      const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
-      return made.ok ? made.id : null
-    },
-    handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
-    assist: async () => null,
-    startedSessions: started,
-    closable: () => [],
-    whatIsLeft: async () => [],
-    closeSoon: () => {},
-    overseer: {
-      is: (tab) => tab === BUTLER_TAB,
-      target: (ref) => (ref === butlerTarget?.key ? butlerTarget : undefined),
-      folder: () => path.join(world.home, 'butler'),
-      ...butlersWords
-    },
-    speaksForTheOwner: () => false,
-    sidebar: () => [
-      {
-        workspace: { path: world.repo, missing: false, isGit: false, hasHistory: true },
-        rows: []
+  const verbs = sessionVerb(
+    {
+      workspaceOf: (tab) => open.find((s) => s.tabId === tab)?.cwd,
+      allSessions: () => open,
+      tabOpen: (tab) => open.some((s) => s.tabId === tab),
+      pinnedWorkspaces: () => [
+        { path: world.repo, missing: false },
+        { path: ON_THE_MACHINE, missing: false }
+      ],
+      peerNames: () => async () => null,
+      turnedOff: () => null,
+      projectRules: async () => undefined,
+      pickFacts: async () => ({
+        standInForTheStrongestModel: null,
+        listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
+      }),
+      launch: async (options) => {
+        const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
+        return made.ok ? made.id : null
       },
-      {
-        workspace: { path: ON_THE_MACHINE, missing: false, isGit: false, hasHistory: true },
-        rows: []
-      }
-    ],
-    worktrees: async () => [],
-    worktreeNamesTakenIn: async () => async () => false,
-    readTurns: async (key, n) => {
-      read.push(WHO[key] ?? key)
-      return (turnsOf.get(key) ?? []).slice(-n)
+      handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
+      assist: async () => null,
+      startedSessions: started,
+      closable: () => [],
+      whatIsLeft: async () => [],
+      closeSoon: () => {},
+      overseer: {
+        is: (tab) => tab === BUTLER_TAB,
+        target: (ref) => (ref === butlerTarget?.key ? butlerTarget : undefined),
+        folder: () => path.join(world.home, 'butler'),
+        ...butlersWords
+      },
+      speaksForTheOwner: () => false,
+      sidebar: () => [
+        {
+          workspace: { path: world.repo, missing: false, isGit: false, hasHistory: true },
+          rows: []
+        },
+        {
+          workspace: { path: ON_THE_MACHINE, missing: false, isGit: false, hasHistory: true },
+          rows: []
+        }
+      ],
+      worktrees: async () => [],
+      worktreeNamesTakenIn: async () => async () => false,
+      readTurns: async (key, n) => {
+        read.push(WHO[key] ?? key)
+        return (turnsOf.get(key) ?? []).slice(-n)
+      },
+      transcriptPlaces: () => undefined,
+      ownerWordsItQuotes: (backend, tabId) => {
+        if (backend !== 'claude') return null
+        if (!tabId) return { words: undefined }
+        const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
+        return { words: quotedPrompt(dir, tabId) }
+      },
+      resume: async () => {
+        throw new Error('no resume in this bench')
+      },
+      ready: async () => true,
+      bound: async () => true,
+      asking: () => false,
+      closeTheQuestionOfANudge: async () => false,
+      nothingCameAfterItsQuestionClosed: () => {},
+      send: async () => {
+        throw new Error('no message is sent in this bench')
+      },
+      mightNotTakeAMessageNow: async () => false,
+      press: async () => {},
+      modeOf: () => 'prompting',
+      opensAsOnlyKoloftSends,
+      stop: () => {},
+      answer: async () => undefined,
+      undelivered: () => {},
+      command: async () => '',
+      screen: async () => ({ error: 'no screen' }),
+      rowNote: () => undefined,
+      announceStarting: async () => [],
+      announceStarted: async () => [],
+      ownersWords: withoutTheRelayTag
     },
-    transcriptPlaces: () => undefined,
-    ownerWordsItQuotes: (backend, tabId) => {
-      if (backend !== 'claude') return null
-      if (!tabId) return { words: undefined }
-      const dir = remoteTabs.has(tabId) ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-      return { words: quotedPrompt(dir, tabId) }
-    },
-    resume: async () => {
-      throw new Error('no resume in this bench')
-    },
-    ready: async () => true,
-    bound: async () => true,
-    asking: () => false,
-    closeTheQuestionOfANudge: async () => false,
-    nothingCameAfterItsQuestionClosed: () => {},
-    send: async () => {
-      throw new Error('no message is sent in this bench')
-    },
-    mightNotTakeAMessageNow: async () => false,
-    press: async () => {},
-    modeOf: () => 'prompting',
-    opensAsOnlyKoloftSends,
-    stop: () => {},
-    answer: async () => undefined,
-    undelivered: () => {},
-    command: async () => '',
-    screen: async () => ({ error: 'no screen' }),
-    rowNote: () => undefined,
-    announceStarting: async () => [],
-    announceStarted: async () => [],
-    ownersWords: withoutTheRelayTag
-  })
+    () => {}
+  )
 
   const caller = open.find((s) => s.tabId === scene.from)!
   let reply = ''

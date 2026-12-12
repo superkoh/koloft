@@ -1,4 +1,4 @@
-import { worktreeBase } from './cronNames'
+import { ownersSessionFolderName } from './cronNames'
 import { ROUTABLE_FEATURES } from './paletteFeatures'
 import {
   firstFreeName,
@@ -180,7 +180,7 @@ export function freshWorktreeName(
   now: number,
   wished?: string
 ): Promise<string> {
-  return firstFreeName(wished ?? worktreeBase('session', now), taken)
+  return firstFreeName(wished ?? ownersSessionFolderName(now), taken)
 }
 
 function worktreeOf(raw: unknown, ws: RouteWorkspace): RouteWorktree | null {

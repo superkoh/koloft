@@ -9,7 +9,7 @@ import type {
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { distinctName, type RouteWorktree } from '@shared/sessionRoute'
-import { worktreeBase } from '@shared/cronNames'
+import { ownersSessionFolderName } from '@shared/cronNames'
 import { withPictures, type PastedPicture } from '@shared/pastedPictures'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import type { ReactNode } from 'react'
@@ -93,7 +93,7 @@ export function pendingWorktree(
   now: number
 ): RouteWorktree | null {
   if (named || !isGit) return named
-  return { kind: 'new', name: worktreeBase('session', now) }
+  return { kind: 'new', name: ownersSessionFolderName(now) }
 }
 
 export function pendingLaunch(

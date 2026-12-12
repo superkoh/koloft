@@ -19,7 +19,7 @@ export type SessionEvent =
   | { type: 'prompt' }
   | { type: 'compacting'; trigger?: 'auto' | 'manual' }
   | { type: 'compacted' }
-  | { type: 'stop'; reported?: ReportedTask[] }
+  | { type: 'stop'; reported?: ReportedTask[]; failed?: string }
   | { type: 'notify'; need: 'approval' | 'input' }
   | { type: 'background-changed'; items: BackgroundItem[] }
   | { type: 'background-printed'; ids: string[] }

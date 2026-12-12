@@ -815,4 +815,21 @@ describe('rowLookups (which tab, live session and attention mark belong to a sid
     expect(rowLookups([], [], [seen, bySession, later]).attentionOn('s-1', 'pty-1')).toBe(bySession)
     expect(rowLookups([], [], [seen]).attentionOn('s-1', 'pty-1')).toBe(seen)
   })
+
+  it('failedTurnLine shows the turn-failed reason while resting and clears while working, while unreadMarkClass keeps the hollow ring until seen', async () => {
+    const { failedTurnLine, unreadMarkClass } = await import('../../src/renderer/src/sessionRows')
+    const failed: AttentionEvent = {
+      tabId: 'pty-1',
+      kind: 'turn-failed',
+      at: 5,
+      error: 'API Error: 429'
+    }
+    expect(failedTurnLine('st-waiting', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-idle', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-working', failed)).toBeUndefined()
+    expect(failedTurnLine('st-waiting', { ...failed, error: undefined })).toBe('turn failed')
+    expect(failedTurnLine('st-waiting', bySession)).toBeUndefined()
+    expect(unreadMarkClass(failed)).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass({ ...failed, seen: true })).toBeUndefined()
+  })
 })
