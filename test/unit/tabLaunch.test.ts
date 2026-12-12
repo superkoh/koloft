@@ -523,22 +523,22 @@ it("lets a Claude Code tab on this Mac run koloft without asking only when it br
   expect(await claudeTab(repo, {}, false)).toContain('"allowKoloft":false')
 })
 
-it('knows the pinned workspace a new Claude Code tab was started in, here and over SSH, before any session list places it, and no workspace for a folder that is not one or once that workspace is removed', async () => {
-  const workspaceOfANewTab = async (
+it('knows the pinned workspace a Claude Code tab was started in, here and over SSH, or the workspace of the session it resumes, before any session list places it, and no workspace for a folder that is not one or once that workspace is removed', async () => {
+  const workspaceOfTheTab = async (
     cwd: string,
     pinned: string[],
-    removedAfterStart = false
+    { removedAfterStart = false, resumed = {} as Record<string, string> } = {}
   ): Promise<string | undefined> => {
     let backend: ClaudeBackend | undefined
     const store = {
-      workspaceOf: () => undefined,
+      workspaceOf: (id: string) => resumed[id],
       isPinnedWorkspace: (folder: string) => pinned.includes(folder),
       isMember: () => false,
       launchStarted: () => {}
     } as unknown as ClaudeSessionStore
     await claudeTab(
       cwd,
-      {},
+      { resumeSessionId: Object.keys(resumed)[0] },
       true,
       undefined,
       () => store,
@@ -548,10 +548,13 @@ it('knows the pinned workspace a new Claude Code tab was started in, here and ov
     return backend!.workspaceOfTab(TAB)
   }
   const remote = `ssh://${MACHINE}${repo}`
-  expect(await workspaceOfANewTab(repo, [repo])).toBe(repo)
-  expect(await workspaceOfANewTab(remote, [remote])).toBe(remote)
-  expect(await workspaceOfANewTab(repo, [])).toBeUndefined()
-  expect(await workspaceOfANewTab(repo, [repo], true)).toBeUndefined()
+  const sub = path.join(repo, 'sub')
+  fs.mkdirSync(sub)
+  expect(await workspaceOfTheTab(repo, [repo])).toBe(repo)
+  expect(await workspaceOfTheTab(remote, [remote])).toBe(remote)
+  expect(await workspaceOfTheTab(repo, [])).toBeUndefined()
+  expect(await workspaceOfTheTab(repo, [repo], { removedAfterStart: true })).toBeUndefined()
+  expect(await workspaceOfTheTab(sub, [repo], { resumed: { s1: repo } })).toBe(repo)
 })
 
 it('tells a Claude Code tab on this Mac to wrap every frame in synchronized output and scroll by region, and leaves one over SSH (inside tmux, where the switch does nothing) as it was', async () => {

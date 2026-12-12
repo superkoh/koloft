@@ -1518,8 +1518,10 @@ export class ClaudeBackend implements SessionBackend {
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
-    const workspace = ws ?? (store?.isPinnedWorkspace(spec.root) ? spec.root : undefined)
+    const workspace =
+      launch.fallbackCwd ?? (store?.isPinnedWorkspace(spec.root) ? spec.root : undefined)
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
+    else this.launchedInWorkspace.delete(handle.id)
     this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }
