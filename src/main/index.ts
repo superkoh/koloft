@@ -174,7 +174,7 @@ import {
   worktreeNameAround,
   type ResumeProbes
 } from './resumePlan'
-import { branchExists, type GitOut, type TidyResult } from '@core/worktree'
+import { worktreeNameTaken, type GitOut, type TidyResult } from '@core/worktree'
 import { shq } from '@shared/shellQuote'
 import { ResourceGuard, ownerTyped } from './resourceGuard'
 import { readTheMachine, signalLog } from './machineRoom'
@@ -348,7 +348,8 @@ import {
   NUDGED_AFTER_QUIET_MS,
   ONLY_WAITING_CHECKED_EVERY_MS,
   koloftPrompt,
-  nudgeWords
+  nudgeWords,
+  type AnswerReader
 } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
@@ -360,7 +361,11 @@ import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
 import { removeUntouchedWorktreeWith } from './untouchedWorktreeRemoval'
-import { removingTheWorktree, type WorktreesBeingPrepared } from './worktreesBeingPrepared'
+import {
+  preparedKeyOf,
+  removingTheWorktree,
+  type WorktreesBeingPrepared
+} from './worktreesBeingPrepared'
 import { worktreeExitFollow } from './worktreeExitFollow'
 import { discordTokenRead, discordTokenWrite } from './accounts'
 import {
@@ -369,6 +374,7 @@ import {
   pluginSkills,
   projectPrompt,
   projectPromptFile,
+  removeUnusedPromptFiles,
   writeAgentPlugin,
   writeDocsPlugin
 } from './agentPlugin'
@@ -381,7 +387,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
-import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
+import { forgetAnOuterKoloftsShell } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -460,7 +466,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -542,6 +548,24 @@ backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
 const noAccountNow = (backend: BackendId): string => noAccountMessage(listAccounts(), backend)
 backendHooks.noAccountMessage = noAccountNow
 backendHooks.turnedOff = turnedOffNow
+backendHooks.worktreeRootOf = async (workspace) => {
+  if (!isRemoteKey(workspace)) return projectInfoFor(workspace).root
+  const host = hosts.of(workspace)
+  const first = (await host.gitOut(workspace, ['worktree', 'list', '--porcelain']))?.split('\n')[0]
+  return first?.startsWith('worktree ') ? host.keyed(first.slice('worktree '.length)) : workspace
+}
+backendHooks.worktreeNameTakenAt = (root, name) =>
+  worktreeNameTaken(
+    {
+      git: hostGitOut,
+      held: (tree) =>
+        sessionBackends.worktreeRecords.recorded(tree) ||
+        worktreesBeingPrepared.has(preparedKeyOf(tree)),
+      dirExists: (dir) => hosts.of(dir).dirExists(dir)
+    },
+    root,
+    name
+  )
 function allSessions(): SessionInfo[] {
   return sessionBackends.list()
 }
@@ -935,9 +959,9 @@ function followItsAsk(tabId: string): void {
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
-  const shown = shownAskKindOf(tabId)
+  const shown = askOnScreenOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return nudge.dialogShows(tabId, shown)
 }
 async function closeTheQuestionOfANudge(
   tabId: string,
@@ -952,7 +976,7 @@ async function closeTheQuestionOfANudge(
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
-    shownAskKindOf(tabId) === 'questions' &&
+    askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -1272,7 +1296,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
-forgetAnOuterKoloftsShellFiles(process.env)
+forgetAnOuterKoloftsShell(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
@@ -1876,6 +1900,7 @@ const sessionDeps: SessionVerbDeps = {
   speaksForTheOwner: butlerSide,
   sidebar: () => workspaceMgr?.rows() ?? [],
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
+  worktreeNamesTakenIn: (wsPath) => sessionBackends.worktreeNamesTakenIn(wsPath),
   readTurns: (key, n) => sessionBackends.turns(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
   ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
@@ -1891,8 +1916,7 @@ const sessionDeps: SessionVerbDeps = {
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
-  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
-    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
+  answer: answerSession,
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1980,19 +2004,15 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId)
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false,
-  askId?: string,
-  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
+  reader: AnswerReader
 ): Promise<string | undefined> {
-  return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
-    : STILL_STARTING
+  return sessionAsks ? sessionAsks.answerSession(tabId, reply, reader) : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -2561,6 +2581,7 @@ app.whenReady().then(() => {
   if (agentRequests.watch(agentDir)) {
     ptyMgr.agentDir = agentDir
     agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
+    void removeUnusedPromptFiles(app.getPath('userData'))
   }
   let butlerHearsOfSwitches: ReturnType<typeof setTimeout> | undefined
   const butlerHearsSoon = (): void => {
@@ -3118,7 +3139,7 @@ app.whenReady().then(() => {
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
     openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
-    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId }),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3334,10 +3355,8 @@ app.whenReady().then(() => {
     isPinned: (p) => workspaceMgr?.isPinned(p) ?? false,
     dirExists: (p) => hosts.of(p).dirExists(p),
     gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
-    worktreeDirExists: (root, name) => hosts.of(root).dirExists(`${worktreeHomeOf(root)}/${name}`),
-    worktreeRecorded: (root, name) =>
-      sessionBackends.worktreeRecords.recorded(`${worktreeHomeOf(realpathSafe(root))}/${name}`),
-    branchExists: (root, branch) => branchExists(hostGitOut, root, branch),
+    worktreeNameTaken: async (root, name) =>
+      (await sessionBackends.worktreeNamesTakenIn(root))(name),
     listRunFolders,
     runLeftovers,
     tidyRun,
@@ -4252,7 +4271,14 @@ async function launchQuietTab(
 ): Promise<string | null> {
   const r = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   if (!r.ok) return null
-  const spawned: SpawnedTab = { id: r.id, kind: options.kind, cwd: r.cwd, title, ...more }
+  const spawned: SpawnedTab = {
+    id: r.id,
+    kind: options.kind,
+    cwd: r.cwd,
+    title,
+    ...more,
+    ...(more.launch && r.worktree && { launch: { ...more.launch, worktree: r.worktree } })
+  }
   sendToRenderer(CH.terminal.spawned, spawned)
   return r.id
 }

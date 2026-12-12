@@ -371,11 +371,16 @@ export class DiscordRelay {
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
     if (!channelId || !reaches) return
-    if (turn.cutShort === 'failed') {
-      this.say(channelId, failedTurnDiscordText(turn))
-      return
-    }
-    if (!onlyAnsweredANudge && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    const copies = this.sending.get(tabId)
+    if (!copies) return this.say(channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+      })
+    )
   }
 
   askerName(tab: string): string {

@@ -91,7 +91,7 @@ function makeHarness(
   tellToCarryOn: ReturnType<typeof vi.fn>
   notify: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
-  branchExists: ReturnType<typeof vi.fn>
+  worktreeNameTaken: ReturnType<typeof vi.fn>
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
@@ -135,7 +135,7 @@ function makeHarness(
   const tellToCarryOn = vi.fn(async (): Promise<CarryOn> => 'told')
   const notify = vi.fn()
   const save = vi.fn()
-  const branchExists = vi.fn(async () => false)
+  const worktreeNameTaken = vi.fn(async () => false)
 
   const deps: RunnerDeps = {
     now: () => clock,
@@ -144,9 +144,7 @@ function makeHarness(
     dirExists: () => flags.dir,
     isPinned: () => flags.pinned,
     gitDirExists: () => flags.git,
-    worktreeDirExists: () => false,
-    worktreeRecorded: () => false,
-    branchExists,
+    worktreeNameTaken,
     listRunFolders: () => flags.folders,
     runLeftovers: async () => ({ folders: flags.folders, branched: flags.branches }),
     tidyRun,
@@ -215,7 +213,7 @@ function makeHarness(
     tellToCarryOn,
     notify,
     save,
-    branchExists,
+    worktreeNameTaken,
     setClock: (t: number) => {
       clock = t
     },
@@ -311,9 +309,10 @@ describe('CronRunner — starting one run', () => {
     ])
   })
 
-  it('steps past a name whose removed worktree Koloft still keeps a recovery record for, though its folder and branch are gone', async () => {
+  it('steps past a name the shared worktree-name check calls taken', async () => {
     const h = makeHarness([makeJob()], {
-      worktreeRecorded: (_root: string, name: string) => name === 'nightly-report-260902-1000'
+      worktreeNameTaken: async (_root: string, name: string) =>
+        name === 'nightly-report-260902-1000'
     })
     h.runner.start()
     await h.tick(at(10, 0, 20))
@@ -389,7 +388,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches).toHaveLength(1)
     expect(h.launches[0].worktree).toBeUndefined()
     expect(h.launches[0].cwd).toBe('/ws/a')
-    expect(h.branchExists).not.toHaveBeenCalled()
+    expect(h.worktreeNameTaken).not.toHaveBeenCalled()
   })
 
   it("the tick's own window check fires a due exactly five minutes old, and misses the next millisecond", async () => {
@@ -2755,6 +2754,39 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
     expect(h.notify).toHaveBeenCalledTimes(1)
     expect(h.jobs[0].waitFrom).toBe(at(10, 40))
+  })
+
+  it(`a "Close it" job with ${RUNS_LEFT_WAITING_AT_MOST} runs left waiting on work they left is told once that its ticks are skipped, not on every tick, starts on the next tick once one of them ends, and is told again when a later run makes ${RUNS_LEFT_WAITING_AT_MOST} wait once more`, async () => {
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    h.runner.start()
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.notify.mockClear()
+
+    await h.tick(at(10, 30))
+    await h.tick(at(10, 31))
+    await h.tick(at(10, 32))
+    await h.tick(at(11, 30))
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST)
+
+    h.runner.onPtyExit('tab-1')
+    await h.tick(at(11, 31))
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
+
+    const next = `tab-${RUNS_LEFT_WAITING_AT_MOST + 1}`
+    h.runner.onBound(next, 'sess-next')
+    h.runner.onStatus(next, 'working', 'waiting')
+    await flush()
+    await h.tick(at(12, 30))
+    await h.tick(at(12, 31))
+    expect(h.notify.mock.calls.filter(([, body]) => body.startsWith('Skipped'))).toHaveLength(2)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
   })
 
   it('a run that could not start waits the whole time again before the next try', async () => {

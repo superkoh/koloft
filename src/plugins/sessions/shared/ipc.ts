@@ -36,3 +36,8 @@ export const CHANNELS = {
 } as const
 
 export type { InstructionsSaveResult } from '@core/ownerInstructions'
+
+export interface ForceCloseResult {
+  ok: boolean
+  ownerToldWhy: boolean
+}

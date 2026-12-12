@@ -611,6 +611,42 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     }
   })
 
+  // AGY§13 AGY§16
+  test('a dev server agy parked on the machine and then killed from its /tasks, while another command it started still runs there, leaves the row at once, the other command still shown', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await runIn(page, centerTerm(page), '/bg-daemon sleep 900')
+      const parked = row.locator('.ws-tab-parked')
+      await expect(parked).toHaveText('⏸ 1', { timeout: 60_000 })
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(parked).toHaveText('↻ 1 ⏸ 1')
+
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await page.evaluate((t) => window.api.terminal.write(t, '/tasks\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('k kill · esc')
+      await page.evaluate((t) => window.api.terminal.write(t, 'k'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Killed sleep 900')
+      await expect(parked).toHaveText('↻ 1', { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(parked).toHaveAttribute('title', 'command · sleep 600 · working')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§10 AGY§11
   test('agy on the machine answering while a command it started still runs in the background, then carrying on by itself once that command ends, shows the row working again until its last answer', async ({
     env

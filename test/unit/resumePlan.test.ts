@@ -98,7 +98,10 @@ describe('planResume: unbound session whose cwd WAS a claude worktree (§4 left 
   })
 })
 
-const occupied = { occupantOf: () => 'Refactor sessions' }
+const occupied = {
+  occupantOf: () => 'Refactor sessions',
+  branchExists: async (_repo: string, branch: string) => branch === 'worktree-session-tab'
+}
 
 describe('planResume: bound session whose worktree still exists', () => {
   const bound = row({ worktreeState: binding })
@@ -131,6 +134,16 @@ describe('planResume: bound session whose worktree still exists', () => {
       probes({ ...occupied, recorded: (p) => p === WT + '-2' || p === WT + '-3' })
     )
     expect(plan).toMatchObject({ renamedName: 'session-tab-4' })
+  })
+
+  // CC§3
+  it('skips a renamed name whose folder is gone but whose branch is left', async () => {
+    const left = new Set(['worktree-session-tab', 'worktree-session-tab-2'])
+    const plan = await planResume(
+      bound,
+      probes({ ...occupied, branchExists: async (_repo, branch) => left.has(branch) })
+    )
+    expect(plan).toMatchObject({ renamedName: 'session-tab-3' })
   })
 })
 

@@ -123,6 +123,48 @@ describe('store: claude → shell revert, only after a session actually bound', 
       })
     })
 
+  it('a tab on screen whose session left the list before its agent exited with an error gets back the Workbench file it had open', () => {
+    useStore.setState({
+      claimedWorkspaces: [],
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    const id = 'crash-after-end-file'
+    const file = { src: '/w/notes.md', label: 'notes.md' }
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    useStore.setState({ activeTabId: id, openFiles: { [id]: file } })
+    s.setSessions([session(id)])
+    s.setSessions([])
+    expect(useStore.getState().openFiles[id]).toBeUndefined()
+
+    expect(s.keepEndedTab(id, 'exited (code 1)')).toBe(true)
+    expect(useStore.getState().openFiles[id]).toEqual(file)
+  })
+
+  it('a file the user closed in that tab after its session left the list stays closed when its agent then exits with an error', () => {
+    useStore.setState({
+      claimedWorkspaces: [],
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    const id = 'crash-after-end-closed-file'
+    const s = useStore.getState()
+    s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    useStore.setState({
+      activeTabId: id,
+      openFiles: { [id]: { src: '/w/notes.md', label: 'notes.md' } }
+    })
+    s.setSessions([session(id)])
+    s.setSessions([])
+    s.setOpenFile(null, id)
+
+    expect(s.keepEndedTab(id, 'exited (code 1)')).toBe(true)
+    expect(useStore.getState().openFiles[id]).toBeNull()
+  })
+
   it('gives a launch that died before its starting row ever arrived a row of its own, in the workspace holding its folder', () => {
     useStore.setState({
       claimedWorkspaces: [],
@@ -144,7 +186,7 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(ended('end3')).toMatchObject({ wsPath: '/w', row: { worktree: 'pr-7' } })
   })
 
-  it('starts a launch that got a worktree from Koloft again in that worktree, so ⇧⌘R never makes a second one; a launch whose agent makes its own keeps its name', () => {
+  it('starts a launch that got a worktree from Koloft again in that worktree, so ⇧⌘R never makes a second one; a launch whose agent makes its own keeps its name, and is not moved to another free name when started again', () => {
     const codex = { kind: 'codex' as const, cwd: '/w', worktree: 'fix-1', firstPrompt: 'go' }
     expect(launchToStartAgain(codex, '/w/.wt/fix-1')).toEqual({
       kind: 'codex',
@@ -160,6 +202,9 @@ describe('store: claude → shell revert, only after a session actually bound', 
     })
     const claude = { kind: 'claude' as const, cwd: '/w', worktree: 'fix-2' }
     expect(launchToStartAgain(claude, '/w')).toBe(claude)
+    expect(
+      launchToStartAgain({ ...claude, worktree: 'fix-3', anyFreeWorktreeName: true }, '/w')
+    ).toEqual({ ...claude, worktree: 'fix-3' })
   })
 
   it('does not keep a dead tab it cannot place in any workspace, so it never stays open without a row', () => {

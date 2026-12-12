@@ -162,9 +162,7 @@ export interface RunnerDeps {
   dirExists(p: string): MaybeAsync<boolean>
   isPinned(p: string): boolean
   gitDirExists(root: string): MaybeAsync<boolean>
-  worktreeDirExists(root: string, name: string): MaybeAsync<boolean>
-  worktreeRecorded(root: string, name: string): boolean
-  branchExists(root: string, branch: string): Promise<boolean>
+  worktreeNameTaken(root: string, name: string): Promise<boolean>
   listRunFolders(root: string, slug: string): MaybeAsync<string[]>
   runLeftovers(root: string): Promise<RunLeftovers>
   tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult>
@@ -586,18 +584,24 @@ export class CronRunner {
   }
 
   private skippedForRunsStillWaiting(job: CronJob, dueAt: number, manual: boolean): boolean {
-    const waiting = [...this.live.values()].filter(
+    const waitingRuns = [...this.live.values()].filter(
       (r) => r.jobId === job.id && r.closing === 'after-parked-work'
-    ).length
+    )
+    const waiting = waitingRuns.length
     if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
     const newest = job.history[0]
-    if (newest?.state === 'skipped' && newest.runsStillWaiting) {
+    if (
+      newest?.state === 'skipped' &&
+      newest.runsStillWaiting &&
+      waitingRuns.every((r) => newest.dueAt >= r.dueAt)
+    ) {
       newest.count = (newest.count ?? 1) + 1
       newest.until = dueAt
       newest.runsStillWaiting = waiting
       if (manual) newest.manual = true
       this.d.store.save(this.jobs)
       this.push()
+      if (!manual) return true
     } else {
       this.writeHistory(job, {
         dueAt,
@@ -614,9 +618,7 @@ export class CronRunner {
   }
 
   private async taken(root: string, name: string): Promise<boolean> {
-    if (this.d.worktreeRecorded(root, name)) return true
-    if (await this.d.worktreeDirExists(root, name)) return true
-    if (await this.d.branchExists(root, `worktree-${name}`)) return true
+    if (await this.d.worktreeNameTaken(root, name)) return true
     return this.jobs.some(
       (j) => j.workspacePath === root && j.history.some((h) => h.worktree === name)
     )

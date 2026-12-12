@@ -16,7 +16,7 @@ import type {
   SessionSearchHits,
   WorktreeInfo
 } from '@shared/types'
-import { CHANNELS, type InstructionsSaveResult } from '../shared/ipc'
+import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 import type { InstructionAsks } from './instructionAsks'
 import type { WorktreeRecordsOfEveryAgent } from '@core/agent/worktreeRecords'
@@ -87,10 +87,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof id !== 'string' || !id || typeof on !== 'boolean') return
     deps.setResident(id, on)
   })
-  ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<{ ok: boolean }> => {
-    if (typeof id !== 'string' || !id) return { ok: false }
+  ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<ForceCloseResult> => {
+    if (typeof id !== 'string' || !id) return { ok: false, ownerToldWhy: false }
     const tabId = backends.aliveTabFor(id)
-    return { ok: await (tabId ? deps.killTab(tabId) : deps.endOnTheMachine(id)) }
+    if (!tabId) return { ok: await deps.endOnTheMachine(id), ownerToldWhy: false }
+    const ok = await deps.killTab(tabId)
+    return { ok, ownerToldWhy: !ok }
   })
   const ids = (id: unknown, tabId: unknown): [string, string] | null =>
     typeof id === 'string' && id && typeof tabId === 'string' && tabId ? [id, tabId] : null
