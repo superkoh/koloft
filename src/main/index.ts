@@ -487,7 +487,12 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
       }
     }
     const res = nudge.turnEnded(tabId, turn, endedAfterTheNextBegan)
-    announceNow(TURN_ENDED, { tabId, turn, ...res })
+    announceNow(TURN_ENDED, {
+      tabId,
+      turn,
+      ...res,
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
+    })
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {

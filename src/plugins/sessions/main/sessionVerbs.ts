@@ -1023,7 +1023,7 @@ export function sessionVerb(
   reportedToStarter: (tabId: string) => void
 ): {
   verb: AgentVerb
-  turnEnded(tabId: string, turn: Turn): boolean
+  turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan?: boolean): boolean
   turnStopped(tabId: string): void
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
@@ -1269,8 +1269,8 @@ export function sessionVerb(
     repliesOwed.stopWaiting(tabId)
   }
 
-  const turnEnded = (tabId: string, turn: Turn): boolean => {
-    messagedBy.delete(tabId)
+  const turnEnded = (tabId: string, turn: Turn, endedAfterTheNextBegan = false): boolean => {
+    if (!endedAfterTheNextBegan) messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)

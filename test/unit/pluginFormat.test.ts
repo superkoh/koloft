@@ -246,6 +246,7 @@ interface PinnedFormats {
           error?: string
         }
         onlyAnsweredANudge: boolean
+        endedAfterTheNextBegan?: boolean
       }
       QUESTION_ASKED: { tabId: string; id: string }
       SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }

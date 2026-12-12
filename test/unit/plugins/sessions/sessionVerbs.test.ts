@@ -138,7 +138,7 @@ function harness(
     tabId: string,
     reply: string,
     said?: string,
-    extra?: { cutShort?: 'failed'; error?: string }
+    extra?: { cutShort?: 'failed'; error?: string; endedAfterTheNextBegan?: boolean }
   ) => boolean
   turnStopped: (tabId: string) => void
   stopWaiting: (tabId: string) => void
@@ -330,12 +330,17 @@ function harness(
   return {
     verb,
     turnEnded: (tabId, reply, said, extra): boolean =>
-      inner.turnEnded(tabId, {
-        said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
-        reply,
-        at: 1,
-        ...extra
-      }),
+      inner.turnEnded(
+        tabId,
+        {
+          said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
+          reply,
+          at: 1,
+          ...(extra?.cutShort && { cutShort: extra.cutShort }),
+          ...(extra?.error && { error: extra.error })
+        },
+        extra?.endedAfterTheNextBegan
+      ),
     turnStopped: inner.turnStopped,
     stopWaiting: inner.stopWaiting,
     owesItsReply: inner.owesItsReply,
@@ -1119,6 +1124,8 @@ describe('koloft session send', () => {
     cx.alive = false
     expect(waitsOnAnother(me)).toBe(false)
     cx.alive = true
+    turnEnded('cx', 'Earlier turn.', undefined, { endedAfterTheNextBegan: true })
+    expect(waitsOnAnother(me)).toBe(true)
     turnEnded('cx', 'All green.')
     expect(waitsOnAnother(me)).toBe(false)
   })

@@ -912,7 +912,8 @@ export class SessionTracker extends EventEmitter<{
     const theNextPromptOpensATurnOfItsOwn = !!turn.reply
     const endedAfterTheNextBegan =
       turn !== t.turns.open() ||
-      (turn === t.openWhenTheNextPromptCame && theNextPromptOpensATurnOfItsOwn)
+      (theNextPromptOpensATurnOfItsOwn &&
+        (turn === t.openWhenTheNextPromptCame || t.promptSinceLastStop))
     if (t.endingTurn?.turn === turn) {
       clearTimeout(t.endingTurn.deadline)
       t.endingTurn = undefined
