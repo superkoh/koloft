@@ -1066,6 +1066,11 @@ export function sessionVerb(
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
+  const targetMatchesOwner = (target: Target, owner: string): boolean =>
+    owner === target.key ||
+    (!!target.overseer && d.overseer.target(owner) !== undefined) ||
+    (target.tabId !== undefined &&
+      d.allSessions().some((s) => s.tabId === target.tabId && s.sessionId === owner))
   const isStarterOf = (caller: Pick<AgentCaller, 'tabId' | 'session'>, target: Target): boolean => {
     const starter = openStarterOf(caller.tabId)
     if (
@@ -1213,7 +1218,8 @@ export function sessionVerb(
     t: Target,
     text: string,
     caller: Pick<AgentCaller, 'tabId' | 'session'>,
-    fromAssist: boolean
+    fromAssist: boolean,
+    onFailed?: () => void
   ): Promise<AgentReply> => {
     const cannotHold = textItCannotHold(t.backend, text)
     if (cannotHold)
@@ -1247,8 +1253,38 @@ export function sessionVerb(
       caller.session.sessionId,
       true,
       assist
-    ).catch((error: unknown) => d.undelivered(caller.tabId, t, errorText(error)))
+    ).catch((error: unknown) => {
+      onFailed?.()
+      d.undelivered(caller.tabId, t, errorText(error))
+    })
     return answered(`Will deliver when ${t.name} is ready.`)
+  }
+
+  const deliverAsSession = async (
+    verb: string,
+    t: Target,
+    text: string,
+    caller: Pick<AgentCaller, 'tabId' | 'session'>
+  ): Promise<AgentReply> => {
+    const cannotHold = textItCannotHold(t.backend, text)
+    if (cannotHold)
+      return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
+    const toStarter = isStarterOf(caller, t)
+    const takenDebt = repliesOwed.takeSession(caller.tabId, (owner) => targetMatchesOwner(t, owner))
+    const reportMark = toStarter ? starterTurns.reportedToItsStarter(caller.tabId) : undefined
+    const undo = (): void => {
+      repliesOwed.restoreSession(caller.tabId, takenDebt)
+      if (reportMark) starterTurns.unreport(reportMark)
+    }
+    try {
+      const reply = await deliver(verb, t, text, caller, false, undo)
+      if (reply.exit !== 0) undo()
+      else if (toStarter) reportedToStarter(caller.tabId)
+      return reply
+    } catch (error) {
+      undo()
+      throw error
+    }
   }
 
   const waitsOnAnother = (sessionId: string): boolean =>
@@ -1408,7 +1444,7 @@ export function sessionVerb(
     const say = (words: string): Promise<AgentReply> =>
       forTheOwner && !t.overseer && !toAnotherHelper
         ? deliver(sub, t, d.overseer.says(words), caller, true)
-        : deliver(sub, t, sessionSays(caller.session, words), caller, false)
+        : deliverAsSession(sub, t, sessionSays(caller.session, words), caller)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
@@ -1538,29 +1574,12 @@ export function sessionVerb(
       if (!ref || !text) return refused(SEND_USAGE, EXIT_USAGE)
       const said = sessionSays(caller.session, text)
       const to = starter(ref)
-      if (to) {
-        const reply = await deliver('send', to, said, caller, false)
-        if (reply.exit === 0) {
-          repliesOwed.forgetSession(caller.tabId)
-          if (isStarterOf(caller, to)) {
-            starterTurns.reportedToItsStarter(caller.tabId)
-            reportedToStarter(caller.tabId)
-          }
-        }
-        return reply
-      }
+      if (to) return deliverAsSession('send', to, said, caller)
       if (forTheOwner || matchOpen(open, ref) === null)
         return sessionAct(sub, rest, caller, forTheOwner)
       const target = findSiblingTarget(open, ref, caller.session)
       if (!target.ok) return refused(`koloft session send: ${target.error}`)
-      const sibling = openTarget(target.value)
-      const reply = await deliver('send', sibling, said, caller, false)
-      if (reply.exit === 0 && isStarterOf(caller, sibling)) {
-        repliesOwed.forgetSession(caller.tabId)
-        starterTurns.reportedToItsStarter(caller.tabId)
-        reportedToStarter(caller.tabId)
-      }
-      return reply
+      return deliverAsSession('send', openTarget(target.value), said, caller)
     }
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)
     if (sub === 'close') {

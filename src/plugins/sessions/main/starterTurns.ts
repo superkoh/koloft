@@ -1,14 +1,25 @@
 export class StarterTurns {
   private forItsStarter = new Set<string>()
-  private reported = new Set<string>()
+  private reported = new Map<string, object>()
 
   starterSpoke(tab: string): void {
     this.forItsStarter.add(tab)
   }
 
-  reportedToItsStarter(tab: string): void {
+  reportedToItsStarter(tab: string): { mark: object; wasForItsStarter: boolean } {
+    const wasForItsStarter = this.forItsStarter.has(tab)
+    const mark = {}
     this.forItsStarter.add(tab)
-    this.reported.add(tab)
+    this.reported.set(tab, mark)
+    return { mark, wasForItsStarter }
+  }
+
+  unreport({ mark, wasForItsStarter }: { mark: object; wasForItsStarter: boolean }): void {
+    for (const [tab, current] of this.reported) {
+      if (current !== mark) continue
+      this.reported.delete(tab)
+      if (!wasForItsStarter) this.forItsStarter.delete(tab)
+    }
   }
 
   ownerTookOver(tab: string): void {
@@ -24,8 +35,12 @@ export class StarterTurns {
   }
 
   moved(oldTab: string, newTab: string): void {
-    for (const tabs of [this.forItsStarter, this.reported])
-      if (tabs.delete(oldTab)) tabs.add(newTab)
+    if (this.forItsStarter.delete(oldTab)) this.forItsStarter.add(newTab)
+    const mark = this.reported.get(oldTab)
+    if (mark !== undefined) {
+      this.reported.delete(oldTab)
+      this.reported.set(newTab, mark)
+    }
   }
 
   forget(tab: string): void {

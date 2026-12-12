@@ -39,6 +39,17 @@ export class RepliesOwed {
     this.toSessions.delete(tab)
   }
 
+  takeSession(tab: string, matches: (owner: string) => boolean): OwedSessionEntry | undefined {
+    const owed = this.toSessions.get(tab)
+    if (!owed || !matches(owed.owner)) return undefined
+    this.toSessions.delete(tab)
+    return owed
+  }
+
+  restoreSession(tab: string, owed: OwedSessionEntry | undefined): void {
+    if (owed && !this.toSessions.has(tab)) this.toSessions.set(tab, owed)
+  }
+
   oweListener(tab: string, listener: ReplyListener): void {
     this.toListeners.set(tab, listener)
   }

@@ -1462,7 +1462,7 @@ describe('koloft session send', () => {
     expect(handedTo()).toHaveLength(5)
   })
 
-  it('a report a child queued for a busy starter stops Koloft handing the turn reply over too, across local and remote tabs and whether sent by session id or tab id, while a refused or missing report still hands the reply over', async () => {
+  it('a report a child queued for a busy starter stops Koloft handing the turn reply over too, across local and remote tabs and whether sent by session id or tab id, while a refused report or a queued report that fails before the turn ends still hands the reply over', async () => {
     const childKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
       { backend: 'claude' },
       { backend: 'claude', remote: { host: 'box' } },
@@ -1539,6 +1539,152 @@ describe('koloft session send', () => {
     expect(hRefused.turnEnded('new-tab', 'All done.')).toBe(true)
     await vi.waitFor(() => expect(hRefused.lines).toHaveLength(1))
     expect(hRefused.lines[0].line).toContain('All done.')
+
+    let failStarter!: () => void
+    const starterFails = new Promise<boolean>((resolve) => {
+      failStarter = () => resolve(false)
+    })
+    let allowHandover = false
+    const failingAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hFail = harness(failingAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) =>
+        tab !== 'me' ? true : allowHandover ? true : ms === 0 ? false : starterFails
+    })
+    await hFail.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hFail.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    failStarter()
+    await vi.waitFor(() => expect(hFail.undelivered).toHaveLength(1))
+    allowHandover = true
+    expect(hFail.turnEnded('new-tab', 'All done.')).toBe(true)
+    await vi.waitFor(() => expect(hFail.pressed).toHaveLength(1))
+    expect(hFail.pressed[0].keys[0]).toContain('All done.')
+  })
+
+  it('a child reporting to its starter by peer name or via resume -- text is not handed over a second time, reporting to its starter never drops a reply owed to Assist, and a slow direct send neither doubles a turn that ends mid-send nor drops a newer debt', async () => {
+    const peerAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const hPeer = harness(peerAll, { 'me-session': 'lead-peer' }, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await hPeer.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hPeer.verb(['send', 'lead-peer', 'done by peer'], from('new-tab'))).exit).toBe(0)
+    expect(hPeer.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hPeer.lines).toHaveLength(1)
+    expect(hPeer.lines[0].line).toContain('done by peer')
+
+    const resumeRow = row('me-session', { running: true })
+    const resumeAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hResume = harness(resumeAll, {}, [], {
+      sidebar: sidebar([[WS, [resumeRow]]]),
+      ready: (tab) => {
+        if (tab === 'me-session-tab') {
+          resumeAll[0] = { ...resumeAll[0], tabId: 'me-session-tab', alive: true }
+          resumeRow.running = true
+        }
+        return true
+      }
+    })
+    await hResume.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    resumeAll[0] = { ...resumeAll[0], alive: false }
+    resumeRow.running = false
+    expect(
+      (await hResume.verb(['resume', 'me-session', '--', 'done via resume'], from('new-tab'))).exit
+    ).toBe(0)
+    await vi.waitFor(() => expect(resumeAll[0].alive).toBe(true))
+    expect(hResume.turnEnded('new-tab', 'All done.')).toBe(false)
+    await vi.waitFor(() => expect(hResume.lines).toHaveLength(1))
+    expect(hResume.lines[0].line).toContain('done via resume')
+
+    const debtAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const hDebt = harness(debtAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('me-session', { running: true }),
+            row('new-tab-session', { backendId: 'codex', running: true })
+          ]
+        ]
+      ])
+    })
+    await hDebt.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hDebt.verb(['send', 'new-tab-session', 'status?'], from('butler'))).exit).toBe(0)
+    expect((await hDebt.verb(['send', 'me', 'progress'], from('new-tab'))).exit).toBe(0)
+    expect(hDebt.turnEnded('new-tab', 'Answer for Alfred.', ownerSays('status?'))).toBe(true)
+    await vi.waitFor(() => expect(hDebt.lines.filter((l) => l.tabId === 'butler')).toHaveLength(1))
+    expect(hDebt.lines.filter((l) => l.tabId === 'butler')[0].line).toContain('Answer for Alfred.')
+
+    let finishDirect!: () => void
+    const directSend = new Promise<boolean>((resolve) => {
+      finishDirect = () => resolve(true)
+    })
+    const slowAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hSlow = harness(slowAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'agy',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([[WS, [row('new-tab-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) => (tab === 'butler' && ms > 0 ? directSend : true)
+    })
+    await hSlow.verb(['new', '--workspace', WS, '--backend', 'agy', ...PICKED, '--', 'find it'], {
+      tabId: 'butler',
+      cwd: BUTLER_FOLDER
+    })
+    const sending = hSlow.verb(['send', 'cond-id', 'done'], from('new-tab'))
+    await Promise.resolve()
+    expect(hSlow.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect((await hSlow.verb(['send', 'new-tab-session', 'follow-up'], from('butler'))).exit).toBe(
+      0
+    )
+    finishDirect()
+    expect((await sending).exit).toBe(0)
+    expect(hSlow.turnEnded('new-tab', 'Follow-up answer.', ownerSays('follow-up'))).toBe(true)
+    const toButler = (): string[] =>
+      hSlow.pressed.filter((p) => p.tabId === 'butler').map((p) => p.keys[0])
+    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
+    expect(toButler()).toEqual([
+      expect.stringContaining('done'),
+      expect.stringContaining('Follow-up answer.')
+    ])
   })
 
   it('a report a child sends to a closed starter that wakes before the child’s turn ends is not handed over a second time, across local and remote Claude, Codex and Antigravity starters', async () => {
