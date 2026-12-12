@@ -27,7 +27,10 @@ import { typeKeys } from '../../../../src/core/typeKeys'
 import type { ToolCall } from '../../../../src/core/moment'
 import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
-import { ClaudeAsks } from '../../../../src/agents/claude/main/claudeAsks'
+import {
+  A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS,
+  ClaudeAsks
+} from '../../../../src/agents/claude/main/claudeAsks'
 
 const TAB = 'pty-x-1'
 
@@ -198,6 +201,63 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    watcher()
+  })
+
+  // CC§12 CC§14
+  it('a dialog answered yes at the Mac lets go of no question whose hook came while that dialog was up', async () => {
+    const { asks, asksChanged } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
+    claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '1'), BASH)
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
+    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    claude.answeredOnScreen(MANAGED)
+    expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    watcher()
+  })
+
+  // CC§12 CC§14
+  it('the hook a yes at the Mac lets go is the first one to come after its dialog drew: not one left from an earlier dialog, and one that comes only after the yes is let go as it comes, never asked, unless it comes later than a hook of that dialog could', async () => {
+    const { asks, asksChanged } = setup()
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    const claude = agentsOf.get(asks)!.ownerOfTab(MANAGED) as unknown as ClaudeAsks
+    claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '1'), BASH)
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
+    claude.dialogDrawn(MANAGED)
+    drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
+    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    claude.answeredOnScreen(MANAGED)
+    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
+    expect(dialogOf(asks, MANAGED)).toBeUndefined()
+
+    claude.dialogDrawn(MANAGED)
+    claude.answeredOnScreen(MANAGED)
+    asksChanged.length = 0
+    drop(hookFile(MANAGED, 'ask', '3'), { tool_name: 'Bash', tool_input: { command: 'ls' } })
+    await vi.waitFor(() =>
+      expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '3'), 'utf8'))).toEqual({})
+    )
+    expect(dialogOf(asks, MANAGED)).toBeUndefined()
+    expect(asksChanged).toEqual([])
+
+    claude.dialogDrawn(MANAGED)
+    claude.answeredOnScreen(MANAGED)
+    const answeredAt = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(
+      answeredAt + A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
+    )
+    try {
+      drop(hookFile(MANAGED, 'ask', '4'), { tool_name: 'Bash', tool_input: { command: 'pwd' } })
+      await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: pwd'))
+      expect(fs.existsSync(hookFile(MANAGED, 'answer', '4'))).toBe(false)
+    } finally {
+      vi.mocked(Date.now).mockRestore()
+    }
     watcher()
   })
 
@@ -419,7 +479,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
   })
 
   // CODEX§3 CODEX§20
-  it('a Codex approval is pressed y or Esc only while it is open; a one-question list is pressed the digit of the option named by number or label; any other question is refused as not probed, saying the butler can press its keys unless the butler is the one answering', async () => {
+  it('a Codex approval is pressed y or Esc only while it is open; a one-question list is pressed the digit of the option named by number or label; any other question is refused as not probed, saying the butler can press its keys unless a session answers through koloft session answer, whose reply says how to press them itself', async () => {
     let approval: { id: number } | undefined
     let question: CodexQuestion | undefined
     let input = false
@@ -433,7 +493,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     input = true
     expect(await asks.answerSession(MANAGED, 'yes')).toBe(inputNotProbed('Codex'))
     expect(inputNotProbed('Codex')).toContain('The butler can still answer')
-    expect(await asks.answerSession(MANAGED, 'yes', { byTheOverseer: true })).toBe(
+    expect(await asks.answerSession(MANAGED, 'yes', { byASession: true })).toBe(
       'Codex is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list.'
     )
     question = {
@@ -448,6 +508,29 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(await asks.answerSession(MANAGED, 'yes')).toBeUndefined()
     expect(await asks.answerSession(MANAGED, 'no')).toBeUndefined()
     expect(writes.map((w) => w.data)).toEqual(['2', '2', 'y', '\x1b'])
+  })
+
+  // CODEX§3
+  it('a key for a Codex approval that waits to be typed while the owner answers that approval in the terminal, with a second approval now open, is not pressed', async () => {
+    let approval = { id: 7 }
+    const typed: string[] = []
+    let typeNow: (() => void) | undefined
+    const { asks } = setup({
+      backendOf: () => 'codex',
+      pendingApproval: () => approval,
+      type: async (_t, keys, stillWanted) => {
+        await new Promise<void>((go) => (typeNow = go))
+        if (stillWanted && !stillWanted()) return false
+        typed.push(...keys)
+        return true
+      }
+    })
+    const answering = asks.answerSession(MANAGED, 'yes', { askId: '7' })
+    await vi.waitFor(() => expect(typeNow).toBeDefined())
+    approval = { id: 8 }
+    typeNow!()
+    expect(await answering).toBe(NO_LONGER_OPEN)
+    expect(typed).toEqual([])
   })
 
   it('an answer to a Codex approval that went away while Koloft tried it in place, with the same approval asked again, is refused and presses nothing', async () => {

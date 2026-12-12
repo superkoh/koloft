@@ -446,10 +446,20 @@ export class DiscordLink {
   }
 
   async card(channelId: string, card: Card): Promise<string[]> {
+    const api = this.api()
     const ids: string[] = []
-    for (const message of cardMessages(card)) {
-      const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
-      if (sent?.id) ids.push(sent.id)
+    try {
+      for (const message of cardMessages(card)) {
+        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
+        if (sent?.id) ids.push(sent.id)
+      }
+    } catch (error) {
+      const surelyNotPosted = error instanceof DiscordHttpError ? error.status < 500 : !this.rest
+      // PLATFORM§39
+      if (surelyNotPosted)
+        for (const id of ids)
+          void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
+      throw error
     }
     return ids
   }

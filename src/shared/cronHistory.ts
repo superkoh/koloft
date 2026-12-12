@@ -92,7 +92,8 @@ export function histEnd(h: HistoryLine): number {
 const LIVE_WORDS: Record<LiveRun['state'], string> = {
   launching: 'starting',
   running: 'working',
-  done: 'done — waiting for you'
+  done: 'done — waiting for you',
+  failed: 'turn failed'
 }
 
 export function sessionsItStartedStillOpen(count: number): string {
@@ -106,6 +107,8 @@ export function stillWaitingOn(what: string): string {
 }
 
 export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string {
+  if (run.state === 'failed')
+    return run.error ? `${LIVE_WORDS.failed}: ${run.error}` : LIVE_WORDS.failed
   if (run.state !== 'done' || !job.autoClose || !run.closing || run.kept) {
     return LIVE_WORDS[run.state]
   }
