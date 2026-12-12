@@ -88,6 +88,23 @@ describe('InlineDiff recoloring after a change', () => {
     ])
   })
 
+  it('keeps each row on its own node when a line above it goes away, even a copy of the same line, or a copy is added below it, so find holds on to the line the user is on', () => {
+    const before = parseUnifiedDiff('@@ -1,4 +1,7 @@\n x\n+x\n a\n+x\n+x\n x\n b')
+    const after = parseUnifiedDiff('@@ -1,4 +1,6 @@\n x\n a\n+x\n+x\n x\n b')
+    const { container, rerender } = render(<InlineDiff src="x.ts" parsed={before} />)
+    const rows = (): Element[] => [...container.querySelectorAll('.idiff-row')]
+    const [firstAfterA, secondAfterA] = [rows()[3], rows()[4]]
+
+    rerender(<InlineDiff src="x.ts" parsed={after} />)
+    expect(rows()[2]).toBe(firstAfterA)
+    expect(rows()[3]).toBe(secondAfterA)
+
+    const copyAddedBelow = parseUnifiedDiff('@@ -1,4 +1,7 @@\n x\n a\n+x\n+x\n+x\n x\n b')
+    rerender(<InlineDiff src="x.ts" parsed={copyAddedBelow} />)
+    expect(rows()[2]).toBe(firstAfterA)
+    expect(rows()[3]).toBe(secondAfterA)
+  })
+
   it('goes back to plain text when the new coloring fails, instead of keeping the old colors', async () => {
     const { container, rerender } = render(<InlineDiff src="x.ts" parsed={diff(' a\n-b\n+c')} />)
     await finishColoring()
