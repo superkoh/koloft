@@ -44,6 +44,7 @@ const CODEX_RETRIES_BEFORE_IT_FAILS = 2
 const A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS = 12_000
 const A_LOCAL_TURN_SHOWS_WORKING_BEFORE_IT_ENDS_MS = 3_000
 const A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 12_000
+const A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS = 240_000
 const CLAUDE_RATE_LIMITED = 'API Error: Request rejected (429)'
 const CODEX_STREAM_CUT =
   'stream disconnected before completion: Transport error: network error: error decoding response body'
@@ -110,6 +111,7 @@ for (const remote of [false, true]) {
   test(`a ${where}Claude turn that hits a rate limit marks the row turn-failed with its error reason, and the next turn clears it`, async ({
     env
   }) => {
+    if (remote) test.setTimeout(A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS)
     if (remote) installFakeRemote(env)
     const app = await launchApp(env)
     try {
@@ -159,6 +161,7 @@ for (const remote of [false, true]) {
   test(`a ${where}Codex turn whose reply stream drops stays working while Codex retries, with no toast; once the retries run out it marks the row turn-failed with its error reason, and the next turn clears it`, async ({
     env
   }) => {
+    if (remote) test.setTimeout(A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS)
     if (remote) {
       installFakeRemote(env)
       installCodexOnFakeRemote(env)
@@ -224,6 +227,7 @@ for (const remote of [false, true]) {
   test(`${remote ? 'a remote' : 'an'} Antigravity turn that a model server error ends marks the row turn-failed with its error reason, and the next turn clears it`, async ({
     env
   }) => {
+    if (remote) test.setTimeout(A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS)
     if (remote) installFakeRemote(env)
     installAgy(env)
     if (remote) installRemoteAgy(env)
