@@ -41,12 +41,8 @@ export const butlerLinesGained = (
 ): string[] =>
   fillsGained(SLOTS_PLUGINS_FILL_IN_THE_BUTLERS_ROLE, was, now, { [BUTLER_NAME]: name }, agent)
 
-export const factGivesLinesWhile = (
-  name: string,
-  agent: BackendId,
-  fact: string,
-  on: PromptState['on']
-): boolean => butlerLinesGained(name, agent, { on, facts: [] }, { on, facts: [fact] }).length > 0
+const linesIn = (slot: string, lines: readonly string[]): string =>
+  composePrompt(slot, { values: { lines: lines.join('') } })
 
 export const pluginsChangedNews = (
   now: readonly { name: string; on: boolean }[],
@@ -55,15 +51,15 @@ export const pluginsChangedNews = (
   composePrompt('butler-plugins-changed', {
     values: {
       'plugins-now': now.map(({ name, on }) => `${name} is now ${on ? 'on' : 'off'}`).join(', '),
-      'lines-gained':
-        lines.length > 0
-          ? composePrompt('butler-lines-gained', { values: { lines: lines.join('') } })
-          : ''
+      'lines-gained': lines.length > 0 ? linesIn('butler-lines-gained', lines) : ''
     }
   })
 
 export const linesCameNews = (lines: readonly string[]): string =>
-  composePrompt('butler-lines-came', { values: { lines: lines.join('') } })
+  linesIn('butler-lines-came', lines)
+
+export const linesGoneNews = (lines: readonly string[]): string =>
+  linesIn('butler-lines-gone', lines)
 
 export const GUIDE_MOVED_NEWS: OldConversationNews = {
   knownBy: 'knowsAllItsOwnLines',

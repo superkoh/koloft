@@ -521,6 +521,7 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `butler-plugins-changed` | Butler; the message the butler gets when the owner turned plugins on or off since its conversation began; its value `lines-gained` is `butler-lines-gained` when that adds sentences to the butler's prompt, else empty |
 | slot | `butler-lines-gained` | Butler; the end of `butler-plugins-changed` that gives the sentences, with the value `lines` |
 | slot | `butler-lines-came` | Butler; the message the butler gets when sentences came into its prompt with no switch turned (Discord got a bound channel), with the value `lines` |
+| slot | `butler-lines-gone` | Butler; the message the butler gets when sentences left its prompt with no switch turned (Discord's channel was unbound), with the value `lines` |
 | slot | `butler-guide-moved` | Butler; the notice a butler conversation from before the butler's own lines left `koloft help` gets once; it holds `owners-ai-itself-koloft` and `owners-ai-folder-koloft` |
 | slot | `owners-ai-itself-koloft` | Sessions core, Discord; sentences in the butler's prompt about the `koloft` command that only the butler itself gets (its helpers' prompt gives this slot the value `''`) |
 | slot | `owners-ai-folder-koloft` | Sessions core, Scheduled tasks, GitHub, Discord, Todo; sentences in the butler's prompt that hold for every session in its folder, so its helpers get them too |
@@ -957,7 +958,9 @@ The window reads slots in four ways, in `src/renderer/src/pluginUi.tsx`:
 When the owner turns a plugin on or off, the butler is told once, in a message put together
 from `butler-plugins-changed`. That message also gives the sentences a plugin turned on adds
 to the butler's prompt, and a sentence that comes to hold later (Discord's, once Discord has
-a bound channel) reaches the butler once in `butler-lines-came`. Sessions started afterwards
+a bound channel) reaches the butler once in `butler-lines-came`; once it stops holding while
+its plugin stays on (the channel is unbound), the butler is told once in `butler-lines-gone`
+that those sentences no longer hold, and told them again if they come back. Sessions started afterwards
 get the new text; other sessions already running keep what they were given.
 
 ### Starting
