@@ -642,7 +642,8 @@ runtimeDeps.heldTabs = () => {
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
       cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
-      attention.waitsOnAnother(s.tabId)
+      attention.waitsOnAnother(s.tabId) ||
+      nudge.waitedBeforeNudge(s.tabId)
     )
       held.add(s.tabId)
   return held

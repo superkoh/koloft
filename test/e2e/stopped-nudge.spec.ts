@@ -1328,9 +1328,6 @@ test.describe(() => {
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const tabA = await startLocalTab(page, 'claude')
-      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
-      const callA = (await waitForCalls(env, 1))[0]
 
       await startSessionIn(page, 'ws-b')
       const rowB = wsRows(page, 'ws-b').first()
@@ -1343,10 +1340,13 @@ test.describe(() => {
         .and(page.locator(`.ws-tab:not([data-tab-id="${tabB}"])`))
         .first()
         .getAttribute('data-tab-id'))!
-      await expect(rowByTab(page, tabC)).toHaveClass(/\bactive\b/)
 
       await typeInto(page, tabB, '/hold\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startLocalTab(page, 'claude')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+      const callA = (await waitForCalls(env, 3)).find((c) => c.sessionId === sessionA)!
 
       const socketB = messageSocketOf(env.home, sessionB)
       await typeInto(page, tabA, `/send-message uds:${socketB} please check this\r`)
@@ -1354,6 +1354,9 @@ test.describe(() => {
         .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
         .toBe(true)
       const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
       await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
 
       await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
@@ -1401,16 +1404,30 @@ test.describe(() => {
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const tabA = await startLocalTab(page, 'claude')
-      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
 
       await startSessionIn(page, 'ws-b')
       const rowB = wsRows(page, 'ws-b').first()
       await expect(rowB).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const tabB = (await rowB.getAttribute('data-tab-id'))!
-      const { sessionId: sessionB } = await asksItsOwnQuestion(page, tabB, 'claude')
 
       await startSessionIn(page, 'ws-b')
+      const tabC = (await wsRows(page, 'ws-b')
+        .and(page.locator(`.ws-tab:not([data-tab-id="${tabB}"])`))
+        .first()
+        .getAttribute('data-tab-id'))!
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startLocalTab(page, 'claude')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+
+      await rowByTab(page, tabB).click()
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bactive\b/)
+      await typeInto(page, tabB, '\x1b')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const { sessionId: sessionB } = await asksItsOwnQuestion(page, tabB, 'claude')
+
       const socketB = messageSocketOf(env.home, sessionB)
       await typeInto(page, tabA, `/send-message uds:${socketB} check after ask\r`)
       await expect
@@ -1418,6 +1435,10 @@ test.describe(() => {
         .toBe(true)
       const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
       const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
 
       await expect.poll(() => savedAsleep(env, sessionB), { timeout: 60_000 }).toBe(true)
       expect(savedAsleep(env, sessionA)).toBe(false)
@@ -1527,9 +1548,6 @@ test.describe(() => {
     installOnTheMachine(env, 'codex')
     const { app, page } = await launchWithRemote(env)
     try {
-      const tabA = await startRemoteTab(page, env, 'codex')
-      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
-
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
       const rowB = wsRows(page, 'ws-a').first()
       await expect(rowB).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -1537,10 +1555,13 @@ test.describe(() => {
       const sessionB = (await sessionAsMainSeesIt(page, tabB))!.sessionId
 
       await startSessionIn(page, 'ws-b', { method: 'Claude' })
-      await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
+      const tabC = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
 
       await typeInto(page, tabB, '/hold\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startRemoteTab(page, env, 'codex')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
 
       expect(await koloftInSession(page, tabA, `session send ${sessionB} please check this`)).toBe(
         '0'
@@ -1550,6 +1571,9 @@ test.describe(() => {
         .toBe(true)
       const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
       const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
       await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
 
       await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)

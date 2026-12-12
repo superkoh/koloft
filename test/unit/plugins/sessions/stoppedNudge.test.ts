@@ -1005,4 +1005,19 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     woken.after(QUIET)
     expect(woken.told).toEqual([['t2', ASK_THE_OWNER]])
   })
+
+  it('a tab that was held waiting on other work stays marked as waiting for its nudge until the nudge fires, while an ordinary quiet tab does not', () => {
+    const w = world()
+    w.stoppedQuietly('t1')
+    expect(w.nudge.waitedBeforeNudge('t1')).toBe(false)
+    w.state.waitsOnAnother = true
+    w.after(1_000)
+    expect(w.nudge.waitedBeforeNudge('t1')).toBe(true)
+    w.state.waitsOnAnother = false
+    w.after(QUIET - 1_000)
+    expect(w.nudge.waitedBeforeNudge('t1')).toBe(true)
+    w.after(1_000)
+    expect(w.told).toEqual([['t1', ASK_THE_OWNER]])
+    expect(w.nudge.waitedBeforeNudge('t1')).toBe(false)
+  })
 })

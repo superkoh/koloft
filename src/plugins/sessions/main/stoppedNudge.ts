@@ -99,6 +99,7 @@ export class StoppedNudge {
   private toldToAskItsOwnAgain = new Set<string>()
   private lastNoted = new Map<string, string>()
   private lookedAtOncePerWait = new Set<string>()
+  private waitedOnOtherWork = new Set<string>()
   private toldNotClosed = new Map<string, string>()
   private owedSessions = new Set<string>()
   private owedOfLastRun = new Set<string>()
@@ -215,6 +216,7 @@ export class StoppedNudge {
   private noLongerOnTheList(tabId: string): void {
     this.quietSince.delete(tabId)
     this.lookedAtOncePerWait.delete(tabId)
+    this.waitedOnOtherWork.delete(tabId)
     this.lastNoted.delete(tabId)
   }
 
@@ -389,6 +391,10 @@ export class StoppedNudge {
     return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
   }
 
+  waitedBeforeNudge(tabId: string): boolean {
+    return this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)
+  }
+
   forget(tabId: string, dropOwed = false): void {
     const sessionId = dropOwed ? this.sessionByTab.get(tabId) : undefined
     this.resetTab(tabId)
@@ -421,6 +427,7 @@ export class StoppedNudge {
       }
       const held = this.whyHeld(tabId, status)
       if (held) {
+        if (held === 'waits-on-other-work') this.waitedOnOtherWork.add(tabId)
         this.lookedAtOncePerWait.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `held: ${held}`)
@@ -436,6 +443,7 @@ export class StoppedNudge {
       const why = whyNotNudged(stopped)
       if (why && mayChangeLater(why)) {
         this.lookedAtOncePerWait.add(tabId)
+        this.waitedOnOtherWork.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `not told: ${why}`)
         continue
