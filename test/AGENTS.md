@@ -112,8 +112,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
     `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
-    Koloft's own opening runs that line in its place; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file the same way, from the home they run in),
+    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
+    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
+    waits on the question it asks then; fake-codex and fake-agy read their own
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
     `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
     task after `--`, whichever session it is, runs that line in its place, inside the turn
     the task opens, then deletes the file).
@@ -128,7 +130,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     empties it, Shift+Tab on an option row or the review page goes back a question,
     and a lone Esc ends the turn as on `/bash`'s, CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
-    on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
+    on allow, `Denied: <message>` on deny; while a waiting hook holds it the dialog takes
+    keys too, as CC's does: Esc or a no ends that hook, a yes leaves it waiting, CC§14;
+    a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for

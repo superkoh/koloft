@@ -269,7 +269,8 @@ function blockedReason(f: WorkspaceFreshness): string {
 export function freshLineCopy(
   line: FreshLineState,
   f: WorkspaceFreshness,
-  now: number
+  now: number,
+  machine?: string
 ): { strong: string; rest: string } | null {
   const age = f.fetchedAt === null ? null : ageLabel(f.fetchedAt, now)
   const behind = `${f.branch} is ${commits(f.behind)} behind ${f.defRef}`
@@ -291,12 +292,13 @@ export function freshLineCopy(
       rest: ` — ${blockedReason(f)} Start uses the current HEAD.`
     }
   }
-  if (line === 'offline') {
+  if (line === 'offline' || line === 'machine-away') {
+    const why = line === 'offline' ? "can't reach origin" : `${machine} is not connected`
     return {
       strong: behind,
       rest: `${
         age ? ` (last fetch ${age})` : ' (never fetched)'
-      } — can't reach origin. Start uses the current HEAD.`
+      } — ${why}. Start uses the current HEAD.`
     }
   }
   return null

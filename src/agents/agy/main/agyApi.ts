@@ -130,6 +130,16 @@ export function taskSnapshotOf(
   }
 }
 
+// AGY§13
+export function backgroundTasksIn(reply: unknown, conversationId: string): AgyBackgroundTask[] {
+  const tasks = record(reply).tasks
+  return (Array.isArray(tasks) ? tasks : []).flatMap((t) => {
+    const entry = record(t)
+    const parsed = taskSnapshotOf(record(entry.task), str(entry.conversationId) ?? conversationId)
+    return parsed ? [parsed] : []
+  })
+}
+
 export interface PendingInteraction {
   trajectoryId: string
   stepIndex: number
@@ -242,14 +252,10 @@ export class AgyApi {
 
   // AGY§13
   async backgroundTasks(conversationId: string): Promise<AgyBackgroundTask[]> {
-    const tasks = record(
-      await this.call('ListBackgroundTasks', { cascadeId: conversationId })
-    ).tasks
-    return (Array.isArray(tasks) ? tasks : []).flatMap((t) => {
-      const entry = record(t)
-      const parsed = taskSnapshotOf(record(entry.task), str(entry.conversationId) ?? conversationId)
-      return parsed ? [parsed] : []
-    })
+    return backgroundTasksIn(
+      await this.call('ListBackgroundTasks', { cascadeId: conversationId }),
+      conversationId
+    )
   }
 
   // AGY§16
