@@ -3,6 +3,10 @@ export interface OwedToSession {
   asked?: string
 }
 
+interface OwedSessionEntry extends OwedToSession {
+  waiting: boolean
+}
+
 export type ReplyListener = (reply: string) => void
 
 interface EndedTurn {
@@ -11,7 +15,7 @@ interface EndedTurn {
 }
 
 export class RepliesOwed {
-  private toSessions = new Map<string, OwedToSession>()
+  private toSessions = new Map<string, OwedSessionEntry>()
   private toListeners = new Map<string, ReplyListener>()
 
   owesItsReply(tab: string): boolean {
@@ -22,8 +26,13 @@ export class RepliesOwed {
     return this.toSessions.get(tab)?.owner === sessionId
   }
 
+  waitsOnSession(tab: string, sessionId: string): boolean {
+    const owed = this.toSessions.get(tab)
+    return !!owed && owed.waiting && owed.owner === sessionId
+  }
+
   oweSession(tab: string, owed: OwedToSession): void {
-    this.toSessions.set(tab, owed)
+    this.toSessions.set(tab, { ...owed, waiting: true })
   }
 
   forgetSession(tab: string): void {
@@ -41,10 +50,11 @@ export class RepliesOwed {
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
     const before = this.toSessions.get(tab)
-    if (owed) this.toSessions.set(tab, owed)
+    const entry: OwedSessionEntry | undefined = owed ? { ...owed, waiting: true } : undefined
+    if (entry) this.toSessions.set(tab, entry)
     const takeBack = (): void => {
-      if (!owed || this.toSessions.get(tab) !== owed) return
-      if (before) this.toSessions.set(tab, before)
+      if (!entry || this.toSessions.get(tab) !== entry) return
+      if (before) this.toSessions.set(tab, { ...before, waiting: before.waiting && entry.waiting })
       else this.toSessions.delete(tab)
     }
     try {
@@ -55,6 +65,16 @@ export class RepliesOwed {
       takeBack()
       throw error
     }
+  }
+
+  turnStopped(tab: string): void {
+    const owed = this.toSessions.get(tab)
+    if (owed && owed.asked === undefined) owed.waiting = false
+  }
+
+  stopWaiting(tab: string): void {
+    const owed = this.toSessions.get(tab)
+    if (owed) owed.waiting = false
   }
 
   turnEnded(tab: string, turn: EndedTurn, payOwner: (owner: string) => boolean): boolean {
