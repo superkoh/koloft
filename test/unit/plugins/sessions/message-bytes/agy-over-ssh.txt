@@ -102,6 +102,11 @@ delivered: true
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From Koloft:) Could not deliver to Target. <where the owner is>"
 
+=== Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
+delivered: true
+ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
+  its stdin: "(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>"
+
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true
 told to the sender later: (nothing)
@@ -211,15 +216,18 @@ const post = async (port, method, body) => {
   if (r.status !== 200) throw new Error(t)
   return t ? JSON.parse(t) : {}
 }
+const oneCall = {
+  '\''rename'\'': () => [
+    '\''UpdateConversationAnnotations'\'',
+    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
+  ],
+  '\''cancel-step'\'': () => ['\''CancelCascadeSteps'\'', { cascadeId, stepIndices: [Number(text)] }]
+}[action]
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
-  if (action === '\''rename'\'') {
+  if (oneCall) {
     try {
       await post(port, '\''GetStatus'\'', {})
-      await post(port, '\''UpdateConversationAnnotations'\'', {
-        cascadeId,
-        annotations: { title: text },
-        mergeAnnotations: true
-      })
+      await post(port, ...oneCall())
       process.exit(0)
     } catch {
       continue

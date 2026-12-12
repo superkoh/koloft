@@ -12,6 +12,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, codexRows } from './helpers/codex'
+import { declineEachQuestionThatEndsATurn } from './helpers/workbench'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
@@ -412,6 +413,7 @@ test.describe('the ⇧⌘R transcript gate against the REAL claude: opt-in, it s
     gitInit(env.workspaces.a)
     useRealClaude(env)
     const { app, page } = await launch(env)
+    const stopDeclining = declineEachQuestionThatEndsATurn(page)
     try {
       await startSessionIn(page, WS_A)
       const live = await registeredIn(env, env.workspaces.a)
@@ -438,6 +440,7 @@ test.describe('the ⇧⌘R transcript gate against the REAL claude: opt-in, it s
       await expect(page.locator('.term-island .term-wrap')).toHaveCount(1)
       await expect(wsRows(page, WS_A)).toHaveCount(1)
     } finally {
+      stopDeclining()
       await app.close().catch(() => {})
     }
   })

@@ -11,12 +11,14 @@ import type {
 } from '@shared/types'
 import {
   asksTheOwner,
+  attentionReason,
   isPlaceholderSessionTitle,
   isUnseenNews,
   PLAN_READY,
   sessionsAskingTheOwner
 } from '@shared/types'
 import { basename } from '@shared/preview'
+import { idleTeammateCount, parkedItemName } from '@shared/backgroundItem'
 import { NOTES_HEIGHT_FLOOR } from '@shared/settingsOps'
 import { statusUnavailable } from '@shared/sessionBackend'
 import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
@@ -51,23 +53,42 @@ export function leftoverLabel(p: LeftoverProcess): string {
   return p.command.replace(/^\S*\//, '')
 }
 
-const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set(['server', 'monitor', 'teammate'])
+const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set([
+  'server',
+  'monitor',
+  'teammate',
+  'waiter'
+])
+
+export type BackgroundStop = { state: 'stopping' | 'stopped' } | { state: 'failed'; why: string }
+
+export const backgroundStopKey = (tabId: string, itemId: string): string => `${tabId}\n${itemId}`
+
+const STOP_BUTTON_LABEL_CHARS = 36
+
+export function stopButtonLabel(label: string): string {
+  const chars = Array.from(label)
+  return chars.length > STOP_BUTTON_LABEL_CHARS
+    ? `${chars.slice(0, STOP_BUTTON_LABEL_CHARS).join('').trimEnd()} …`
+    : label
+}
+
+const STOP_ANY = 'Stop any you no longer need.'
 
 export function parkedBadge(
-  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs'>[],
+  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs' | 'stoppable'>[],
   backend?: SessionBackend,
   leftovers: LeftoverProcess[] = []
 ): { text: string; lines: string[]; hint: string } {
   let n = leftovers.length
   const lines = items.map((p) => {
-    if (p.kind === 'teammate') {
-      const k = parseInt(p.label, 10) || 1
-      n += k
-      return `${k} teammate${k === 1 ? '' : 's'} idle`
-    }
-    n += 1
-    if (p.kind === 'monitor') return `monitor · ${p.label}`
-    return `server · ${p.label}` + (p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`)
+    n += p.kind === 'teammate' ? idleTeammateCount(p) : 1
+    const line = parkedItemName(p)
+    if (p.kind === 'waiter' && p.quietMs !== undefined)
+      return `${line} · quiet ${shortDur(p.quietMs)}`
+    return (p.kind === 'server' || p.kind === 'waiter') && p.ageMs !== undefined
+      ? `${line} · running ${shortDur(p.ageMs)}`
+      : line
   })
   lines.push(...leftovers.map((p) => `left running · ${leftoverLabel(p)}`))
   const agent = backend ?? AGENT_OF_UNNAMED_OLD_DATA
@@ -77,22 +98,34 @@ export function parkedBadge(
     hint:
       leftovers.length || !agent
         ? 'Programs this session started keep running on their own. Stop any you no longer need.'
-        : agentManifest(agent).howToStopItsBackgroundTasks
+        : !items.length || !items.every((p) => p.stoppable)
+          ? agentManifest(agent).howToStopItsBackgroundTasks
+          : items.every((p) => p.kind === 'waiter')
+            ? `These commands only wait. ${STOP_ANY}`
+            : STOP_ANY
   }
 }
 
 export function sessionActivityBadge(
   session?: Pick<SessionInfo, 'background' | 'backendId' | 'details' | 'turnOver'>,
   leftovers: LeftoverProcess[] = []
-): (ReturnType<typeof parkedBadge> & { heading: string; running?: boolean }) | null {
+):
+  | (ReturnType<typeof parkedBadge> & {
+      heading: string
+      running?: boolean
+      stoppable: BackgroundItem[]
+    })
+  | null {
   if (statusUnavailable(session))
     return {
       text: '?',
       heading: 'Status unavailable',
       lines: ['Live status is unavailable; the session may still be running.'],
-      hint: 'Check the terminal for its current state.'
+      hint: 'Check the terminal for its current state.',
+      stoppable: []
     }
   const all = session?.background ?? []
+  const stoppable = all.filter((item) => item.stoppable)
   const parkedItems = all.filter((item) => PARKED_KINDS.has(item.kind))
   const background = all.filter((item) => !PARKED_KINDS.has(item.kind))
   const parked =
@@ -100,7 +133,7 @@ export function sessionActivityBadge(
       ? parkedBadge(parkedItems, session?.backendId, leftovers)
       : null
   if (!background.length)
-    return parked ? { ...parked, heading: `${parked.text} parked · not working` } : null
+    return parked ? { ...parked, heading: `${parked.text} parked · not working`, stoppable } : null
   const unknown = background.some((item) => item.state === 'unknown')
   const working = background.some((item) => item.state === 'working')
   const lines = background.map(
@@ -112,12 +145,16 @@ export function sessionActivityBadge(
     text: `${working ? '↻' : unknown ? '?' : '⏸'} ${background.length}${parked ? ` ${parked.text}` : ''}`,
     heading: afterTurn ? 'Turn done · still running' : 'Background activity',
     lines: [...lines, ...(parked?.lines ?? [])],
-    hint: unknown
-      ? 'Unknown activity may still be running. Check the session before stopping it.'
-      : afterTurn
-        ? 'This turn is over and you can type. The work above keeps going.'
-        : 'Manage these tasks in the session.',
-    running: working
+    hint:
+      stoppable.length === all.length && !leftovers.length
+        ? STOP_ANY
+        : unknown
+          ? 'Unknown activity may still be running. Check the session before stopping it.'
+          : afterTurn
+            ? 'This turn is over and you can type. The work above keeps going.'
+            : 'Manage these tasks in the session.',
+    running: working,
+    stoppable
   }
 }
 
@@ -221,6 +258,15 @@ export function askedBeforeItStopped(
   mark: AttentionEvent | undefined
 ): string | undefined {
   return mark?.wasAsking && !shownCls.startsWith('st-working') ? mark.asked : undefined
+}
+
+export function failedTurnLine(
+  shownCls: string,
+  mark: AttentionEvent | undefined
+): string | undefined {
+  return mark?.kind === 'turn-failed' && !shownCls.startsWith('st-working')
+    ? attentionReason(mark)
+    : undefined
 }
 
 export function tabOfMark<T extends { id: string; sessionId?: string }>(

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { BackgroundItem } from '../../src/shared/types'
 import {
   PLACEHOLDER_TITLES,
   PLAN_READY,
@@ -490,13 +491,21 @@ describe('parkedBadge', () => {
     const b = parkedBadge([
       { kind: 'server', label: 'python3 -m http.server 4179', ageMs: 3 * 3600_000 },
       { kind: 'monitor', label: 'tail -f bot.log' },
-      { kind: 'teammate', label: '12 idle' }
+      { kind: 'teammate', label: '12 idle' },
+      {
+        kind: 'waiter',
+        label: "until grep -q 'RUN COMPLETE' run.log; do sleep 15; done",
+        quietMs: 13 * 3600_000
+      },
+      { kind: 'waiter', label: 'sleep 9999', ageMs: 2 * 3600_000 }
     ])
-    expect(b.text).toBe('⏸ 14')
+    expect(b.text).toBe('⏸ 16')
     expect(b.lines).toEqual([
       'server · python3 -m http.server 4179 · running 3h',
       'monitor · tail -f bot.log',
-      '12 teammates idle'
+      '12 teammates idle',
+      "waiting · until grep -q 'RUN COMPLETE' run.log; do sleep 15; done · quiet 13h",
+      'waiting · sleep 9999 · running 2h'
     ])
     expect(b.hint).toMatch(/ctrl\+b/)
   })
@@ -508,6 +517,35 @@ describe('parkedBadge', () => {
   ] as const)('tells a %s row, word for word, how to stop its parked work', (backend, hint) => {
     const parked = [{ id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }]
     expect(sessionActivityBadge({ backendId: backend, background: parked })?.hint).toBe(hint)
+  })
+
+  it('a card where Koloft can stop every parked item says to stop the ones no longer needed, not to stop them in the session', () => {
+    const server = { id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }
+    const waiter = {
+      id: 'w1',
+      kind: 'waiter' as const,
+      label: 'npm test',
+      state: 'waiting' as const
+    }
+    const hint = (background: BackgroundItem[]): string | undefined =>
+      sessionActivityBadge({ backendId: 'claude', background })?.hint
+    const working = {
+      id: 'c1',
+      kind: 'command' as const,
+      label: 'npm run dev',
+      state: 'working' as const
+    }
+    for (const all of [
+      [{ ...waiter, stoppable: true }],
+      [
+        { ...waiter, stoppable: true },
+        { ...server, stoppable: true }
+      ],
+      [{ ...working, stoppable: true }]
+    ])
+      expect(hint(all)).toContain('Stop any you no longer need')
+    expect(hint([{ ...waiter, stoppable: true }, server])).toMatch(/ctrl\+b/)
+    expect(hint([working])).not.toContain('Stop any you no longer need')
   })
 
   it('tells a row with programs left running, of any agent, to stop the ones no longer needed', () => {
@@ -776,5 +814,22 @@ describe('rowLookups (which tab, live session and attention mark belong to a sid
     const later: AttentionEvent = { ...bySession, tabId: 'pty-y', at: 9 }
     expect(rowLookups([], [], [seen, bySession, later]).attentionOn('s-1', 'pty-1')).toBe(bySession)
     expect(rowLookups([], [], [seen]).attentionOn('s-1', 'pty-1')).toBe(seen)
+  })
+
+  it('failedTurnLine shows the turn-failed reason while resting and clears while working, while unreadMarkClass keeps the hollow ring until seen', async () => {
+    const { failedTurnLine, unreadMarkClass } = await import('../../src/renderer/src/sessionRows')
+    const failed: AttentionEvent = {
+      tabId: 'pty-1',
+      kind: 'turn-failed',
+      at: 5,
+      error: 'API Error: 429'
+    }
+    expect(failedTurnLine('st-waiting', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-idle', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-working', failed)).toBeUndefined()
+    expect(failedTurnLine('st-waiting', { ...failed, error: undefined })).toBe('turn failed')
+    expect(failedTurnLine('st-waiting', bySession)).toBeUndefined()
+    expect(unreadMarkClass(failed)).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass({ ...failed, seen: true })).toBeUndefined()
   })
 })
