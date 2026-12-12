@@ -520,7 +520,7 @@ export async function closeActiveTab(app: ElectronApplication, page: Page): Prom
   await active.click()
   const tabId = await active.getAttribute('data-tab-id')
   if (!tabId) throw new Error('the active row has no open tab to close')
-  const tab = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+  const tab = page.locator(`.ws .ws-tab.active[data-tab-id="${tabId}"]`)
   const confirm = page.locator('.modal', { hasText: 'Close running session?' })
   await sendShortcut(app, 'shortcut:close-tab')
   await expect
