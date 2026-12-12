@@ -1041,9 +1041,12 @@ export const start: PluginStart<
   when a session asks, a session is deleted or a tab is rebound, and
   `flushInbox`, which the app calls as it quits. Scheduled tasks' gives back `buildRunner`,
   which builds its `CronRunner` once Electron is ready, and `stop`. Passwords and sign-in's
-  gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and the
-  `sudo` shim files with `writeSudoShims`, which `src/main/index.ts` writes into the shim
-  folder when a switch changes and into the machine package. The Butler's gives back
+  gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and its
+  `sudo` shim files ready to use: `writeSudoShimsWhereAnyTerminalIsTheOwners`, which
+  `src/main/index.ts` hands `setupShim` for the shared shim folder and calls again when a
+  switch changes; `writeAgentToolsSudoShims`, which it hands `startToolShim` for each
+  agent tab's own tool-shim folder; and `sudoShimFilesForTheMachine`, the files it puts in
+  the machine package, none while Passwords is off. The Butler's gives back
   `buildButler` and `buildDigest`, which build its
   `Butler` and `AwayDigest` once Electron is ready. Discord's gives back the `channels` it
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
