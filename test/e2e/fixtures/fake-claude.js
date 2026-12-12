@@ -693,7 +693,7 @@ function fireWaitingHook(event, payload) {
     child.stdout.on('data', (c) => (out += c))
     child.on('error', () => resolve(''))
     child.on('close', () => {
-      waitingHook = null
+      if (waitingHook === child) waitingHook = null
       resolve(out)
     })
     child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
@@ -876,6 +876,7 @@ let turnHeld = false
 let questionOnScreen = false
 const waitedOnTheQuestion = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
+const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
@@ -898,8 +899,9 @@ function peerTurn(content) {
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
   if (plan !== undefined) return handleLine(`/plan ${plan}`)
   const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
-  if (content.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks))
-    return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim())
+  const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
+  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks))
+    return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim(), content)
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
@@ -1231,14 +1233,14 @@ function compact(trigger, firstRecord, lastRecord) {
   ])
 }
 
-function handleLine(line) {
+function handleLine(line, peerMessage) {
   const text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
     // CC§4
     if (text === '2') return removeWorktree(() => shutdown('prompt_input_exit'))
     return shutdown('prompt_input_exit')
   }
-  if (text.startsWith('[Discord] ')) return handleLine(`/answer ${text}`)
+  if (text.startsWith(DISCORD_LINE)) return handleLine(`/answer ${text}`)
   if (text === '/exit' || text === 'exit' || text === '/quit') return exitSession()
   // CC§1 CC§2
   if (text === '/clear') {
@@ -2105,7 +2107,10 @@ function handleLine(line) {
   }
   const askOnce = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
     const toolUseId = `toolu_ask_${Date.now()}`
-    fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
+    fireHook('prompt', {
+      hook_event_name: 'UserPromptSubmit',
+      ...(peerMessage !== undefined && { prompt: peerMessage })
+    })
     const showFirst = path.join(home, 'fake-claude-open-before-ask')
     if (fs.existsSync(showFirst)) {
       const target = fs.readFileSync(showFirst, 'utf8').trim()
@@ -2130,23 +2135,37 @@ function handleLine(line) {
       }
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
-    const out = await fireWaitingHook('ask', {
-      hook_event_name: 'PermissionRequest',
-      tool_name: name,
-      tool_input: input
+    const key = keysOnTheDialog(dialogKeys, {
+      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion'
     })
+    const thisDialog = dialogKey
+    const first = await Promise.race([
+      fireWaitingHook('ask', {
+        hook_event_name: 'PermissionRequest',
+        tool_name: name,
+        tool_input: input
+      }).then((out) => ({ out })),
+      key.then((pressed) => ({ pressed }))
+    ])
     let decision = {}
     try {
-      decision = JSON.parse(out).hookSpecificOutput.decision
+      decision = JSON.parse(first.out).hookSpecificOutput.decision
     } catch {}
+    const hookAnswered = decision.behavior === 'allow' || decision.behavior === 'deny'
+    if (hookAnswered && dialogKey === thisDialog) {
+      dialogKey = null
+      reportState('state=working')
+    }
     let picked
-    if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
+    if ('pressed' in first) {
+      // CC§14
+      const aNo = first.pressed === INTERRUPTED || (name === 'Bash' && first.pressed !== '1')
+      if (aNo) waitingHook?.kill('SIGTERM')
+      if (first.pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      picked = await keyed(first.pressed)
+    } else if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
-      const key = keysOnTheDialog(dialogKeys, {
-        escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion'
-      })
-      const thisDialog = dialogKey
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
       // CC§14
       setTimeout(() => {
