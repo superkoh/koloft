@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
+import { MOUSE_AND_FOCUS_REPORTS_OFF } from '@shared/endedProgramModes'
 import { AGENT_MANIFESTS } from '@core/agent/registry'
 import {
   PYTHON3_HAS_PTY,
@@ -283,7 +284,8 @@ export interface LaunchLineSpec {
   mode: 'start' | 'attach'
 }
 
-const TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN = `printf '\\033[?1000l\\033[?1002l\\033[?1003l\\033[?1006l\\033[?2004l\\033[?25h\\033[?1049l'`
+const MOUSE_FOCUS_PASTE_AND_ALT_SCREEN_OFF = `${MOUSE_AND_FOCUS_REPORTS_OFF}\x1b[?2004l\x1b[?25h\x1b[?1049l`
+const TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN = `printf '${MOUSE_FOCUS_PASTE_AND_ALT_SCREEN_OFF.replaceAll('\x1b', '\\033')}'`
 
 export function assertSafeNames(...names: string[]): void {
   if (!names.every((n) => NEEDS_NO_QUOTING_RE.test(n))) throw new Error('unsafe tab/session name')
@@ -400,7 +402,7 @@ export function launchLine(s: LaunchLineSpec): string {
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
     `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
-    `a=attach; ${TURN_OFF_MOUSE_PASTE_AND_ALT_SCREEN}; clear; ` +
+    `a=attach; ${TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '[Koloft] connection lost, reconnecting in 2s…'; sleep 2; done`
   )
 }
@@ -438,6 +440,8 @@ export function resizeStandInCmd(tabId: string, cols: number, rows: number): str
   )
 }
 
+export const LEFT_TO_ANOTHER_TAB = 'left-to-another-tab '
+
 // ADR-0044
 export function killSessionCmd(
   tmuxName: string,
@@ -446,19 +450,23 @@ export function killSessionCmd(
 ): string {
   const names = nameIfARenameLandedFirst ? [tmuxName, nameIfARenameLandedFirst] : [tmuxName]
   assertSafeNames(...names)
-  const tries = names.map(
-    (name) => `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
-  )
-  if (tabWhoseNameFileToTryLast)
-    tries.push(
-      `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
-      `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
-      `n="$(cat "$f.tmux" 2>/dev/null)"`,
-      `case "$n" in k-?*) ;; *) continue ;; esac`,
-      `${anotherTabsSession('$n', '"$1"')} && continue`,
-      `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
-      'done'
-    )
+  const kill = (name: string): string =>
+    `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
+  const tries = tabWhoseNameFileToTryLast
+    ? [
+        `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
+        ...names.map(
+          (name) =>
+            `if ${anotherTabsSession(name, '"$1"')}; then printf '${LEFT_TO_ANOTHER_TAB}%s\\n' ${name}; else ${kill(name)}; fi`
+        ),
+        `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
+        `n="$(cat "$f.tmux" 2>/dev/null)"`,
+        `case "$n" in k-?*) ;; *) continue ;; esac`,
+        `${anotherTabsSession('$n', '"$1"')} && continue`,
+        `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
+        'done'
+      ]
+    : names.map(kill)
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),
     tabWhoseNameFileToTryLast ? [tabWhoseNameFileToTryLast] : []

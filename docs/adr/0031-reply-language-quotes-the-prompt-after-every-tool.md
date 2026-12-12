@@ -177,6 +177,34 @@ last note too): Bash descriptions in Chinese 0 / 32 against 28 / 28; notes Engli
 run, no measurably worse either: judge the next wording change on both numbers. The other
 tabs keep the plain words: Antigravity's tools have a `toolSummary` (AGY§13), but whether their screens show it, and
 whether it drifts, is not probed; whether a Codex command has a title at all is not probed.
+The reminder adds "(if it is English, in English)" after "in the language of that message".
+Without it, a Sonnet 5.5 butler answering an owner who wrote English on Discord answered in
+German, Spanish, Dutch or Portuguese. The butler prompt's own lines that set the owner's language
+against English ("even though these instructions are in English", "even when the owner writes to
+you in another language", "in the owner's language") are part of why: with no reminder, cutting any
+one of them stopped it (below). Whether the « » or "whatever language … use" add to it is inferred,
+not checked: no run changed them. Seen in the real-Claude
+Discord smoke cases on Claude Code 2.1.346 (2026-12-12): the butler's first reply was not English
+in about 11 of 12. Measured the same day with an interactive Claude Code 2.1.346 tab (`--model
+sonnet --effort medium`, a pty, the butler prompt as the SessionStart context, the owner's English
+Discord message as a peer message, a stand-in `koloft`), first reply not English:
+
+| what the tab had | not English |
+| --- | --- |
+| no MCP server, no plugin, no reminder | 9 / 20 |
+| the same, the shipped reminder | 1 / 15 |
+| the same, no reminder, any one of those three lines cut | 0 / 10 each |
+| the account's MCP servers and the docs plugin, as a real tab has, the shipped reminder | 8 / 8 |
+| the same, one of the three lines cut | 5 / 8, 8 / 8, 8 / 8 |
+| the same, the reminder with "(if it is English, in English)" | 0 / 8 |
+| the same, the owner writing Spanish, then German | right language 6 / 6, 6 / 6 |
+
+`claude -p` with the same hooks and no MCP server answered English every time, with the shipped
+reminder and without (0 / 13), so it cannot measure this; its requests ask for the thinking display
+"omitted" where a tab's ask for "updates", which is the one difference seen (not probed as the
+cause). Codex and Antigravity tabs get
+the same words, unmeasured. A Chinese, Japanese or Korean quote takes the named-language line
+instead, which this does not change.
 **Rejected**: repeating a generic sentence (above: it barely helped — the quote is what
 works). Naming the language alone ("Reply in Chinese") — 13 / 16 above, no better than
 the quote; it is used only with the check of the last note, and only where the

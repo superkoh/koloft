@@ -146,7 +146,14 @@ export function WorktreeSessionDialog({
     (aim.kind === 'create' || aim.kind === 'open' || aim.kind === 'recover' || aim.kind === 'item')
   const freshness = ws.workspace.freshness ?? fetched
   const now = Date.now()
-  const line = freshLineState(freshness, checking, worktreeBaseMode(aim), now)
+  const remote = ws.workspace.remote
+  const line = freshLineState(
+    freshness,
+    checking,
+    worktreeBaseMode(aim),
+    now,
+    !!remote && !remote.connected
+  )
   const primary = primaryKind(line, phase)
   const action: WtAction = {
     verb:
@@ -325,7 +332,7 @@ export function WorktreeSessionDialog({
       )
     }
     if (line === 'checking') return <BusyLine>Checking origin…</BusyLine>
-    const copy = freshness && freshLineCopy(line, freshness, now)
+    const copy = freshness && freshLineCopy(line, freshness, now, remote?.host)
     if (!copy) return null
     const good = line === 'ok'
     return (

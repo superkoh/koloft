@@ -251,9 +251,14 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
+  machines: {
+    noNode?: boolean
+    targetCanMakeASandbox?: boolean
+    declineEachClosingQuestion?: boolean
+  } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
+  let stopDeclining = (): void => undefined
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
     const opened = await launchApp(env)
@@ -270,13 +275,18 @@ async function withLab(
   try {
     installLabSsh(env, lab)
     beforeLaunch?.(lab)
+    const opened = await open()
+    // CC§2 CC§37
+    if (machines.declineEachClosingQuestion)
+      stopDeclining = declineEachQuestionThatEndsATurn(opened.page)
     await body({
-      ...(await open()),
+      ...opened,
       lab,
       quitKoloft,
       openKoloftAgain: async () => (await open()).page
     })
   } finally {
+    stopDeclining()
     await quitKoloft()
     stopSshLab(lab, defaultControlDir())
   }
@@ -444,6 +454,10 @@ interface RealSession {
   tabId: string
   transcript: () => string
   write: (data: string) => Promise<void>
+}
+
+function lastReplyOfAnEndedTurn(session: Pick<RealSession, 'transcript'>): string {
+  return claudeLastRepliesOfEndedTurnsIn(session.transcript()).at(-1)?.trim() ?? ''
 }
 
 async function boundRealSession(page: Page, lab: SshLab): Promise<RealSession> {
@@ -1977,6 +1991,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await test.info().attach('screen-before-enter', { body: await screen() })
         expect(prompts()).toHaveLength(promptsBefore)
 
+        const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+        const endedBefore = endedTurns().length
         await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
         await expect
           .poll(() => prompts().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
@@ -1986,15 +2002,15 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(sent).toContain(head)
         expect(sent).toContain('+edited')
         expect(outsideThePaste(sent)).toContain(note)
-        const replies = (): string[] => claudeRepliesIn(transcript())
         await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        await test.info().attach('the-reply', { body: replies().join('\n') })
-        expect(replies().at(-1)?.trim()).toBe(REPLY_WORD)
+          .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toBeGreaterThan(endedBefore)
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        expect(endedTurns().at(-1)?.trim()).toBe(REPLY_WORD)
         expect(prompts()).toHaveLength(promptsBefore + 1)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2033,7 +2049,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await typeAndSubmit(page, session, ECHO_THE_PORT_OFFSET_WITH_BASH)
         const offset = String(portOffset(worktree))
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(offset)
@@ -2046,7 +2062,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.map((o) => o.trim())).toContain(offset)
       },
       (lab) =>
-        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`])
+        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`]),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2074,7 +2091,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           })
           .toContain(line)
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(REPLY_WORD)
@@ -2088,7 +2105,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.some((o) => o.includes('koloft note append <text>'))).toBe(true)
         expect(outputs.some((o) => o.includes('Added to the note.'))).toBe(true)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2108,12 +2126,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
         )
         await expect
-          .poll(() => claudeRepliesIn(session.transcript()).at(-1) ?? '', {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 

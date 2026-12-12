@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
+import { worktreeOf } from '../worktree-deps-state.mjs'
 import {
   BASE_IMAGE,
   GUEST_HOME,
@@ -45,7 +46,13 @@ const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
-const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', '/.claude/worktrees', '/dist']
+const WORKTREES = '.claude/worktrees'
+const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', `/${WORKTREES}`, '/dist']
+const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
+const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
+const KIB_PER_GIB = 1024 * 1024
+const HAS_A_COPY = 'has-a-copy'
+const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -252,9 +259,66 @@ function rsync(from, to) {
   )
 }
 
+export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
+  const usedBy = (copy) =>
+    new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
+  return listed
+    .split('\n')
+    .filter(Boolean)
+    .map((name) => path.join(folder, name))
+    .filter((copy) => !existsHere(copy) && !usedBy(copy))
+}
+
+function removeCopiesOfGoneWorktrees(ip, cwd) {
+  const { mainRoot } = worktreeOf(cwd)
+  if (!mainRoot) return
+  const folder = path.join(mainRoot, WORKTREES)
+  const listed = ssh(ip, KIT, `ls -1 ${quote(folder)}`)
+  if (listed.status !== 0) return
+  const goneAndUnused = (inUse) =>
+    copiesOfGoneWorktrees({ folder, listed: listed.stdout, inUse, existsHere: fs.existsSync })
+  if (goneAndUnused('').length === 0) return
+  const inUse = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
+    maxBuffer: PROCESS_LIST_MAX_BYTES
+  })
+  if (inUse.status !== 0 || !inUse.stdout.trim())
+    return console.log(
+      `e2e: left old copies in ${VM_NAME}: could not tell which are in use (${inUse.error?.message ?? `exit ${inUse.status}`})`
+    )
+  const gone = goneAndUnused(inUse.stdout)
+  if (gone.length === 0) return
+  const removed = ssh(ip, KIT, `sudo rm -rf ${gone.map(quote).join(' ')}`)
+  console.log(
+    removed.status === 0
+      ? `e2e: removed from ${VM_NAME} the copies of worktrees gone from this Mac: ${gone.join(', ')}`
+      : `e2e: could not remove old copies from ${VM_NAME}: ${removed.stderr.trim()}`
+  )
+}
+
+function roomForTheCopy(ip, cwd) {
+  const r = ssh(
+    ip,
+    KIT,
+    `df -k ${quote(cwd)} && { test -d ${quote(`${cwd}/node_modules`)} && echo ${HAS_A_COPY} || true; }`
+  )
+  if (r.status !== 0) return null
+  const lines = r.stdout.trim().split('\n')
+  const freeGib = Number(lines[1]?.split(/\s+/)[3]) / KIB_PER_GIB
+  const neededGib = lines.includes(HAS_A_COPY)
+    ? LEAST_FREE_GIB_TO_UPDATE_A_COPY
+    : LEAST_FREE_GIB_FOR_A_FIRST_COPY
+  return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
+}
+
 // PLATFORM§85
 function copyIntoVm(ip, cwd) {
   ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  removeCopiesOfGoneWorktrees(ip, cwd)
+  const room = roomForTheCopy(ip, cwd)
+  if (room && room.freeGib < room.neededGib)
+    throw new Error(
+      `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
+    )
   const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
   if (r.status !== 0) throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
 }

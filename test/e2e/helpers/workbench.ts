@@ -680,7 +680,7 @@ export function declineEachQuestionThatEndsATurn(page: Page): () => void {
             .then((all) => all.flatMap((s) => (s.asking ? [[s.tabId, s.asking]] : [])))
         )
         .catch((): string[][] => [])
-      if (page.isClosed()) return
+      if (!looking || page.isClosed()) return
       const questions = asking.filter(
         ([, line]) =>
           (line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE) ||
