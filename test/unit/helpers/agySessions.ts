@@ -314,7 +314,8 @@ export function useAgySessions(): void {
         ownersHooks: {},
         ownSettings: {},
         accountsSettings: [],
-        home: '/home/me'
+        home: '/home/me',
+        ownersSkills: undefined
       },
       rows: [],
       titles: {},

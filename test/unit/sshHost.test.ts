@@ -930,7 +930,7 @@ describe('the skills a scheduled task is offered, read where its workspace is (B
         '$agents-home home',
         '$codex-home home'
       ])
-      expect(await names('agy')).toEqual(['/agent-named project', '/under project'])
+      expect(await names('agy')).toEqual(['/agent-named project', '/under project', '/g home'])
     } finally {
       process.env.HOME = homeBefore
     }

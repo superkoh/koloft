@@ -458,6 +458,75 @@ describe('AgySessions launch', () => {
     expect(machine.launches[1].program.run).toContain('"$A/antigravity-cli/skills/koloft"')
   })
 
+  // AGY§26 AGY§31
+  it("hands agy the owner's own skills in ~/.gemini/config/skills, which it skips when run on the account's folder: the account's skills.json names that folder by its real path, and agy reads it, each skill folder in it linked from elsewhere and each SKILL.md linked from elsewhere (that file alone) with no ask, here and on a remote machine; with no such folder, or once it is gone, there is neither", async () => {
+    fake.agentTools = false
+    const skillsList = (): string => path.join(fake.picked!.home, 'config', 'skills.json')
+    const allowHere = (): string[] =>
+      JSON.parse(
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions.allow
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    const real = fs.realpathSync(home)
+    const dotfiles = path.join(real, 'dotfiles', 'skills')
+    const elsewhere = path.join(real, 'elsewhere', 'linked')
+    const stowed = path.join(real, 'stow', 'stowed')
+    const bigFolder = path.join(real, 'big')
+    for (const dir of [path.join(dotfiles, 'plain'), path.join(dotfiles, 'stowed'), elsewhere])
+      fs.mkdirSync(dir, { recursive: true })
+    for (const dir of [stowed, bigFolder]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dotfiles, 'plain', 'SKILL.md'), '---\nname: plain\n---\n')
+    fs.writeFileSync(path.join(elsewhere, 'SKILL.md'), '---\nname: linked\n---\n')
+    fs.writeFileSync(path.join(stowed, 'SKILL.md'), '---\nname: stowed\n---\n')
+    fs.symlinkSync(path.join(stowed, 'SKILL.md'), path.join(dotfiles, 'stowed', 'SKILL.md'))
+    fs.symlinkSync(elsewhere, path.join(dotfiles, 'linked'))
+    fs.symlinkSync(bigFolder, path.join(dotfiles, 'big'))
+    fs.mkdirSync(path.join(gemini, 'config'), { recursive: true })
+    fs.symlinkSync(dotfiles, path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(JSON.parse(fs.readFileSync(skillsList(), 'utf8'))).toEqual({
+      entries: [{ path: dotfiles }]
+    })
+    expect(allowHere().sort()).toEqual(
+      [
+        snapshotsHere(),
+        `read_file(${dotfiles})`,
+        `read_file(${elsewhere})`,
+        `read_file(${stowed}/SKILL.md)`
+      ].sort()
+    )
+    fs.unlinkSync(path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
+    expect(machine.launches[0].program.files['pty-r.skills.json']).toBeUndefined()
+    expect(machine.launches[0].program.run).toContain('rm -f "$A/config/skills.json"')
+    machine.config = {
+      ...machine.config,
+      home: '/home/someone',
+      ownersSkills: {
+        folder: '/home/someone/.gemini/config/skills',
+        elsewhere: ['/home/someone/shared/s']
+      }
+    }
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
+    const { files, run } = machine.launches[1].program
+    expect(JSON.parse(files['pty-r2.skills.json'])).toEqual({
+      entries: [{ path: '/home/someone/.gemini/config/skills' }]
+    })
+    expect(run).toContain('mv -f "$T.skills.json" "$A/config/skills.json"')
+    expect(JSON.parse(files['pty-r2.settings.json']).permissions.allow).toEqual([
+      'read_file(/home/someone/.koloft/playwright-output)',
+      'read_file(/home/someone/.gemini/config/skills)',
+      'read_file(/home/someone/shared/s)'
+    ])
+  })
+
   // AGY§9 AGY§24
   it('refuses to resume a conversation another agy process holds open, and resumes one whose lock nobody holds', async () => {
     storedMember(A)

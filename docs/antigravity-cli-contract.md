@@ -2981,6 +2981,37 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
   `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
   beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
+- **A skill folder outside `<gd>` named in `<gd>/config/skills.json` is read with no ask
+  once `permissions.allow` holds `read_file(<its real path>)`, in the TUI and in `-p`;
+  a skill in it that is a link to a folder elsewhere needs a rule for that folder too.**
+  2026-12-09, agy 1.5.27 (build `1.5.27-6126849739325440`, `linux_arm64.json`, sha512
+  checked), Docker `--network none`, a plain user, a fake Gemini server that answers the
+  first turn with `read_file {Path: <the SKILL.md path in the <skills> block>}`,
+  `onboarding.json` seeded and the workspace trusted, `--gemini_dir=<gd>`, a skill
+  `zebra-skill` in `~/.gemini/config/skills/`, the TUI in tmux read with `capture-pane`
+  (1 run each). With no `skills.json` the skill was not listed. With
+  `{"entries":[{"path":"/home/u/.gemini/config/skills"}]}` in `<gd>/config/skills.json`,
+  `-p /skills --output-format json` listed it under that folder, the `<skills>` block
+  held it, and the read asked in the TUI ("File access / Read: <path> / Reason: outside
+  workspace / Allow access to this file?") and was denied in `-p`
+  (`denied_actions: [{action: "read_file"}]`). With
+  `read_file(/home/u/.gemini/config/skills)` in `permissions.allow` the TUI and `-p` read
+  it with no ask, the model getting the file's lines. With the skill's folder a link to
+  `~/.agents/skills/zebra-skill`, the TUI asked again, naming the link's target, and
+  `-p` denied, until `read_file(/home/u/.agents/skills/zebra-skill)` was added too. A
+  real skill folder whose `SKILL.md` alone is a link to `~/.agents/stow/zebra-skill/SKILL.md`
+  asked in the TUI the same way, naming the target, and read with no ask once
+  `read_file(/home/u/.agents/stow/zebra-skill)` was added, and the same with only
+  `read_file(/home/u/.agents/stow/zebra-skill/SKILL.md)`, the file itself. A
+  `skills.json` entry for a folder that is not there listed no skill and showed no error.
+  A link `<gd>/config/skills` → `~/.gemini/config/skills` in place of `skills.json`
+  behaved the same in `-p` (listed under the link's path; read with the same rule); the
+  TUI was not run for it. The macOS build 1.5.27 (`darwin_arm64.json`, sha512 checked)
+  in a throwaway tart VM, `--gemini_dir=<gd>`, a made-up `GEMINI_API_KEY` and
+  `WSL_INTEROP`: `-p /skills --output-format json` did not list the `~/.gemini/config/skills`
+  skill with no `skills.json`, and listed it once `skills.json` named that folder; the read
+  was not run there. Only `read_file` was probed, not other tools reading a skill's other
+  files.
 
 ## §32 The folder's AGENTS.md as a memory
 

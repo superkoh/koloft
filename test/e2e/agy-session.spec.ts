@@ -303,13 +303,16 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  // AGY§4 AGY§11 AGY§12
-  test("the account's folder links the owner's ~/.gemini conversations, brain, annotations, presence, summaries and config files, holds Koloft's koloft hook entry and title command, and Koloft's guide and the reply-language reminder quoting the prompt reach the model", async ({
+  // AGY§4 AGY§11 AGY§12 AGY§31
+  test("the account's folder links the owner's ~/.gemini conversations, brain, annotations, presence, summaries and config files, names the owner's own ~/.gemini/config/skills in its skills.json and lets agy read it with no ask, holds Koloft's koloft hook entry and title command, and Koloft's guide and the reply-language reminder quoting the prompt reach the model", async ({
     env
   }) => {
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true })
+    const ownersSkills = path.join(ownersGemini(env), 'config', 'skills')
+    fs.mkdirSync(path.join(ownersSkills, 'mine'), { recursive: true })
+    fs.writeFileSync(path.join(ownersSkills, 'mine', 'SKILL.md'), '---\nname: mine\n---\n')
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -352,10 +355,20 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       expect(JSON.stringify(hooks.koloft.SessionStart)).toContain('koloft-agy-hook')
       const settings = JSON.parse(
         fs.readFileSync(path.join(home, 'antigravity-cli', 'settings.json'), 'utf8')
-      ) as { title: { command: string }; modelProvider: string; trustedWorkspaces: string[] }
+      ) as {
+        title: { command: string }
+        modelProvider: string
+        trustedWorkspaces: string[]
+        permissions: { allow: string[] }
+      }
       expect(settings.title.command).toContain('koloft-agy-title')
       expect(settings.modelProvider).toBe('gemini')
       expect(settings.trustedWorkspaces).toContain(env.workspaces.a)
+      const realOwnersSkills = fs.realpathSync(ownersSkills)
+      expect(JSON.parse(fs.readFileSync(path.join(home, 'config', 'skills.json'), 'utf8'))).toEqual(
+        { entries: [{ path: realOwnersSkills }] }
+      )
+      expect(settings.permissions.allow).toContain(`read_file(${realOwnersSkills})`)
 
       const starts = injected(env).filter((r) => r.event === 'SessionStart')
       expect(starts).toHaveLength(1)
