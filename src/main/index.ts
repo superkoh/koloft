@@ -565,12 +565,16 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
-  stopped: (tabId) => ({
-    koloftsOwn: butlerSide(tabId),
-    closesItselfWhenDone: !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
-    ...whereItsReplyWent(tabId),
-    openStarter: sessionCommand.openStarterOf(tabId)
-  }),
+  stopped: (tabId) => {
+    const notClosedBecause = cronRunner?.whyNotClosed(tabId)
+    return {
+      koloftsOwn: butlerSide(tabId),
+      closesItselfWhenDone: !notClosedBecause && !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
+      notClosedBecause,
+      ...whereItsReplyWent(tabId),
+      openStarter: sessionCommand.openStarterOf(tabId)
+    }
+  },
   note: (tabId, what) => {
     nudgeLog ??= signalLog(path.join(app.getPath('userData'), 'nudges.log'))
     nudgeLog(`${sessionOfTab(tabId)?.sessionId || tabId} ${what}`)
@@ -4162,6 +4166,7 @@ const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
+  nudge.forget(tabId, true)
   nudgeDeps.note(tabId, 'not told: closed itself once done')
   const session = sessionOfTab(tabId)
   if (session) await closeSessionFully(session, cronRunTree(root, worktree))

@@ -166,12 +166,8 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not a scheduled run that closes itself, not one whose reply went to someone else', () => {
-    for (const notTold of [
-      { koloftsOwn: true },
-      { closesItselfWhenDone: true },
-      { replyWentElsewhere: true }
-    ]) {
+  it('whether it is told is decided by what it is when the wait is up, not when it stopped, and not again later: not Koloft’s own session, not one whose reply went to someone else', () => {
+    for (const notTold of [{ koloftsOwn: true }, { replyWentElsewhere: true }]) {
       const { state, told, after, stoppedQuietly } = world()
       stoppedQuietly()
       after(QUIET - 1)
@@ -181,6 +177,127 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
       after(10 * QUIET)
       expect(told).toEqual([])
     }
+  })
+
+  it('a scheduled run that closes itself is not told while it is closing or waiting on background work, and is told to ask the owner about what holds it open once Koloft finds it cannot close', () => {
+    const { state, told, noted, nudge, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    expect(nudge.willNudge('t1')).toBe(false)
+    after(QUIET)
+    after(5 * QUIET)
+    expect(told).toEqual([])
+    expect(noted).toEqual(['not told: closes-itself-when-done'])
+
+    state.stopped.closesItselfWhenDone = false
+    state.stopped.notClosedBecause = 'Changes not committed'
+    expect(nudge.willNudge('t1')).toBe(true)
+    after(QUIET)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+    expect(noted).toEqual([
+      'not told: closes-itself-when-done',
+      'told to ask the owner about not closing: Changes not committed'
+    ])
+    after(5 * QUIET)
+    expect(told).toHaveLength(1)
+  })
+
+  it('a scheduled run that closes itself and leaves while waiting is never told', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    after(3 * QUIET)
+    state.status.set('t1', undefined)
+    after(QUIET)
+    expect(told).toEqual([])
+  })
+
+  it('a scheduled run held open that answered without asking is retried once with the same not-closing reason and then stops; once it asks, the next quiet wait asks what comes next instead', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    state.stopped.notClosedBecause = '1 session it started is still open'
+    stoppedQuietly()
+    after(QUIET)
+    expect(told).toEqual([
+      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }]
+    ])
+
+    nudge.turnStarted('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+    after(QUIET)
+    expect(told).toEqual([
+      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }],
+      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }]
+    ])
+
+    nudge.turnStarted('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+    after(10 * QUIET)
+    expect(told).toHaveLength(2)
+
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told[2]).toEqual(['t1', ASK_THE_OWNER])
+
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    expect(nudge.asksForANudge('t1')).toBe(true)
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    after(QUIET)
+    expect(told[3]).toEqual(['t1', ASK_THE_OWNER])
+  })
+
+  it('a scheduled run held open is not asked about the same reason again after doing more work: it asks what comes next instead, and asks about not closing again only if the reason changes or the first nudge did not arrive', async () => {
+    const { state, told, nudge, after, stoppedQuietly, theTellAnswered } = world()
+    state.stopped.notClosedBecause = 'Changes not committed'
+    state.takesWhatItIsTold = false
+    stoppedQuietly()
+    after(QUIET)
+    await theTellAnswered()
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+
+    state.takesWhatItIsTold = true
+    stoppedQuietly()
+    after(QUIET)
+    await theTellAnswered()
+    expect(told).toHaveLength(2)
+    expect(told[1]).toEqual(['t1', { ask: 'about-not-closing', why: 'Changes not committed' }])
+
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told[2]).toEqual(['t1', ASK_THE_OWNER])
+
+    state.stopped.notClosedBecause = 'Commits on no other branch and no remote branch'
+    nudge.turnStarted('t1')
+    nudge.asked('t1')
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told[3]).toEqual([
+      't1',
+      { ask: 'about-not-closing', why: 'Commits on no other branch and no remote branch' }
+    ])
+  })
+
+  it('a hold that starts while a closing run is checked once per wait restarts the full wait once the hold ends', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.closesItselfWhenDone = true
+    stoppedQuietly()
+    after(QUIET)
+    state.stopped.closesItselfWhenDone = false
+    state.stopped.notClosedBecause = 'Changes not committed'
+    state.unsentWords = true
+    after(QUIET)
+    const A_LOOK_MS = QUIET / 12
+    for (let looks = 0; looks < 4; looks++) after(A_LOOK_MS)
+    state.unsentWords = false
+    for (let looks = 0; looks < 11; looks++) after(A_LOOK_MS)
+    expect(told).toEqual([])
+    after(A_LOOK_MS)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
   })
 
   it('a session whose reply went to the session that started it is not told while that session is open, and asks the owner itself within one wait of that session being gone', () => {
@@ -371,6 +488,17 @@ describe('what a stopped session is told', () => {
     expect(words).toContain('Ask the owner what comes next with ask_the_person')
     expect(words).toContain("in the owner's language")
     expect(words).toContain('Never put closing or deleting as the first option')
+  })
+
+  it('a scheduled run held open is told what keeps it from closing, to tell the owner and ask what to do with its own question tool, in the owner’s language, without putting deleting or discarding work first', () => {
+    const words = nudgeWords(
+      { ask: 'about-not-closing', why: 'Changes not committed' },
+      'ask_the_person'
+    )
+    expect(words).toContain('Changes not committed')
+    expect(words).toContain('ask_the_person')
+    expect(words).toContain("in the owner's language")
+    expect(words).toContain('never put deleting or discarding work as the first option')
   })
 
   it('a session another session started is told how to reach that session, and is not sent to the owner', () => {
@@ -847,5 +975,34 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     expect(state.owed).toEqual(['old-here', 'new-here'])
     nudge.forgetSession('old-here')
     expect(state.owed).toEqual(['new-here'])
+  })
+
+  it('a self-closing run keeps its owed nudge until it closes for good, so sleeping while held open still wakes to ask', () => {
+    const closed = world()
+    closed.state.sessionId.set('t1', 'sid-closed')
+    closed.state.stopped.closesItselfWhenDone = true
+    closed.stoppedQuietly('t1')
+    closed.nudge.settleOwed('t1')
+    expect(closed.state.owed).toEqual(['sid-closed'])
+    closed.nudge.forget('t1', true)
+    expect(closed.state.owed).toEqual([])
+
+    const heldOpen = world()
+    heldOpen.state.sessionId.set('t1', 'sid-held')
+    heldOpen.state.stopped.closesItselfWhenDone = true
+    heldOpen.stoppedQuietly('t1')
+    heldOpen.nudge.settleOwed('t1')
+    heldOpen.state.stopped.closesItselfWhenDone = false
+    heldOpen.state.stopped.notClosedBecause = 'Changes not committed'
+    heldOpen.state.status.delete('t1')
+    heldOpen.nudge.forget('t1')
+    expect(heldOpen.state.owed).toEqual(['sid-held'])
+
+    const woken = world({ lastRunOwed: heldOpen.state.owed })
+    woken.state.sessionId.set('t2', 'sid-held')
+    woken.state.status.set('t2', 'waiting')
+    woken.nudge.sessionBound('t2', 'sid-held')
+    woken.after(QUIET)
+    expect(woken.told).toEqual([['t2', ASK_THE_OWNER]])
   })
 })
