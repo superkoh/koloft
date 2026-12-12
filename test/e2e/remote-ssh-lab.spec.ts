@@ -251,9 +251,14 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
+  machines: {
+    noNode?: boolean
+    targetCanMakeASandbox?: boolean
+    declineEachClosingQuestion?: boolean
+  } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
+  let stopDeclining = (): void => undefined
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
     const opened = await launchApp(env)
@@ -270,13 +275,18 @@ async function withLab(
   try {
     installLabSsh(env, lab)
     beforeLaunch?.(lab)
+    const opened = await open()
+    // CC§2 CC§37
+    if (machines.declineEachClosingQuestion)
+      stopDeclining = declineEachQuestionThatEndsATurn(opened.page)
     await body({
-      ...(await open()),
+      ...opened,
       lab,
       quitKoloft,
       openKoloftAgain: async () => (await open()).page
     })
   } finally {
+    stopDeclining()
     await quitKoloft()
     stopSshLab(lab, defaultControlDir())
   }
@@ -444,16 +454,6 @@ interface RealSession {
   tabId: string
   transcript: () => string
   write: (data: string) => Promise<void>
-}
-
-// CC§2 CC§37
-async function decliningEachClosingQuestion(page: Page, body: () => Promise<void>): Promise<void> {
-  const stopDeclining = declineEachQuestionThatEndsATurn(page)
-  try {
-    await body()
-  } finally {
-    stopDeclining()
-  }
 }
 
 function lastReplyOfAnEndedTurn(session: Pick<RealSession, 'transcript'>): string {
@@ -1969,49 +1969,48 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const note = `Koloft paste check over ssh.\nReply with only the word ${REPLY_WORD}.`
     await withLab(
       env,
-      async ({ page, lab }) =>
-        decliningEachClosingQuestion(page, async () => {
-          runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT_THEN_EDIT_THE_README)
-          const session = await newRealSessionOnKtKey(page, lab)
-          const { tabId, transcript } = session
-          const prompts = (): string[] => claudePromptsIn(transcript())
-          await showBrowse(page)
-          await page
-            .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-            .filter({ hasText: 'Changes' })
-            .click()
-          const promptsBefore = prompts().length
+      async ({ page, lab }) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT_THEN_EDIT_THE_README)
+        const { tabId, transcript } = await newRealSessionOnKtKey(page, lab)
+        const prompts = (): string[] => claudePromptsIn(transcript())
+        await showBrowse(page)
+        await page
+          .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+          .filter({ hasText: 'Changes' })
+          .click()
+        const promptsBefore = prompts().length
 
-          const head = await putCommentOnFirstHunkInSession(page, 'README.md', note)
-          const screen = (): Promise<string> =>
-            page.locator('.term-island .term-wrap:visible').innerText()
-          // CC§18
-          await expect
-            .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-            .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
-          await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
-          await test.info().attach('screen-before-enter', { body: await screen() })
-          expect(prompts()).toHaveLength(promptsBefore)
+        const head = await putCommentOnFirstHunkInSession(page, 'README.md', note)
+        const screen = (): Promise<string> =>
+          page.locator('.term-island .term-wrap:visible').innerText()
+        // CC§18
+        await expect
+          .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
+        await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
+        await test.info().attach('screen-before-enter', { body: await screen() })
+        expect(prompts()).toHaveLength(promptsBefore)
 
-          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
-          const endedBefore = endedTurns().length
-          await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
-          await expect
-            .poll(() => prompts().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-            .toBe(promptsBefore + 1)
-          const sent = prompts().at(-1)!
-          await test.info().attach('the-one-message', { body: sent })
-          expect(sent).toContain(head)
-          expect(sent).toContain('+edited')
-          expect(outsideThePaste(sent)).toContain(note)
-          await expect
-            .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-            .toBeGreaterThan(endedBefore)
-          await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
-          expect(lastReplyOfAnEndedTurn(session)).toBe(REPLY_WORD)
-          expect(prompts()).toHaveLength(promptsBefore + 1)
-        }),
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+        const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+        const endedBefore = endedTurns().length
+        await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+        await expect
+          .poll(() => prompts().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toBe(promptsBefore + 1)
+        const sent = prompts().at(-1)!
+        await test.info().attach('the-one-message', { body: sent })
+        expect(sent).toContain(head)
+        expect(sent).toContain('+edited')
+        expect(outsideThePaste(sent)).toContain(note)
+        await expect
+          .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toBeGreaterThan(endedBefore)
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        expect(endedTurns().at(-1)?.trim()).toBe(REPLY_WORD)
+        expect(prompts()).toHaveLength(promptsBefore + 1)
+      },
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2024,49 +2023,47 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const worktree = 'lab-ports'
     await withLab(
       env,
-      async ({ page, lab }) =>
-        decliningEachClosingQuestion(page, async () => {
-          runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT_THEN_EDIT_THE_README)
-          await addMachine(page, 'kt-key', 'kuser')
-          await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, {
-            timeout: BACKGROUND_CONNECT_MS
-          })
-          await expect
-            .poll(
-              async () => {
-                await openMenu(page, page.locator('.ws-head', { hasText: 'kt-key' }))
-                const items = await menuItemTexts(page)
-                await closeMenu(page)
-                return items.join(' | ')
-              },
-              { timeout: 60_000 }
-            )
-            .toContain('New worktree session')
-          const dlg = await openWorktreeSession(page, 'kt-key')
-          await dlg.getByRole('textbox').click()
-          await page.keyboard.type(worktree)
-          await page.keyboard.press('Enter')
-          await expect(dlg).toHaveCount(0)
-          const session = await boundRealSession(page, lab)
-          const { transcript } = session
-
-          await typeAndSubmit(page, session, ECHO_THE_PORT_OFFSET_WITH_BASH)
-          const offset = String(portOffset(worktree))
-          await expect
-            .poll(() => lastReplyOfAnEndedTurn(session), {
-              timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
-            })
-            .toBe(offset)
-          const outputs = claudeToolResultsIn(transcript())
-          await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
-          await test.info().attach('the-shell-output', { body: outputs.join('\n') })
-          console.log(
-            `reply: ${JSON.stringify(lastReplyOfAnEndedTurn(session))} shell: ${JSON.stringify(outputs)}`
+      async ({ page, lab }) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT_THEN_EDIT_THE_README)
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        await expect
+          .poll(
+            async () => {
+              await openMenu(page, page.locator('.ws-head', { hasText: 'kt-key' }))
+              const items = await menuItemTexts(page)
+              await closeMenu(page)
+              return items.join(' | ')
+            },
+            { timeout: 60_000 }
           )
-          expect(outputs.map((o) => o.trim())).toContain(offset)
-        }),
+          .toContain('New worktree session')
+        const dlg = await openWorktreeSession(page, 'kt-key')
+        await dlg.getByRole('textbox').click()
+        await page.keyboard.type(worktree)
+        await page.keyboard.press('Enter')
+        await expect(dlg).toHaveCount(0)
+        const session = await boundRealSession(page, lab)
+        const { transcript } = session
+
+        await typeAndSubmit(page, session, ECHO_THE_PORT_OFFSET_WITH_BASH)
+        const offset = String(portOffset(worktree))
+        await expect
+          .poll(() => lastReplyOfAnEndedTurn(session), {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(offset)
+        const outputs = claudeToolResultsIn(transcript())
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        await test.info().attach('the-shell-output', { body: outputs.join('\n') })
+        console.log(
+          `reply: ${JSON.stringify(claudeRepliesIn(transcript()).at(-1))} shell: ${JSON.stringify(outputs)}`
+        )
+        expect(outputs.map((o) => o.trim())).toContain(offset)
+      },
       (lab) =>
-        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`])
+        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`]),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2079,37 +2076,37 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const line = `E-SSH-15 ${crypto.randomBytes(4).toString('hex')}`
     await withLab(
       env,
-      async ({ page, lab }) =>
-        decliningEachClosingQuestion(page, async () => {
-          const session = await newRealSessionOnKtKey(page, lab)
-          const { transcript } = session
+      async ({ page, lab }) => {
+        const session = await newRealSessionOnKtKey(page, lab)
+        const { transcript } = session
 
-          await typeAndSubmit(
-            page,
-            session,
-            `With your Bash tool, run these two shell commands, one at a time: koloft help — then: koloft note append "${line}" — then reply with only the word ${REPLY_WORD}. Do nothing else.`
-          )
-          await expect
-            .poll(() => notesOnDisk(env, remoteKeyFor('kt-key', 'kuser')) ?? '', {
-              timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
-            })
-            .toContain(line)
-          await expect
-            .poll(() => lastReplyOfAnEndedTurn(session), {
-              timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
-            })
-            .toBe(REPLY_WORD)
-          const outputs = claudeToolResultsIn(transcript())
-          await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
-          await test.info().attach('the-shell-output', { body: outputs.join('\n----\n') })
-          console.log(
-            `prompt: ${JSON.stringify(claudePromptsIn(transcript()))} reply: ${JSON.stringify(claudeRepliesIn(transcript()))} shell: ${JSON.stringify(outputs.map((o) => o.slice(0, 120)))}`
-          )
-          expect(claudeSkillListingsIn(transcript()).join('\n')).toMatch(/^- koloft:koloft: /m)
-          expect(outputs.some((o) => o.includes('koloft note append <text>'))).toBe(true)
-          expect(outputs.some((o) => o.includes('Added to the note.'))).toBe(true)
-        }),
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+        await typeAndSubmit(
+          page,
+          session,
+          `With your Bash tool, run these two shell commands, one at a time: koloft help — then: koloft note append "${line}" — then reply with only the word ${REPLY_WORD}. Do nothing else.`
+        )
+        await expect
+          .poll(() => notesOnDisk(env, remoteKeyFor('kt-key', 'kuser')) ?? '', {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toContain(line)
+        await expect
+          .poll(() => lastReplyOfAnEndedTurn(session), {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(REPLY_WORD)
+        const outputs = claudeToolResultsIn(transcript())
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        await test.info().attach('the-shell-output', { body: outputs.join('\n----\n') })
+        console.log(
+          `prompt: ${JSON.stringify(claudePromptsIn(transcript()))} reply: ${JSON.stringify(claudeRepliesIn(transcript()))} shell: ${JSON.stringify(outputs.map((o) => o.slice(0, 120)))}`
+        )
+        expect(claudeSkillListingsIn(transcript()).join('\n')).toMatch(/^- koloft:koloft: /m)
+        expect(outputs.some((o) => o.includes('koloft note append <text>'))).toBe(true)
+        expect(outputs.some((o) => o.includes('Added to the note.'))).toBe(true)
+      },
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2121,21 +2118,21 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     seedSettings(env, { hintsOff: true })
     await withLab(
       env,
-      async ({ page, lab }) =>
-        decliningEachClosingQuestion(page, async () => {
-          const session = await newRealSessionOnKtKey(page, lab)
-          await typeAndSubmit(
-            page,
-            session,
-            'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
-          )
-          await expect
-            .poll(() => lastReplyOfAnEndedTurn(session), {
-              timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
-            })
-            .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
-        }),
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      async ({ page, lab }) => {
+        const session = await newRealSessionOnKtKey(page, lab)
+        await typeAndSubmit(
+          page,
+          session,
+          'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
+        )
+        await expect
+          .poll(() => lastReplyOfAnEndedTurn(session), {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
+      },
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2160,7 +2157,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ' && git init -q && git add -A && git commit -qm base' +
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
-        await decliningEachClosingQuestion(page, async () => {
+        const stopDeclining = declineEachQuestionThatEndsATurn(page)
+        try {
           const session = await newRealSessionOnKtKey(page, lab)
           const { transcript } = session
           const prompts = (): string[] => claudePromptsIn(transcript())
@@ -2229,9 +2227,11 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           console.log(
             `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(endedTurns().at(-1))}`
           )
-          expect(lastReplyOfAnEndedTurn(session)).toBe('ERESOLVE')
+          expect(endedTurns().at(-1)?.trim()).toBe('ERESOLVE')
           expect(prompts()).toHaveLength(promptsBefore + 1)
-        })
+        } finally {
+          stopDeclining()
+        }
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
