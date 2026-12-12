@@ -1836,6 +1836,11 @@ const SCENARIOS = {
   '/plan': planScenario,
   '/busy': busyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
+  '/speak-then-fail': async (turn) => {
+    await modelCall(turn, { content: 'Looking into it first.' })
+    say('Looking into it first.')
+    return failTurn(turn, EXECUTOR_500)
+  },
   '/compact': compactScenario,
   '/koloft': async (turn, argument) => {
     const ran = await runShell(

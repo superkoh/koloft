@@ -568,13 +568,13 @@ export class TranscriptFollower {
       : Promise.resolve()
   }
 
-  catchUp(): Promise<TurnsAndTokens> {
-    const read = this.reading.then(() => this.readWhatWasAdded(false))
+  catchUp(onlyEnded = false): Promise<TurnsAndTokens> {
+    const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded))
     this.reading = read.catch(() => undefined)
     return read
   }
 
-  private async readWhatWasAdded(asHistory: boolean): Promise<TurnsAndTokens> {
+  private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
     const unreadable = { turns: [], tokens: { ...this.tokens } }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
@@ -608,7 +608,7 @@ export class TranscriptFollower {
     const history = [...(endedTurnsAreHistory ? ended : []), ...(asHistory ? this.turns : [])]
     for (const turn of history) this.toldReply.set(turn, turn.reply)
     this.historyUnread = false
-    const due = last ? [...ended, last] : ended
+    const due = onlyEnded ? ended : last ? [...ended, last] : ended
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
     return {

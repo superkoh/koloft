@@ -957,6 +957,42 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  test('a "Close it" run whose turn stops on a rate limit stays open as Turn failed instead of closing itself, and is not nudged', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(NUDGE_AFTER_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000')
+    fs.writeFileSync(path.join(env.home, 'fake-claude-task-line'), '/rate-limited')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { name: 'Rate limited job', task: 'Check issues' })
+      await clickRunNow(page, 'Rate limited job')
+      const call = await waitNewCall(env, 0)
+      await expect
+        .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+        .toContain('Turn failed: API Error: Request rejected (429)')
+      await page.waitForTimeout(3 * CLOSE_RECHECK_MS)
+      expect((await histLines(page))[0]?.state).toContain('Turn failed')
+      expect((await histLines(page))[0]?.state).not.toContain('Done — closed itself')
+      await page.keyboard.press('Escape')
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row).toHaveClass(/\bfailed\b/)
+      await expect(row.locator('.ws-tab-act')).toContainText('turn failed:')
+      await page.waitForTimeout(2 * NUDGE_AFTER_MS)
+      expect(readIfThere(path.join(env.home, 'fake-claude-peer.jsonl'))).toBe('')
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain(call.sessionId!)
+      expect(readIfThere(path.join(env.userData, 'nudges.log'))).toContain('its-turn-was-failed')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   const NUDGE_AFTER_MS = 3_000
   const WHAT_AGENT_WAS_TOLD: Record<BackendId, string> = {
     claude: 'fake-claude-peer.jsonl',
