@@ -765,8 +765,8 @@ export async function waitStartupTurnOver(
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
-export const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
-const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
+const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
 const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
 
 function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
@@ -778,7 +778,7 @@ function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
   return file ? fs.readFileSync(file, 'utf8') : ''
 }
 
-export async function waitRemoteStartupTurnsEnded(
+export async function waitRemoteFakeClaudeStartupTurnsEnded(
   page: Page,
   mirrorProjects: string,
   sessionIds: string[]

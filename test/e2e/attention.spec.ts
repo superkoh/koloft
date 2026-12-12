@@ -17,13 +17,13 @@ import {
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { codexRows, startCodex } from './helpers/codex'
 import {
-  REMOTE_HOST,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
   killFakeRemote,
   launchWithRemote,
-  machineHome
+  machineHome,
+  mirrorProjectsRoot
 } from './helpers/remote'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 import {
@@ -42,7 +42,7 @@ import {
   startSessionIn,
   waitBooted,
   waitForCalls,
-  waitRemoteStartupTurnsEnded,
+  waitRemoteFakeClaudeStartupTurnsEnded,
   wsGroup,
   picksFor,
   wsRows
@@ -602,8 +602,10 @@ test.describe('attention markers come from real session-status transitions (shim
         const sender = await activeTab(page)
         await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
         const receiver = await activeTab(page)
-        const sessionIdOf = async (tabId: string): Promise<string> =>
-          (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        const sessionIdOf = async (tabId: string): Promise<string> => {
+          const s = (await sessionAsMainSeesIt(page, tabId))!
+          return s.nativeSessionId ?? s.sessionId
+        }
         await sendingLeavesNoMark(
           app,
           page,
@@ -612,11 +614,10 @@ test.describe('attention markers come from real session-status transitions (shim
           receiver,
           receiverWas,
           async () =>
-            waitRemoteStartupTurnsEnded(
-              page,
-              path.join(env.userData, 'remote', REMOTE_HOST, 'projects'),
-              [await sessionIdOf(sender), await sessionIdOf(receiver)]
-            )
+            waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [
+              await sessionIdOf(sender),
+              await sessionIdOf(receiver)
+            ])
         )
       } finally {
         await quitAndClose(app)
