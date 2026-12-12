@@ -468,7 +468,7 @@ const CUT_SHORT: Record<BackendId, CutShort[]> = {
     {
       how: 'a model error ends',
       lengthFile: 'fake-agy-delay',
-      line: '/fail',
+      line: '/speak-then-fail',
       ended: 'agent executor error'
     },
     // AGY§10 AGY§15

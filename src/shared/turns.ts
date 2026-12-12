@@ -13,6 +13,14 @@ export interface Turn {
   reply: string
   at: number
   cutShort?: TurnCutShort
+  error?: string
+}
+
+const MAX_TURN_ERROR_CHARS = 400
+
+export function turnErrorLine(text: string | undefined): string {
+  const line = (text ?? '').replace(/\s+/g, ' ').trim()
+  return line.length > MAX_TURN_ERROR_CHARS ? `${line.slice(0, MAX_TURN_ERROR_CHARS)}…` : line
 }
 
 export const MAX_READ_TURNS = 20

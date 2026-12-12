@@ -259,11 +259,13 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   })
 
   // CC§34
-  it('a turn the model API ended with an error ends saying it failed; a subagent’s error and a turn that ended as usual say nothing of it', async () => {
+  it('a turn the model API ended with an error ends saying it failed with its error; a subagent’s error and a turn that ended as usual say nothing of it', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
-    const ended: (string | undefined)[] = []
-    tracker.on('turn-ended', (e: { turn: { cutShort?: string } }) => ended.push(e.turn.cutShort))
+    const ended: { cutShort?: string; error?: string }[] = []
+    tracker.on('turn-ended', (e: { turn: { cutShort?: string; error?: string } }) =>
+      ended.push({ cutShort: e.turn.cutShort, error: e.turn.error })
+    )
     tracker.track('tabFailed', cwd)
     const sid = '66666666-6666-4666-8666-666666666666'
     const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
@@ -275,16 +277,79 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ...more
     })
 
+    tracker.receive('tabFailed', { type: 'prompt' })
     fs.appendFileSync(file, JSON.stringify(human('fix the login', 30)) + '\n')
     fs.appendFileSync(file, JSON.stringify(apiError(31)) + '\n')
-    tracker.receive('tabFailed', { type: 'stop' })
-    await expect.poll(() => ended).toEqual(['failed'])
+    tracker.receive('tabFailed', {
+      type: 'stop',
+      failed: 'API Error: Request rejected (429)'
+    })
+    await expect
+      .poll(() => ended)
+      .toEqual([{ cutShort: 'failed', error: 'API Error: Request rejected (429)' }])
+    expect((await transcriptTurns(file, 2)).at(-1)).toMatchObject({
+      cutShort: 'failed',
+      error: 'API Error: Request rejected (429)'
+    })
 
+    tracker.receive('tabFailed', { type: 'prompt' })
     fs.appendFileSync(file, JSON.stringify(human('try again', 40)) + '\n')
     fs.appendFileSync(file, JSON.stringify(apiError(41, { isSidechain: true })) + '\n')
     fs.appendFileSync(file, JSON.stringify(said(text('Fixed.'), 42)) + '\n')
     tracker.receive('tabFailed', { type: 'stop' })
-    await expect.poll(() => ended).toEqual(['failed', undefined])
+    await expect
+      .poll(() => ended)
+      .toEqual([
+        { cutShort: 'failed', error: 'API Error: Request rejected (429)' },
+        { cutShort: undefined, error: undefined }
+      ])
+  })
+
+  // CC§34
+  it('a remote Claude StopFailure that arrives before the mirrored transcript still marks the turn failed with its error once the lines land', async () => {
+    const remoteProjects = fs.mkdtempSync(path.join(home, 'remote-claude-'))
+    const cwd = '/home/me/proj'
+    const tracker = newTracker()
+    const ended: { cutShort?: string; error?: string }[] = []
+    tracker.on('turn-ended', (e: { turn: { cutShort?: string; error?: string } }) =>
+      ended.push({ cutShort: e.turn.cutShort, error: e.turn.error })
+    )
+    tracker.track('tabRemoteFail', cwd, {
+      host: 'devbox',
+      projectsRoot: remoteProjects,
+      tmuxName: 'k-remote'
+    })
+    const sid = '77777777-7777-4777-8777-777777777777'
+    const dir = path.join(remoteProjects, encodeCwd(cwd))
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, `${sid}.jsonl`)
+    fs.writeFileSync(file, '')
+    tracker.bindSession('tabRemoteFail', file, sid, cwd, '', 'startup')
+
+    tracker.receive('tabRemoteFail', { type: 'prompt' })
+    tracker.receive('tabRemoteFail', { type: 'stop', failed: 'API Error: 429 limit' })
+
+    const nowIso = new Date().toISOString()
+    fs.appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'user',
+        origin: { kind: 'human' },
+        isSidechain: false,
+        timestamp: nowIso,
+        message: { role: 'user', content: 'run it' }
+      }) +
+        '\n' +
+        JSON.stringify({
+          type: 'assistant',
+          isSidechain: false,
+          timestamp: nowIso,
+          isApiErrorMessage: true,
+          message: { role: 'assistant', content: [{ type: 'text', text: 'API Error: 429 limit' }] }
+        }) +
+        '\n'
+    )
+    await expect.poll(() => ended).toEqual([{ cutShort: 'failed', error: 'API Error: 429 limit' }])
   })
 
   it('a Stop that comes before the reply is on disk waits for it, ends the turn once, and the live log keeps the history read at bind', async () => {

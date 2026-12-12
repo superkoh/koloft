@@ -183,6 +183,7 @@ export interface RunnerDeps {
   closeForGood(tabId: string, root: string, worktree?: string): Promise<void>
   tellToCarryOn(tabId: string): Promise<CarryOn>
   turnUnderWay(tabId: string): boolean
+  failedTurn?(tabId: string): string | undefined
   toast(text: string): void
   notify(title: string, body: string): void
   push(state: CronState): void
@@ -709,6 +710,7 @@ export class CronRunner {
         jobId: job.id,
         tabId,
         state: line.liveState ?? 'done',
+        ...(line.liveState === 'failed' && line.error ? { error: line.error } : {}),
         startedAt: this.d.now(),
         ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
         ...(job.autoClose && line.sessionsItStartedOpen
@@ -759,6 +761,7 @@ export class CronRunner {
       for (const h of job.history)
         if (h.liveState && !(h.sessionId && this.reopening.has(h.sessionId))) {
           delete h.liveState
+          delete h.error
           delete h.letTheNextRunGo
           delete h.sessionsItStartedOpen
           dropped = true
@@ -781,11 +784,17 @@ export class CronRunner {
       (prev === 'working' || prev === 'approval') &&
       run.state === 'running'
     ) {
+      const failed = this.d.failedTurn?.(tabId)
+      if (failed !== undefined) {
+        this.markRunFailed(run, failed)
+        return
+      }
       run.state = 'done'
       this.awaitingCloseCheck.add(tabId)
       changed = true
-    } else if (next === 'working' && run.state === 'done') {
+    } else if (next === 'working' && (run.state === 'done' || run.state === 'failed')) {
       run.state = 'running'
+      delete run.error
       this.awaitingCloseCheck.delete(tabId)
       delete run.kept
       if (holdsTheNextRun(run)) this.stopClosing(run)
@@ -794,6 +803,36 @@ export class CronRunner {
     }
     if (!changed) return
     if (run.state === 'done') void this.closeIfFinished(run)
+    this.push()
+  }
+
+  onTurnFailed(tabId: string, error: string): void {
+    const run = this.live.get(tabId)
+    if (!run || this.cutOffByTheRestart.has(tabId)) return
+    if (run.state === 'failed') {
+      if (!run.error && error) {
+        run.error = error
+        this.push()
+      }
+      return
+    }
+    if (run.state !== 'running' && run.state !== 'done') return
+    this.markRunFailed(run, error)
+  }
+
+  private markRunFailed(run: LiveRun, error: string): void {
+    run.state = 'failed'
+    if (error) run.error = error
+    else delete run.error
+    this.awaitingCloseCheck.delete(run.tabId)
+    delete run.kept
+    this.stopClosing(run)
+    this.clearTimer(run.tabId)
+    const job = this.byId(run.jobId)
+    if (job?.autoClose)
+      this.d.toast(
+        `⏰ ${job.name} stopped on an error and was not closed${error ? `: ${error}` : ''}`
+      )
     this.push()
   }
 
@@ -983,7 +1022,7 @@ export class CronRunner {
   }
 
   private runStarted(run: LiveRun): boolean {
-    return run.state === 'running' || run.state === 'done'
+    return run.state === 'running' || run.state === 'done' || run.state === 'failed'
   }
 
   private folderOf(run: LiveRun): Omit<KeptTab, 'left'> | undefined {
@@ -1178,9 +1217,11 @@ export class CronRunner {
         {
           ...lineOf(run),
           state: 'ended',
-          ...(run.sessionId && (run.state === 'running' || run.state === 'done')
+          ...(run.sessionId &&
+          (run.state === 'running' || run.state === 'done' || run.state === 'failed')
             ? {
                 liveState: run.state,
+                ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
                 ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
                 ...(run.closing === 'after-sessions-it-started'
                   ? { sessionsItStartedOpen: run.sessionsItStartedOpen }

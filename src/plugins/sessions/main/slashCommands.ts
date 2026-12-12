@@ -430,6 +430,7 @@ export class SlashCommands {
     if (!p || turn.at < p.typedAt) return
     if (this.theOwnersTurn(tab, p)) return this.finishBeforeTheOwnersTurn(tab)
     if (turn.reply.trim()) p.reply = turn.reply
+    else if (turn.cutShort === 'failed' && turn.error) p.reply = turn.error
     if (!p.worked) return
     p.turnEnded = true
     if (!p.mirrorPull) this.settleSoon(tab, p)

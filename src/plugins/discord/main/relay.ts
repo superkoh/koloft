@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
 
-import type { Turn } from '@shared/turns'
+import { turnErrorLine, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
 import { errorText } from '@core/errorText'
@@ -109,6 +109,23 @@ function slashTextOf(content: string): string | undefined {
 function withoutOne(texts: string[], text: string): string[] {
   const i = texts.indexOf(text)
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
+}
+
+function priorBeforeError(reply: string, reason: string): string {
+  const trimmed = reply.trim()
+  if (!trimmed || !reason) return trimmed
+  if (turnErrorLine(trimmed) === reason) return ''
+  const parts = trimmed.split('\n\n')
+  if (parts.length > 1 && turnErrorLine(parts.at(-1)) === reason)
+    return parts.slice(0, -1).join('\n\n').trim()
+  return trimmed
+}
+
+function failedTurnDiscordText(turn: Turn): string {
+  const reason = turnErrorLine(turn.error)
+  const line = reason ? `⚠ Turn failed: ${reason}` : '⚠ Turn failed.'
+  const prior = priorBeforeError(turn.reply, reason)
+  return prior ? `${prior}\n\n${line}` : line
 }
 
 export class DiscordRelay {
@@ -364,9 +381,14 @@ export class DiscordRelay {
       else left.splice(i, 1)
     }
     this.quietTexts.set(tabId, left)
-    if (quiet || onlyAnsweredANudge) return
+    if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (!channelId || !reaches) return
+    if (turn.cutShort === 'failed') {
+      this.say(channelId, failedTurnDiscordText(turn))
+      return
+    }
+    if (!onlyAnsweredANudge && turn.reply.trim()) this.say(channelId, turn.reply)
   }
 
   askerName(tab: string): string {

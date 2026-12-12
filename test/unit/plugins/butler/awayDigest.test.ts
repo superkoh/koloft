@@ -340,4 +340,15 @@ describe('AwayDigest — while the owner is away, what sessions did goes to the 
         'What you reply to this goes nowhere. If any of it needs the owner, tell them on Discord with koloft discord send -- "<what to say>"; if none of it does, do nothing.'
     )
   })
+
+  it('reports a turn-failed session as stopped on an error with its reason, not finished its turn', async () => {
+    const { told, mark, gathered } = setup()
+    mark('fix', 'turn-failed', { error: 'API Error: 429 rate limit' })
+    await gathered()
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain(
+      '"fix title" (session fix-id, workspace koloft) stopped on an error: "API Error: 429 rate limit".'
+    )
+    expect(told[0]).not.toContain('finished its turn')
+  })
 })

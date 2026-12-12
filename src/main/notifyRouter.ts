@@ -22,6 +22,7 @@ function categoryEnabled(kind: AttentionKind, s: Settings): boolean {
       return s.notifyTurnDone
     case 'approval':
       return s.notifyApproval
+    case 'turn-failed':
     case 'exited':
       return s.notifyExited
   }
