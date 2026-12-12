@@ -14,6 +14,7 @@ import {
   terminalText,
   termIds,
   waitBooted,
+  waitStartupTurnOver,
   wsGroup
 } from './helpers/p1'
 import {
@@ -45,6 +46,8 @@ const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
 const PAST_THE_PASTE_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1000
+const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+const THE_FAKES_STARTUP_REPLY = 'Creating NOTES.md.'
 const A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
 const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
@@ -69,6 +72,16 @@ function handedToTheButler(env: E2EEnv): string[] {
     .split('\n')
     .filter(Boolean)
     .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
+}
+
+function mirroredOnThisMac(env: E2EEnv, sessionId: string): string {
+  const projects = path.join(env.userData, 'remote', 'kt-key', 'projects')
+  if (!fs.existsSync(projects)) return ''
+  const file = fs
+    .readdirSync(projects)
+    .map((dir) => path.join(projects, dir, `${sessionId}.jsonl`))
+    .find((f) => fs.existsSync(f))
+  return file ? fs.readFileSync(file, 'utf8') : ''
 }
 
 function channelRow(dlg: Locator, name: string): Locator {
@@ -180,9 +193,18 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
       () => undefined,
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
+        await waitStartupTurnOver(page, 'kt-key')
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
           (s) => s.alive && !s.overseer
         )!
+        await expect
+          .poll(() => mirroredOnThisMac(env, remote.sessionId), {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toContain(THE_FAKES_STARTUP_REPLY)
+        await page.waitForTimeout(
+          PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
+        )
         const transcript = (): string => transcriptOnTarget(lab, remote.sessionId)
         const remoteStatus = async (): Promise<string | undefined> =>
           (await page.evaluate(() => window.api.sessions.list())).find(
