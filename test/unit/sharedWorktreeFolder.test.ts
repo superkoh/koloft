@@ -150,7 +150,7 @@ function sharedFolder(
     }
   }
   const claude: ClaudeBackend = new ClaudeBackend({
-    tracker: { list: () => [], remoteOf: () => undefined },
+    tracker: { list: () => [], remoteOf: () => undefined, infoOf: () => undefined },
     store: () => ({
       findRow: (id: string) =>
         id !== SID
@@ -202,9 +202,25 @@ function sharedFolder(
       claude.resume({ sessionId: SID, cwd: side.at(tree), mode: 'renamed', worktree }),
     claudeStartsIn: (worktree: string, workspace = claudeRepo) =>
       claude.create({ kind: 'claude', cwd: side.at(workspace), worktree }),
-    claudeStartsInTheFolder: () => claude.create({ kind: 'claude', cwd: side.at(tree) })
+    claudeStartsInTheFolder: () => claude.create({ kind: 'claude', cwd: side.at(tree) }),
+    claudeOccupant: () => claude.occupantOf(side.at(tree)),
+    claudeTabExits: () => claude.onPtyExit('claude-tab', false)
   }
 }
+
+describe.each(SIDES)('a new Claude Code session in an existing worktree folder, $where', (side) => {
+  it('counts as working there from its start until its tab ends, before Koloft knows the tab, so a close does not remove the folder under it', async () => {
+    const s = sharedFolder(side)
+    git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+    expect(s.claudeOccupant()).toBeNull()
+    const starting = s.claudeStartsInTheFolder()
+    expect(s.claudeOccupant()).not.toBeNull()
+    await expect(starting).resolves.toMatchObject({ ok: true })
+    expect(s.claudeOccupant()).not.toBeNull()
+    s.claudeTabExits()
+    expect(s.claudeOccupant()).toBeNull()
+  })
+})
 
 describe.each(SIDES)(
   'a new Claude Code session in a worktree folder that is gone, $where',
