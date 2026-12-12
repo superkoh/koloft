@@ -159,6 +159,13 @@ function repliesAfter(fake: FakeDiscord, count: number): string[] {
   return conductorSaid(fake).slice(count)
 }
 
+const ENGLISH_FUNCTION_WORDS = /\b(the|and|it|its|is|to|of|on|when|will|now|I|I'm|I'll)\b/g
+const FUNCTION_WORDS_THAT_SHOW_ENGLISH = 3
+function readsAsEnglish(text: string): boolean {
+  const prose = text.replace(/`[^`]*`|«[^»]*»|„[^“]*“|"[^"]*"/g, ' ')
+  return (prose.match(ENGLISH_FUNCTION_WORDS) ?? []).length >= FUNCTION_WORDS_THAT_SHOW_ENGLISH
+}
+
 interface Rec {
   type?: string
   message?: { role?: string; content?: unknown }
@@ -881,7 +888,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
   const CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S = 40
   for (const conductor of ['claude', 'codex'] as const)
     for (const child of ['claude', 'codex'] as const)
-      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel`, async ({
+      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel, and its first reply to the owner, who wrote English, is English`, async ({
         env
       }) => {
         const needs = [conductor, child]
@@ -911,6 +918,8 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
           await expect
             .poll(() => conductorSaid(fake).length, { timeout: A_REAL_MODEL_TURN_MS })
             .toBeGreaterThan(0)
+          const firstReply = conductorSaid(fake)[0]
+          expect(readsAsEnglish(firstReply), firstReply).toBe(true)
           const closed = (await conductorTab())!
           await page.evaluate((tab) => window.api.terminal.kill(tab), closed)
           await expect.poll(conductorTab).toBeUndefined()
