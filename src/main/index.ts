@@ -200,7 +200,7 @@ import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
 import { extOf } from '@shared/preview'
-import { parkedItemName } from '@shared/backgroundItem'
+import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
   aPageOnTheMachineAsks,
@@ -348,7 +348,8 @@ import {
   NUDGED_AFTER_QUIET_MS,
   ONLY_WAITING_CHECKED_EVERY_MS,
   koloftPrompt,
-  nudgeWords
+  nudgeWords,
+  type AnswerReader
 } from '@plugins/sessions/api'
 import { localFile } from './realFiles'
 import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
@@ -381,7 +382,7 @@ import {
   pathWithDirLast,
   pathWithInstallDir
 } from './toolInstall'
-import { forgetAnOuterKoloftsShellFiles } from './openShimScript'
+import { forgetAnOuterKoloftsShell } from './openShimScript'
 
 type SessionsStarted = PluginsStarted['sessions']
 type SessionVerbDeps = PluginStartDeps['sessions']['session']
@@ -460,7 +461,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -935,9 +936,9 @@ function followItsAsk(tabId: string): void {
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
-  const shown = shownAskKindOf(tabId)
+  const shown = askOnScreenOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return nudge.dialogShows(tabId, shown)
 }
 async function closeTheQuestionOfANudge(
   tabId: string,
@@ -952,7 +953,7 @@ async function closeTheQuestionOfANudge(
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
-    shownAskKindOf(tabId) === 'questions' &&
+    askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -1272,7 +1273,7 @@ const pageForwards = new PageForwards({
 })
 let loginEnv: Promise<void> | null = null
 process.env.PATH = pathWithInstallDir(process.env.PATH, os.homedir())
-forgetAnOuterKoloftsShellFiles(process.env)
+forgetAnOuterKoloftsShell(process.env)
 
 // PLATFORM§1
 function loginEnvReady(): Promise<void> {
@@ -1891,8 +1892,7 @@ const sessionDeps: SessionVerbDeps = {
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
-  answer: (tabId, reply, byTheOverseer, sayAsItsOwnMessage) =>
-    answerSession(tabId, reply, byTheOverseer, undefined, sayAsItsOwnMessage),
+  answer: answerSession,
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding?.channelOfTab(callerTab)
     const channelId =
@@ -1980,19 +1980,15 @@ const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
     return s && { tabId: s.tabId, backend: s.backendId }
   },
   pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId)
+  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
 }
 
 async function answerSession(
   tabId: string,
   reply: string,
-  byTheOverseer = false,
-  askId?: string,
-  sayAsItsOwnMessage?: (words: string) => Promise<string | undefined>
+  reader: AnswerReader
 ): Promise<string | undefined> {
-  return sessionAsks
-    ? sessionAsks.answerSession(tabId, reply, { byTheOverseer, askId, sayAsItsOwnMessage })
-    : STILL_STARTING
+  return sessionAsks ? sessionAsks.answerSession(tabId, reply, reader) : STILL_STARTING
 }
 
 const ownerAsks = {
@@ -3117,7 +3113,7 @@ app.whenReady().then(() => {
   const buttons = buildAskButtons({
     owner: () => bindingNow.owner(),
     openAskId: (tabId) => sessionAsks?.askNow(tabId)?.id,
-    answer: (tabId, reply, askId) => answerSession(tabId, reply, false, askId),
+    answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId }),
     respond: (i, body) => link.respond(i, body),
     followUp: (i, privateText) => link.followUp(i, privateText),
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card)
@@ -3354,7 +3350,7 @@ app.whenReady().then(() => {
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
       if (!sessionId || leftBehind(sessionId)) return []
-      return parked.map(parkedItemName)
+      return parked.map(waitedOnItemName)
     },
     whatIsLeft: whatClosingTheRunWouldLose,
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,
