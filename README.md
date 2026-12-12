@@ -38,10 +38,11 @@ shell.
   Codex themselves wrote to disk, and Koloft keeps only a list of which sessions are its
   own. A session you started from a plain terminal is one right-click ▸
   `Restore session…` away.
-- **Red dots** — a small red dot after a session's name means it is calling you: its
-  turn is done, it waits for your OK, or it quit on its own. The number on the Dock icon
-  counts the dots, and ⌘J (`View ▸ Next Waiting Session`) takes you to the session with
-  the oldest one.
+- **Red dots** — a small red dot after a session's name means it is asking you
+  something: a question, your OK, a password, or a permission. A turn that ended while
+  you looked away, or a session that quit on its own, gets a hollow ring instead, which
+  goes when you look. The number on the Dock icon counts only the red dots, and ⌘J
+  (`View ▸ Next Waiting Session`) takes you to the session that has asked longest.
 - **Sessions sleep, wake and come back** — about half an hour after a session goes
   quiet it goes to sleep: its program stops, but its row, tab, screen and Workbench stay,
   and a click or a message wakes it in the same tab. Quit Koloft and open it again, and

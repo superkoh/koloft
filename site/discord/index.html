@@ -295,14 +295,18 @@ your Mac
         </p>
         <p>
           While you are away, Koloft tells your butler about your sessions, on your Mac and on
-          remote folders. When one finishes its turn, waits for an answer or an OK, or stops by
-          surprise, Koloft waits at least half a minute to gather what else happens, then sends it
-          all in one quiet message: which session, its folder, and, for a finished turn, the start
-          of its reply. Your butler decides whether you need to know, and writes to you in the
-          channel only if you do. Its answer to that message is not posted, and the bot does not
-          type. Left out: your butler's own helpers, a turn whose reply already went back to whoever
-          started the session, and a turn that only reports (see
-          <a href="../sessions/#red-dots">red dots</a>).
+          remote folders. When one finishes its turn, asks you something, or stops by surprise,
+          Koloft waits at least half a minute to gather what else happens, then sends it all in one
+          quiet message: which session, its folder, what it asks, and the start of its last reply.
+          Your butler decides whether you need to know, and writes to you in the channel only if you
+          do. Its answer to that message is not posted, and the bot does not type. A session that
+          finished its turn and is about to be told to
+          <a href="../sessions/#what-next">ask you what comes next</a> is left out until it asks, or
+          until it answers that note without asking. Also left out: your butler's own helpers, a
+          session with its own <a href="#rooms">room</a> (unless it stops by surprise), a password,
+          code, sign-in or Instructions question whose card is already on Discord, and a turn that
+          leaves no mark on its row (see <a href="../sessions/#red-dots">red dots</a>), such as one
+          whose reply went back to whoever started the session.
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the

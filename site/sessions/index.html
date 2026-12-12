@@ -87,14 +87,16 @@
               src="../img/a-sidebar.webp"
               width="558"
               height="870"
-              alt="Two folders in the sidebar: the folder tidewatch with a branch sign, 2 behind, 7 open issues and 2 open pull requests, five sessions under it with their branch names; the three open ones also say what their agent did last, like Last: Ran npm run build, and two of them have a red dot; below it the folder harbor-site with one session"
+              alt="Two folders in the sidebar: the folder tidewatch with a branch sign, 2 behind, 7 open issues and 2 open pull requests, five sessions under it with their branch names; of the three open ones, Refactor the forecast cache has an amber light, a red dot and Wants to run: npm test -- forecast, Fix tide times near midnight has a hollow ring and Last: Ran npx vitest run tides, and the selected one says Last: Ran npm run build; below it the folder harbor-site with one session"
             />
           </div>
           <figcaption>
-            two folders and their sessions. The bars on the left are the lights: green for a turn
-            that is done, grey for a closed session. The red dots mark two sessions that need you.
-            The 2 by the branch sign means tidewatch is two steps behind the shared copy it came
-            from (origin). The 7 and the 2 after it are its open issues and pull requests.
+            two folders and their sessions. The bars on the left are the lights: amber for a session
+            that asks you something, green for a turn that is done, grey for a closed session. The
+            red dot marks the session that asks you; the hollow ring marks a finished turn you have
+            not looked at yet. The 2 by the branch sign means tidewatch is two steps behind the
+            shared copy it came from (origin). The 7 and the 2 after it are its open issues and pull
+            requests.
           </figcaption>
         </figure>
 
@@ -204,14 +206,25 @@
             About half an hour after a session goes quiet (its light turns dim green), it goes to
             sleep: its program stops, but its row, its tab, its screen and its Workbench stay as
             they were. Click the row, or let something send it a message, and the same session wakes
-            in that tab. It stays awake while you look at it, while it waits for your OK, or while a
-            shell tab or an unsaved file is open in it. A red dot stays on it while it sleeps. A
-            session marked Keep running never sleeps (see <a href="#keep-running">below</a>).
+            in that tab. It stays awake while you look at it, while it waits for your answer or your
+            OK, or while a shell tab or an unsaved file is open in it. One exception: when the only
+            thing it waits on is a question it asked you with its question box (such as the
+            <a href="#what-next">"what next?" question</a> at the end of a turn), not an OK, a plan,
+            a password or a code, it may still sleep. It keeps its red dot and its
+            <code>Asks: …</code> line, and once you open it, it asks that question again (type in it
+            first, and it does not). The mark it had stays on it while it sleeps. A session marked
+            Keep running never sleeps (see <a href="#keep-running">below</a>).
           </li>
           <li>
             Quit Koloft and open it again, and every session comes back the way it was: the ones
             that were running run again, with the one you were on selected; the ones that were
-            asleep stay asleep until you click them; the closed ones stay closed.
+            asleep stay asleep until you click them; the closed ones stay closed. A session on your
+            Mac that was asking you a question when Koloft quit comes back with its red dot and, as
+            its line, what it asked; once you open it, Koloft hands it the question and it asks
+            again. In a <a href="../remote/">remote folder</a>, a Claude or Antigravity session that
+            kept running there still shows its question and is left alone; one whose agent died
+            there while Koloft was closed, and every Codex session, asks again once you open it.
+            This is for a question, not for an OK or a plan.
           </li>
           <li id="close-for-good">
             <kbd>⌘W</kbd> (File ▸ Close Session…) closes the session you are on for good, once you
@@ -282,8 +295,10 @@
               <tr>
                 <td>amber</td>
                 <td>
-                  it needs your OK, or a password, a code or a sign-in (see
-                  <a href="../agents/#secrets">passwords and codes</a>)
+                  it asks you something: a question, your OK, a password, a code or a sign-in (see
+                  <a href="../agents/#secrets">passwords and codes</a>), a
+                  <a href="#instructions-ask">change to its Instructions</a>, or a permission a web
+                  page in its Workbench wants
                 </td>
               </tr>
               <tr>
@@ -310,7 +325,7 @@
               </tr>
               <tr>
                 <td>dim green</td>
-                <td>done a while ago, nothing new; a sleeping session looks the same</td>
+                <td>its turn ended a while ago; a sleeping session looks the same</td>
               </tr>
               <tr>
                 <td>grey</td>
@@ -385,6 +400,11 @@
             <code>Last:</code> and its last step)
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
+          <li>
+            when Koloft quit, or its tab restarted, while it was asking, or when it went to
+            <a href="#sleep">sleep</a> while asking a question: what it asked, in amber, until it
+            works again
+          </li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
         </ul>
         <p>
@@ -392,56 +412,146 @@
           Antigravity all do this, on your Mac and on a <a href="../remote/">remote folder</a>.
         </p>
 
-        <h2 id="red-dots">Red dots</h2>
+        <h2 id="red-dots">Red dots and rings</h2>
         <ul class="dash">
           <li>
-            A small <mark class="hl">red dot</mark> after a session's name means it is calling you:
-            its turn is done, it waits for your OK (or for a password, a code or a sign-in that has
-            no card on Discord), or it quit on its own. Hover the dot to see which. It sits beside
-            the light; it does not replace it.
+            A small <mark class="hl">red dot</mark> after a session's name means it is asking you
+            something right now: a question, a request for your OK, a password, a code or a sign-in
+            (see <a href="../agents/#secrets">passwords and codes</a>), a
+            <a href="#instructions-ask">change to its Instructions</a>, or a permission a web page
+            in its Workbench wants. It sits beside the light; it does not replace it.
           </li>
           <li>
-            Looking at the session does not clear the dot. It goes when the session works again: you
-            send it something, answer its question or give your OK, or another session or your
-            butler does. It also goes when you close the tab or archive the session. It is still
-            there after you quit and reopen Koloft. The Mac's own notification for it is different:
-            once you have looked at the session, it leaves Notification Center, while the dot stays.
+            Answer it, or close its question box with <kbd>Esc</kbd>, and the dot goes out. Looking
+            at the session does not clear it. Closing its tab or archiving the session does.
           </li>
           <li>
-            One kind of dot goes once you look at it: a turn that only reports. A turn only reports
-            when it ends while the session waits on other work Koloft can see (a session it started,
-            or wrote to with <code>koloft session send</code> or Claude's own SendMessage, that is
-            still busy; or a background job it left running), when its reply goes back to the
-            session that started it while that one is still running (see
-            <a href="../agents/#session-send">agents</a>), or when its last line is a set phrase
-            saying nothing is left for you, such as <code>Next for you: nothing.</code> Koloft spots
-            that phrase itself, with no AI. It also counts when Assist reads the reply as asking you
-            for nothing. Hover the dot: it says "just letting you know".
+            If Koloft quits while a session asks, the red dot stays, and for a question, a request
+            for your OK or a plan the row's line shows what it asked, in amber. Hover the dot:
+            <code>was asking you when it stopped</code>. Both go once the session works again.
           </li>
           <li>
-            The number on the Dock icon counts these dots. Turn off Dock badge in Settings ▸
-            Notifications and the number goes, but the dots stay.
+            A hollow <mark class="hl">ring</mark> in the same place is news, not a question: a turn
+            ended while you were not watching, or the session stopped by itself. Hover it:
+            <code>turn done — your move</code> or <code>session exited unexpectedly</code>. A ring
+            goes once you look at that session, or when the session works again. A turn that ends
+            while you watch its tab leaves no ring.
           </li>
-          <li>A folded folder shows how many of its sessions are calling.</li>
           <li>
-            While any session is calling, a <mark class="hl">bell</mark> with the count sits next to
-            the sidebar button, even with the sidebar hidden. Click it, or press <kbd>⌘J</kbd> (View
-            ▸ Next Waiting Session), to go to the session that has waited longest, in any folder;
-            the sidebar opens its folder and scrolls to its row. Click again for the next one; after
-            the last it starts over. It wakes a sleeping session the way a click does. It skips a
-            closed row with a dot; a click still resumes that one.
+            Some turns leave no mark at all: one whose reply went to Discord, or back to the session
+            waiting for it (see <a href="../agents/#session-send">agents</a>), and one that ends
+            while the session still waits on other work Koloft can see, such as a session it started
+            that is still busy.
+          </li>
+          <li>
+            Dots and rings are still there after you quit and reopen Koloft. The Mac's own
+            notification for one leaves Notification Center once you have looked at the session.
+          </li>
+          <li>
+            Only red dots are counted: by the number on the Dock icon, by a folded folder, and by a
+            folded row with sessions under it. Turn off Dock badge in Settings ▸ Notifications and
+            the number goes, but the dots stay.
+          </li>
+          <li>
+            While any session is asking you, a <mark class="hl">bell</mark> with the count sits next
+            to the sidebar button, even with the sidebar hidden. Click it, or press <kbd>⌘J</kbd>
+            (View ▸ Next Waiting Session), to go to the session that has asked longest, in any
+            folder; the sidebar opens its folder and scrolls to its row. Click again for the next
+            one; after the last it starts over. It wakes a sleeping session the way a click does.
+          </li>
+          <li>
+            Claude, Codex and Antigravity all do this the same way, on your Mac and on a
+            <a href="../remote/">remote folder</a>, with one difference: a Claude or Antigravity
+            session in a remote folder that kept running while Koloft was closed is still asking
+            when Koloft opens again.
           </li>
         </ul>
 
+        <h2 id="what-next">When a turn ends: what comes next?</h2>
+        <p>
+          A session whose turn is done does not just sit there: it asks you what comes next, with
+          its own question box (<code>AskUserQuestion</code> in Claude Code,
+          <code>request_user_input</code> in Codex, <code>ask_question</code> in Antigravity).
+        </p>
+        <ul class="dash">
+          <li>
+            Claude Code and Antigravity sessions are told, in the text Koloft gives them when they
+            start, to end every turn that way, also a turn where they only answered a question. They
+            do not ask when the turn's message came from Koloft or from a session they did not
+            start, or while a session they started or a background command they ran is still
+            working. Codex sessions are not told this. Nor are a session another session started, a
+            <a href="../scheduled/">scheduled</a> run, and your butler.
+          </li>
+          <li>
+            When a turn ends and the session asks nothing, Koloft sends it a short note five seconds
+            later, starting with <code>(From Koloft:)</code>, that tells it to ask you, even while
+            you are looking at it.
+          </li>
+          <li>
+            It usually opens that box, and you see what any question brings: the box in its tab, a
+            <a href="#red-dots">red dot</a> and <code>Asks: …</code> on its row, the bell, and a
+            question card in the <a href="#inbox">Inbox</a>.
+          </li>
+          <li>
+            A model may answer the note with words only. Then its row gets a ring again (none if you
+            are watching its tab), with no notification, and it is not told again until you write to
+            it or it starts a turn by itself.
+          </li>
+          <li>
+            Answer its question and it goes on. If it then does some work and stops again without
+            asking, it is told again five seconds later.
+          </li>
+          <li>
+            The five seconds start over each time you write to it or Koloft types a message into it.
+            Nothing is sent while you have typed words in its box and not sent them, while you are
+            picking a word in an input method in its tab, while a message is on its way to it, or
+            while it waits on other work Koloft can see, such as a session it started that is still
+            busy, a background command that still runs or only waits, or a Monitor. A server it left
+            running in the background does not hold the note back. Write to it, or let it start
+            working by itself, and nothing is sent until its next turn ends.
+          </li>
+          <li>
+            When a message from another session comes in while the session shows the question the
+            note had it ask (a helper's report, <code>koloft session send</code>, or Claude's own
+            SendMessage), Koloft closes that question and lets the message in at once, unless you
+            have already started to answer it. For a Claude Code session, the sender and the session
+            must also both skip permission prompts, or both not skip them. Otherwise the message
+            waits until you answer. The session works on the message, then asks again. A question it
+            asked by itself, an OK or a plan still keeps the message waiting until you answer.
+          </li>
+          <li>
+            Never told: a turn that ended with a model error, or that you stopped with
+            <kbd>Esc</kbd> (Claude Code and Codex); your butler and the sessions in its folder; a
+            <a href="../scheduled/">scheduled</a> run whose job says When done ▸ Close it; and a
+            turn whose reply already went somewhere else, such as back to the session that started
+            it.
+          </li>
+          <li>
+            A session another session started is not told while its turns go back to its starter and
+            the starter's tab is open or asleep; once that tab is closed, it is told to ask you.
+            Once you have typed into it yourself, and while its starter is still open, it is told to
+            send its result to its starter (with <code>koloft session send</code>) instead of asking
+            you.
+          </li>
+          <li>
+            The note starts a short turn, paid by the session's own account like any turn. While a
+            session waits on a question it asked you, from the note or by itself, it may still go to
+            <a href="#sleep">sleep</a>.
+          </li>
+        </ul>
+        <p>
+          Claude Code, Codex and Antigravity all do this, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
+        </p>
+
         <h2 id="inbox">The Inbox</h2>
         <p>
-          Red dots tell you who is calling. The <mark class="hl">Inbox</mark> lets you answer
-          without opening each tab. It is the first row at the top of the sidebar, above your
-          butler. Its line says what waits: <code>Nothing needs you</code>,
-          <code>2 need you · 1 high</code>, or <code>2 low, no rush</code>. A number shows how many
-          cards need you; Low cards are not counted. When a new card that needs you comes in (not a
-          Low one), the row's edge turns once. Click the row and the Inbox fills the middle of the
-          window.
+          Red dots tell you who is asking. The <mark class="hl">Inbox</mark> lets you answer without
+          opening each tab. It is the first row at the top of the sidebar, above your butler. Its
+          line says what waits: <code>Nothing needs you</code>, <code>2 need you · 1 high</code>, or
+          <code>2 low, no rush</code>. A number shows how many cards need you; Low cards are not
+          counted. When a new card that needs you comes in (not a Low one), the row's edge turns
+          once. Click the row and the Inbox fills the middle of the window.
         </p>
         <p>Koloft puts a card there when a session waits on you:</p>
         <div class="typed-table stacked">
@@ -479,16 +589,6 @@
                 </td>
               </tr>
               <tr>
-                <td>ends its turn and needs you</td>
-                <td>
-                  <code>“…” finished and waits for you</code>, with the end of what it said and a
-                  <code>Reply to it…</code> box. <code>Send</code> sends your words to it. When one
-                  pick could answer it, Assist writes a short question and 2 to 4 replies in place
-                  of the box. Pick one to send it along with the question, or type your own in the
-                  <code>Type your own answer… (Enter sends it)</code> box.
-                </td>
-              </tr>
-              <tr>
                 <td>stops unexpectedly</td>
                 <td>
                   <code>“…” stopped unexpectedly</code>. <code>Start it again</code> (the
@@ -505,7 +605,7 @@
         <ul class="dash">
           <li>
             When Koloft cannot read what a session asks, or the session asks for a password, a code
-            or a sign-in that has no card on Discord, its card says
+            or a sign-in, its card says
             <code>“…” is waiting for you in its tab</code>, and <code>Open session</code> takes you
             there. Every card Koloft puts there has that link.
           </li>
@@ -522,22 +622,23 @@
           </li>
           <li>
             Answer in the tab instead, or from Discord, and the card closes by itself as
-            <code>Handled in its tab</code>. A finished-turn card closes as
-            <code>It went on</code> once its <a href="#red-dots">red dot</a> goes, as when the
-            session works again or you close its tab.
+            <code>Handled in its tab</code>.
           </li>
           <li>A card that waits on you stays after you quit and reopen Koloft.</li>
           <li>
-            If you quit Koloft while a session on your Mac asks, or restart a session's tab
-            (<kbd>⇧⌘R</kbd>) while it asks, on your Mac or on a remote folder, the question leaves
-            its tab. But the card keeps its buttons: the options with a box for your own words, or
+            If you quit Koloft while a session on your Mac asks, restart a session's tab
+            (<kbd>⇧⌘R</kbd>) while it asks, on your Mac or on a remote folder, or a session on your
+            Mac goes to <a href="#sleep">sleep</a> while asking a question, the question leaves its
+            tab. But the card keeps its buttons: the options with a box for your own words, or
             <code>Allow</code> and <code>Deny</code>. It says
             <code
               >Its session stopped after asking, so its tab no longer shows this. Your answer
               reaches it as a message.</code
             >
             Answer there, and Koloft sends your answer, waking the session first if it
-            <a href="#sleep">sleeps</a>.
+            <a href="#sleep">sleeps</a>. Or open the session: after a quit or a sleep, Koloft hands
+            it the question it was asking, and it asks again in its tab. After <kbd>⇧⌘R</kbd>, a
+            question the session asked on its own is not asked again.
           </li>
           <li>
             A plan left waiting like that gets a card that says
@@ -552,14 +653,16 @@
           <li>
             On a <a href="../remote/">remote folder</a>, Claude and Antigravity keep running while
             Koloft is closed and still show their question, so once the tab is back, the card
-            answers it there as before. A remote Codex session stops with Koloft: once its tab is
-            back, its card answers it with a message, as on your Mac.
+            answers it there as before, and nothing is asked again. If the agent there died while
+            Koloft was closed, Koloft starts it again, and once you open the session it is handed
+            its question and asks again. A remote Codex session stops with Koloft: once its tab is
+            back, its card answers it with a message, as on your Mac, and once you open it, it asks
+            again.
           </li>
           <li>
-            No card for: a turn that only reports (its dot says "just letting you know"), a turn in
-            the tab you are looking at, a finished turn of your butler or of its helpers, and a
-            reply that goes back to the session that started it. Questions from your butler and its
-            helpers do get cards.
+            A finished turn gets no card. When a session ends its turn asking you what comes next
+            (see <a href="#what-next">above</a>), its question is a card like any other. Questions
+            from your butler and its helpers get cards too.
           </li>
           <li>
             The page has three tabs: <code>Needs you</code>, <code>In progress</code> and
@@ -579,7 +682,8 @@
         <p>
           The Inbox works for Claude, Codex and Antigravity, on your Mac and on a
           <a href="../remote/">remote folder</a>, the same way except for what happens after Koloft
-          is closed (above).
+          is closed or a session sleeps (above; for a sleeping session in a remote folder, the card
+          may stay as it was).
         </p>
 
         <h2 id="keep-running">Keep running</h2>
@@ -818,21 +922,21 @@
           thin line down its left. A session that one of those starts hangs one level deeper. The
           row is there from the moment it reads Starting….
         </p>
-        <figure class="shot is-narrow" style="--ar: 558 / 722">
+        <figure class="shot is-narrow" style="--ar: 558 / 694">
           <div class="frame">
             <img
               src="../img/v-session-tree.webp"
               width="558"
-              height="722"
+              height="694"
               loading="lazy"
-              alt="The folder tidewatch: the session Add storm alerts endpoint with two sessions set in under it, Update the API docs and Write the storm alert tests, and under the second of those, one level deeper, Check the test fixtures; below them all, Fix tide times near midnight on its own"
+              alt="The folder tidewatch: the selected session Add storm alerts endpoint with two sessions set in under it, Update the API docs and Write the storm alert tests, and under the second of those, one level deeper, Check the test fixtures; Update the API docs and Check the test fixtures each have an amber light, a red dot and a Wants to run: line; below them all, Fix tide times near midnight on its own, with a hollow ring"
             />
           </div>
           <figcaption>one session started two, and one of those started one more</figcaption>
         </figure>
         <p>
           A row with sessions under it gets a small arrow on the right. Click it to fold them away.
-          Folded, the row shows a red count of the hidden sessions that need you, the way a
+          Folded, the row shows a red count of the hidden sessions that are asking you, the way a
           <a href="#red-dots">folded folder</a> does, and a grey count of all the hidden ones. Click
           the arrow again to see them.
         </p>
@@ -843,10 +947,10 @@
               width="558"
               height="366"
               loading="lazy"
-              alt="The same folder with Add storm alerts endpoint folded: a red 2 and a grey 3 at the right of its name, and the arrow now points right"
+              alt="The same folder with Add storm alerts endpoint folded: a red 2 for the two hidden sessions that are asking and a grey 3 for all three hidden ones at the right of its name, and the arrow now points right; below it, Fix tide times near midnight with a hollow ring"
             />
           </div>
-          <figcaption>folded: 2 of the 3 sessions inside need you</figcaption>
+          <figcaption>folded: 2 of the 3 sessions inside are asking you</figcaption>
         </figure>
         <ul class="dash">
           <li>Claude and Codex both do this.</li>
@@ -898,9 +1002,9 @@
         </p>
         <p>
           <kbd>⌘B</kbd>, or the button right of the window's traffic lights, hides the whole
-          sidebar; the button then shows how many sessions are calling you. Press it again and the
-          sidebar comes back as wide as it was. It stays hidden after a restart, if you left it
-          hidden.
+          sidebar; the <a href="#red-dots">bell</a> beside the button still shows how many sessions
+          are asking you. Press it again and the sidebar comes back as wide as it was. It stays
+          hidden after a restart, if you left it hidden.
         </p>
 
         <h2>Right-click a folder</h2>
@@ -1062,10 +1166,10 @@
           Koloft never starts a turn for it. A session at work gets the message after its next tool
           call, or, if it was about to stop, just before it stops: it reads it and then stops,
           without anyone prompting it. A session that was waiting for you gets it with its next
-          prompt, from you or anyone else, so it keeps its red dot, and no reply to the message
-          alone fills its conversation. This holds for every agent, here or on a machine. You do not
-          see the message in the terminal; the agent does. An Antigravity session sees it for the
-          rest of that turn only.
+          prompt, from you or anyone else, so its row keeps the mark it had, and no reply to the
+          message alone fills its conversation. This holds for every agent, here or on a machine.
+          You do not see the message in the terminal; the agent does. An Antigravity session sees it
+          for the rest of that turn only.
         </p>
 
         <p class="next">Next page → <a href="../workbench/">The Workbench</a></p>
