@@ -39,6 +39,23 @@ describe('Presence — the owner is at the Mac only while their own hands are on
     expect(presence.lastHandsAt()).toBe(t.now)
   })
 
+  it('only the input that ends a spell away says the owner came back: not input while they stay, and not input the Mac did not see', () => {
+    const { t, presence } = clock()
+    t.macIdle = 0
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    t.now += AWAY_AFTER_MS
+    t.macIdle = 300
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    t.now += A_SECOND_LATER
+    t.macIdle = 0
+    expect(presence.handsOn()).toEqual({ cameBack: true })
+    t.now += A_SECOND_LATER
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    presence.screenLocked()
+    t.now += A_SECOND_LATER
+    expect(presence.handsOn()).toEqual({ cameBack: true })
+  })
+
   it('a locked screen is away at once, until the owner next touches Koloft', () => {
     const { t, presence } = clock()
     t.macIdle = 0

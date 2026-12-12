@@ -6,6 +6,7 @@ import { depsState, failureNote, worktreeOf } from '../worktree-deps-state.mjs'
 import { exec, git, isClean } from './exec.mjs'
 
 export const UNIT_SCRIPT = 'test:unit'
+export const UNIT_RAN_IN_FULL = 'all'
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
@@ -56,7 +57,11 @@ export async function whyNotReady(dir, { run = exec } = {}) {
   return null
 }
 
-function notReady(head, failure) {
+export function checksRanInFull() {
+  return { checks: CI_CHECKS.map((c) => c.script), unit: UNIT_RAN_IN_FULL }
+}
+
+export function notReady(head, failure) {
   return {
     ok: false,
     head,

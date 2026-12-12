@@ -78,6 +78,12 @@ test.describe('C2 sidebar scroll: Inbox stays on screen, a workspace head stays 
       .click()
     await startSessionIn(page, 'ws-b')
     await expect.poll(() => pendingAttention(page), { timeout: 25_000 }).toHaveLength(3)
+    const everyTab = await page
+      .locator('.ws .ws-tab')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-tab-id')!))
+    for (const tab of everyTab)
+      await page.evaluate((id) => window.api.terminal.write(id, '/need-approval\r'), tab)
+    await expect(page.locator('.ws .ws-tab.st-approval')).toHaveCount(3, { timeout: 30_000 })
     await page.addStyleTag({ content: SHORT_LIST })
 
     await scrollTo(page, 0)
