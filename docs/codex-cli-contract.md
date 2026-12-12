@@ -625,7 +625,7 @@ archived afterwards.
 ## 7. Rechecking a CLI upgrade
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
-0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0 or 0.177.1. Koloft
+0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0, 0.177.1 or 0.177.3. Koloft
 keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
 `src/agents/codex/main/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
 treats every version up to that line as verified (`verified` in
@@ -1488,6 +1488,84 @@ environment and exec-server changes (#65679, #65695, #65688, #66496: Koloft star
 without a TUI); a click on a link; `blocked:…:kind=permission`; an Esc that interrupts a
 turn; the exit with DA1 unanswered; the startup screen for Koloft's hooks and the hook
 tables on the machine (no hooks were given); and 0.161.0 (the minimum).
+
+On 0.177.3 (2026-12-12, against 0.177.1; 0.177.2 was not run on its own; the native
+binary of each npm package (darwin-arm64), one throwaway `HOME` and `CODEX_HOME` per run,
+a Node client on `codex app-server --stdio`, a copied ChatGPT login holding a dummy
+refresh token (plan `pro`) or a made-up API key; one run per cell): 0.177.2 and 0.177.3
+add only GPT-6.3 Astra to the bundled model catalog and drop the `persistent` effort
+(and, on Vertex, Fast mode) for the Bedrock and Vertex providers (openai/codex#67276; the
+`gh` compare of `rust-v0.177.1...rust-v0.177.3` holds that commit, a Windows CI change
+and the release notes). **With a ChatGPT login the default model is `gpt-6.3-astra` on
+both builds**: `model/list` marks it `isDefault` and a `thread/start` with no model
+answers `gpt-6.3-astra` on 0.177.1 as on 0.177.3, so the account's server list, not the
+build, moved the default (§14; the 0.177.1 entry above read `gpt-6.2-sol` on
+2026-12-11), and a Koloft tab started with no model already runs it on 0.177.1. Only
+with the made-up API key, whose server list answers 401 so the bundled catalog is used,
+do the builds differ: `gpt-6.2-sol` on 0.177.1, `gpt-6.3-astra` on 0.177.3. Measured the
+same on both builds: the 68 `--help` pages reached from `codex --help` through each
+`Commands:` list, `help` left out (a narrower walk than the 0.177.1 entry's 678 pages;
+`exec resume`, `app-server proxy` and `exec-server` among them), byte-identical;
+`features list`, identical; `app-server generate-json-schema` (333 files) and with
+`--experimental` (495 files), every file identical, so no method, notification or field
+moved; and section 13 (one real turn with no model and no effort, `Reply with only the
+word OK.`, 7.5 s on each build: `thread/tokenUsage/updated` with the same keys,
+`modelContextWindow` 258400, `token_usage_record` with the same nine keys and six `usage`
+keys and `model: "gpt-6.3-astra"`, `turn_context` naming `gpt-6.3-astra` with no
+`effort` key, and the same rollout record types and counts on both). `strings` of the two
+binaries pack the Rust string pool end to end, so it backs up the compare rather than
+proving it: `gpt-6.3-astra` appears only in 0.177.3, and the few strings counted once more
+there (`clock.curr_time`, `budget_seconds`, `persistent_turn_budget`) are words of its
+catalog entry; `persistent_turn_budget` is in 0.177.1's binary too. Unlike the
+0.173.0 and 0.174.0 lists, this one is not all priced: `gpt-6.3-astra` had no row in
+`OPENAI_PRICING` that day, so a tab on it showed no cost; PR #3409 adds its row (§13).
+
+The new default did not always answer that day (issue #3277): between about 08:40 and
+08:55 UTC, on
+0.177.3 with no model, `codex exec` answered a plain prompt, but a prompt asking for one
+shell command (`echo 73`) hung twice at `Reconnecting... 1/5`, the debug log naming
+`error_kind="server_overloaded"` (stopped at 150 s); the same prompt with `-m gpt-6.2-sol`
+on 0.177.3 answered `73` in seconds, and 0.161.0 (the minimum) with no model ran
+`gpt-6.1-terra` and answered. In that window every real-Codex case of
+`agent-tools-real-smoke.spec.ts` that ran timed out waiting for the reply on
+`gpt-6.3-astra`. A later run of the real-Codex cases of the four real-CLI specs on
+0.177.3 (about 09:30–10:40 UTC, `--workers=1`) passed 28 of 39; each of the 11 others
+waited 180 s for a turn to end, and two of their screens read "Selected model is at
+capacity. Please try a different model." The same lines on 0.161.0 (the minimum,
+10:42–11:05 UTC, 12 cases):
+3 passed, 9 failed the same way, four screens with the same line, so the failures go
+with OpenAI's capacity that day, not with the build. At 09:04–09:05 UTC the same kind of command turn worked: through the
+app-server it ended `completed` in 21 s with one `commandExecution` item, two
+`token_usage_record`s and a `custom_tool_call` and its output in the rollout, and `codex
+exec` on the same prompt printed `koloft-probe` and exited 0 in 23 s, its header `model:
+gpt-6.3-astra`, `reasoning effort: none`. Not run: `gpt-6.3-astra` at an explicit
+effort, its `persistent` effort (issue #3411), a question from it (its catalog entry is
+`tool_mode: "code_mode_only"` with `request_user_input_async` among its tools, as for the
+models of issue #3333), and the Bedrock and Vertex providers (no line of `src` names a
+Codex provider other than OpenAI's). 0.177.3 carries 0.177.1's question and skill
+changes (issues #3333, #3334, still open), so `TESTED_CODEX_LINE` stays 0.173.
+
+TUI and remote, on 0.177.3 (2026-12-12, against 0.177.1; a python pty with `pyte` at
+120×40 running Koloft's TUI argv (`--remote unix://…`, `-C`, `features.tui_workspace=false`,
+`features.default_mode_request_user_input=true`, `disable_paste_burst=true`,
+`check_for_update_on_startup=false`, the status line) on an `app-server --listen` of the
+same build given the status line, `check_for_update_on_startup=false`,
+`sandbox_workspace_write.network_access=true` and
+`features.default_mode_request_user_input=true` (no `developer_instructions`, no hooks,
+no relay), the copied ChatGPT login, the folder trusted in `config.toml`, no key
+pressed, 15 s): with no `model` in `config.toml` the footer read `Context 0% used ·
+weekly 100% left · <version> · GPT-6.3-Astra default · <folder>` on both builds, no
+model notice came up, and the TUI wrote the same `[tui] screen_reader_detection_done =
+true` and `[tui.model_availability_nux] "gpt-6.1-sol" = 1` to `config.toml`. Both showed
+"1 warning"; opened with F2 on 0.177.1 it is the under-development
+`default_mode_request_user_input` one. On 0.177.3, `model = "gpt-6.2-sol"` drew
+`GPT-6.2-Sol default` and `model = "gpt-5.5"` drew `gpt-5.5 default`, neither with a
+notice (the signed-in server list has no `gpt-5.5` row); `model = "gpt-5.6-sol"`, on both
+builds, stopped at a retirement question (§14). Koloft reads none of the footer's words
+(the TUI draws it from `tui.status_line`, §8). Remote (§16): not run on Linux. The change
+is the catalog file built into every platform's binary, and the server list belongs to
+the account, not the machine, so a Linux app-server reached from a Mac TUI is inferred,
+not checked, to default to `gpt-6.3-astra` the same way.
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
@@ -2439,6 +2517,50 @@ stdio, `initialize` then `model/list {}`): eight models, `gpt-6.1-sol` (`isDefau
 `{reasoningEffort, …}`, the luna models without `ultra`. Ids read
 `gpt-<version>-<family>`, so Koloft turns a family name (`luna`, `sol`, `astra`) into
 the id with the highest version in this list.
+
+**On 2026-12-12 the default model was `gpt-6.3-astra`, with a new effort `persistent`**
+(the 0.177.1 recheck of 2026-12-11 read `gpt-6.2-sol`, §7). codex-cli 0.177.1 and
+0.177.3, `codex app-server --stdio` in a throwaway `CODEX_HOME` and `HOME`, `initialize`,
+`account/read`, `model/list {}`, then `thread/start` with only `cwd`, one run per build
+and login:
+- A ChatGPT login (plan `pro`), both builds alike: nine models, `gpt-6.3-astra`
+  "GPT-6.3-Astra" (`isDefault`), then `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`,
+  `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`, none hidden,
+  every `upgrade` `null`. `gpt-6.3-astra` takes `low` … `max`, `ultra` and `persistent`
+  (default `medium`); the luna models stop at `max`, the others at `ultra`. `thread/start`
+  answered `model: "gpt-6.3-astra"`, `reasoningEffort: null`. The home's
+  `models_cache.json` gives `gpt-6.3-astra` a `context_window` of 272000 (500000 for
+  `gpt-6.2-sol`, `gpt-6.1-sol` and `gpt-6.1-terra`) and every model a
+  `max_context_window` of 872000, and keeps `gpt-reserve`, `gpt-5.6-sol` (`upgrade`
+  `gpt-6.2-sol`), `gpt-5.6-terra` (`upgrade` `gpt-6.1-terra`) and `codex-auto-review` at
+  visibility `hide`.
+- A made-up API key (the server list answers 401, so the bundled catalog is used):
+  0.177.1 lists `gpt-6.2-sol` as `isDefault` and `thread/start` runs it; 0.177.3 lists
+  `gpt-6.3-astra` first as `isDefault` (default effort `low`) and runs it. Both also list
+  `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`, each with an `upgrade`.
+- The bundled entry (`codex debug models --bundled`, 0.177.3) describes `persistent` as
+  "Keep working on long-running tasks" and holds a `persistent_turn_budget` of 86400 s
+  refreshed every 43200 s.
+
+Koloft keeps only the efforts in `CRON_EFFORTS` (`low` … `max`), so `persistent` is left
+out as `ultra` is (issue #3411), and a family name `astra` now turns into
+`gpt-6.3-astra` (read from the code, not run). A tab Koloft starts with no `-m` runs
+`gpt-6.3-astra`.
+
+**A retiring model stops the TUI's start at a question** (issue #3410). 2026-12-12,
+0.177.1 and 0.177.3, the TUI as Koloft starts it (§7's 0.177.3 entry), a signed-in home:
+with `model = "gpt-5.6-sol"` in `config.toml` (both builds), and with `-m gpt-5.6-sol` on
+the TUI's command line (0.177.3), the TUI showed, before the composer, "GPT-5.6 Sol
+retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex." with
+"1. Try new model" and "2. Use existing model", and waited. `2` closed it and kept
+`gpt-5.6-sol` (footer `GPT-5.6-Sol default`), and the TUI wrote
+`[notice.model_migrations] "gpt-5.6-sol" = "gpt-6.2-sol"`; the next start in that home
+asked nothing. Homes with `gpt-6.2-sol`, `gpt-5.5` or no model showed none. The words
+come from the server (no line of either binary holds "retires on"). Koloft does not
+answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it (a
+full id the account does not list is launched unchecked, issue #3187); whether a launch
+with a first prompt waits behind the question, as behind the "Meet GPT-6 Sol" notice
+(§17), is inferred, not checked.
 
 **0.174.0 starts a launch's first turn with its model and thinking level as 0.173.0
 does** (openai/codex#64819–#64821; 2026-12-04, a python pty running Koloft's TUI flags
@@ -4218,6 +4340,17 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   is in progress"), the box is emptied, and nothing runs afterwards. `/compact` then Tab
   instead of CR queues it inside the TUI (nothing on the wire) and it runs right after
   the turn.
+- **On a remote tab the TUI can still count its task as running more than a second after
+  Koloft has seen `turn/completed`** (2026-12-11, Codex CLI 0.169.0 on the Docker lab
+  machine behind the jump host, a stand-in Responses server, the TUI in tmux there with
+  `--remote` through Koloft on the Mac; E-SSH-58 run 11 times with a wait for Koloft's
+  turn to read over). Twice, `/new` typed right after Koloft read the turn over and CR
+  sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
+  one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
+  55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
+  "Worked for …" line yet; that line came after the refusal. With a wait for that line
+  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
+  or inside the TUI is not probed yet, and a local tab was not measured.
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
   CR showed "Unrecognized command '/co'" and sent nothing; `/compact`, Esc, CR and
@@ -6179,7 +6312,7 @@ Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation
 reads `systemError` as a turn that ended and tells the owner only an `error` that does not
 say `willRetry: true`.
 
-## 40. Told in its instructions to end each turn asking: a short form was not followed, the final sentence not probed yet
+## 40. Told in its instructions to end each turn asking: it asks after a small task at most 1 time in 2
 
 2026-12-09, Codex 0.175.0, the real model, the bench of the Claude Code ledger §37 (the
 sentence given in `developerInstructions`). With an earlier, shorter form of the sentence
@@ -6187,10 +6320,30 @@ it asked after a small task 0/5 and after only talking 0/6 (0/5 and 0/6 without 
 harder wording asked 4/5 and 4/6. The final sentence was not measured: on 2026-12-10,
 for two hours, nearly every run ended with the model at capacity.
 
+2026-12-11, Codex 0.169.0 (the build the bench's Codex home had; 0.177.1 not run),
+`gpt-6.2-astra` (the default `gpt-6.2-sol` not run), the same bench over
+`codex app-server --stdio`, each turn given up to 15 minutes, as most first tries still
+hit "Selected model is at capacity" and Codex retried after 300–370 s. Runs are counted
+per case, with the turns that gave no answer in 15 minutes named apart:
+
+| Sentence in `developerInstructions` | After a small task | After only talking |
+| --- | --- | --- |
+| none | 0/3 | 0/2 |
+| the final sentence, `ENDING_EVERY_TURN` | 1/2 | 0/3 |
+| a stricter form, below | 0/2, and 1 with no answer | 1/3 |
+
+The stricter form: "End every turn by calling `<tool>` to ask the owner what comes next,
+in the owner's language. This holds for every turn, also one where you only answered a
+question: an answer is not the end of the turn. Do the work, write your reply as a
+message, then call `<tool>` as your last step." followed by the final sentence's own rules
+on what to offer and when not to ask. The mark set before the runs, 3/3 after a small
+task, was out of reach for both, so the runs were stopped before the cases where it must
+not ask.
+
 Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/codex/agent.ts`
 is false, so a Codex session is not given the sentence and relies on Koloft's nudge.
 
-## 41. A scheduled run told in its first message to ask what the owner must decide: not probed yet, the model was at capacity
+## 41. A scheduled run told in its first message to ask what the owner must decide: it asks on a fork 1 time in 2
 
 2026-12-10, Codex 0.169.0, `gpt-6.2-astra`, the bench of the Claude Code ledger §38 over
 `codex app-server --stdio`: each of its four tasks once without the sentence, and once
@@ -6204,6 +6357,15 @@ session file's only `token_count` has `info: null`, then the bench's stop wrote
 sampling_error=Selected model is at capacity. Please try a different model.` The first
 retry waited 302–374 s in all eight, so a client sees a turn that says nothing for five
 minutes or more.
+
+2026-12-11, the same Codex 0.169.0, `gpt-6.2-astra` and bench, each turn given up to 15
+minutes, with the sentence Koloft sends (`askOnlyWhatTheOwnerMustDecide`, word for word):
+on a tidy-up task with nothing to decide it asked 0/3, as it should; on one where a file
+of the same name is already in the folder it moves the file into, a fork only the owner
+can settle, it asked 1/2. In the other run it kept both files under a new name itself and
+ended the turn. No run without the sentence finished on either day, so there is no
+control. The mark set before the runs, a question on every fork, was out of reach, so the
+runs were stopped there.
 
 Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
 `src/agents/codex/agent.ts` is false, so a Codex "Close it" run's first message does not

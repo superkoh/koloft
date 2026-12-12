@@ -4811,3 +4811,60 @@ Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC
 
 Koloft dependents: the script that stops a Claude Code background command
 (`src/agents/claude/main/stopShell.ts`) runs on the Mac and over SSH.
+
+## §85 The test app leaks WindowServer ports; running it in a macOS VM
+
+- **Each launch of the e2e test app leaves about 3 ports in WindowServer, freed only at
+  logout.** macOS 27.2, Electron 43.9.1: over one evening about 1,900 test-app launches
+  grew WindowServer's port count by about 5,700, while hours with no test launch grew it
+  by 6 to 20. When WindowServer reaches its port limit (305,834 on that Mac) macOS kills
+  it with an `EXC_RESOURCE` port report, and the login session ends. (2026-12-10, a
+  per-minute `top -l 1 -pid <WindowServer> -stats ports` against the list of processes
+  connected to WindowServer; the kill read from launchd's log and the crash report.)
+- **In a tart macOS VM the leak lands in the VM's own WindowServer.** While about 420
+  tests ran in a VM, the host's WindowServer stayed within 27 ports; the VM's grew about
+  2-3.5 per launch, and a VM that shuts down starts from zero. (2026-12-10/11, tart 2.x,
+  guest `ghcr.io/cirruslabs/macos-golden-gate-vanilla` = macOS 27.2 26B123, counted
+  before and after each batch in the guest.)
+- **The guest's video driver leaks one object per Electron GPU process, and at 1,024
+  every GPU-process exit stalls about 14 s.** Each Electron GPU helper opens an
+  `AppleVideoToolboxParavirtualizationUserClient` that is not freed when it exits
+  (`ioclasscount` grew 1 per launch); every launch took about 1.9 s while the count was
+  1,023 or less and 15.3-15.4 s from 1,024 on, the time spent waiting for the GPU helper
+  to exit (kernel log: "stalling for detach from
+  AppleVideoToolboxParavirtualizationDriver"). `--disable-accelerated-video-decode` stops
+  the leak (40 launches, count unchanged); `--disable-accelerated-video-encode` alone does
+  not (40 launches, +40); GPU compositing stays on. A full e2e suite with the decode
+  switch kept the count at 3 from start to end. (2026-12-11, the same guest, Electron
+  43.9.1, a minimal hidden-window app and then the e2e suite.)
+- **At most two macOS VMs run at once on one Mac.** A third `tart run` fails with "The
+  number of VMs exceeds the system limit". (2026-12-11, three VMs started together.)
+- **The guest cannot run Docker** (`kern.hv_support` is 0, so no VM inside it), and a
+  container on the host's Docker could not open a connection to the guest, though the
+  guest could reach the container. (2026-12-11, read with `sysctl` in the guest; three
+  directions each tried once.)
+- **What the guest needs before the e2e suite passes there.** No git until the Command
+  Line Tools are installed (`softwareupdate -i` with the label `softwareupdate -l` lists,
+  about 80 s). A 1024×768 screen is too short for some windows the suite sizes; 1920×1200
+  (`tart set --display`) is enough. A `TMPDIR` shorter than the user's
+  `getconf DARWIN_USER_TEMP_DIR` changes where a terminal line wraps, and one spec then
+  misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
+  `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
+  `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **A shared file the host replaces stays "No such file" in the guest.** Once the guest
+  has looked a path up, a host-side delete-and-write of that name (`npm run build`
+  rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
+  the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
+  starts blank: after one build, 175 of the 187 files under `out/` could not be opened,
+  and every test failed at `waitBooted`. New names show at once. `purge` does not clear
+  it. `kern.namecache_disabled=1` hides it, but setting it back to 0 brings the stale
+  names back, and leaving it at 1 makes a spec file take about 1.9 times as long (2.4 →
+  4.5 minutes). Unmounting and mounting the share again (`umount -f`, then
+  `mount_virtiofs com.apple.virtio-fs.automount`) clears it, but breaks anything reading
+  the share at the time; mounting the same tag a second time fails with "Resource busy".
+  Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
+  about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
+  tart 2.43.0.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
+the launch switches in `test/e2e/helpers/env.ts`.
