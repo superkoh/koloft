@@ -785,6 +785,21 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
     expect(edges.some((e) => e.next === 'working')).toBe(false)
   }, 12_000)
 
+  it('an Esc on a question lands waiting though the question leaves the screen just after the interrupt is written', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabI9', cwd, initialLines(cwd))
+    tracker.setStatus('tabI9', 'working')
+    runtimeOf(tracker).showDialog('tabI9', true)
+    expect(status(tracker, 'tabI9')).toBe('approval')
+    const escAt = Date.now()
+    await sleep(10)
+    runtimeOf(tracker).showDialog('tabI9', false)
+
+    appendJsonl(file, [interruptRec(cwd, escAt, true)])
+    await waitFor(tracker, (s) => s.tabId === 'tabI9' && s.status === 'waiting', 8000)
+  }, 12_000)
+
   it('an interrupt with live background tasks holds working until the drain', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()

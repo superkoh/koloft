@@ -1703,9 +1703,9 @@ export class SessionTracker extends EventEmitter<{
     const s = t.info.status
     if (s !== 'working' && s !== 'approval') return
     const tabId = t.info.tabId
-    if (this.runtime.statusSince(tabId) > t.lastInterruptTs) return
+    if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
     await this.refreshProcs(t, true)
-    if (this.tracked.get(tabId) !== t || this.runtime.statusSince(tabId) > t.lastInterruptTs) return
+    if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
