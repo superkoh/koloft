@@ -223,6 +223,10 @@ export type PullPhase = 'idle' | 'pulling' | 'failed'
 
 export type PrimaryKind = 'start' | 'pull' | 'pulling'
 
+export function lineWithMachine(line: FreshLineState, machineAway: boolean): FreshLineState {
+  return machineAway && line === 'stale-pullable' ? 'machine-away' : line
+}
+
 export function primaryKind(line: FreshLineState, phase: PullPhase): PrimaryKind {
   if (phase === 'pulling') return 'pulling'
   if (phase === 'failed') return 'start'
@@ -269,7 +273,8 @@ function blockedReason(f: WorkspaceFreshness): string {
 export function freshLineCopy(
   line: FreshLineState,
   f: WorkspaceFreshness,
-  now: number
+  now: number,
+  machine?: string
 ): { strong: string; rest: string } | null {
   const age = f.fetchedAt === null ? null : ageLabel(f.fetchedAt, now)
   const behind = `${f.branch} is ${commits(f.behind)} behind ${f.defRef}`
@@ -297,6 +302,14 @@ export function freshLineCopy(
       rest: `${
         age ? ` (last fetch ${age})` : ' (never fetched)'
       } — can't reach origin. Start uses the current HEAD.`
+    }
+  }
+  if (line === 'machine-away') {
+    return {
+      strong: behind,
+      rest: `${
+        age ? ` (last fetch ${age})` : ' (never fetched)'
+      } — ${machine} is not connected. Start uses the current HEAD.`
     }
   }
   return null

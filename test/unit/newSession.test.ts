@@ -4,6 +4,7 @@ import {
   freshLineCopy,
   isDimmed,
   itemAim,
+  lineWithMachine,
   moveHot,
   pendingLaunch,
   pendingWorktree,
@@ -105,7 +106,7 @@ describe('primaryKind / primaryLabel (D6 button morph)', () => {
     expect(primaryLabel('pull')).toBe('Pull & Start')
   })
 
-  it.each<FreshLineState>(['hidden', 'checking', 'ok', 'stale-blocked', 'offline'])(
+  it.each<FreshLineState>(['hidden', 'checking', 'ok', 'stale-blocked', 'offline', 'machine-away'])(
     'stays plain Start on %s',
     (line) => {
       expect(primaryKind(line, 'idle')).toBe('start')
@@ -120,6 +121,13 @@ describe('primaryKind / primaryLabel (D6 button morph)', () => {
 
   it('never re-offers the pull after a failure — the brake is Start (D6)', () => {
     expect(primaryKind('stale-pullable', 'failed')).toBe('start')
+  })
+
+  it('never offers the pull while the remote machine is not connected, and leaves a local or connected workspace pullable', () => {
+    expect(primaryKind(lineWithMachine('stale-pullable', true), 'idle')).toBe('start')
+    expect(lineWithMachine('stale-pullable', false)).toBe('stale-pullable')
+    expect(lineWithMachine('stale-blocked', true)).toBe('stale-blocked')
+    expect(lineWithMachine('offline', true)).toBe('offline')
   })
 })
 
@@ -193,6 +201,15 @@ describe('freshLineCopy (M4 wording)', () => {
     ).toEqual({
       strong: 'main is 3 commits behind origin/main',
       rest: " (last fetch 1 h ago) — can't reach origin. Start uses the current HEAD."
+    })
+  })
+
+  it('names the machine that is not connected, dated by its last successful fetch', () => {
+    expect(
+      freshLineCopy('machine-away', fresh({ fetchedAt: NOW - 60 * MIN }), NOW, 'devbox')
+    ).toEqual({
+      strong: 'main is 3 commits behind origin/main',
+      rest: ' (last fetch 1 h ago) — devbox is not connected. Start uses the current HEAD.'
     })
   })
 

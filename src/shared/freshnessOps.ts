@@ -31,7 +31,7 @@ export function pullToast(wsPath: string, branch: string, s: WorkspacePullSummar
 }
 
 export type FreshLineState =
-  'hidden' | 'checking' | 'ok' | 'stale-pullable' | 'stale-blocked' | 'offline'
+  'hidden' | 'checking' | 'ok' | 'stale-pullable' | 'stale-blocked' | 'offline' | 'machine-away'
 
 export function freshLineState(
   f: WorkspaceFreshness | null | undefined,
