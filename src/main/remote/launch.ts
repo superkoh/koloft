@@ -438,6 +438,8 @@ export function resizeStandInCmd(tabId: string, cols: number, rows: number): str
   )
 }
 
+export const LEFT_TO_ANOTHER_TAB = 'left-to-another-tab '
+
 // ADR-0044
 export function killSessionCmd(
   tmuxName: string,
@@ -446,19 +448,23 @@ export function killSessionCmd(
 ): string {
   const names = nameIfARenameLandedFirst ? [tmuxName, nameIfARenameLandedFirst] : [tmuxName]
   assertSafeNames(...names)
-  const tries = names.map(
-    (name) => `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
-  )
-  if (tabWhoseNameFileToTryLast)
-    tries.push(
-      `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
-      `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
-      `n="$(cat "$f.tmux" 2>/dev/null)"`,
-      `case "$n" in k-?*) ;; *) continue ;; esac`,
-      `${anotherTabsSession('$n', '"$1"')} && continue`,
-      `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
-      'done'
-    )
+  const kill = (name: string): string =>
+    `tmux -L koloft kill-session -t ${name} 2>/dev/null && { printf %s ${name}; exit 0; }`
+  const tries = tabWhoseNameFileToTryLast
+    ? [
+        `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
+        ...names.map(
+          (name) =>
+            `if ${anotherTabsSession(name, '"$1"')}; then printf '${LEFT_TO_ANOTHER_TAB}%s\\n' ${name}; else ${kill(name)}; fi`
+        ),
+        `for f in "${REMOTE_TABS_DIR}/$b" "${remoteTabPath('$1')}"; do`,
+        `n="$(cat "$f.tmux" 2>/dev/null)"`,
+        `case "$n" in k-?*) ;; *) continue ;; esac`,
+        `${anotherTabsSession('$n', '"$1"')} && continue`,
+        `tmux -L koloft kill-session -t "$n" 2>/dev/null && { printf %s "$n"; exit 0; }`,
+        'done'
+      ]
+    : names.map(kill)
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),
     tabWhoseNameFileToTryLast ? [tabWhoseNameFileToTryLast] : []

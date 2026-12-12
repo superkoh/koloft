@@ -34,6 +34,7 @@ import { parseLeftRight, type FreshnessRunner, type GitSnapshot } from '../gitFr
 import { FINGERPRINT, remoteAnswerCommand } from '../remote/install'
 import {
   killSessionCmd,
+  LEFT_TO_ANOTHER_TAB,
   renameSessionCmd,
   resizeStandInCmd,
   launchLine,
@@ -930,7 +931,14 @@ export class SshHost implements Host, Machine {
     const kill = this.deps.run(killSessionCmd(tmuxName, renamingTo, tabId)).then((r) => {
       for (const name of namesItMayHave) if (this.kills.get(name) === kill) this.kills.delete(name)
       if (!sshLinkBroke(r)) {
-        const killedOnTheMachine = sessionIdOfTmux(r.stdout.toString().trim())
+        const answer = r.stdout.toString().trim().split('\n')
+        for (const line of answer) {
+          const left = line.startsWith(LEFT_TO_ANOTHER_TAB)
+            ? sessionIdOfTmux(line.slice(LEFT_TO_ANOTHER_TAB.length))
+            : null
+          if (left) this.killedSessions.delete(left)
+        }
+        const killedOnTheMachine = sessionIdOfTmux(answer.at(-1) ?? '')
         if (killedOnTheMachine) this.killedSessions.add(killedOnTheMachine)
         return undefined
       }
