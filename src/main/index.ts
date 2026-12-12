@@ -200,7 +200,7 @@ import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
 import { extOf } from '@shared/preview'
-import { parkedItemName } from '@shared/backgroundItem'
+import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
   aPageOnTheMachineAsks,
@@ -461,7 +461,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, shownAskKindOf } = askWiring({
+const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -936,9 +936,9 @@ function followItsAsk(tabId: string): void {
 }
 function whetherItAsksTheQuestionOfANudge(tabId: string): boolean | undefined {
   if (runtime.statusOf(tabId) !== 'approval') return false
-  const shown = shownAskKindOf(tabId)
+  const shown = askOnScreenOf(tabId)
   if (!shown) return undefined
-  return shown === 'questions' ? nudge.asksForANudge(tabId) : false
+  return nudge.dialogShows(tabId, shown)
 }
 async function closeTheQuestionOfANudge(
   tabId: string,
@@ -953,7 +953,7 @@ async function closeTheQuestionOfANudge(
 function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
-    shownAskKindOf(tabId) === 'questions' &&
+    askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
@@ -3350,7 +3350,7 @@ app.whenReady().then(() => {
       if (!parked.length) return []
       const sessionId = sessionOfTab(tabId)?.sessionId
       if (!sessionId || leftBehind(sessionId)) return []
-      return parked.map(parkedItemName)
+      return parked.map(waitedOnItemName)
     },
     whatIsLeft: whatClosingTheRunWouldLose,
     sessionsItStartedOpen: sessionsTheRunStartedStillOpen,

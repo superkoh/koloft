@@ -17,8 +17,8 @@ import type { PromptState } from '@core/prompt'
 import {
   butlerLinesGained,
   butlerRole,
-  factGivesLinesWhile,
   linesCameNews,
+  linesGoneNews,
   ownerInstructionsPart
 } from '../prompts/role'
 import { conductorFolder } from './folder'
@@ -326,9 +326,8 @@ export class Butler {
     const { name } = this.d.butler()
     const agent = identityOf(key)!.backendId
     const factsGained = now.facts.filter((fact) => !was.facts.includes(fact))
-    const factsDropped = was.facts.filter(
-      (fact) => !now.facts.includes(fact) && !factGivesLinesWhile(name, agent, fact, now.on)
-    )
+    const factsDropped = was.facts.filter((fact) => !now.facts.includes(fact))
+    const linesGone = butlerLinesGained(name, agent, now, { on: now.on, facts: was.facts })
     const untoldNews = this.d.news.filter(
       ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
     )
@@ -342,7 +341,8 @@ export class Butler {
         ? [this.d.pluginsNews(changed, lines)]
         : lines.length > 0
           ? [linesCameNews(lines)]
-          : [])
+          : []),
+      ...(linesGone.length > 0 ? [linesGoneNews(linesGone)] : [])
     ]
     const factsChange = { gained: factsGained, dropped: factsDropped }
     if (seen?.facts && parts.length === 0 && factsGained.length === 0 && factsDropped.length === 0)
