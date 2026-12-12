@@ -1040,13 +1040,37 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     expect(posts.map((p) => p.text)).toEqual(['Hello.'])
   })
 
-  it('a quiet notice lost with no sign makes at most the next turn quiet, and the turn after that is not', async () => {
+  it('a quiet notice lost with no sign makes at most the next two turns quiet, and the turn after them is not', async () => {
     const { relay, handOver, conductor } = setup()
     await handOver.tell(conductor, 'NOTICE lost', relay.quietMarks())
     relay.turnStarted(TAB)
     relay.turnEnded(TAB, turn('Hello.', '[Discord] hi'))
     relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('Hello again.', '[Discord] hi again'))
+    relay.turnStarted(TAB)
     expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('a turn started by words Koloft did not hand over, while a quiet notice waits, leaves the notice’s own turn after it quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE behind a report', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('Noted.', '[Koloft] fix-login reports back'))
+    expect(posts.map((p) => p.text)).toEqual(['Noted.'])
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('two quiet notices taken one after the other while the first turn still shows as working keep the second turn quiet after the first one’s late end', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    status = 'working'
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'), false, true)
+    expect(relay.quietTurn(TAB)).toBe(true)
   })
 
   it('two quiet notices the agent takes as one line in one turn are both used up, so the owner’s next turn is not quiet', async () => {

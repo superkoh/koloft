@@ -1903,7 +1903,11 @@ const sessionDeps: SessionVerbDeps = {
       discordRelay.say(channelId, `⚠ ${text}`)
     else sendToRenderer(CH.toast.show, text)
     if (callerChannel)
-      void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`, discordRelay?.plainMarks())
+      void handOver?.tell(
+        butlerRecipient(),
+        `[Koloft] ${text}`,
+        discordOn() ? discordRelay?.plainMarks() : undefined
+      )
   },
   command: async (callerTab, target, text, tellCaller) =>
     target.overseer && discordBinding?.channelOfTab(callerTab) && discordRelay?.reaches(callerTab)
@@ -3026,7 +3030,11 @@ app.whenReady().then(() => {
     rowsChanged: () => workspaceMgr?.refresh(),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
-      (await handOver?.tell(butlerRecipient(), text, discordRelay?.quietMarks())) ?? false,
+      (await handOver?.tell(
+        butlerRecipient(),
+        text,
+        discordOn() ? discordRelay?.quietMarks() : undefined
+      )) ?? false,
     news: [TODO_NEWS, GUIDE_MOVED_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(
@@ -4014,7 +4022,11 @@ async function leftOnceRemovalsEnd(
 function tellTheOwner(text: string): void {
   sendToRenderer(CH.toast.show, text)
   if (handOver && ownerAway())
-    void handOver.tell(butlerRecipient(), `[Koloft] ${text}`, discordRelay?.plainMarks())
+    void handOver.tell(
+      butlerRecipient(),
+      `[Koloft] ${text}`,
+      discordOn() ? discordRelay?.plainMarks() : undefined
+    )
 }
 
 async function closeSessionFully(

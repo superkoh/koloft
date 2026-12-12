@@ -118,11 +118,12 @@ function failedTurnDiscordText(turn: Turn): string {
 interface Typed {
   quiet: boolean
   said: string
+  putBackOnce?: boolean
 }
 
 interface RunningTurn {
-  quiet: boolean
   took: Typed[]
+  joinedByWordsNotHandedOver: boolean
 }
 
 function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
@@ -384,7 +385,13 @@ export class DiscordRelay {
   }
 
   quietTurn(tab: string): boolean {
-    return this.running.get(tab)?.quiet ?? false
+    const run = this.running.get(tab)
+    return (
+      !!run &&
+      !run.joinedByWordsNotHandedOver &&
+      run.took.length > 0 &&
+      run.took.every((t) => t.quiet)
+    )
   }
 
   turnStarted(tab: string): void {
@@ -393,9 +400,13 @@ export class DiscordRelay {
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
     const run = before === 'working' ? this.running.get(tab) : undefined
-    if (!run) return void this.running.set(tab, { quiet: !!next?.quiet, took: next ? [next] : [] })
+    if (!run)
+      return void this.running.set(tab, {
+        took: next ? [next] : [],
+        joinedByWordsNotHandedOver: !next
+      })
     if (next) run.took.push(next)
-    if (!next?.quiet) run.quiet = false
+    else run.joinedByWordsNotHandedOver = true
   }
 
   startedOver(tab: string): void {
@@ -407,11 +418,17 @@ export class DiscordRelay {
     const run = this.running.get(tab)
     const waiting = this.typedNotStarted.get(tab) ?? []
     const taken = typedIn(turn, [...(run?.took ?? []), ...waiting])
-    const anEarlierTurn =
-      endedAfterTheNextBegan && !!run?.took.length && !run.took.some((t) => taken.has(t))
-    if (!anEarlierTurn) this.running.delete(tab)
+    const left = run?.took.filter((t) => !taken.has(t)) ?? []
     const lastTaken = waiting.findLastIndex((t) => taken.has(t))
-    this.typedNotStarted.set(tab, waiting.slice(lastTaken + 1))
+    const stillWaiting = waiting.slice(lastTaken + 1)
+    if (run && endedAfterTheNextBegan && left.length) {
+      run.took = left
+      return void this.typedNotStarted.set(tab, stillWaiting)
+    }
+    this.running.delete(tab)
+    const putBack = left.filter((t) => !t.putBackOnce)
+    for (const t of putBack) t.putBackOnce = true
+    this.typedNotStarted.set(tab, [...putBack, ...stillWaiting])
   }
 
   private async textOf(m: DiscordMessage): Promise<string> {
