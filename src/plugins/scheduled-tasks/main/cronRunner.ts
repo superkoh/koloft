@@ -586,12 +586,17 @@ export class CronRunner {
   }
 
   private skippedForRunsStillWaiting(job: CronJob, dueAt: number, manual: boolean): boolean {
-    const waiting = [...this.live.values()].filter(
+    const waitingRuns = [...this.live.values()].filter(
       (r) => r.jobId === job.id && r.closing === 'after-parked-work'
-    ).length
+    )
+    const waiting = waitingRuns.length
     if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
     const newest = job.history[0]
-    if (newest?.state === 'skipped' && newest.runsStillWaiting) {
+    if (
+      newest?.state === 'skipped' &&
+      newest.runsStillWaiting &&
+      waitingRuns.every((r) => newest.dueAt >= r.dueAt)
+    ) {
       newest.count = (newest.count ?? 1) + 1
       newest.until = dueAt
       newest.runsStillWaiting = waiting
