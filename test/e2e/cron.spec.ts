@@ -1307,35 +1307,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  test('a run in a workspace that is not a git repo ran in the workspace folder itself, and its row keeps the clock mark once you close its tab', async ({
-    env
-  }) => {
-    test.setTimeout(180_000)
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await page.waitForLoadState('domcontentloaded')
-      await waitBooted(page)
-
-      const dlg = await openCron(page, 'ws-a')
-      await createJob(page, dlg, { name: 'Nightly report', task: '/daily-report' })
-      await clickRunNow(page, 'Nightly report')
-      const call = await waitNewCall(env, 0)
-      expect(worktreeOf(call)).toBe('')
-
-      const row = wsRows(page, 'ws-a')
-      await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Nightly report', row)
-      await closeCron(page)
-      await row.click()
-      await expect(row).toHaveClass(/\bactive\b/)
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
-      await expect(row.locator('.ws-tab-cron')).toHaveCount(1)
-    } finally {
-      await app.close().catch(() => {})
-    }
-  })
-
   test('a job named Session never takes for its own the session-… folder ⌘P made for you: your row has no clock mark, and closing your tab, then a run of the job, leaves your folder, the ignored file in it and its branch', async ({
     env
   }) => {
@@ -2209,6 +2180,49 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await expect(row).toHaveClass(/\bactive\b/)
         await sendShortcut(app, 'shortcut:close-tab')
         await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+  const RUNS_IN_A_FOLDER_THAT_IS_NOT_A_REPO: {
+    agent?: NonNullable<JobSpec['agent']>
+    setUp: (env: E2EEnv) => void
+  }[] = [
+    { setUp: () => {} },
+    { agent: 'Antigravity', setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree }
+  ]
+  for (const { agent, setUp } of RUNS_IN_A_FOLDER_THAT_IS_NOT_A_REPO) {
+    test(`in ${agent ?? 'Claude'}: a run in a workspace that is not a git repo keeps the clock mark on its row once you close its tab`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      setUp(env)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const dlg = await openCron(page, 'ws-a')
+        await createJob(page, dlg, { agent, name: 'Nightly report', task: 'look around' })
+        await clickRunNow(page, 'Nightly report')
+        await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(
+          page,
+          'Nightly report',
+          cronRows(page, 'ws-a')
+        )
+        const row = wsRows(page, 'ws-a')
+        await expect(row).toHaveCount(1)
+        await closeCron(page)
+        await row.click()
+        await expect(row).toHaveClass(/\bactive\b/)
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        await openCron(page, 'ws-a')
+        await expect
+          .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
+          .toBe('Closed by you')
+        await closeCron(page)
+        await expect(row.locator('.ws-tab-cron')).toHaveCount(1)
       } finally {
         await quitAndClose(app)
       }
