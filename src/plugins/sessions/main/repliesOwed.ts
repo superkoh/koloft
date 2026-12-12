@@ -4,8 +4,7 @@ export interface OwedToSession {
 }
 
 interface OwedSessionEntry extends OwedToSession {
-  started?: boolean
-  stopped?: boolean
+  waiting: boolean
 }
 
 export type ReplyListener = (reply: string) => void
@@ -24,12 +23,16 @@ export class RepliesOwed {
   }
 
   owesSession(tab: string, sessionId: string): boolean {
+    return this.toSessions.get(tab)?.owner === sessionId
+  }
+
+  waitsOnSession(tab: string, sessionId: string): boolean {
     const owed = this.toSessions.get(tab)
-    return !!owed && !owed.stopped && owed.owner === sessionId
+    return !!owed && owed.waiting && owed.owner === sessionId
   }
 
   oweSession(tab: string, owed: OwedToSession): void {
-    this.toSessions.set(tab, { ...owed })
+    this.toSessions.set(tab, { ...owed, waiting: true })
   }
 
   forgetSession(tab: string): void {
@@ -47,7 +50,7 @@ export class RepliesOwed {
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
     const before = this.toSessions.get(tab)
-    const entry: OwedSessionEntry | undefined = owed ? { ...owed } : undefined
+    const entry: OwedSessionEntry | undefined = owed ? { ...owed, waiting: true } : undefined
     if (entry) this.toSessions.set(tab, entry)
     const takeBack = (): void => {
       if (!entry || this.toSessions.get(tab) !== entry) return
@@ -66,14 +69,12 @@ export class RepliesOwed {
 
   turnStopped(tab: string): void {
     const owed = this.toSessions.get(tab)
-    if (owed && (owed.asked === undefined || owed.started)) owed.stopped = true
+    if (owed && owed.asked === undefined) owed.waiting = false
   }
 
-  turnStarted(tab: string): void {
+  stopWaiting(tab: string): void {
     const owed = this.toSessions.get(tab)
-    if (!owed) return
-    if (owed.stopped) this.toSessions.delete(tab)
-    else if (owed.asked !== undefined) owed.started = true
+    if (owed) owed.waiting = false
   }
 
   turnEnded(tab: string, turn: EndedTurn, payOwner: (owner: string) => boolean): boolean {

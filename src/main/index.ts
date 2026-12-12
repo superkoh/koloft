@@ -845,7 +845,7 @@ function sleepTab(tabId: string): void {
   if (!s?.sessionId) return killTabFromMain(tabId)
   sleepers.add(tabId, openTabOf(s))
   attention.sleepsAsking(tabId)
-  sessionCommand.tabSlept(tabId)
+  sessionCommand.stopWaiting(tabId)
   sendToRenderer(CH.tab.slept, tabId)
   void stopTabProcess(tabId)
   tabLifecycle.emit('slept')

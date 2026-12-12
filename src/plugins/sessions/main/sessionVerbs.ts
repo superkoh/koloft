@@ -995,7 +995,6 @@ export function sessionVerb(
   verb: AgentVerb
   turnEnded(tabId: string, turn: Turn): boolean
   turnStopped(tabId: string): void
-  turnStarted(tabId: string): void
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
@@ -1007,7 +1006,7 @@ export function sessionVerb(
   sentItself(toTabId: string, fromSessionId: string): void
   startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
   tabMoved(oldTabId: string, newTabId: string): void
-  tabSlept(tabId: string): void
+  stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
   sendFrom(sender: string, ref: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
@@ -1226,7 +1225,8 @@ export function sessionVerb(
         (s) =>
           s.alive &&
           (s.status === 'working' || s.status === 'approval') &&
-          (repliesOwed.owesSession(s.tabId, sessionId) || !!messagedBy.get(s.tabId)?.has(sessionId))
+          (repliesOwed.waitsOnSession(s.tabId, sessionId) ||
+            !!messagedBy.get(s.tabId)?.has(sessionId))
       )
 
   const turnStopped = (tabId: string): void => {
@@ -1234,8 +1234,9 @@ export function sessionVerb(
     repliesOwed.turnStopped(tabId)
   }
 
-  const turnStarted = (tabId: string): void => {
-    repliesOwed.turnStarted(tabId)
+  const stopWaiting = (tabId: string): void => {
+    messagedBy.delete(tabId)
+    repliesOwed.stopWaiting(tabId)
   }
 
   const turnEnded = (tabId: string, turn: Turn): boolean => {
@@ -1690,7 +1691,6 @@ export function sessionVerb(
     verb,
     turnEnded,
     turnStopped,
-    turnStarted,
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     aMessageIsOnItsWay: (tabId) => onItsWay.has(tabId),
     waitsOnAnother,
@@ -1702,10 +1702,7 @@ export function sessionVerb(
     sentItself,
     startHelper,
     tabMoved,
-    tabSlept: (tabId) => {
-      repliesOwed.forget(tabId)
-      messagedBy.delete(tabId)
-    },
+    stopWaiting,
     tabClosed: (tabId) => {
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)

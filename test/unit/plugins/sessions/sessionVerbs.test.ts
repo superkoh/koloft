@@ -135,8 +135,7 @@ function harness(
   verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
   turnEnded: (tabId: string, reply: string, said?: string) => boolean
   turnStopped: (tabId: string) => void
-  turnStarted: (tabId: string) => void
-  tabSlept: (tabId: string) => void
+  stopWaiting: (tabId: string) => void
   owesItsReply: (tabId: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
@@ -331,8 +330,7 @@ function harness(
         at: 1
       }),
     turnStopped: inner.turnStopped,
-    turnStarted: inner.turnStarted,
-    tabSlept: inner.tabSlept,
+    stopWaiting: inner.stopWaiting,
     owesItsReply: inner.owesItsReply,
     waitsOnAnother: inner.waitsOnAnother,
     turnIsItsStarters: inner.turnIsItsStarters,
@@ -1147,7 +1145,7 @@ describe('koloft session send', () => {
     expect((await h.verb(['send', 'cx', 'Run', 'again'], from('me'))).exit).toBe(0)
     expect(h.waitsOnAnother(me)).toBe(true)
     cx.alive = false
-    h.tabSlept('cx')
+    h.stopWaiting('cx')
     cx.tabId = 'cx-woken'
     h.moveTab('cx', 'cx-woken')
     cx.alive = true
@@ -1155,7 +1153,7 @@ describe('koloft session send', () => {
     expect(h.waitsOnAnother(me)).toBe(false)
   })
 
-  it('a reply owed to a caller is cleared for later work once the target stops without a normal turn end or sleeps, while normal and queued-turn replies still land', async () => {
+  it('stopping or sleeping clears waiting without losing reply delivery, queued turns, Inbox listeners, or the guard against double-reporting a helper', async () => {
     const all = [
       session('butler', 'claude', {
         sessionId: 'cond-id',
@@ -1167,6 +1165,11 @@ describe('koloft session send', () => {
         sessionId: `codex:local:${CODEX_THREAD}`,
         nativeSessionId: CODEX_THREAD,
         title: 'docs-links',
+        status: 'working'
+      }),
+      session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'helper',
         status: 'working'
       })
     ]
@@ -1193,7 +1196,8 @@ describe('koloft session send', () => {
               nativeSessionId: CODEX_THREAD,
               title: 'docs-links',
               running: true
-            })
+            }),
+            row('new-id', { title: 'helper', running: true })
           ]
         ]
       ])
@@ -1203,38 +1207,46 @@ describe('koloft session send', () => {
     await h.verb(['send', 'fix-login', 'first task'], from('butler'))
     expect(h.waitsOnAnother('cond-id')).toBe(true)
     h.turnStopped('fix')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
     expect(h.owesItsReply('fix')).toBe(true)
     expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(1))
 
-    await h.verb(['send', 'fix-login', 'cut short'], from('butler'))
-    expect(h.waitsOnAnother('cond-id')).toBe(true)
-    h.turnStopped('fix')
-    h.turnStarted('fix')
-    expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.owesItsReply('fix')).toBe(false)
-    expect(h.turnEnded('fix', 'Unrelated next turn.')).toBe(false)
-    expect(toButler()).toHaveLength(1)
-
-    await h.verb(['send', CODEX_THREAD, 'queued task'], from('butler'))
+    await h.verb(['send', CODEX_THREAD, 'first queued'], from('butler'))
+    await h.verb(['send', CODEX_THREAD, 'second queued'], from('butler'))
     h.turnStopped('cx')
     expect(h.waitsOnAnother('cond-id')).toBe(true)
-    h.turnStarted('cx')
-    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of earlier turn.', ownerSays('first queued'))).toBe(false)
     h.turnStopped('cx')
-    h.turnStarted('cx')
-    expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.turnEnded('cx', 'Unrelated codex turn.', ownerSays('queued task'))).toBe(false)
-    expect(toButler()).toHaveLength(1)
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of second queued.', ownerSays('second queued'))).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
 
+    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'help'], from('butler'))
+    h.startedSessions.bound('new-tab', 'new-id')
+    h.sentItself('butler', 'new-id')
+    h.turnStopped('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Closing words after SendMessage.')).toBe(false)
+    expect(toButler()).toHaveLength(2)
+
+    const listenerReplies: string[] = []
+    await h.startForReply(undefined, { task: 'card work', workspace: WS }, 'default', (r) =>
+      listenerReplies.push(r)
+    )
     await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
     expect(h.waitsOnAnother('cond-id')).toBe(true)
-    h.tabSlept('fix')
+    h.stopWaiting('fix')
+    h.stopWaiting('new-tab')
     all[1].tabId = 'fix-woken'
+    all[3].tabId = 'new-woken'
     h.moveTab('fix', 'fix-woken')
+    h.moveTab('new-tab', 'new-woken')
     expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.turnEnded('fix-woken', 'After waking.')).toBe(false)
-    expect(toButler()).toHaveLength(1)
+    expect(h.turnEnded('new-woken', 'Card answer after waking.')).toBe(true)
+    expect(listenerReplies).toEqual(['Card answer after waking.'])
+    expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(3))
   })
 
   it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {

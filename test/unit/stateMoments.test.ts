@@ -33,8 +33,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     slash: { turnOver: say('slash.turnOver') },
     nudge: { asked: say('nudge.asked') },
     replies: {
-      turnStopped: say('replies.turnStopped'),
-      turnStarted: say('replies.turnStarted')
+      turnStopped: say('replies.turnStopped')
     },
     attention: {
       stateChanged: ({ tabId, prev, next }: StateChanged) =>
@@ -90,14 +89,14 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     ])
   })
 
-  it('a session stopping clears who is waiting on it, and a new turn starting tells replies only when not continuing from an ask', () => {
+  it('a session stopping from working or approval clears who is waiting on it, while other state edges do not', () => {
     for (const [edge, expected] of [
       [{ tabId: 't1', prev: 'working', next: 'waiting' }, ['replies.turnStopped t1']],
       [{ tabId: 't1', prev: 'working', next: 'idle' }, ['replies.turnStopped t1']],
       [{ tabId: 't1', prev: 'approval', next: 'idle' }, ['replies.turnStopped t1']],
-      [{ tabId: 't1', prev: undefined, next: 'working' }, ['replies.turnStarted t1']],
-      [{ tabId: 't1', prev: 'waiting', next: 'working' }, ['replies.turnStarted t1']],
-      [{ tabId: 't1', prev: 'idle', next: 'working' }, ['replies.turnStarted t1']],
+      [{ tabId: 't1', prev: undefined, next: 'working' }, []],
+      [{ tabId: 't1', prev: 'waiting', next: 'working' }, []],
+      [{ tabId: 't1', prev: 'idle', next: 'working' }, []],
       [{ tabId: 't1', prev: 'waiting', next: 'idle' }, []],
       [{ tabId: 't1', prev: 'working', next: 'approval' }, []],
       [{ tabId: 't1', prev: 'approval', next: 'working' }, []],

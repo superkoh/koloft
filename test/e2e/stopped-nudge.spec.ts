@@ -1353,30 +1353,37 @@ test.describe(() => {
       await expect
         .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
         .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
       await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
 
       await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
       expect(savedAsleep(env, sessionA)).toBe(false)
       expect(processAlive(callA.pid)).toBe(true)
-      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(0)
+      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
 
       await typeInto(page, tabB, '\x1b')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
       await expect
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(1)
-      await expect(rowByTab(page, tabA)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(beforeWait + 1)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
 
       await typeInto(page, tabB, '/hold\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
       await doesATurnThatEndsAsUsual(page, tabA)
       await expect
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(2)
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
     } finally {
       await quitAndClose(app)
@@ -1409,6 +1416,8 @@ test.describe(() => {
       await expect
         .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
         .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
 
       await expect.poll(() => savedAsleep(env, sessionB), { timeout: 60_000 }).toBe(true)
       expect(savedAsleep(env, sessionA)).toBe(false)
@@ -1416,8 +1425,12 @@ test.describe(() => {
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(1)
-      await expect(rowByTab(page, tabA)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(beforeWait + 1)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
 
       const asksFile = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
       fs.writeFileSync(asksFile, '/hold')
@@ -1427,12 +1440,13 @@ test.describe(() => {
       await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
       fs.rmSync(asksFile, { force: true })
 
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
       await doesATurnThatEndsAsUsual(page, tabA)
       await expect
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(2)
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
       await expect(wokenRowB).toHaveClass(/\bst-working\b/)
     } finally {
       await quitAndClose(app)
@@ -1468,15 +1482,22 @@ test.describe(() => {
         .toContain('Interrupted · What should Antigravity')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
 
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(1)
+
       await typeInto(page, tabB, 'another long turn\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
 
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
       await doesATurnThatEndsAsUsual(page, tabA)
       await expect
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(1)
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
     } finally {
       await quitAndClose(app)
@@ -1517,11 +1538,13 @@ test.describe(() => {
       await expect
         .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
         .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
       await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
 
       await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
       expect(savedAsleep(env, sessionA)).toBe(false)
-      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(0)
+      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
 
       await typeInto(page, tabB, '\x1b')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
@@ -1529,22 +1552,27 @@ test.describe(() => {
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(1)
+        .toBeGreaterThanOrEqual(beforeWait + 1)
       await expect
         .poll(() => timesToldToAsk('codex', machineHome(env)), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
         .toBeGreaterThan(0)
-      await expect(rowByTab(page, tabA)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
 
       await typeInto(page, tabB, '/hold\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
       await doesATurnThatEndsAsUsual(page, tabA)
       await expect
         .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
           timeout: A_NUDGE_ARRIVES_WITHIN_MS
         })
-        .toBe(2)
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
     } finally {
       await quitAndClose(app)

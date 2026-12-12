@@ -28,7 +28,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
     nudge: { forget: say('nudge.forget') },
     onlyWaiting: { forget: say('onlyWaiting.forget') },
     replies: {
-      tabSlept: say('replies.tabSlept'),
+      stopWaiting: say('replies.stopWaiting'),
       tabClosed: say('replies.tabClosed')
     },
     asks: () => ({ forget: say('asks.forget') }),
@@ -92,11 +92,11 @@ describe('what each plugin lets go of when a tab ends', () => {
     ])
   })
 
-  it('a sleeping tab clears waiting records on exit, a closed or crashed tab forgets all reply state, and a restarting tab keeps it for tabMoved', () => {
+  it('a sleeping or unexpectedly exited tab clears only waiting state so waking or restarting still delivers replies, a closed tab forgets all reply state, and a restarting tab keeps everything', () => {
     for (const [over, expected] of [
-      [{ asleep: true, sessionGoesOn: true }, ['replies.tabSlept t1']],
+      [{ asleep: true, sessionGoesOn: true }, ['replies.stopWaiting t1']],
+      [{ crashed: true, unexpected: true }, ['replies.stopWaiting t1']],
       [{}, ['replies.tabClosed t1']],
-      [{ crashed: true, unexpected: true }, ['replies.tabClosed t1']],
       [{ sessionGoesOn: true }, []]
     ] as const) {
       const { moments, calls } = wired()
