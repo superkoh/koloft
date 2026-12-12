@@ -246,6 +246,7 @@ const DUE_PLUS_WINDOW_FIRST_TICKS_MS = 150_000
 const A_LATER_END_OF_THE_FINISHED_RUN_WOULD_HAVE_SHOWN_BY_MS = 5_000
 const ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS = 5_000
 const CLOSE_RECHECK_MS = 2_000
+const A_COMMAND_ONLY_WAITS_AFTER_MS = 6_000
 const SEVERAL_CLOSE_CHECKS_MS = CLOSE_RECHECK_MS * 4
 const A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS = 600_000
 const TUI_GIVES_UP_ON_A_QUESTION_MS = 1_500
@@ -1545,6 +1546,17 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       task: () => 'spawn child',
       waits: 'agent · .+',
       endIt: closeTheHelperAgent
+    },
+    {
+      agent: 'Codex',
+      what: 'a quiet command it was told to check, named a command and not "waiting"',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+        env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_COMMAND_ONLY_WAITS_AFTER_MS)
+      },
+      task: () => '/bg sleep 120',
+      waits: 'command · sleep 120$'
     },
     {
       agent: 'Antigravity',
