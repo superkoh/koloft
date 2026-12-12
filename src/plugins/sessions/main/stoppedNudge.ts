@@ -99,11 +99,13 @@ export class StoppedNudge {
   private toldToAskItsOwnAgain = new Set<string>()
   private lastNoted = new Map<string, string>()
   private lookedAtOncePerWait = new Set<string>()
+  private waitedOnOtherWork = new Set<string>()
   private toldNotClosed = new Map<string, string>()
   private owedSessions = new Set<string>()
   private owedOfLastRun = new Set<string>()
   private sessionByTab = new Map<string, string>()
   private awaitingQuietOnBind = new Set<string>()
+  private closedQuestionForAMessage = new Set<string>()
 
   constructor(
     private readonly d: StoppedNudgeDeps,
@@ -174,6 +176,7 @@ export class StoppedNudge {
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldNotClosed.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
   }
 
   turnStarted(tabId: string): void {
@@ -186,6 +189,7 @@ export class StoppedNudge {
     this.askedInItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     if (itsNudgeStartedIt) return void this.startedByANudge.add(tabId)
     this.startedByANudge.delete(tabId)
     this.toldToReport.delete(tabId)
@@ -215,6 +219,7 @@ export class StoppedNudge {
   private noLongerOnTheList(tabId: string): void {
     this.quietSince.delete(tabId)
     this.lookedAtOncePerWait.delete(tabId)
+    this.waitedOnOtherWork.delete(tabId)
     this.lastNoted.delete(tabId)
   }
 
@@ -226,6 +231,7 @@ export class StoppedNudge {
     else if (this.turnSeen.has(tabId)) this.itsAskIsANudges.set(tabId, false)
     else this.itsAskIsANudges.delete(tabId)
     this.askedInItsTurn.add(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     this.awaitingQuietOnBind.delete(tabId)
     this.clearOwedForTab(tabId)
   }
@@ -272,12 +278,12 @@ export class StoppedNudge {
     const reported = this.reportedInItsTurn.delete(tabId)
     this.noLongerOnTheList(tabId)
     this.awaitingQuietOnBind.delete(tabId)
-    if (turn.cutShort || endedAfterTheNextBegan) {
+    const closedByKoloft = this.closedQuestionForAMessage.delete(tabId)
+    const cutShort = closedByKoloft && turn.cutShort === 'interrupted' ? undefined : turn.cutShort
+    if (cutShort || endedAfterTheNextBegan) {
       this.nudgedWithoutDoingIt.delete(tabId)
       if (!endedAfterTheNextBegan) this.clearOwedForTab(tabId)
-      const why = turn.cutShort
-        ? `its-turn-was-${turn.cutShort}`
-        : 'its-turn-ended-after-the-next-began'
+      const why = cutShort ? `its-turn-was-${cutShort}` : 'its-turn-ended-after-the-next-began'
       this.d.note(tabId, `not told: ${why}`)
       return { onlyAnsweredANudge }
     }
@@ -375,6 +381,7 @@ export class StoppedNudge {
     this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
+    this.closedQuestionForAMessage.add(tabId)
     this.d.note(tabId, 'its question was closed for a message')
   }
 
@@ -387,6 +394,10 @@ export class StoppedNudge {
   willNudge(tabId: string): boolean {
     if (this.toldJustNow(tabId)) return true
     return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
+  }
+
+  waitedBeforeNudge(tabId: string): boolean {
+    return this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)
   }
 
   forget(tabId: string, dropOwed = false): void {
@@ -421,6 +432,7 @@ export class StoppedNudge {
       }
       const held = this.whyHeld(tabId, status)
       if (held) {
+        if (held === 'waits-on-other-work') this.waitedOnOtherWork.add(tabId)
         this.lookedAtOncePerWait.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `held: ${held}`)
@@ -436,6 +448,7 @@ export class StoppedNudge {
       const why = whyNotNudged(stopped)
       if (why && mayChangeLater(why)) {
         this.lookedAtOncePerWait.add(tabId)
+        this.waitedOnOtherWork.delete(tabId)
         this.quietSince.set(tabId, now)
         this.noteOnce(tabId, `not told: ${why}`)
         continue
@@ -473,6 +486,7 @@ export class StoppedNudge {
     const at = this.d.now()
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldAt.set(tabId, at)
+    this.closedQuestionForAMessage.delete(tabId)
     this.askedInItsTurn.delete(tabId)
     this.workedInItsTurn.delete(tabId)
     this.reportedInItsTurn.delete(tabId)

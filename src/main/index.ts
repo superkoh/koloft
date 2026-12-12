@@ -641,7 +641,9 @@ runtimeDeps.heldTabs = () => {
       discordBinding?.channelOfTab(s.tabId) ||
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
-      cronRunner?.holdsOpenRunThatClosesItself(s.tabId)
+      cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
+      attention.waitsOnAnother(s.tabId) ||
+      nudge.waitedBeforeNudge(s.tabId)
     )
       held.add(s.tabId)
   return held
@@ -844,6 +846,7 @@ function sleepTab(tabId: string): void {
   if (!s?.sessionId) return killTabFromMain(tabId)
   sleepers.add(tabId, openTabOf(s))
   attention.sleepsAsking(tabId)
+  sessionCommand.stopWaiting(tabId)
   sendToRenderer(CH.tab.slept, tabId)
   void stopTabProcess(tabId)
   tabLifecycle.emit('slept')

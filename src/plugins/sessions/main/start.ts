@@ -59,7 +59,7 @@ export interface SessionsStartDeps {
   session: SessionVerbDeps
   eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies'>
   commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session'>
-  eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge'>
+  eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge' | 'replies'>
   channels: Omit<ChannelDeps, 'instructionAsks' | 'backends'>
 }
 
@@ -118,10 +118,17 @@ export const start: PluginStart<
     slash,
     nudge,
     onlyWaiting,
+    replies: sessionCommand,
     asks: asksBuilt,
     instructionAsks: instructionAsksBuilt
   })
-  followEachState(moments, { ...d.eachState, slash, nudge, asks: asksBuilt })
+  followEachState(moments, {
+    ...d.eachState,
+    slash,
+    nudge,
+    replies: sessionCommand,
+    asks: asksBuilt
+  })
   registerChannels(ipc, {
     ...d.channels,
     backends: sessionBackends,
