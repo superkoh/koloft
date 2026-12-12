@@ -1271,6 +1271,67 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  test('a job named Session never takes for its own the session-… folder ⌘P made for you: your row has no clock mark, and closing your tab, then a run of the job, leaves your folder, the ignored file in it and its branch', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const ws = env.workspaces.a
+    gitInit(ws)
+    fs.writeFileSync(path.join(ws, '.gitignore'), 'NOTES.md\n*.env\n')
+    runGit(ws, 'add', '.gitignore')
+    runGit(ws, 'commit', '-q', '-m', 'ignore')
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-assist-reply'),
+      JSON.stringify({ workspace: 1, worktree: 'main', title: 'Look', sure: true })
+    )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+
+      const dlg = await openCron(page, 'ws-a')
+      await createJob(page, dlg, { name: 'Session', task: '/daily-report' })
+      await closeCron(page)
+
+      await sendShortcut(app, 'shortcut:command-palette')
+      const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
+      await expect(askBox).toBeFocused()
+      await askBox.fill('look at the build')
+      await page.keyboard.press('Enter')
+      const own = worktreeOf(await waitNewCall(env, 0))
+      expect(own).toMatch(/^session-\d{6}-\d{4}$/)
+      const ownTree = runTree(ws, own)
+      const ownRow = wsRows(page, 'ws-a')
+      await expect(ownRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      await expect(ownRow.locator('.ws-tab-cron')).toHaveCount(0)
+      fs.writeFileSync(path.join(ownTree, 'secret.env'), 'TOKEN=1\n')
+
+      await ownRow.click()
+      await expect(ownRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(ownRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+
+      await openCron(page, 'ws-a')
+      await clickRunNow(page, 'Session')
+      const run = worktreeOf(await waitNewCall(env, 1))
+      const runRow = cronRows(page, 'ws-a')
+      await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Session', runRow)
+      await closeCron(page)
+      await runRow.click()
+      await expect(runRow).toHaveClass(/\bactive\b/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect.poll(() => fs.existsSync(runTree(ws, run)), { timeout: 30_000 }).toBe(false)
+
+      expect(fs.readFileSync(path.join(ownTree, 'secret.env'), 'utf8')).toBe('TOKEN=1\n')
+      expect(branchOf(ws, own)).toContain(`worktree-${own}`)
+      await expect(plainRows(page, 'ws-a')).toHaveCount(1)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
   test('BB-M29: a job that names a model, run on a custom endpoint account that pins its own model, starts without --model and with the context capped at 200k, and its History line says the endpoint set the model', async ({
     env
   }) => {
