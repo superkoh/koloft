@@ -312,6 +312,11 @@ const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {
 
 const CODEX_TAKES_NO_NAME: Landing = { takesNothing: 'Codex takes no session name when it starts' }
 
+// CODEX§40
+const CODEX_IS_NOT_TOLD_TO_ASK: Landing = {
+  takesNothing: 'a Codex session is never told to end its turns asking'
+}
+
 const WORKTREE_OFFSET = String(portOffset('table-wt'))
 
 const FEATURES: Record<
@@ -428,6 +433,22 @@ const FEATURES: Record<
         dropped: ['HELPERS']
       },
       'Codex over SSH': CONDUCTORS_RUN_ON_THIS_MAC
+    }
+  },
+  quietTurnEnds: {
+    spec: { quietTurnEnds: true },
+    marker: 'ENDING A TURN',
+    on: {
+      'Claude Code on this Mac': {
+        handed: ['koloft-prompt-quiet-turn-ends.md'],
+        dropped: ['koloft-prompt.md"']
+      },
+      'Claude Code over SSH': {
+        handed: ['koloft-prompt-quiet-turn-ends.md'],
+        dropped: ['koloft-prompt.md"']
+      },
+      'Codex on this Mac': CODEX_IS_NOT_TOLD_TO_ASK,
+      'Codex over SSH': CODEX_IS_NOT_TOLD_TO_ASK
     }
   },
   trustFolder: {
