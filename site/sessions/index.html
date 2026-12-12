@@ -204,11 +204,11 @@
             About half an hour after a session goes quiet (its light turns dim green), it goes to
             sleep: its program stops, but its row, its tab, its screen and its Workbench stay as
             they were. Click the row, or let something send it a message, and the same session wakes
-            in that tab. It stays awake while you look at it, while it waits for your OK, while a
-            shell tab or an unsaved file is open in it, or after its turn stopped on an error, until
-            its next turn starts (in Claude Code, <code>/clear</code> ends that too). A red dot
-            stays on it while it sleeps. A session marked Keep running never sleeps (see
-            <a href="#keep-running">below</a>).
+            in that tab. It stays awake while you look at it, while it waits for your OK, or while a
+            shell tab or an unsaved file is open in it. After its turn stops on an error, it also
+            stays awake until its next turn starts; in Claude Code, a new conversation in the tab,
+            such as after <code>/clear</code>, ends that too. A red dot stays on it while it sleeps.
+            A session marked Keep running never sleeps (see <a href="#keep-running">below</a>).
           </li>
           <li>
             Quit Koloft and open it again, and every session comes back the way it was: the ones
@@ -387,7 +387,7 @@
             <code>Last:</code> and its last step)
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
-          <li>
+          <li id="turn-failed">
             when its turn stopped on an error, such as a rate limit: <code>turn failed:</code> and
             the error, in red
           </li>
@@ -402,9 +402,9 @@
         <ul class="dash">
           <li>
             A small <mark class="hl">red dot</mark> after a session's name means it is calling you:
-            its turn is done, it waits for your OK (or for a password, a code or a sign-in that has
-            no card on Discord), or it quit on its own. Hover the dot to see which. It sits beside
-            the light; it does not replace it.
+            its turn is done or stopped on an error, it waits for your OK (or for a password, a code
+            or a sign-in that has no card on Discord), or it quit on its own. Hover the dot to see
+            which. It sits beside the light; it does not replace it.
           </li>
           <li>
             Looking at the session does not clear the dot. It goes when the session works again: you

@@ -297,13 +297,13 @@ your Mac
           While you are away, Koloft tells your butler about your sessions, on your Mac and on
           remote folders. When one finishes its turn, stops on an error, waits for an answer or an
           OK, or stops by surprise, Koloft waits at least half a minute to gather what else happens,
-          then sends it all in one quiet message: which session, its folder, and, for a finished
-          turn, the start of its reply, or for an error, the error. Your butler decides whether you
-          need to know, and writes to you in the channel only if you do. Its answer to that message
-          is not posted, and the bot does not type. Left out: your butler's own helpers, a turn
-          whose reply already went back to whoever started the session, and a turn that only reports
-          (see
-          <a href="../sessions/#red-dots">red dots</a>).
+          then sends it all in one quiet message: which session, its folder, and the start of its
+          reply for a finished turn, or the error for a turn that stopped on one. Your butler
+          decides whether you need to know, and writes to you in the channel only if you do. Its
+          answer to that message is not posted, and the bot does not type. Left out: your butler's
+          own helpers, a session with its own <a href="#rooms">room</a> (unless it stops by
+          surprise), a turn whose reply already went back to whoever started the session, and a turn
+          that only reports (see <a href="../sessions/#red-dots">red dots</a>).
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the
@@ -374,9 +374,9 @@ your Mac
             the room says <code>⚠ It stopped unexpectedly.</code>
           </li>
           <li>
-            If its turn stops on an error, such as a rate limit, the room gets
-            <code>⚠ Turn failed: …</code> with the error in place of its reply, after anything it
-            said before the error.
+            If its turn stops on an error, such as a rate limit, the room gets anything it said
+            before the error, then <code>⚠ Turn failed: …</code> with the error, in place of its
+            reply.
           </li>
           <li>
             A helper your butler started in its own folder gets no room: its questions already come
