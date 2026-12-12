@@ -786,6 +786,7 @@ let pasteBuffer = null
 let trustCursor = 0
 const queue = []
 const backgroundTasks = new Map()
+const backgroundChildren = new Map()
 const term = {
   statusOn: process.env.AGY_CLI_OSC7501 === 'on',
   statusOff: process.env.AGY_CLI_OSC7501 === 'off',
@@ -1228,8 +1229,13 @@ async function useTool(turn, tool) {
     error: result.error,
     content: stamped(result.content)
   })
-  if (!result.error && !result.background)
-    fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
+  if ((!result.error || result.postToolUse) && !result.background)
+    fireHook('PostToolUse', c.id, {
+      error: result.error ?? '',
+      stepIdx,
+      toolCall,
+      ...(result.hookResult !== undefined && { result: result.hookResult })
+    })
   return result
 }
 async function endToolTurn(turn, result, success, failure) {
@@ -1379,13 +1385,14 @@ function runCommandEnv(c, stepIdx, toolCall) {
     ANTIGRAVITY_AGENTAPI_EXE: process.argv[1]
   }
 }
-function runShell(shell, cmd, env, logFile) {
+function runShell(shell, cmd, env, logFile, started = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', cmd], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    started(child)
     let output = ''
     const collect = (chunk) => {
       output += chunk
@@ -1565,25 +1572,36 @@ async function askScenario(turn, spec) {
         if (several && key === ENTER) return ticks(ticked)
         if (/^[1-9]$/.test(key)) return pick(Number(key) - 1)
         if (key === ENTER) return pick(0)
-        if (key === ESC) return { allow: false, via: 'esc' }
+        if (key === ESC) {
+          say('(skipped)')
+          return { allow: true, option: 'User Skipped' }
+        }
         return undefined
       },
       fromApi: (interaction) => {
         const reply = interaction.askQuestion
         if (!reply) return undefined
-        if (reply.cancelled) return { allow: true, option: '', fromApi: true }
+        if (reply.cancelled) return { allow: true, cancelledByApi: true, fromApi: true }
         const ids = reply.responses?.[0]?.selectedOptionIds ?? []
         if (several) return { ...ticks(new Set(ids.map((id) => Number(id) - 1))), fromApi: true }
         const picked = pick(Number(ids[0]) - 1)
         return picked ? { ...picked, fromApi: true } : undefined
       }
     },
-    run: () => ({ content: `A1: ${tool.answer.option}` })
+    run: () =>
+      tool.answer.cancelledByApi
+        ? {
+            error: 'user cancelled ask_question',
+            postToolUse: true,
+            hookResult: '',
+            content: 'Encountered error in step execution: user cancelled ask_question'
+          }
+        : { content: `A1: ${tool.answer.option}`, hookResult: `A1: ${tool.answer.option}` }
   }
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-function backgroundCommand(c, cmd, whenItEnds) {
+function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
   return {
     name: 'run_command',
     args: {
@@ -1591,7 +1609,8 @@ function backgroundCommand(c, cmd, whenItEnds) {
       Cwd: process.cwd(),
       WaitMsBeforeAsync: 0,
       toolAction: 'Running command',
-      toolSummary: cmd
+      toolSummary: cmd,
+      ...(daemon ? { IsDaemon: true } : {})
     },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
@@ -1601,10 +1620,19 @@ function backgroundCommand(c, cmd, whenItEnds) {
       const taskId = `${c.id}/task-${stepIdx}`
       backgroundTasks.set(taskId, {
         conversationId: c.id,
-        task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
+        task: {
+          taskId,
+          toolName: 'run_command',
+          description: cmd,
+          stepIndex: stepIdx,
+          ...(daemon ? { isDaemon: true } : {})
+        }
       })
-      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
-        backgroundTasks.delete(taskId)
+      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
+        backgroundChildren.set(taskId, child)
+      ).then(() => {
+        backgroundChildren.delete(taskId)
+        if (!backgroundTasks.delete(taskId)) return
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
         whenItEnds()
       })
@@ -1615,14 +1643,16 @@ function backgroundCommand(c, cmd, whenItEnds) {
     }
   }
 }
-async function backgroundScenario(turn, command) {
+// AGY§13
+async function backgroundScenario(turn, command, daemon = false) {
   const c = turn.conv
   const cmd = command || 'sleep 2'
   const result = await useTool(
     turn,
-    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`))
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
   )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
 }
 const CARRY_ON_GATE = 'fake-agy-carry-on-go'
@@ -1801,11 +1831,26 @@ const SCENARIOS = {
   '/ask': askScenario,
   '/bg': backgroundScenario,
   '/bg-carry-on': carryOnScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
-  '/compact': compactScenario
+  '/speak-then-fail': async (turn) => {
+    await modelCall(turn, { content: 'Looking into it first.' })
+    say('Looking into it first.')
+    return failTurn(turn, EXECUTOR_500)
+  },
+  '/compact': compactScenario,
+  '/koloft': async (turn, argument) => {
+    const ran = await runShell(
+      modelShell(),
+      `koloft ${argument}`,
+      runCommandEnv(turn.conv, 0, null)
+    )
+    say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
+    return finishTurn(turn, `Ran koloft ${argument}`)
+  }
 }
 
 async function runTurn(said, origin = {}) {
@@ -2346,6 +2391,16 @@ const API_METHODS = {
   ListBackgroundTasks: (body, res) => {
     const tasks = tasksOf(body.cascadeId)
     reply(res, 200, tasks.length ? { tasks } : {})
+  },
+  // AGY§13
+  CancelCascadeSteps: (body, res) => {
+    for (const step of body.stepIndices ?? []) {
+      const taskId = `${body.cascadeId}/task-${step}`
+      backgroundChildren.get(taskId)?.kill()
+      backgroundTasks.delete(taskId)
+    }
+    reply(res, 200, {})
+    runScripts()
   },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)

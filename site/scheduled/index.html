@@ -134,6 +134,19 @@
           its command or skill still runs. This is the same for all three agents, on your Mac and in
           a <a href="../remote/">remote folder</a>.
         </p>
+        <p>
+          When the job says When done ▸ Close it and runs in Claude Code or Antigravity, the message
+          also ends with one line after yours:
+          <code
+            >If anything in this run needs the owner's decision, ask the owner with &lt;its question
+            tool&gt;, unless the task says not to ask.</code
+          >
+          So a run that finds something only you can decide asks you, and its tab stays open for
+          your answer; a run with nothing to ask, or whose task says not to ask, closes as before.
+          While a run waits for your answer, the job's next times are skipped, as for any run still
+          open. A message that starts with
+          <code>/</code> does not get it, and nor does a Codex run.
+        </p>
 
         <div class="typed-table">
           <table>
@@ -218,13 +231,15 @@
                 <td>
                   Pick a wait, in minutes or hours. The wait starts when the last run is over (it
                   closed itself, you closed it, it could not start, or its agent quit with an
-                  error), or, with When done set to Close it, when its turn is done and only a
-                  session it started keeps it open; then the next run starts. While a run is open
-                  for any other reason, nothing new starts, Run now included. A run that has let the
-                  next one go never holds the job up again, even if it starts working again later.
-                  Saving the job or turning it on starts the wait again. It is never missed: if the
-                  wait ran out while Koloft was closed or asleep, the run starts as soon as Koloft
-                  is back.
+                  error); then the next run starts. With When done set to Close it, the wait also
+                  starts once the turn is done and all that keeps the run open is a session it
+                  started, or background work that only waits (see <a href="#when-done">below</a>).
+                  While a run is open for any other reason, nothing new starts, Run now included. A
+                  run that has let the next one go never holds the job up again, even if it starts
+                  working again later; the one limit is that at most three runs left open by work
+                  that only waits can be open at once. Saving the job or turning it on starts the
+                  wait again. It is never missed: if the wait ran out while Koloft was closed or
+                  asleep, the run starts as soon as Koloft is back.
                 </td>
               </tr>
             </tbody>
@@ -268,7 +283,7 @@
   session in it      folder itself
 </pre>
 
-        <h2>When it is done</h2>
+        <h2 id="when-done">When it is done</h2>
         <p>The job's When done row has two choices:</p>
         <div class="typed-table">
           <table>
@@ -323,7 +338,13 @@
         <p>A run stays open, and says why, when:</p>
         <ul class="dash">
           <li>it stops to ask you something, such as asking for your OK</li>
-          <li>it still has work running in the background</li>
+          <li>
+            it still has work running in the background. When all that is left only waits, such as a
+            quiet server, a monitor, a timer, a helper with nothing to do, or a command its session
+            was already asked to check (see <a href="../sessions/#background">sessions</a>), the run
+            does not hold up the job: its next run still starts, as long as fewer than three such
+            runs of the job are open. But a program it left running still holds up the job.
+          </li>
           <li>
             a session it started (or one that session started) is still in the sidebar, even one
             that only waits on you. When this is the only reason, the run does not hold up the job:
@@ -362,6 +383,17 @@
                 <td>
                   The run's turn is over, but work it started still runs in the background. Close it
                   cleans up once that work is over; Koloft looks again every minute.
+                </td>
+              </tr>
+              <tr>
+                <td>Done — still waiting on <i>what</i></td>
+                <td>
+                  The run's turn is over, and all that is left is background work that only waits,
+                  such as <code>monitor · tail -f bot.log</code> (with more than one, the line adds
+                  <code>and N more</code>). A message pops up once: "⏰ <i>name</i> finished but was
+                  not closed: still waiting on …". The next run still starts on time (see the limit
+                  of three below). Once that work stops or ends and nothing else keeps the run open,
+                  the run cleans up within about a minute.
                 </td>
               </tr>
               <tr>
@@ -429,7 +461,16 @@
                 <td>Skipped — the last run was still open</td>
                 <td>
                   The time came, but the last run was still open. A run kept open only by a session
-                  it started does not count.
+                  it started, or by background work that only waits, does not count.
+                </td>
+              </tr>
+              <tr>
+                <td>Skipped — 3 runs are still waiting on work they left</td>
+                <td>
+                  The time came, but three runs of this job are still open, each kept open by
+                  nothing but background work that only waits. Each time this happens, a message
+                  pops up. Once one of the three ends, or you close it, the next run starts as
+                  usual.
                 </td>
               </tr>
               <tr>
@@ -493,7 +534,8 @@
             <span class="why"
               >(if the last run is still open, the next one is skipped, and an After each run… job
               waits; a run that closed itself, or one kept open only by a session it started, is not
-              in the way)</span
+              in the way, and neither are up to three runs kept open only by work that only
+              waits)</span
             >
           </li>
         </ul>

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
-import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
@@ -18,7 +18,9 @@ import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
+  closeActiveTab,
   newSessionInWith,
+  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -33,12 +35,21 @@ import {
 } from './helpers/p1'
 import {
   REMOTE_WS_NAME,
+  addRemoteWorkspace,
   agyReady,
   killFakeRemote,
   launchWithRemote,
-  machineHome
+  machineHome,
+  remoteKey
 } from './helpers/remote'
-import { installOnTheMachine, startRemoteTab } from './helpers/remoteTab'
+import {
+  EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
+  installOnTheMachine,
+  kindName,
+  koloftInSession,
+  startRemoteTab,
+  type TabKind
+} from './helpers/remoteTab'
 
 const LEFT_ALONE_FOR_MS = 3_000
 const LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS = 5 * LEFT_ALONE_FOR_MS
@@ -46,6 +57,8 @@ const A_NUDGE_ARRIVES_WITHIN_MS = 60_000
 const A_LOCAL_CASE_TAKES_MS = 150_000
 const A_REMOTE_CASE_TAKES_MS = 240_000
 const A_SHORT_TURN_MS = '500'
+const A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS = 20_000
+const A_FILE_THE_TURN_BEFORE_WRITES = 'notes-before.md'
 
 const AGENT_NAME: Record<BackendId, AgentName> = {
   claude: 'Claude',
@@ -61,16 +74,25 @@ const WHAT_EACH_AGENT_WAS_TOLD: Record<BackendId, string> = {
 
 const A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS = '"'
 
-const toldToAskUpToItsFirstQuote = (backend: BackendId): string =>
-  nudgeWords({ ask: 'the-owner' }, agentManifest(backend).questionToolName).split(
-    A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS
-  )[0]
-
-function timesToldToAsk(backend: BackendId, home: string): number {
+function timesTold(backend: BackendId, home: string, nudge: Nudge): number {
   const file = path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend])
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-  return text.split(toldToAskUpToItsFirstQuote(backend)).length - 1
+  const upToItsFirstQuote = nudgeWords(nudge, agentManifest(backend).questionToolName).split(
+    A_QUOTE_IS_ESCAPED_IN_WHAT_AN_AGENT_LOGS
+  )[0]
+  return text.split(upToItsFirstQuote).length - 1
 }
+
+const timesToldToAsk = (backend: BackendId, home: string): number =>
+  timesTold(backend, home, { ask: 'the-owner' })
+
+const notedOf =
+  (env: E2EEnv, sessionId: string) =>
+  (what: string): boolean => {
+    const log = path.join(env.userData, 'nudges.log')
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
+    return lines.some((l) => l.includes(sessionId) && l.endsWith(what))
+  }
 
 function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
   env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(ms)
@@ -92,12 +114,13 @@ async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
   return (await row.getAttribute('data-tab-id'))!
 }
 
-async function toldOnceAndNotAgain(told: () => number): Promise<void> {
-  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
+const KEYS_READ_APART_MS = 80
+
+async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number): Promise<void> {
+  await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+  expect(told()).toBeGreaterThan(0)
   await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
-  const afterTheNudgedTurn = told()
-  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
-  expect(told()).toBe(afterTheNudgedTurn)
+  expect(notedCount()).toBe(2)
 }
 
 const doesATurnThatEndsAsUsual = (page: Page, tabId: string): Promise<void> =>
@@ -134,8 +157,11 @@ function timesToldToAskAgain(backend: BackendId, home: string): number {
 const markOfSession = async (page: Page, sessionId: string) =>
   (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
 
+const markOfTab = async (page: Page, tabId: string) =>
+  (await pendingAttention(page)).find((e) => e.tabId === tabId)
+
 async function asksTheQuestionOfANudge(page: Page, tabId: string): Promise<string> {
-  const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
+  const mark = () => markOfTab(page, tabId)
   await expect
     .poll(async () => (await mark())?.questionOfANudge, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
     .toBe(true)
@@ -163,6 +189,41 @@ async function stillAsksWithItsRedDot(page: Page, ws: string, sessionId: string)
   })
 }
 
+async function asksItsOwnQuestion(
+  page: Page,
+  tabId: string,
+  backend: BackendId
+): Promise<{ sessionId: string; question: string }> {
+  await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
+  const mark = () => markOfTab(page, tabId)
+  await expect.poll(async () => (await mark())?.questionInFull, { timeout: 90_000 }).toBeTruthy()
+  const { sessionId, questionInFull } = (await mark())!
+  return { sessionId: sessionId!, question: questionInFull! }
+}
+
+async function stillAsksItsOwnQuestion(
+  page: Page,
+  ws: string,
+  sessionId: string,
+  question: string
+): Promise<void> {
+  const row = wsRows(page, ws).first()
+  await expect(row.locator(RED_DOT)).toHaveCount(1)
+  expect(await markOfSession(page, sessionId)).toMatchObject({
+    wasAsking: true,
+    questionInFull: question
+  })
+  expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
+}
+
+const whatItWasTold = (home: string, backend: BackendId): string =>
+  fs.readFileSync(path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend]), 'utf8')
+
+const handedItsQuestion = (backend: BackendId, question: string): string =>
+  JSON.stringify(
+    nudgeWords({ ask: 'again', question }, agentManifest(backend).questionToolName)
+  ).slice(1, -1)
+
 async function opensAndIsAskedAgain(
   page: Page,
   ws: string,
@@ -182,7 +243,7 @@ test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session that finished a turn and is left alone is told to ask the owner with its own question tool; the turn in which it only answers that with words brings no second nudge`, async ({
+    test(`a ${backend} session that finished a turn and is left alone is told to ask the owner with its own question tool; when it only answers with words it is told one more time and then left alone`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -192,8 +253,76 @@ test.describe(() => {
         const page = await app.firstWindow()
         await waitBooted(page)
         const tabId = await startLocalTab(page, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
         await doesATurnThatEndsAsUsual(page, tabId)
-        await toldOnceAndNotAgain(() => timesToldToAsk(backend, env.home))
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(backend, env.home),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      asksWhenKoloftSpeaks(env.home, backend)
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        const row = wsRows(page, 'ws-a').first()
+        const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        if (backend === 'claude')
+          await expect
+            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+            .toContain('dialog on screen')
+        expect(nudgesSent()).toBe(1)
+        expect(timesToldToAsk(backend, env.home)).toBeGreaterThan(0)
+
+        const answerKeys =
+          backend === 'claude'
+            ? ['\x1b[B', '\x1b[B', 'just explain', '\r']
+            : backend === 'codex'
+              ? ['\t', 'just explain', '\r']
+              : ['1']
+        for (const key of answerKeys) {
+          await typeInto(page, tabId, key)
+          await page.waitForTimeout(KEYS_READ_APART_MS)
+        }
+        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        if (backend === 'claude' || backend === 'agy')
+          await expect
+            .poll(
+              () =>
+                terminalText(page, tabId).then(
+                  (t) =>
+                    t.split(backend === 'claude' ? 'dialog on screen' : 'Question 1/1:').length - 1
+                ),
+              {
+                timeout: 15_000
+              }
+            )
+            .toBe(2)
+
+        await typeInto(page, tabId, '\x1b')
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(nudgesSent()).toBe(2)
+
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
       } finally {
         await quitAndClose(app)
       }
@@ -228,7 +357,7 @@ test.describe(() => {
     }
   })
 
-  test('a session the owner is looking at is not told, and is told once they have been away from it for the quiet time', async ({
+  test('a session the owner is looking at is told to ask like any other, but not while words the owner typed sit unsent in its box, and why is written down', async ({
     env
   }) => {
     nudgesAfter(env)
@@ -240,12 +369,46 @@ test.describe(() => {
       const tabId = await startLocalTab(page, 'claude')
       await doesATurnThatEndsAsUsual(page, tabId)
       await expect.poll(() => terminalText(page, tabId), { timeout: 30_000 }).toContain('say hello')
+      await typeInto(page, tabId, 'half a thought')
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await new Promise((r) =>
         setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
       )
       expect(timesToldToAsk('claude', env.home)).toBe(0)
-      fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'idle')
+      await typeInto(page, tabId, '\r')
+      await expect
+        .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        .toBe(1)
+      expect(fs.readFileSync(path.join(env.userData, 'nudges.log'), 'utf8')).toMatch(
+        /held: owner-has-unsent-words[\s\S]*told to ask the owner/
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a session the owner is looking at is not told to ask while the owner has a word open in an input method, and is told once the word is picked', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await ownerWatchesTheWindow(app, env)
+      const tabId = await startLocalTab(page, 'claude')
+      const theInputMethodSays = (type: string): Promise<void> =>
+        page.evaluate(
+          (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
+          type
+        )
+      await theInputMethodSays('compositionstart')
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await theInputMethodSays('compositionupdate')
+      await new Promise((r) => setTimeout(r, 2 * LEFT_ALONE_FOR_MS))
+      expect(timesToldToAsk('claude', env.home)).toBe(0)
+      await theInputMethodSays('compositionend')
       await expect
         .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
         .toBe(1)
@@ -253,46 +416,118 @@ test.describe(() => {
       await quitAndClose(app)
     }
   })
+})
 
-  const CUT_SHORT: Record<
-    BackendId,
-    { how: string; lengthFile: string; line: string; endKey?: string; ended: string }[]
-  > = {
-    // CC§34
-    claude: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-claude-busy-ms',
-        line: '/rate-limited',
-        ended: 'API Error: Request rejected (429)'
-      },
-      {
-        how: 'the owner interrupts with Esc',
-        lengthFile: 'fake-claude-busy-ms',
-        line: '/hold',
-        endKey: '\x1b',
-        ended: 'What should Claude do instead?'
-      }
-    ],
-    // CODEX§39
-    codex: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-codex-busy-ms',
-        line: '/stream-drops',
-        ended: 'stream disconnected before completion'
-      }
-    ],
-    // AGY§22
-    agy: [
-      {
-        how: 'a model error ends',
-        lengthFile: 'fake-agy-busy-ms',
-        line: '/fail',
-        ended: 'agent executor error'
-      }
-    ]
+interface CutShort {
+  how: string
+  lengthFile?: string
+  lengthMs?: string
+  line: string
+  endKey?: string
+  typedWhileTheTurnBeforeWaitsForItsLastWords?: boolean
+  ended: string
+}
+
+const A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS = '10000'
+const A_TURN_ONLY_ESC_ENDS_MS = '600000'
+
+const CUT_SHORT: Record<BackendId, CutShort[]> = {
+  // CC§34
+  claude: [
+    {
+      how: 'a model error ends',
+      lengthFile: 'fake-claude-busy-ms',
+      line: '/rate-limited',
+      ended: 'API Error: Request rejected (429)'
+    },
+    {
+      how: 'the owner interrupts with Esc',
+      line: '/hold',
+      endKey: '\x1b',
+      ended: 'What should Claude do instead?'
+    },
+    {
+      how: 'the owner interrupts with Esc, typed while the turn before still waited for its last words,',
+      line: '/hold',
+      endKey: '\x1b',
+      typedWhileTheTurnBeforeWaitsForItsLastWords: true,
+      ended: 'What should Claude do instead?'
+    }
+  ],
+  // CODEX§39
+  codex: [
+    {
+      how: 'a model error ends',
+      lengthFile: 'fake-codex-busy-ms',
+      line: '/stream-drops',
+      ended: 'stream disconnected before completion'
+    },
+    // CODEX§25
+    {
+      how: 'the owner interrupts with Esc',
+      line: 'hold',
+      endKey: '\x1b',
+      ended: 'Conversation interrupted'
+    }
+  ],
+  // AGY§22
+  agy: [
+    {
+      how: 'a model error ends',
+      lengthFile: 'fake-agy-delay',
+      line: '/speak-then-fail',
+      ended: 'agent executor error'
+    },
+    // AGY§10 AGY§15
+    {
+      how: 'the owner interrupts with Esc',
+      lengthFile: 'fake-agy-delay',
+      lengthMs: A_TURN_ONLY_ESC_ENDS_MS,
+      line: 'a long turn',
+      endKey: '\x1b',
+      ended: 'Interrupted · What should Antigravity'
+    }
+  ]
+}
+
+async function isCutShortThenCarriesOn(
+  page: Page,
+  tabId: string,
+  ws: string,
+  home: string,
+  backend: BackendId,
+  cut: CutShort
+): Promise<void> {
+  const row = wsRows(page, ws).first()
+  const told = (): number => timesToldToAsk(backend, home)
+  const lengthFile = cut.lengthFile && path.join(home, cut.lengthFile)
+  if (lengthFile)
+    fs.writeFileSync(lengthFile, cut.lengthMs ?? A_TURN_EVEN_A_REMOTE_ROW_SHOWS_WORKING_MS)
+
+  if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords) {
+    await typeInto(page, tabId, `/write ${A_FILE_THE_TURN_BEFORE_WRITES}\r`)
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+      .toContain(`wrote ${A_FILE_THE_TURN_BEFORE_WRITES}`)
   }
+  await typeInto(page, tabId, `${cut.line}\r`)
+  await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+  if (cut.endKey) await typeInto(page, tabId, cut.endKey)
+  const shown = async (): Promise<string> =>
+    `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
+  await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  const whenItWasCutShort = told()
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  expect(told()).toBe(whenItWasCutShort)
+
+  if (lengthFile) fs.writeFileSync(lengthFile, A_SHORT_TURN_MS)
+  await typeInto(page, tabId, 'carry on\r')
+  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(whenItWasCutShort)
+}
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
 
   for (const backend of SESSION_BACKENDS)
     for (const cut of CUT_SHORT[backend])
@@ -300,35 +535,15 @@ test.describe(() => {
         env
       }) => {
         nudgesAfter(env)
+        if (cut.typedWhileTheTurnBeforeWaitsForItsLastWords)
+          env.launchEnv.KOLOFT_TURN_TEXT_WAIT_MS = String(A_TURN_WAITS_FOR_ITS_LAST_WORDS_MS)
         if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
         const app = await launchApp(env)
         try {
           const page = await app.firstWindow()
           await waitBooted(page)
           const tabId = await startLocalTab(page, backend)
-          const row = wsRows(page, 'ws-a').first()
-          const told = (): number => timesToldToAsk(backend, env.home)
-          fs.writeFileSync(path.join(env.home, cut.lengthFile), A_SHORT_TURN_MS)
-
-          await typeInto(page, tabId, `${cut.line}\r`)
-          if (cut.endKey) {
-            await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
-            await typeInto(page, tabId, cut.endKey)
-          }
-          const shown = async (): Promise<string> =>
-            `${await terminalText(page, tabId)}\n${(await page.locator('.toast').allTextContents()).join('\n')}`
-          await expect.poll(shown, { timeout: 60_000 }).toContain(cut.ended)
-          await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-          const whenItWasCutShort = told()
-          await new Promise((r) =>
-            setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-          )
-          expect(told()).toBe(whenItWasCutShort)
-
-          await typeInto(page, tabId, 'carry on\r')
-          await expect
-            .poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
-            .toBeGreaterThan(whenItWasCutShort)
+          await isCutShortThenCarriesOn(page, tabId, 'ws-a', env.home, backend, cut)
         } finally {
           await quitAndClose(app)
         }
@@ -341,7 +556,31 @@ test.describe(() => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session on another machine that finished a turn and is left alone is told there to ask the owner with its own question tool, and not a second time after it only answers with words`, async ({
+    for (const cut of CUT_SHORT[backend].filter(
+      (c) => !c.typedWhileTheTurnBeforeWaitsForItsLastWords
+    ))
+      test(`a ${backend} session on another machine whose turn ${cut.how} is not told to ask, and is told again after its next turn ends as usual`, async ({
+        env
+      }) => {
+        nudgesAfter(env)
+        installOnTheMachine(env, backend)
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const tabId = await startRemoteTab(page, env, backend)
+          await isCutShortThenCarriesOn(page, tabId, REMOTE_WS_NAME, machineHome(env), backend, cut)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+})
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine that finished a turn and is left alone is told there to ask the owner with its own question tool, and at most twice when it only answers with words`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -349,8 +588,244 @@ test.describe(() => {
       const { app, page } = await launchWithRemote(env)
       try {
         const tabId = await startRemoteTab(page, env, backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
         await doesATurnThatEndsAsUsual(page, tabId)
-        await toldOnceAndNotAgain(() => timesToldToAsk(backend, machineHome(env)))
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(backend, machineHome(env)),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('a agy session on another machine that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge until the owner speaks again', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    installOnTheMachine(env, 'agy')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      asksWhenKoloftSpeaks(machineHome(env), 'agy')
+      const tabId = await startRemoteTab(page, env, 'agy')
+      const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Question 1/1:')
+      expect(nudgesSent()).toBe(1)
+
+      await typeInto(page, tabId, '1')
+      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+      await expect
+        .poll(() => terminalText(page, tabId).then((t) => t.split('Question 1/1:').length - 1), {
+          timeout: 30_000
+        })
+        .toBe(2)
+
+      await typeInto(page, tabId, '\x1b')
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      await new Promise((r) =>
+        setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+      )
+      expect(nudgesSent()).toBe(2)
+
+      await doesATurnThatEndsAsUsual(page, tabId)
+      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+const stillRunsThereAfterKoloftQuits = (backend: BackendId): boolean =>
+  !agentManifest(backend).flags.itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo
+
+const EVERY_TAB_KIND: TabKind[] = [
+  { backend: 'claude', remote: false, install: () => {} },
+  ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE
+]
+
+const sessionAsMainSeesIt = async (page: Page, tabId: string) =>
+  (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+
+async function helperStartedBy(
+  page: Page,
+  starterTab: string,
+  backend: BackendId
+): Promise<string> {
+  const helper = async () =>
+    (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.alive && s.tabId !== starterTab && s.backendId === backend
+    )
+  await expect
+    .poll(() => terminalText(page, starterTab), { timeout: 90_000 })
+    .toContain('took a peer message')
+  await expect.poll(async () => (await helper())?.turnOver, { timeout: 60_000 }).toBe(true)
+  return (await helper())!.tabId
+}
+
+const A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS = 360_000
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session another session started, left alone after a turn the owner typed into it, is told to send its result to that session rather than to ask the owner, leaves the owner no red dot, and is told at most twice when it does not report`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await ownerWatchesTheWindow(app, env)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const home = kind.remote ? machineHome(env) : env.home
+
+        await doesATurnThatEndsAsUsual(page, helperTab)
+        await toldTwiceAndNotAgain(
+          () => timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId }),
+          () => timesNoted(env, helperSessionId, 'told to report to its starter')
+        )
+        await expect(starterRow).toHaveClass(/\bactive\b/)
+        const noted = notedOf(env, helperSessionId)
+        expect(noted('told to report to its starter')).toBe(true)
+        expect(noted('not told: it-answered-a-nudge-without-reporting')).toBe(true)
+        expect(noted('told to ask the owner')).toBe(false)
+        expect(await markOfTab(page, helperTab)).toMatchObject({ kind: 'turn-done' })
+        await expect(
+          page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`).locator(RED_DOT)
+        ).toHaveCount(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session another session started that really sends its result back when told to report is not told a second time`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await ownerWatchesTheWindow(app, env)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const starterSessionId = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const home = kind.remote ? machineHome(env) : env.home
+        const reportCmd =
+          kind.backend === 'claude'
+            ? `/run koloft session send ${starterSessionId} all done`
+            : `/koloft session send ${starterSessionId} all done`
+        fs.writeFileSync(path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`), reportCmd)
+
+        await doesATurnThatEndsAsUsual(page, helperTab)
+        const told = (): number =>
+          timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId })
+        const noted = notedOf(env, helperSessionId)
+        await expect
+          .poll(() => noted('not told: it-reported-to-its-starter'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBe(true)
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(told()).toBeGreaterThan(0)
+        expect(timesNoted(env, helperSessionId, 'told to report to its starter')).toBe(1)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session whose reply went to the session that started it is not told to ask while that session is open, and is told to ask the owner itself once that session's tab is closed`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const app = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        expect(
+          await koloftInSession(
+            page,
+            starterTab,
+            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+          )
+        ).toBe('0')
+        const helperTab = await helperStartedBy(page, starterTab, kind.backend)
+        const helperRow = page.locator(`.ws .ws-tab[data-tab-id="${helperTab}"]`)
+        await expect(helperRow).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+        const helperSessionId = (await sessionAsMainSeesIt(page, helperTab))!.sessionId
+        const notedOfTheHelper = notedOf(env, helperSessionId)
+        const noted = (what: string) => (): boolean => notedOfTheHelper(what)
+        await expect
+          .poll(noted('not told: its-reply-went-to-its-open-starter'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBe(true)
+        expect(noted('told to ask the owner')()).toBe(false)
+
+        await starterRow.click()
+        await expect(starterRow).toHaveClass(/\bactive\b/)
+        await closeActiveTab(app, page)
+        await expect
+          .poll(noted('told to ask the owner'), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBe(true)
+        const home = kind.remote ? machineHome(env) : env.home
+        await expect
+          .poll(() => timesToldToAsk(kind.backend, home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBeGreaterThan(0)
       } finally {
         await quitAndClose(app)
       }
@@ -395,6 +870,34 @@ test.describe(() => {
         await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
           timesToldToAskAgain(backend, env.home)
         )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session left with a question of its own goes to sleep keeping its red dot and that question, and opening it hands it that question to ask again`, async ({
+      env
+    }) => {
+      sleepsSoonFromAQuestion(env)
+      seedSettings(env, { hintsOff: true })
+      fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        const { sessionId, question } = await asksItsOwnQuestion(page, tabId, backend)
+        asksWhenKoloftSpeaks(env.home, backend)
+        await startSessionIn(page, 'ws-b', backend === 'claude' ? {} : { method: 'Claude' })
+
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 60_000 }).toBe(true)
+        await stillAsksItsOwnQuestion(page, 'ws-a', sessionId, question)
+        await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
+          timesToldToAskAgain(backend, env.home)
+        )
+        expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
       } finally {
         await quitAndClose(app)
       }
@@ -459,12 +962,7 @@ test.describe(() => {
         const page = await first.firstWindow()
         await waitBooted(page)
         const tabId = await startLocalTab(page, backend)
-        await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
-        const mark = async () => (await pendingAttention(page)).find((e) => e.tabId === tabId)
-        await expect
-          .poll(async () => (await mark())?.questionInFull, { timeout: 60_000 })
-          .toBeTruthy()
-        ;({ sessionId = '', questionInFull: question = '' } = (await mark())!)
+        ;({ sessionId, question } = await asksItsOwnQuestion(page, tabId, backend))
         await startSessionIn(page, 'ws-b', { method: 'Claude' })
       } finally {
         await quitAndClose(first)
@@ -483,15 +981,7 @@ test.describe(() => {
         })
         await page.waitForTimeout(LEFT_ALONE_FOR_MS)
         await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
-        const whatItWasTold = fs.readFileSync(
-          path.join(env.home, WHAT_EACH_AGENT_WAS_TOLD[backend]),
-          'utf8'
-        )
-        const handedItsQuestion = nudgeWords(
-          { ask: 'again', question },
-          agentManifest(backend).questionToolName
-        )
-        expect(whatItWasTold).toContain(JSON.stringify(handedItsQuestion).slice(1, -1))
+        expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
         expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
       } finally {
         await quitAndClose(app)
@@ -531,8 +1021,36 @@ test.describe(() => {
       }
     })
 
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine left with a question of its own goes to sleep there keeping its red dot and that question, and opening it hands it that question to ask again`, async ({
+      env
+    }) => {
+      sleepsSoonFromAQuestion(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        fs.writeFileSync(path.join(machineHome(env), 'fake-claude-resume-runs-no-turn'), '')
+        const tabId = await startRemoteTab(page, env, backend)
+        const { sessionId, question } = await asksItsOwnQuestion(page, tabId, backend)
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+        await wsRows(page, 'ws-a').first().click()
+
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
+        await stillAsksItsOwnQuestion(page, REMOTE_WS_NAME, sessionId, question)
+        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
+          timesToldToAskAgain(backend, machineHome(env))
+        )
+        expect(whatItWasTold(machineHome(env), backend)).toContain(
+          handedItsQuestion(backend, question)
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
   for (const backend of SESSION_BACKENDS) {
-    const keepsRunningThere = backend !== 'codex'
+    const keepsRunningThere = stillRunsThereAfterKoloftQuits(backend)
     test(`a ${backend} session on another machine that was asking a question of its own when Koloft quit ${keepsRunningThere ? 'is not handed it while Koloft attaches again to it, still asking there; once it died there while Koloft was closed' : 'has its app-server ended there by the quit, so'} it comes back with its red dot, and only once the owner opens it is it handed that question and asks it again`, async ({
       env
     }) => {
@@ -586,35 +1104,559 @@ test.describe(() => {
     })
   }
 
-  test('a session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it', async ({
+  for (const backend of SESSION_BACKENDS.filter(stillRunsThereAfterKoloftQuits))
+    test(`a ${backend} session on another machine still showing the question a nudge had it ask when Koloft reopens is not told to ask again, and still asks it`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      installOnTheMachine(env, backend)
+      const told = (): number => timesToldToAskAgain(backend, machineHome(env))
+      let sessionId = ''
+      const first = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(first.page, env, backend)
+        await doesATurnThatEndsAsUsual(first.page, tabId)
+        await startSessionIn(first.page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+        sessionId = await asksTheQuestionOfANudge(first.page, tabId)
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const row = wsRows(page, REMOTE_WS_NAME).first()
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
+        await row.click()
+        await expect
+          .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
+          .toBe('approval')
+        await expect(row.locator(RED_DOT)).toHaveCount(1)
+        await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        expect(told()).toBe(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
+const A_MESSAGE = 'a message for you'
+const A_MESSAGE_GOES_IN_WITHIN_MS = 30_000
+
+async function tookTheMessage(
+  page: Page,
+  tabId: string,
+  home: string,
+  backend: BackendId
+): Promise<boolean> {
+  if (backend === 'codex') {
+    const wire = path.join(home, WHAT_EACH_AGENT_WAS_TOLD.codex)
+    const text = fs.existsSync(wire) ? fs.readFileSync(wire, 'utf8') : ''
+    return /Codex fixture answered: \(From the session [^\n]*a message for you/.test(text)
+  }
+  const shown = await terminalText(page, tabId)
+  return shown.includes(
+    backend === 'claude' ? 'took a peer message' : 'Answer to: (From the session'
+  )
+}
+
+function timesNoted(env: E2EEnv, sessionId: string, what: string): number {
+  const log = path.join(env.userData, 'nudges.log')
+  const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []
+  return lines.filter((l) => l.includes(sessionId) && l.endsWith(what)).length
+}
+
+async function koloftSends(page: Page, from: string, sessionId: string): Promise<void> {
+  expect(await koloftInSession(page, from, `session send ${sessionId} ${A_MESSAGE}`)).toBe('0')
+}
+
+function messageSocketOf(home: string, sessionId: string): string {
+  const registry = path.join(home, '.claude', 'sessions')
+  const entry = fs
+    .readdirSync(registry)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(fs.readFileSync(path.join(registry, f), 'utf8')))
+    .find((e) => e.sessionId === sessionId)
+  return entry.messagingSocketPath
+}
+
+async function aMessageClosesTheNudgesQuestion(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  home: string,
+  tabId: string,
+  sends: (sessionId: string) => Promise<void>
+): Promise<void> {
+  const sessionId = await asksTheQuestionOfANudge(page, tabId)
+  fs.rmSync(path.join(home, `fake-${backend}-asks-when-koloft-speaks`), { force: true })
+  await sends(sessionId)
+  await expect
+    .poll(() => tookTheMessage(page, tabId, home, backend), {
+      timeout: A_MESSAGE_GOES_IN_WITHIN_MS
+    })
+    .toBe(true)
+  expect(timesNoted(env, sessionId, 'its question was closed for a message')).toBe(1)
+  await expect
+    .poll(() => timesNoted(env, sessionId, 'told to ask the owner'), {
+      timeout: A_NUDGE_ARRIVES_WITHIN_MS
+    })
+    .toBe(2)
+}
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session showing the question a nudge had it ask, sent a message by another session, has that question closed so the message goes in at once, and is told to ask again once that turn ends`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      seedSettings(env, { hintsOff: true })
+      asksWhenKoloftSpeaks(env.home, backend)
+      if (backend !== 'claude') installAgentFor(env, AGENT_NAME[backend], env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tabId = await startLocalTab(page, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await aMessageClosesTheNudgesQuestion(
+          page,
+          env,
+          backend,
+          env.home,
+          tabId,
+          async (sessionId) => {
+            await startSessionIn(page, 'ws-b')
+            const from = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+            if (backend !== 'claude') return koloftSends(page, from, sessionId)
+            const socket = messageSocketOf(env.home, sessionId)
+            await typeInto(page, from, `/send-message uds:${socket} ${A_MESSAGE}\r`)
+          }
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine showing the question a nudge had it ask, sent a message by another session, has that question closed so the message goes in at once, and is told to ask again once that turn ends`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(page, env, backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await aMessageClosesTheNudgesQuestion(
+          page,
+          env,
+          backend,
+          machineHome(env),
+          tabId,
+          async (sessionId) => {
+            await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+            const from = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+            await koloftSends(page, from, sessionId)
+          }
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+})
+
+const A_WAKE_THEN_ASK_CASE_TAKES_MS = 300_000
+const NO_NUDGE_BEFORE_SLEEP_MS = 600_000
+const NO_SLEEP_AFTER_RESTART_MS = 600_000
+
+function savedPendingNudges(env: E2EEnv): string[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(env.userData, 'pending-nudges.json'), 'utf8'))
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_WAKE_THEN_ASK_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session that finished without asking before going to sleep stays quiet across a Koloft restart while asleep, and is told to ask once woken`, async ({
+      env
+    }) => {
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const ws = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const otherWs = kind.remote ? 'ws-a' : 'ws-b'
+      const home = kind.remote ? machineHome(env) : env.home
+      let sessionId = ''
+
+      nudgesAfter(env, NO_NUDGE_BEFORE_SLEEP_MS)
+      sleepsSoonFromAQuestion(env)
+      const first = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
+      try {
+        const page = 'page' in first ? first.page : await first.app.firstWindow()
+        if (!kind.remote) await waitBooted(page)
+        const tabId = kind.remote
+          ? await startRemoteTab(page, env, kind.backend)
+          : await startLocalTab(page, kind.backend)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect
+          .poll(async () => (await sessionAsMainSeesIt(page, tabId))?.sessionId, {
+            timeout: 60_000
+          })
+          .toBeTruthy()
+        sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        await expect.poll(() => savedPendingNudges(env), { timeout: 60_000 }).toContain(sessionId)
+
+        await startSessionIn(page, otherWs, kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const otherTab = (await wsRows(page, otherWs).first().getAttribute('data-tab-id'))!
+        await typeInto(page, otherTab, '/need-approval\r')
+        await expect(wsRows(page, otherWs).first()).toHaveClass(/\bst-approval\b/, {
+          timeout: 30_000
+        })
+        await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      fs.writeFileSync(path.join(home, 'fake-claude-resume-runs-no-turn'), '')
+      nudgesAfter(env)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_AFTER_RESTART_MS)
+      const second = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
+      try {
+        const page = 'page' in second ? second.page : await second.app.firstWindow()
+        if (!kind.remote) await waitBooted(page)
+        const row = wsRows(page, ws).first()
+        await expect(row).toHaveClass(/\bst-idle\b/, { timeout: 60_000 })
+        await expect(row).not.toHaveClass(/\b(active|cold)\b/)
+        await page.waitForTimeout(2 * LEFT_ALONE_FOR_MS)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+        expect(timesNoted(env, sessionId, 'told to ask the owner')).toBe(0)
+
+        await row.click()
+        await toldTwiceAndNotAgain(
+          () => timesToldToAsk(kind.backend, home),
+          () => timesNoted(env, sessionId, 'told to ask the owner')
+        )
+        expect(timesNoted(env, sessionId, 'woke without having asked')).toBe(1)
+      } finally {
+        await quitAndClose(second.app)
+      }
+    })
+})
+
+const rowByTab = (page: Page, tabId: string) => page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+
+const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
+
+test.describe(() => {
+  test.setTimeout(A_LOCAL_CASE_TAKES_MS)
+
+  test('a session waiting on another session stays awake past the idle-sleep clock, is told to ask once that session stops via Esc, and is not held again when that session later works', async ({
     env
   }) => {
     nudgesAfter(env)
-    installOnTheMachine(env, 'claude')
-    const told = (): number => timesToldToAskAgain('claude', machineHome(env))
-    let sessionId = ''
-    const first = await launchWithRemote(env)
+    sleepsSoonFromAQuestion(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
     try {
-      asksWhenKoloftSpeaks(machineHome(env), 'claude')
-      const tabId = await startRemoteTab(first.page, env, 'claude')
-      await doesATurnThatEndsAsUsual(first.page, tabId)
-      await startSessionIn(first.page, 'ws-a')
-      sessionId = await asksTheQuestionOfANudge(first.page, tabId)
-    } finally {
-      await quitAndClose(first.app)
-    }
+      const page = await app.firstWindow()
+      await waitBooted(page)
 
+      await startSessionIn(page, 'ws-b')
+      const rowB = wsRows(page, 'ws-b').first()
+      await expect(rowB).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const tabB = (await rowB.getAttribute('data-tab-id'))!
+      const sessionB = (await sessionAsMainSeesIt(page, tabB))!.sessionId
+
+      await startSessionIn(page, 'ws-b')
+      const tabC = (await wsRows(page, 'ws-b')
+        .and(page.locator(`.ws-tab:not([data-tab-id="${tabB}"])`))
+        .first()
+        .getAttribute('data-tab-id'))!
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startLocalTab(page, 'claude')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+      const callA = (await waitForCalls(env, 3)).find((c) => c.sessionId === sessionA)!
+
+      const socketB = messageSocketOf(env.home, sessionB)
+      await typeInto(page, tabA, `/send-message uds:${socketB} please check this\r`)
+      await expect
+        .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
+        .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+
+      await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
+      expect(savedAsleep(env, sessionA)).toBe(false)
+      expect(processAlive(callA.pid)).toBe(true)
+      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
+
+      await typeInto(page, tabB, '\x1b')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeWait + 1)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabA)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a session whose target went to sleep while holding its waiting record is told to ask once that target sleeps and is not held again after that target wakes on a new tab id and starts working', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    sleepsSoonFromAQuestion(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+
+      await startSessionIn(page, 'ws-b')
+      const rowB = wsRows(page, 'ws-b').first()
+      await expect(rowB).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const tabB = (await rowB.getAttribute('data-tab-id'))!
+
+      await startSessionIn(page, 'ws-b')
+      const tabC = (await wsRows(page, 'ws-b')
+        .and(page.locator(`.ws-tab:not([data-tab-id="${tabB}"])`))
+        .first()
+        .getAttribute('data-tab-id'))!
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startLocalTab(page, 'claude')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+
+      await rowByTab(page, tabB).click()
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bactive\b/)
+      await typeInto(page, tabB, '\x1b')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const { sessionId: sessionB } = await asksItsOwnQuestion(page, tabB, 'claude')
+
+      const socketB = messageSocketOf(env.home, sessionB)
+      await typeInto(page, tabA, `/send-message uds:${socketB} check after ask\r`)
+      await expect
+        .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
+        .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
+
+      await expect.poll(() => savedAsleep(env, sessionB), { timeout: 60_000 }).toBe(true)
+      expect(savedAsleep(env, sessionA)).toBe(false)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeWait + 1)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
+
+      const asksFile = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
+      fs.writeFileSync(asksFile, '/hold')
+      await rowByTab(page, tabB).click()
+      const wokenRowB = wsRows(page, 'ws-b').and(page.locator('.ws-tab.active')).first()
+      await expect(wokenRowB).not.toHaveAttribute('data-tab-id', tabB, { timeout: 30_000 })
+      await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      fs.rmSync(asksFile, { force: true })
+
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabA)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
+      await expect(wokenRowB).toHaveClass(/\bst-working\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a session that messaged a local Antigravity session stops waiting once Esc ends that Antigravity turn without a normal turn end, even when that Antigravity session later starts working again', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    seedSettings(env, { hintsOff: true })
+    installAgentFor(env, 'Antigravity', env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const tabB = await startLocalTab(page, 'agy')
+      const sessionB = (await sessionAsMainSeesIt(page, tabB))!.sessionId
+
+      await startSessionIn(page, 'ws-b', { method: 'Claude' })
+      const rowA = wsRows(page, 'ws-b').first()
+      await expect(rowA).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const tabA = (await rowA.getAttribute('data-tab-id'))!
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+
+      fs.writeFileSync(path.join(env.home, 'fake-agy-delay'), A_TURN_ONLY_ESC_ENDS_MS)
+      await typeInto(page, tabA, `/run koloft session send ${sessionB} check this\r`)
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
+        .toBe(true)
+      const beforeEsc = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+
+      await typeInto(page, tabB, '\x1b')
+      await expect
+        .poll(() => terminalText(page, tabB), { timeout: 60_000 })
+        .toContain('Interrupted · What should Antigravity')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeEsc + 1)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
+
+      await typeInto(page, tabB, 'another long turn\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabA)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+test.describe(() => {
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  test('a remote Codex session waiting on another session stays awake past the idle-sleep clock, is told to ask once that session stops via Esc, and is not held again when that session later works', async ({
+    env
+  }) => {
+    nudgesAfter(env)
+    sleepsSoonFromAQuestion(env)
+    installOnTheMachine(env, 'codex')
     const { app, page } = await launchWithRemote(env)
     try {
-      const row = wsRows(page, REMOTE_WS_NAME).first()
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
-      await row.click()
+      await startSessionIn(page, 'ws-a', { method: 'Claude' })
+      const rowB = wsRows(page, 'ws-a').first()
+      await expect(rowB).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const tabB = (await rowB.getAttribute('data-tab-id'))!
+      const sessionB = (await sessionAsMainSeesIt(page, tabB))!.sessionId
+
+      await startSessionIn(page, 'ws-b', { method: 'Claude' })
+      const tabC = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const tabA = await startRemoteTab(page, env, 'codex')
+      const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
+
+      expect(await koloftInSession(page, tabA, `session send ${sessionB} please check this`)).toBe(
+        '0'
+      )
       await expect
-        .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
-        .toBe('approval')
-      await expect(row.locator(RED_DOT)).toHaveCount(1)
-      await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-      expect(told()).toBe(0)
+        .poll(() => notedOf(env, sessionA)('held: waits-on-other-work'), { timeout: 30_000 })
+        .toBe(true)
+      const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
+      const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
+      await rowByTab(page, tabC).click()
+      await expect(rowByTab(page, tabA)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
+      await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+
+      await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
+      expect(savedAsleep(env, sessionA)).toBe(false)
+      expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
+
+      await typeInto(page, tabB, '\x1b')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeWait + 1)
+      await expect
+        .poll(() => timesToldToAsk('codex', machineHome(env)), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThan(0)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBe(beforeQuiet + 1)
+
+      await typeInto(page, tabB, '/hold\r')
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+      const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
+      await doesATurnThatEndsAsUsual(page, tabA)
+      await expect
+        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
+          timeout: A_NUDGE_ARRIVES_WITHIN_MS
+        })
+        .toBeGreaterThanOrEqual(beforeSecond + 1)
+      await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
     } finally {
       await quitAndClose(app)
     }

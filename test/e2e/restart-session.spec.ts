@@ -6,7 +6,6 @@ import { test, expect, launchApp, quitAndClose, runInTerminal, triggerRestart } 
 import {
   agySessionCalls,
   E2E_CLAUDE_ACCOUNT,
-  installAgentFor,
   installAgy,
   seedSettings,
   trustInAgy,
@@ -41,18 +40,17 @@ import {
   agyReady,
   killFakeRemote,
   launchWithRemote,
-  OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   remoteDir
 } from './helpers/remote'
+import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
 import {
   turnOffItsOnlyAccountRestartAndSeeWhy,
   untilTheActiveTabsTranscriptIsWritten
 } from './helpers/restartNoAccount'
 import { WORKBENCH, showBrowse } from './helpers/workbench'
 import { barePath } from '../../src/shared/remoteKey'
-import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
-import type { BackendId } from '../../src/shared/types'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 
 const SESSION_TITLE = 'Fake session: project notes'
 const FAKE_CLAUDE_READLINE_ATTACH_MS = 1500
@@ -225,30 +223,6 @@ async function lockAndDeleteTheWorktreeThenResumeInMain(
   }
   await escape.getByRole('button', { name: 'Resume in main without isolation' }).click()
 }
-
-interface TabKind {
-  backend: BackendId
-  remote: boolean
-  install: (env: E2EEnv) => void
-}
-
-const EVERY_TAB_KIND_BUT_LOCAL_CLAUDE: TabKind[] = [
-  ...SESSION_BACKENDS.filter((backend) => backend !== 'claude').map((backend) => ({
-    backend,
-    remote: false,
-    install: (env: E2EEnv) =>
-      installAgentFor(env, BACKEND_LABEL[backend] as AgentName, env.workspaces.a)
-  })),
-  { backend: 'claude', remote: true, install: () => {} },
-  ...OTHER_AGENTS_ON_THE_MACHINE.map((agent) => ({
-    backend: SESSION_BACKENDS.find((b) => BACKEND_LABEL[b] === agent.label)!,
-    remote: true,
-    install: agent.install
-  }))
-]
-
-const kindName = (kind: TabKind): string =>
-  `${kind.remote ? 'remote' : 'local'} ${BACKEND_LABEL[kind.backend]}`
 
 async function liveSessionInTheRows(
   page: Page,

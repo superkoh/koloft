@@ -567,13 +567,15 @@ describe('attention — the question a nudge had a session ask outlives its proc
     return t
   }
 
-  it("only a nudge's question lets its tab sleep, and once asleep it still asks with the same sentence, through every edge its ending process sends", () => {
-    const own = makeTracker().t
-    own.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Ship it?' })
-    expect(own.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
+  it("only a question lets its tab sleep, a nudge's or the session's own, never an ask to approve something, and once asleep it still asks with the same sentence, through every edge its ending process sends", () => {
+    const approval = makeTracker().t
+    approval.asking('tab-A', true, { sessionId: 'sid-A', asked: 'Run echo hi?' }, false)
+    expect(approval.asksOnlyAQuestion('tab-A')).toBe(false)
+    approval.sleepsAsking('tab-A')
+    expect(approval.list()[0]).toMatchObject({ kind: 'approval' })
 
     const t = askingForANudge()
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
     asleep.add('tab-A')
     t.sleepsAsking('tab-A')
     t.asking('tab-A', false)
@@ -593,6 +595,35 @@ describe('attention — the question a nudge had a session ask outlives its proc
     asleep.delete('tab-A')
   })
 
+  it("a session's own question lets its tab sleep, and the woken tab asks that question again, word for word, once", () => {
+    const { t } = makeTracker()
+    t.asleep = (tabId) => asleep.has(tabId)
+    const question = 'Which fix next?\n1. Retry\n2. Revert'
+    t.asking(
+      'tab-A',
+      true,
+      { sessionId: 'sid-A', asked: 'Which fix next?', questionInFull: question },
+      false
+    )
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
+    asleep.add('tab-A')
+    t.sleepsAsking('tab-A')
+    t.asking('tab-A', false)
+    t.tabStopping('tab-A', false)
+    expect(t.list()[0]).toMatchObject({
+      kind: 'turn-done',
+      wasAsking: true,
+      questionInFull: question
+    })
+    asleep.delete('tab-A')
+    t.rehome('tab-A', 'tab-B')
+    t.bound('tab-B', 'sid-A')
+    expect(t.asksAgainOnceOpened('tab-B')).toBe(true)
+    expect(t.questionToAskAgain('tab-B')).toEqual({ question, itsOwn: true })
+    expect(t.askedAgain('tab-B')).toBe(true)
+    expect(t.asksAgainOnceOpened('tab-B')).toBe(false)
+  })
+
   it('a woken tab is asked again once, its mark kept through the clear its own session binding again sends: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
     const t = askingForANudge()
     asleep.add('tab-A')
@@ -606,7 +637,7 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(t.askedAgain('tab-B')).toBe(false)
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-B', wasAsking: true })
     t.asking('tab-B', true, { asked: 'Next step?' }, true)
-    expect(t.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-B')).toBe(true)
   })
 
   it("after a relaunch the nudge's question of last run still asks and is still to be asked again", () => {
@@ -632,9 +663,9 @@ describe('attention — the question a nudge had a session ask outlives its proc
   it('the nudge’s question mark goes once the ask on screen is something else, and stays while what is shown is not known', () => {
     const t = askingForANudge()
     t.asking('tab-A', true, { asked: 'Next step?' })
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(true)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
     t.asking('tab-A', true, { asked: 'Run echo hi?' }, false)
-    expect(t.asksOnlyTheQuestionOfANudge('tab-A')).toBe(false)
+    expect(t.asksOnlyAQuestion('tab-A')).toBe(false)
   })
 
   it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {
@@ -643,6 +674,82 @@ describe('attention — the question a nudge had a session ask outlives its proc
     next.asking('tab-B', true, { sessionId: 'sid-A', asked: 'Next step?' })
     next.bound('tab-B', 'sid-A')
     expect(next.asksAgainOnceOpened('tab-B')).toBe(false)
-    expect(next.asksOnlyTheQuestionOfANudge('tab-B')).toBe(true)
+    expect(next.asksOnlyAQuestion('tab-B')).toBe(true)
+  })
+})
+
+describe('attention — a turn that stopped on an error is its own kind', () => {
+  it('raises turn-failed with its error, ignores nudge/starter suppression, keeps its error across seen/bound/restart, and clears on working', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onlyAnsweredANudge = () => true
+    t.turnIsItsStarters = () => true
+
+    t.onStatusChange(
+      'tab-A',
+      'working',
+      'waiting',
+      { sessionId: 'sid-A', title: 'Fix' },
+      '429 limit'
+    )
+    expect(t.hasFailedTurn('tab-A')).toBe(true)
+    expect(t.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-A',
+        kind: 'turn-failed',
+        sessionId: 'sid-A',
+        title: 'Fix',
+        error: '429 limit'
+      })
+    ])
+    expect(announced()).toHaveLength(1)
+    expect(asksTheOwner(t.list()[0])).toBe(false)
+
+    t.seen('tab-A')
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: '429 limit', seen: true })
+
+    const { t: afterRestart } = makeTracker(t.list() as SavedMark[])
+    afterRestart.bound('tab-B', 'sid-A')
+    expect(afterRestart.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-B',
+        kind: 'turn-failed',
+        error: '429 limit',
+        seen: true
+      })
+    ])
+
+    afterRestart.onStatusChange('tab-B', 'waiting', 'working')
+    expect(afterRestart.hasFailedTurn('tab-B')).toBe(false)
+    expect(afterRestart.list()).toEqual([])
+  })
+
+  it('onTurnFailed fills in a late error without firing a second notification, and raises turn-failed if status had ended as turn-done', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' }, '')
+    expect(announced()).toHaveLength(1)
+    t.onTurnFailed('tab-A', 'Error 500', { sessionId: 'sid-A' })
+    expect(announced()).toHaveLength(1)
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: 'Error 500' })
+
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' })
+    t.onTurnFailed('tab-B', 'stream cut', { sessionId: 'sid-B' })
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut'
+    })
+
+    t.seen('tab-B', 'sid-B')
+    const seenAt = t.list().find((e) => e.tabId === 'tab-B')?.at
+    const countBefore = announced().length
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' }, 'stream cut')
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut',
+      seen: true,
+      at: seenAt
+    })
+    expect(announced()).toHaveLength(countBefore)
   })
 })

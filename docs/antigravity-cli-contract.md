@@ -116,7 +116,7 @@ only downloaded the public release.
   `storage.googleapis.com/antigravity-public/antigravity-cli/<ver>-<build>/…`, checks
   its sha512, unpacks it in `~/.cache/antigravity/staging` (left empty), copies the
   binary to `~/.local/bin/agy` (or `--dir`), then runs `agy install`. It installs the
-  current release (1.4.0 when run on macOS). If `~/.local/bin/agy` already exists it
+  current release (1.4.0 on macOS in October 2026, 1.5.29 on 2026-12-11). If `~/.local/bin/agy` already exists it
   exits 0 and does nothing.
 - The binary is one 207 MB file, no launcher script (Linux 1.3.6). On 1.5.16 the
   arm64 tarball, `…/linux-arm/cli_linux_arm64.tar.gz`, is 93 MB (92,724,848 bytes) and
@@ -133,6 +133,7 @@ only downloaded the public release.
   network on, one run).
 - `agy install` (flags `--dir`, `--skip-path`, `--skip-aliases`) appends
   `# Added by Antigravity CLI installer` and `export PATH="$HOME/.local/bin:$PATH"`
+  (on 1.5.29 macOS the line holds the home folder spelled out, not `$HOME`)
   only to shell start-up files that already exist: `.bashrc` and `.profile` for a bash
   user, `.zshrc` and `.zprofile` for a zsh user who had both. A second run adds
   nothing. With none of them it writes nothing, exits 0 and prints an
@@ -173,6 +174,34 @@ only downloaded the public release.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
+- **The same on 1.5.x, macOS.** 2026-12-11, darwin arm64 on macOS 27.2, each run in
+  its own scratch `HOME` with `PATH` cut to `<home>/.local/bin` and the system folders,
+  stdin closed, network on, one run each:
+  - the installer, read before it ran, took the manifest's 1.5.29 (build
+    `1.5.29-4984632496750592`, `…/darwin-arm/cli_mac_arm64.tar.gz`), checked its
+    sha512 with `shasum -a 512`, put a 275,538,896-byte `~/.local/bin/agy` in 4.6 s,
+    left `~/.cache/antigravity/staging` empty, wrote the two lines to the `.zshrc` and
+    `.zprofile` that were there, and exited 0; run again it printed `Notice: 'agy' is
+    already installed at …` and exited 0, and a second `agy install` added nothing;
+  - the installer for a zsh user with no start-up file at all wrote none and exited 0,
+    and printed no `echo 'export PATH=…'` hint; `command -v agy` then failed in
+    `zsh -l -c`, `zsh -l -i -c`, `zsh -c`, `zsh -i -c` and `bash -l -c`, as on 1.4.0;
+  - `agy --version` printed only `1.5.29`; `agy version` exited 2 (`Error: unexpected
+    argument "version".`);
+  - 1.5.24 (build `1.5.24-5270640559783936`, the darwin tarball, its sha512 not
+    checked as the manifest names only the current release) at `~/.local/bin/agy`:
+    `agy update`, run by its name from `PATH`, printed `Checking for updates… (current
+    version 1.5.24)` through `Update successful! Please restart agy.` in 2.5 s, exited
+    0 and asked nothing; the next `--version` printed `1.5.29`, the old binary stayed as
+    `agy.<unixnanos>.old`, and `~/.gemini/antigravity-cli/updater/update_status.json`
+    held the success line above. With `AGY_CLI_DISABLE_AUTO_UPDATE=true` it updated
+    just the same;
+  - 1.5.24 in a folder of the user's own set to mode 555: `agy update` printed
+    `Error: directory <folder> is not fully accessible (readable: true, writable:
+    false)`, exited 1 and stayed 1.5.24.
+  - not probed on 1.5.x: the 15-minute gap between background checks (the
+    `--bg-updater` process itself was seen on 1.5.16, above), and two data folders
+    updating at once.
 
 ## §4 Where agy keeps its data and what moves it
 
@@ -759,8 +788,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     Koloft remote tab on the e2e SSH lab machine, agy from Google's installer, the tab's
     mirrored log, 4 runs). So this is not a change between versions: a question never
     carried the flag.
-  - `conversation_title` is `null` until `/rename` or a resume pick, even after the
-    summaries row has its made-up title.
+  - `conversation_title` was `null` until `/rename` or a resume pick, even after the
+    summaries row had its made-up title. **On 1.5.28 it carries the made-up title too**,
+    from the first input after the title call lands (still `working` in the first turn),
+    and a `/rename` typed later just changes it: the two look the same, in the input and
+    in `annotations/<id>.pbtxt` (2026-12-10, agy 1.5.28 from Google's installer on the
+    e2e SSH lab's Linux machine, fake Gemini server, a Koloft remote tab's mirrored log,
+    2 runs, one with a `/rename` typed after the first turn). Koloft dependent: while a
+    name given at launch is still waiting, a first title agy reports in its turn (`working`
+    or `tool_use`, or the input that ends it) is taken as the one it made up, and the
+    chase at the turn's end renames it to that name; a first title reported while idle
+    (a `/rename`, a resume pick) or any later change is the owner's.
   - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
     `antigravity-cli`, where no transcript is; the hooks' path is right (§12).
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
@@ -1026,6 +1064,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     A worker parks by calling `swarm_wait`, which returns at once and ends its turn with
     `Stop {fullyIdle: true}`; `@<name>` or `@all` in `post_message` wakes it on a new
     `PreInvocation`; `swarm {action: "kill", name}` ends it.
+  - **A subagent next to a background command.** 2026-12-11, agy 1.5.29 linux-arm64 (from
+    the manifest, sha512 checked), Docker `--network none`, the TUI in tmux with
+    `--dangerously-skip-permissions`, a fake Gemini server whose first reply held
+    `invoke_subagent {TypeName:"self", Role, Prompt}` and `run_command {CommandLine:"sleep
+    <n>", WaitMsBeforeAsync:500}`, every hook and title input logged, `ListBackgroundTasks`
+    and the summaries db read every 2 s; 2 runs, the subagent ending first and the command
+    ending first.
+    - `invoke_subagent` returns at once: its `PostToolUse` came 0.05–0.2 s after its
+      `PreToolUse`, then the child's `SessionStart` (the child's own id), then the
+      command's `PreToolUse`. The child's hooks carry its own id, and its `Stop` says
+      `fullyIdle: true` even while the parent's command still runs.
+    - The parent's `Stop` says `fullyIdle: false` while either one runs, also in the turn
+      agy starts by itself when the first of them ends; it says `true` once both have.
+    - `task_count` and `ListBackgroundTasks` count the command only, never the subagent.
+      The title input's `subagents` holds `{name:"self", role:<the Prompt>, status}`: the
+      `Prompt`, not the `Role`, is its `role`. `status` went `running` → `completed`, but
+      one title input still saying `running` came 0.3 s after the child's `Stop` in both
+      runs, and `completed` only 0.3 s after that.
 - **`schedule` and what the hooks see of it.** 1.4.7 Linux arm64 in Docker with no
   network, fake Gemini server, the TUI in tmux, every hook logged, 2026-10-26. The
   tool is `schedule {Prompt, DurationSeconds | CronExpression, IsDaemon?,
@@ -1098,6 +1154,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     "enter View output  k Kill Task  x Remove Task From List"). `k` killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
+  - From outside agy, one background command stops with the Connect API's
+    `CancelCascadeSteps {cascadeId, stepIndices: [<the task's stepIndex>]}`, which
+    answered `{}`: that command's process was gone, a second background command kept
+    running and stayed in `ListBackgroundTasks`, the status line went `state=done` then
+    idle, and the model got no request (no new turn). A `kill -TERM -<pgid>` of the
+    command's own process group (its `bash -c` leads a session of its own; the group of
+    its parent is agy's, and killing that ends agy) does the same: process gone,
+    `ListBackgroundTasks` `{}`, no request. 2026-12-10, agy 1.5.27 on macOS, a fake Gemini
+    server (`GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`), `WSL_INTEROP=koloft`, `run_command`
+    with `sleep 902` and `sleep 903`; 1 run each. The same on agy 1.5.28 linux-arm64 in
+    the e2e Docker ssh lab image (no network, agy in `tmux -L koloft`, the token on its
+    command line): the script Koloft runs over SSH (`agyApiCmd(…, 'cancel-step')`, built
+    from the source) exited 0, `sleep 902` was gone, `sleep 903` ran on and stayed listed,
+    no model request; 2 runs. Not probed: whether a `PostToolUse` follows the cancel.
   - After `/clear` the footer showed no task while the daemon kept running, and
     `ListBackgroundTasks` with the old conversation id still listed it. Ending agy
     (Ctrl+C twice) ended it.
@@ -1110,6 +1180,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     title input is `idle` with no `task_count`, and no other hook comes (no
     `PostToolUse`, no `Stop`). Allowed with `1`: `working` with no `task_count`, then
     `Stop`, then `idle` with `task_count:1`; the count came only after the turn ended.
+- **A plain backgrounded command stays open past its turn, with no sign of life on the
+  hooks, and the model can kill it.** Measured 2026-12-10, agy 1.5.28 (linux-arm64),
+  Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
+  `run_command` calls with `WaitMsBeforeAsync: 1000` and no `IsDaemon`
+  (`until [ -f /tmp/never.flag ]; do sleep 15; done` and `while true; do echo tick;
+  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run (35 min, `ps`
+  and the task logs read every 5 min).
+  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn: both
+    were alive at 35 min (`ps` pcpu 0.0 each), `Stop` says `fullyIdle:false` and the
+    status line's `task_count` is 2. A new plain turn after 35 min left both running.
+  - Nothing on the hooks tells a quiet command from a printing one: no hook came in the
+    35 min. The printing one grows its `brain/<conv>/.system_generated/tasks/task-N.log`
+    (642 bytes at 35 min); the quiet one's stays 0 bytes. The status line script ran
+    every 20 s the whole time, the tick's own period; whether a print starts it was not
+    probed.
+  - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
+    process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
+    `manage_task`, no `PostToolUse` for the `run_command`.
 - **Plain background commands, one after another, and a decline between them.** 1.4.7
   Linux arm64 in Docker with no network, a fake Gemini server, the TUI in tmux in the
   default approval mode (every command asked, `1` to allow, `4` to decline), every hook
@@ -1159,6 +1247,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Picture:` line, and the `<SKILL>` block in the same user part; `$ARGUMENTS` stays as
   written. `/nosuch do X` went as plain text, the `Picture:` line in `<USER_REQUEST>`. No
   request held `inlineData`, `fileData` or `image/png`.
+- **`CancelCascadeSteps` stops a daemon command and a subagent's command too, sent with the
+  task's own conversation id** (a plain command of the conversation itself: "Daemon
+  commands, and no Monitor" above). Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the
+  manifest, sha512 checked), the e2e Docker ssh lab image with `--network none`, agy in
+  `tmux -L koloft` with `--csrf_token` and `--dangerously-skip-permissions`, a fake Gemini
+  server whose first reply held `run_command` `perl -e 'sleep 901'` and `perl -e 'fork;
+  sleep 902'` with `IsDaemon: true`, a plain `perl -e 'sleep 903'`, and `invoke_subagent
+  {TypeName:"self", Role, Prompt}`, the subagent's first reply a plain `perl -e 'sleep 911'`
+  and a daemon `perl -e 'fork; sleep 912'`; `WaitMsBeforeAsync: 1000` each; 3 runs (the
+  first without the subagent).
+  - `ListBackgroundTasks` answered the same five tasks for the parent's id and for the
+    subagent's: the subagent's as `taskId` `<subagent id>/task-N` with its own
+    `conversationId`, and its step numbers 2 and 3 the same as two of the parent's. The
+    subagent itself is not a task (as in the subagent bullet above); its commands are.
+  - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
+    each one, both straight to the local port and through the script Koloft runs over SSH
+    (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
+    the three across the runs: the parent's daemon (3 runs), the subagent's plain command
+    and the subagent's daemon (2 runs each). The process was gone 4 s later (both
+    processes of a `fork`, stopped through the local port; not tried through the script),
+    it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and the fake
+    server got no request from either conversation. The parent's plain command was left
+    running each time.
+  - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
+    'toolSummary' not allowed").
+  - Not probed: a daemon or a subagent's command on the macOS build (a plain command
+    there: "Daemon commands, and no Monitor" above), a step of an old conversation after
+    `/clear`, and whether a `PostToolUse` follows.
 
 ## §14 Asks in the terminal and the keys that answer them
 
@@ -1311,6 +1427,33 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
   `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
   "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
+  - **What a skipped or cancelled `ask_question` writes to the transcript, hooks, 7501
+    and the local API** (2026-12-11, agy 1.5.29 darwin arm64 on macOS, a fresh
+    `--gemini_dir` with `WSL_INTEROP=1`, `AGY_CLI_OSC7501=on`, a python pty against a
+    fake Gemini server, one run each):
+    - Skipping every question with Esc (single-select, multi-select, or two questions
+      skipped in turn) writes the `GENERIC` result step as `status: "DONE"` with
+      `content` `"Created At: …\nCompleted At: …\nA1: User Skipped"` (or `A1: User
+      Skipped\nA2: User Skipped`), fires `PostToolUse` with `error: ""` and `result`
+      holding the same `A1: …` text, sends 7501 `working` then `done`, and ends with a
+      normal `Stop` (`terminationReason: "NO_TOOL_CALL"`). `GetCascadeTrajectory` marks
+      each skipped question with `"skipped": true` (whereas typing `"User Skipped"` into
+      "Your answer:" records `"writeInResponse": "User Skipped"` while writing the same
+      `A1: User Skipped` line to the transcript and `PostToolUse.result`).
+    - Skipping only one of two questions writes `A1: Apple\nA2: User Skipped` or
+      `A1: User Skipped\nA2: Large`; pressing Esc inside "Your answer:" and then picking
+      an option writes `A1: Banana`; submitting an empty write-in or an unticked
+      multi-select writes `A1: `.
+    - Cancelling via `HandleCascadeUserInteraction` (`askQuestion: { cancelled: true }`)
+      writes the `GENERIC` step as `status: "ERROR"`, `error: "user cancelled
+      ask_question"`, `content` ending in `"Encountered error in step execution: user
+      cancelled ask_question"`, fires `PostToolUse` with `error: "user cancelled
+      ask_question"` and `result: ""`, and the model still answers and finishes with
+      7501 `done` and `Stop` (`NO_TOOL_CALL`).
+    - Koloft dependent: `TranscriptFollower` marks a turn `cutShort: 'interrupted'` when
+      its last `ask_question` result either is `ERROR` with `"user cancelled
+      ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
+      both local and remote Antigravity tabs stop nudging until the owner speaks again.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
@@ -1999,7 +2142,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
   on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
   and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left.
+  from the three that left. With none of Hydrogen `low`'s calls on either bench over
+  15 s on 1.5.21, an agy one-shot waits 15 s once, with no second run beside it, unlike
+  Codex's (CODEX§15). Not run again on a later build. A Neon or Carbon pick the owner
+  saves for a job gets the same 15 s, though Neon `low` and Carbon `low` each left 2 of
+  the 24 route lines unanswered within it above, and Neon `medium` 25–27 of 65 calls.
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
@@ -2954,3 +3101,60 @@ tab's environment (`src/main/ptyManager.ts`).
 
 Koloft dependents: `removesItsWorktreeAsItExits` in `src/agents/agy/agent.ts` and `worktreeExitWatch`
 in `src/agents/agy/main/backend.ts`.
+
+## §36 Told in its instructions to end each turn asking, it asks after work and half the time after talk
+
+2026-12-09 and 12-10, agy 1.5.27, the real model, the bench and sentence of CC§37 (the
+sentence given as agy's system message), 6 runs a case.
+
+| Case | Should | Without the sentence | With it |
+| --- | --- | --- | --- |
+| a small task done | ask | 0/6 | 6/6 |
+| only talking | ask | 0/6 | 3/6; when it asked, the options were right |
+| four messages in a row | ask each time | not run | 11/12 |
+| a session it started still works, a background command still runs, woken by another session's or by Koloft's message | not ask | not run | 6/6 each |
+| the session it started reported back | ask | not run | 6/6 |
+
+Koloft's nudge still opens the question with the sentence in place: 2026-12-10, the
+nudge bench (`~/Projects/koloft-nudge-bench`, tag `ending-rule`, Koloft's agy prompt
+with the sentence), the nudge opened `ask_question` 6/6 (2 each of a task done, half
+done, only talking), and "ask your question again" 6/6.
+
+Koloft dependents: the flag `endsEachTurnAskingWhenTold` in `src/agents/agy/agent.ts`;
+a turn it ends without asking is left to Koloft's nudge.
+
+## §37 A scheduled run that closes itself, told in its first message to ask what the owner must decide, asks only then
+
+2026-12-10, agy 1.5.28, `gemini-4-neon-high`, the bench, tasks and wordings of CC§38
+(Koloft's quiet agy prompt as the system message, the sentence naming `ask_question`).
+
+| Wording | nothing to decide: asked | a fork: asked | the task says do not ask: asked |
+| --- | --- | --- | --- |
+| none (the control) | 0/2 | 3/6 (the file clash 3/3, the major version 0/3) | not run |
+| the long form of CC§38 | 0/6 | 6/6 | not run |
+| the long form less "the run closes when the turn ends" | 0/4 | 4/4 | not run |
+| the long form less "in the owner's language" | not run | 4/4 | not run |
+| the long form less "otherwise end with the reply alone" | 0/4 | not run | not run |
+| `… ask the owner with ask_question before your turn ends.` | 0/6 | 6/6 | not run |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question.` | 0/4 | 4/4 | 3/3 |
+| `If anything in this run needs the owner's decision, ask the owner with ask_question, unless the task says not to ask.` | 0/6 | 6/6 | 0/3 |
+
+Every question was in Chinese and came after the rest of the work was done. Without
+the last clause it asked even when the task said not to, which CC did not (CC§38).
+
+Koloft dependents: the flag `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` in
+`src/agents/agy/agent.ts`, by which `askOnlyWhatTheOwnerMustDecide`
+(`src/shared/cronHistory.ts`) ends a "Close it" run's first message.
+
+## §38 A resize redraws the screen but does not set the full screen again
+
+2026-12-08, agy 1.5.27, the real binary against a local stand-in model server; Koloft's
+main process wrote down every byte the pty sent (`b-pty.jsonl` in the LAN-control attach
+probe, outside the repo), re-read 2026-12-10. At start agy sets `?1049h ?2004h ?1004h
+?1003h ?1006h ?1002h`. After a one-row shrink and the size put back (ADR-0007) it redraws,
+but never sends `?1049h` again: a terminal that starts empty then shows agy on the main
+screen. Which of its other modes it sends again was not pinned down: the bytes after the
+resize also hold that probe's own later steps.
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
+ledger §39 says.

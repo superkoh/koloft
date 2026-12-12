@@ -29,13 +29,17 @@ import {
   IconPin,
   IconPlus
 } from '../icons'
-import type { BackendId, HostId, MachineState, SessionRow } from '@shared/types'
+import type { BackendId, BackgroundItem, HostId, MachineState, SessionRow } from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
   askedBeforeItStopped,
+  failedTurnLine,
+  backgroundStopKey,
+  stopButtonLabel,
+  type BackgroundStop,
   unreadMarkClass,
   endedTabOf,
   everyWorkspaceRows,
@@ -268,6 +272,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree,
   memory,
   activity,
+  activityTitle,
   actions
 }: {
   id: string
@@ -292,6 +297,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree: string
   memory: string | undefined
   activity: string | undefined
+  activityTitle: string | undefined
   actions: SidebarActions
 }): JSX.Element {
   const mq = useMarquee()
@@ -371,7 +377,11 @@ const SessionRowView = memo(function SessionRowView({
         <span>{worktree}</span>
         {memory !== undefined && <span>{memory}</span>}
       </div>
-      {activity !== undefined && <div className="ws-tab-act">{activity}</div>}
+      {activity !== undefined && (
+        <div className="ws-tab-act" title={activityTitle}>
+          {activity}
+        </div>
+      )}
     </div>
   )
 })
@@ -538,6 +548,7 @@ function SidebarFloating({
   const [parkedPop, setParkedPop] = useState<{ rowId: string; left: number; top: number } | null>(
     null
   )
+  const [backgroundStops, setBackgroundStops] = useState<Record<string, BackgroundStop>>({})
   const freshBusy = useRef(false)
   const setFreshBusy = useCallback((busy: boolean) => {
     freshBusy.current = busy
@@ -571,10 +582,31 @@ function SidebarFloating({
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
 
-  const parkedFor = (row: SessionRow): ReturnType<typeof sessionActivityBadge> => {
+  const parkedFor = (row: SessionRow) => {
     const tabId = rowLookups(sessions, storeTabs, []).tabOf(row)
     const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-    return sessionActivityBadge(sess, leftovers[row.id])
+    return { tabId, badge: sessionActivityBadge(sess, leftovers[row.id]) }
+  }
+
+  useEffect(() => {
+    const listed = new Set(
+      sessions.flatMap((s) => (s.background ?? []).map((b) => backgroundStopKey(s.tabId, b.id)))
+    )
+    setBackgroundStops((all) => {
+      const kept = Object.entries(all).filter(([key]) => listed.has(key))
+      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept)
+    })
+  }, [sessions])
+
+  const stopBackground = (tabId: string, item: BackgroundItem): void => {
+    const key = backgroundStopKey(tabId, item.id)
+    const settle = (stop: BackgroundStop): void =>
+      setBackgroundStops((all) => ({ ...all, [key]: stop }))
+    settle({ state: 'stopping' })
+    window.api.sessions.stopBackground(tabId, item.id).then(
+      (why) => settle(why ? { state: 'failed', why } : { state: 'stopped' }),
+      (error: unknown) => settle({ state: 'failed', why: String(error) })
+    )
   }
 
   const menuItemCount = (t: MenuTarget): number =>
@@ -920,8 +952,10 @@ function SidebarFloating({
   const renderParked = (): JSX.Element | null => {
     if (!parkedPop) return null
     const row = rows.flatMap((w) => w.rows).find((r) => r.id === parkedPop.rowId)
-    const badge = row ? parkedFor(row) : null
-    if (!badge) return null
+    const parked = row ? parkedFor(row) : null
+    const badge = parked?.badge
+    if (!parked || !badge) return null
+    const { tabId } = parked
     return (
       <div
         className="tbu-pop parked"
@@ -940,6 +974,28 @@ function SidebarFloating({
         </div>
         <div className="tbu-sep" />
         <div className="tbu-row parked-hint">{badge.hint}</div>
+        {tabId &&
+          badge.stoppable.map((item) => {
+            const stop = backgroundStops[backgroundStopKey(tabId, item.id)]
+            const stopping = stop?.state === 'stopping' || stop?.state === 'stopped'
+            return (
+              <Fragment key={item.id}>
+                <button
+                  className="tbu-act"
+                  title={item.label}
+                  disabled={stopping}
+                  onClick={() => stopBackground(tabId, item)}
+                >
+                  {stopping ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
+                </button>
+                {stop?.state === 'failed' && (
+                  <div className="tbu-row">
+                    <div className="fx-note warn">{stop.why}</div>
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         {(leftovers[parkedPop.rowId] ?? []).map((p) => (
           <button
             key={p.pid}
@@ -1262,13 +1318,20 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
       const asked = askedBeforeItStopped(shownCls, calling)
+      const failed = failedTurnLine(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
         <Fragment key={row.id}>
           <SessionRowView
             id={row.id}
-            className={'ws-tab ' + shownCls + (asked ? ' asked' : '') + (active ? ' active' : '')}
+            className={
+              'ws-tab ' +
+              shownCls +
+              (asked ? ' asked' : '') +
+              (failed ? ' failed' : '') +
+              (active ? ' active' : '')
+            }
             tabId={tabId}
             tooltip={
               ended
@@ -1297,7 +1360,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={asked ?? rowActivityLine(shownCls, sess)}
+            activity={asked ?? failed ?? rowActivityLine(shownCls, sess)}
+            activityTitle={failed}
             actions={actions}
           />
           {node.children.length > 0 && !folded && (

@@ -62,7 +62,10 @@ export interface TurnOverEdge {
 interface RuntimeEntry extends StatusSignals {
   status?: SessionStatus
   since: number
+  turnSince: number
+  failed?: string
   wakeupPending: boolean
+  toldToCheck: Set<string>
   compactingFrom?: { turn: Turn; heldByBackground: boolean }
   idleTimer?: ReturnType<typeof setTimeout>
   closeTimer?: ReturnType<typeof setTimeout>
@@ -100,17 +103,41 @@ export class SessionRuntime extends EventEmitter<{
     return this.entries.get(tabId)?.since ?? 0
   }
 
+  turnSince(tabId: string): number {
+    return this.entries.get(tabId)?.turnSince ?? 0
+  }
+
+  failedTurn(tabId: string): string | undefined {
+    return this.entries.get(tabId)?.failed
+  }
+
+  markFailedIfEnded(tabId: string, error: string): void {
+    const e = this.entries.get(tabId)
+    if (!e || e.turn !== 'ended') return
+    if (e.failed === undefined || (!e.failed && error)) e.failed = error
+  }
+
+  clearFailed(tabId: string): void {
+    const e = this.entries.get(tabId)
+    if (e) e.failed = undefined
+  }
+
   isHeldByBackground(tabId: string): boolean {
     const e = this.entries.get(tabId)
     return !!e && e.turn === 'ended' && e.heldByBackground
   }
 
-  recordTurn(tabId: string, turn: Turn, heldByBackground = false): void {
+  recordTurn(tabId: string, turn: Turn, heldByBackground = false, failed?: string): void {
     const e = this.entry(tabId)
     const wasOver = this.turnOver(tabId)
+    const wasEnded = e.turn === 'ended'
     e.compactingFrom = undefined
+    if (e.turn !== turn) e.turnSince = Date.now()
     e.turn = turn
     e.heldByBackground = heldByBackground
+    if (turn !== 'ended') e.failed = undefined
+    else if (!wasEnded) e.failed = failed
+    else if (failed !== undefined) e.failed = failed || e.failed
     e.restingSince = undefined
     this.disarmClose(e)
     this.evaluate(tabId, e, Date.now())
@@ -154,6 +181,15 @@ export class SessionRuntime extends EventEmitter<{
     this.evaluate(tabId, e, Date.now())
   }
 
+  toldToCheck(tabId: string, ids: readonly string[]): void {
+    const told = this.entries.get(tabId)?.toldToCheck
+    for (const id of ids) told?.add(id)
+  }
+
+  wasToldToCheck(tabId: string, id: string): boolean {
+    return !!this.entries.get(tabId)?.toldToCheck.has(id)
+  }
+
   setWakeupPending(tabId: string, pending: boolean): void {
     this.entry(tabId).wakeupPending = pending
   }
@@ -175,7 +211,14 @@ export class SessionRuntime extends EventEmitter<{
     const e = this.entries.get(tabId)
     if (!e) return false
     if (e.turn !== 'ended' || this.holdsWork(e)) return true
-    return this.workStillRunning(tabId)
+    return this.workStillRunning(tabId).catch(() => true)
+  }
+
+  parkedWork(tabId: string): BackgroundItem[] {
+    const e = this.entries.get(tabId)
+    if (!e || e.restingSince === undefined || e.background.some((item) => item.state !== 'waiting'))
+      return []
+    return e.background
   }
 
   private holdsWork(e: RuntimeEntry): boolean {
@@ -185,7 +228,14 @@ export class SessionRuntime extends EventEmitter<{
   private entry(tabId: string): RuntimeEntry {
     let e = this.entries.get(tabId)
     if (!e) {
-      e = { heldByBackground: false, background: [], since: 0, wakeupPending: false }
+      e = {
+        heldByBackground: false,
+        background: [],
+        since: 0,
+        turnSince: 0,
+        wakeupPending: false,
+        toldToCheck: new Set()
+      }
       this.entries.set(tabId, e)
     }
     return e
@@ -230,6 +280,7 @@ export class SessionRuntime extends EventEmitter<{
     return (
       tabId === this.activeTabId?.() ||
       this.holdsWork(e) ||
+      e.failed !== undefined ||
       !!this.heldTabs?.().has(tabId) ||
       !!this.needsUser?.(tabId)
     )

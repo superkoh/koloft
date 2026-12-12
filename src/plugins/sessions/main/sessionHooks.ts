@@ -16,6 +16,7 @@ import {
 import { plugin } from '../plugin'
 import type { SessionAsks } from './sessionAsks'
 import type { SlashCommands } from './slashCommands'
+import type { OnlyWaiting } from './onlyWaiting'
 import type { StoppedNudge } from './stoppedNudge'
 
 export function forgetAsksOfEndedTabs(
@@ -23,19 +24,27 @@ export function forgetAsksOfEndedTabs(
   d: {
     slash: { closed(tabId: string): void }
     nudge: Pick<StoppedNudge, 'forget'>
+    onlyWaiting: Pick<OnlyWaiting, 'forget'>
+    replies: { tabClosed(tabId: string): void }
     asks: MadeLater<{ forget(tabId: string): void }>
     instructionAsks: MadeLater<{ forget(tabId: string): void }>
   }
 ): void {
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.slash.closed(tabId))
-  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.nudge.forget(tabId))
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId, sessionGoesOn, unexpected }) =>
+    d.nudge.forget(tabId, !sessionGoesOn && !unexpected)
+  )
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.onlyWaiting.forget(tabId))
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId, sessionGoesOn, unexpected }) => {
+    if (!sessionGoesOn && !unexpected) d.replies.tabClosed(tabId)
+  })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))
 }
 
 export interface TurnParts {
   slash: Pick<SlashCommands, 'turnEnded' | 'bound'>
-  replies: { turnEnded(tabId: string, turn: Turn): boolean }
+  replies: { turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan?: boolean): boolean }
   asks: MadeLater<unknown>
   askBeforeAsksAreMade(tabId: string): void
 }
@@ -47,9 +56,9 @@ export function followEachTurn(
   const taken = new Set<string>()
   moments.listen(plugin.id, TURN_STARTED, (tabId) => taken.delete(tabId))
   moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => d.slash.turnEnded(tabId, turn))
-  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn }) => {
+  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn, endedAfterTheNextBegan }) => {
     taken.delete(tabId)
-    if (d.replies.turnEnded(tabId, turn)) taken.add(tabId)
+    if (d.replies.turnEnded(tabId, turn, endedAfterTheNextBegan)) taken.add(tabId)
   })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => taken.delete(tabId))
   moments.listen(plugin.id, QUESTION_ASKED, ({ tabId }) => {
@@ -65,6 +74,7 @@ export function followEachState(
     asks: MadeLater<Pick<SessionAsks, 'dialogGone'>>
     slash: Pick<SlashCommands, 'turnOver'>
     nudge: Pick<StoppedNudge, 'asked'>
+    replies: { turnStopped(tabId: string): void }
     attention: { stateChanged(edge: StateChanged): void }
   }
 ): void {
@@ -73,6 +83,10 @@ export function followEachState(
   })
   moments.listen(plugin.id, STATE_CHANGED, ({ tabId, prev }) => {
     if (prev === 'approval') d.asks()?.dialogGone(tabId, false)
+  })
+  moments.listen(plugin.id, STATE_CHANGED, ({ tabId, prev, next }) => {
+    if ((prev === 'working' || prev === 'approval') && (next === 'waiting' || next === 'idle'))
+      d.replies.turnStopped(tabId)
   })
   moments.listen(plugin.id, STATE_CHANGED, (edge) => d.attention.stateChanged(edge))
   moments.listen(plugin.id, TOOL_DONE, ({ tabId, endsTheAsk }) => {
