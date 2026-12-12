@@ -555,7 +555,6 @@ export class TranscriptFollower {
   private toldReply = new WeakMap<Turn, string>()
   private pendingTools: string[] = []
   private pendingToolIndex = 0
-  private skippedPendingTurn = false
   private historyUnread: boolean
   private reading: Promise<unknown>
 
@@ -586,7 +585,6 @@ export class TranscriptFollower {
       this.tokens = { input: 0, output: 0, cacheRead: 0 }
       this.pendingTools = []
       this.pendingToolIndex = 0
-      this.skippedPendingTurn = false
       endedTurnsAreHistory = true
     }
     const ended: Turn[] = []
@@ -612,17 +610,12 @@ export class TranscriptFollower {
       this.toldReply.set(turn, turn.reply)
       delete turn.cutShort
     }
-    if (asHistory) this.skippedPendingTurn = false
     this.historyUnread = false
     const due = last ? [...ended, last] : ended
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
-    const emitted = turns.map((turn) => ({ ...turn, said: [...turn.said] }))
-    for (const turn of turns) {
-      this.toldReply.set(turn, turn.reply)
-      delete turn.cutShort
-    }
+    for (const turn of turns) this.toldReply.set(turn, turn.reply)
     return {
-      turns: emitted,
+      turns: turns.map((turn) => ({ ...turn, said: [...turn.said] })),
       tokens: { ...this.tokens }
     }
   }
@@ -631,18 +624,12 @@ export class TranscriptFollower {
     if (step.type === 'USER_INPUT') {
       this.pendingTools = []
       this.pendingToolIndex = 0
-      this.skippedPendingTurn = false
     } else if (step.type === 'GENERIC') {
       const tool = this.pendingTools[this.pendingToolIndex++]
-      if (tool === ASK_QUESTION) {
-        const open = this.turns[this.turns.length - 1]
-        if (questionWasSkipped(step)) {
-          if (open) open.cutShort = 'interrupted'
-          else this.skippedPendingTurn = true
-        } else {
-          this.skippedPendingTurn = false
-          if (open) delete open.cutShort
-        }
+      const open = this.turns[this.turns.length - 1]
+      if (tool === ASK_QUESTION && open) {
+        if (questionWasSkipped(step)) open.cutShort = 'interrupted'
+        else delete open.cutShort
       }
     } else if (step.type === 'PLANNER_RESPONSE') {
       this.pendingTools = Array.isArray(step.toolCalls)
@@ -651,10 +638,6 @@ export class TranscriptFollower {
       this.pendingToolIndex = 0
     }
     addToTurns(this.turns, step)
-    if (this.skippedPendingTurn && this.turns.length) {
-      this.turns[this.turns.length - 1].cutShort = 'interrupted'
-      this.skippedPendingTurn = false
-    }
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
     this.tokens.input += step.inputTokens

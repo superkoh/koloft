@@ -1229,8 +1229,13 @@ async function useTool(turn, tool) {
     error: result.error,
     content: stamped(result.content)
   })
-  if (!result.error && !result.background)
-    fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
+  if ((!result.error || result.postToolUse) && !result.background)
+    fireHook('PostToolUse', c.id, {
+      error: result.error ?? '',
+      stepIdx,
+      toolCall,
+      ...(result.hookResult !== undefined && { result: result.hookResult })
+    })
   return result
 }
 async function endToolTurn(turn, result, success, failure) {
@@ -1587,9 +1592,11 @@ async function askScenario(turn, spec) {
       tool.answer.cancelledByApi
         ? {
             error: 'user cancelled ask_question',
+            postToolUse: true,
+            hookResult: '',
             content: 'Encountered error in step execution: user cancelled ask_question'
           }
-        : { content: `A1: ${tool.answer.option}` }
+        : { content: `A1: ${tool.answer.option}`, hookResult: `A1: ${tool.answer.option}` }
   }
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)

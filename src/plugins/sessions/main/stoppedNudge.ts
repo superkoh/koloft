@@ -104,6 +104,7 @@ export class StoppedNudge {
   private owedOfLastRun = new Set<string>()
   private sessionByTab = new Map<string, string>()
   private awaitingQuietOnBind = new Set<string>()
+  private closedQuestionForAMessage = new Set<string>()
 
   constructor(
     private readonly d: StoppedNudgeDeps,
@@ -174,6 +175,7 @@ export class StoppedNudge {
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
     this.toldNotClosed.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
   }
 
   turnStarted(tabId: string): void {
@@ -192,6 +194,7 @@ export class StoppedNudge {
     this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
+    this.closedQuestionForAMessage.delete(tabId)
     this.clearOwedForTab(tabId)
   }
 
@@ -272,12 +275,12 @@ export class StoppedNudge {
     const reported = this.reportedInItsTurn.delete(tabId)
     this.noLongerOnTheList(tabId)
     this.awaitingQuietOnBind.delete(tabId)
-    if (turn.cutShort || endedAfterTheNextBegan) {
+    const closedByKoloft = this.closedQuestionForAMessage.delete(tabId)
+    const cutShort = closedByKoloft && turn.cutShort === 'interrupted' ? undefined : turn.cutShort
+    if (cutShort || endedAfterTheNextBegan) {
       this.nudgedWithoutDoingIt.delete(tabId)
       if (!endedAfterTheNextBegan) this.clearOwedForTab(tabId)
-      const why = turn.cutShort
-        ? `its-turn-was-${turn.cutShort}`
-        : 'its-turn-ended-after-the-next-began'
+      const why = cutShort ? `its-turn-was-${cutShort}` : 'its-turn-ended-after-the-next-began'
       this.d.note(tabId, `not told: ${why}`)
       return { onlyAnsweredANudge }
     }
@@ -375,6 +378,7 @@ export class StoppedNudge {
     this.toldToAskAgain.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.nudgedWithoutDoingIt.delete(tabId)
+    this.closedQuestionForAMessage.add(tabId)
     this.d.note(tabId, 'its question was closed for a message')
   }
 

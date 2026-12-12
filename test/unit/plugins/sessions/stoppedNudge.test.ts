@@ -586,16 +586,18 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(cancelled.told).toHaveLength(1)
   })
 
-  it('a session whose nudge’s question Koloft closed for a message that then never came is told to ask again after a wait, whether or not Koloft heard its turn end', () => {
-    for (const closing of [
-      () => {},
-      (n: StoppedNudge) => n.turnEnded('t1', { cutShort: 'interrupted' })
-    ]) {
+  it('a session whose nudge’s question Koloft closed for a message that then never came is told to ask again after a wait, whether or not Koloft heard its turn end before or after giving up', () => {
+    for (const [beforeGiveUp, afterGiveUp] of [
+      [() => {}, () => {}],
+      [(n: StoppedNudge) => n.turnEnded('t1', { cutShort: 'interrupted' }), () => {}],
+      [() => {}, (n: StoppedNudge) => n.turnEnded('t1', { cutShort: 'interrupted' })]
+    ] as const) {
       const { told, nudge, after } = nudged()
       nudge.asked('t1')
       nudge.questionClosedForAMessage('t1')
-      closing(nudge)
+      beforeGiveUp(nudge)
       nudge.leftWithoutItsQuestion('t1')
+      afterGiveUp(nudge)
       after(QUIET - 1)
       expect(told).toHaveLength(1)
       after(1)

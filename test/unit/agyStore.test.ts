@@ -526,6 +526,11 @@ describe('the transcript (AGY§8)', () => {
       { reply: 'Cancelled.', cutShort: 'interrupted' }
     ])
 
+    appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'Follow-up without user.' }])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.\n\nFollow-up without user.', cutShort: 'interrupted' }
+    ])
+
     appendTranscript(transcript, [
       { type: 'USER_INPUT', content: ownerTyped('carry on') },
       { type: 'PLANNER_RESPONSE', content: 'Back to work.' }
