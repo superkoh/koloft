@@ -169,6 +169,23 @@ describe('Koloft Assist', () => {
     expect(read(codex.log + '.argv')).toBeNull()
   })
 
+  // AGY§23
+  it('asks for the account to run on with the model the job will run, so an account with room for that model only is still found', async () => {
+    const claude = recordingBinary('claude', 'NEWS')
+    const asked: [BackendId, string | undefined][] = []
+    await koloftAssist({
+      picks: picksOf({ rows: { route: { backend: 'claude', model: 'opus', effort: 'high' } } }),
+      enabled: () => true,
+      ...REAL_ONE_SHOTS,
+      target: async (backend, model) => {
+        asked.push([backend, model])
+        return backend === 'claude' ? { binary: claude.bin, env: {}, done: nothingToCleanUp } : null
+      },
+      onThisAccount: async (_backend, picked) => picked
+    })({ ...JOB, row: 'route' })
+    expect(asked[0]).toEqual(['claude', 'opus'])
+  })
+
   // AGY§21
   it('runs a job on the model its account has in place of the picked one, without the thinking level that model does not take', async () => {
     const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))

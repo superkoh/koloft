@@ -285,6 +285,7 @@ export interface WindowLimits {
 }
 
 export interface QuotaBucket {
+  id?: string
   label: string
   used: number
   resetsAt?: number

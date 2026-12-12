@@ -1,5 +1,5 @@
 import { homeRoom, usableAccounts, type HomeRoom } from '@shared/accountUsage'
-import type { AccountView, SignInFolderKind } from '@shared/types'
+import type { AccountView, QuotaBucket, SignInFolderKind } from '@shared/types'
 import {
   SCORE_PER_LIVE_SESSION,
   liveSessionsPerAccount,
@@ -20,6 +20,10 @@ function bindingWeek(room: HomeRoom, nowSec: number): { use: number; resetsAt: n
   )
 }
 
+export type QuotaThatCounts = (quota: QuotaBucket[]) => QuotaBucket[]
+
+const everyBucket: QuotaThatCounts = (quota) => quota
+
 export class HomeAccountPicker {
   private turn = 0
 
@@ -31,9 +35,12 @@ export class HomeAccountPicker {
   pick(
     accounts: AccountView[],
     resumedOn?: string,
-    launched: LaunchedSession[] = []
+    launched: LaunchedSession[] = [],
+    quotaThatCounts: QuotaThatCounts = everyBucket
   ): AccountView | undefined {
-    const usable = withSavedHomeUsage(usableAccounts(accounts, [this.kind]), this.savedUsageOf)
+    const usable = withSavedHomeUsage(usableAccounts(accounts, [this.kind]), this.savedUsageOf).map(
+      (a) => (a.quota ? { ...a, quota: quotaThatCounts(a.quota) } : a)
+    )
     if (usable.length === 0) return undefined
     const nowSec = Math.floor(Date.now() / 1000)
     const all = usable.map((a) => ({ a, room: homeRoom(a, nowSec) }))
@@ -68,9 +75,9 @@ export class HomeAccountPicker {
     return soonest(rooms, ({ room }) => room?.backAt || Infinity).a
   }
 
-  peek(accounts: AccountView[]): AccountView | undefined {
+  peek(accounts: AccountView[], quotaThatCounts?: QuotaThatCounts): AccountView | undefined {
     const turn = this.turn
-    const picked = this.pick(accounts)
+    const picked = this.pick(accounts, undefined, [], quotaThatCounts)
     this.turn = turn
     return picked
   }

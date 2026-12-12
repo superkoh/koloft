@@ -185,7 +185,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
   docsWritingOn(): boolean
-  pickHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined
+  pickHome(resumeSessionId?: string, onlyAsking?: boolean, model?: string): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
@@ -932,7 +932,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const pick = this.deps.pickHome(opts.resumeSessionId)
+    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {

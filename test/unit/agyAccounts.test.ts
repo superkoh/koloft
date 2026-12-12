@@ -434,12 +434,13 @@ describe('agyQuotaFrom (/usage as JSON, AGY§20 AGY§23)', () => {
     })
     expect(agyQuotaFrom(out)).toEqual([
       {
+        id: 'gemini-weekly',
         label: 'Gemini Models · 7d',
         used: 0.75,
         resetsAt: Date.UTC(2026, 9, 25, 7, 16, 11) / 1000,
         minutes: 10080
       },
-      { label: 'Gemini Models · 5h', used: 0, minutes: 300 },
+      { id: 'gemini-5h', label: 'Gemini Models · 5h', used: 0, minutes: 300 },
       { label: 'Gemini Models · Daily', used: 0.5 },
       { label: 'Quota', used: 1 }
     ])
@@ -701,6 +702,27 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
   }
 
   const roundEnds = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('weighs only the quota group of the model the tab will run: an account whose Gemini group is used up is still picked for a Claude or GPT model, and left for a Gemini one or when no model is named; a bucket with no known group counts for every model (AGY§21 AGY§23)', async () => {
+    const back = Math.floor(Date.now() / 1000) + 3600
+    const bucket = (id: string | undefined, used: number) => ({
+      ...(id && { id }),
+      label: id ?? 'Quota',
+      used,
+      minutes: 300,
+      resetsAt: back
+    })
+    const { pickAgyHome } = launcher(
+      agyAccount('gemini-full', { quota: [bucket('gemini-5h', 1), bucket('3p-5h', 0.1)] }),
+      agyAccount('other-full', { quota: [bucket('gemini-5h', 0.1), bucket('3p-5h', 1)] }),
+      agyAccount('unknown-full', { quota: [bucket(undefined, 1)] })
+    )
+    for (const model of ['claude-opus-5-5', 'gpt-oss-120b-medium'])
+      expect(pickAgyHome(undefined, false, model)?.account).toBe('gemini-full')
+    for (const model of ['gemini-4-neon', 'neon', undefined])
+      expect(pickAgyHome(undefined, false, model)?.account).toBe('other-full')
+    await roundEnds()
+  })
 
   it('starting a session reads again 30 seconds after a read that failed, not only 5 minutes after it, and leaves an account whose last read did not fail', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

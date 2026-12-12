@@ -15,7 +15,7 @@ export const ASSIST_ANSWERS_WITHIN_MS = 2 * ASSIST_TIMEOUT_MS
 export interface AssistDeps {
   picks(): Parameters<typeof assistBackendsFor>[1]
   enabled(backend: BackendId): boolean
-  target(backend: BackendId): Promise<OneShotTarget | null>
+  target(backend: BackendId, model: string | undefined): Promise<OneShotTarget | null>
   oneShot(backend: BackendId): AgentOneShot | undefined
   onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
 }
@@ -95,7 +95,8 @@ export function koloftAssist(deps: AssistDeps): Assist {
       const shot = deps.oneShot(backend)
       if (!shot) continue
       if (oneShotsEnded()) return null
-      const target = await deps.target(backend).catch((err: unknown) => {
+      const launch = assistLaunchOn(job.row, backend, picks)
+      const target = await deps.target(backend, launch.model).catch((err: unknown) => {
         console.error('[koloft] Assist could not make its one-shot target:', backend, err)
         return null
       })
@@ -104,7 +105,6 @@ export function koloftAssist(deps: AssistDeps): Assist {
         return null
       }
       if (!target) continue
-      const launch = assistLaunchOn(job.row, backend, picks)
       const late = agentManifest(backend).flags.aOneShotRunSometimesAnswersLate
       const limitMs = late ? ASSIST_ANSWERS_WITHIN_MS : ASSIST_TIMEOUT_MS
       const started = Date.now()

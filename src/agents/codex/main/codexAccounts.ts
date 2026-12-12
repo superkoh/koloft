@@ -214,7 +214,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       account: picked.name,
       home,
       banner: launchLine(picked, Date.now()),
-      notice: allLimitedNotice(picked, 'codex')
+      notice: allLimitedNotice(picked, 'codex', views)
     }
   }
 

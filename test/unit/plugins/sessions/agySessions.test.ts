@@ -244,6 +244,18 @@ describe('AgySessions launch', () => {
     expect(sessions['deps'].error).toHaveBeenCalledWith('Every Antigravity account is at its limit')
   })
 
+  // AGY§23
+  it('picks the account for the model the tab will run, so the quota of that model’s group decides', async () => {
+    const asked: (string | undefined)[] = []
+    sessions['deps'].pickHome = (_resumeSessionId, _onlyAsking, model) => {
+      asked.push(model)
+      return fake.picked
+    }
+    await launch({ model: 'claude-opus-5-5' })
+    await launch()
+    expect(asked).toEqual(['claude-opus-5-5', undefined])
+  })
+
   it("writes the folder into agy's own trust list only when Koloft was told to trust it", async () => {
     await launch()
     expect(sessions.trustsFolder(repo)).toBe(false)
