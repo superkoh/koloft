@@ -525,14 +525,16 @@ export async function closeActiveTab(app: ElectronApplication, page: Page): Prom
   await sendShortcut(app, 'shortcut:close-tab')
   await expect
     .poll(async () => (await confirm.isVisible()) || (await tab.count()) === 0, {
+      message: `closing tab ${tabId} neither closed it nor asked "Close running session?"`,
       timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS
     })
     .toBe(true)
-  if (await confirm.isVisible())
-    await confirm
-      .locator('button', { hasText: /^Close$/ })
-      .first()
-      .click()
+  if (!(await confirm.isVisible())) return
+  await confirm
+    .locator('button', { hasText: /^Close$/ })
+    .first()
+    .click()
+  await expect(tab).toHaveCount(0, { timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS })
 }
 
 export async function clickAppMenuItem(
