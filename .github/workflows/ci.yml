@@ -30,8 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          # The floor `engines` declares: the oldest Node 22 that node-gyp 13 runs on,
-          # and node-gyp 13 is the first that works with tar 8.
+          # The floor `engines` declares (PLATFORM§86).
           node-version: 22.22.2
           cache: npm
 
