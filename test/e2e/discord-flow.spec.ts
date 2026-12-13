@@ -28,6 +28,7 @@ import {
   waitBooted,
   waitConductorStarted,
   waitForCalls,
+  waitRemoteFakeClaudeStartupTurnsEnded,
   wsRows,
   picksFor
 } from './helpers/p1'
@@ -51,6 +52,7 @@ import {
   machineClaudeTranscript,
   machineCodexLog,
   machineHome,
+  mirrorProjectsRoot,
   remoteDir,
   REMOTE_WS_NAME
 } from './helpers/remote'
@@ -578,6 +580,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
           .toBe('waiting')
         const reportedId = (await reportedSession())!.sessionId
+        if (remote && reported === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [reportedId])
 
         holdTheFailingTurn(reported, remote ? machineHome(env) : env.home, remote)
         await runIn(page, centerTerm(page), failing.line)
@@ -585,7 +589,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           .poll(() => peerMessages(env).join('\n'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
           .toMatch(
             new RegExp(
-              `\\(session ${reportedId}, workspace ${workspace}\\) stopped on an error: "[^"]*${literally(failing.reason)}`
+              `\\(session ${literally(reportedId)}, workspace ${literally(workspace)}\\) stopped on an error: "[^"]*${literally(failing.reason)}`
             )
           )
       } finally {

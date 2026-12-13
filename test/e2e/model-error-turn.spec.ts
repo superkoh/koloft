@@ -57,6 +57,7 @@ import {
   tmuxName
 } from './helpers/remote'
 import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
+import { FAILING_TURN, literally } from './helpers/failingTurn'
 import type { BackendId } from '../../src/shared/types'
 
 const CODEX_RETRIES_BEFORE_IT_FAILS = 2
@@ -67,12 +68,10 @@ const A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS = 240_000
 const A_LOCAL_CASE_STARTS_THREE_TABS_AND_WAITS_OUT_A_SLEEP_WITHIN_MS = 120_000
 const A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS = 15_000
 const A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_AND_TWO_LOCAL_STARTS_MS = 30_000
-const AGY_SPEAK_THEN_FAIL_WAITS_ITS_DELAY_TIMES = 2
-const CLAUDE_RATE_LIMITED = 'API Error: Request rejected (429)'
-const CODEX_STREAM_CUT =
-  'stream disconnected before completion: Transport error: network error: error decoding response body'
+const CLAUDE_RATE_LIMITED = FAILING_TURN.claude.reason
+const CODEX_STREAM_CUT = FAILING_TURN.codex.reason
 const AGY_EXECUTOR_ERROR = 'agent executor error'
-const AGY_MODEL_SERVER_ERROR = 'Error 500'
+const AGY_MODEL_SERVER_ERROR = FAILING_TURN.agy.reason
 const WAITING_TO_IDLE_MS = 1_000
 const IDLE_TO_SLEEP_MS = 3_000
 const PAST_SLEEP_WINDOW_MS = 4_500
@@ -288,8 +287,6 @@ for (const remote of [false, true]) {
 
 const tabIdOf = async (row: Locator): Promise<string> => (await row.getAttribute('data-tab-id'))!
 
-const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 function remoteTabAwake(env: E2EEnv, sessionId: string): () => boolean {
   return () =>
     killLines(env, sessionId).length === 0 && liveTmuxSessions(env).includes(tmuxName(sessionId))
@@ -297,19 +294,16 @@ function remoteTabAwake(env: E2EEnv, sessionId: string): () => boolean {
 
 const FAILING_TURN_OF: Record<
   BackendId,
-  {
+  (typeof FAILING_TURN)[BackendId] & {
     start: (
       page: Page,
       env: E2EEnv,
       remote: boolean
     ) => Promise<{ tabId: string; awake: () => boolean }>
-    line: string
-    holdFile: string
-    holdWaitedTimes: number
-    reason: string
   }
 > = {
   claude: {
+    ...FAILING_TURN.claude,
     start: async (page, env, remote) => {
       if (!remote) setNextSessionTitle(env, 'Failed A')
       const tabId = await tabIdOf(await startClaudeTab(page, env, remote))
@@ -318,36 +312,26 @@ const FAILING_TURN_OF: Record<
         tabId,
         awake: remote ? remoteTabAwake(env, call.sessionId) : () => processAlive(call.pid)
       }
-    },
-    line: '/rate-limited',
-    holdFile: 'fake-claude-busy-ms',
-    holdWaitedTimes: 1,
-    reason: CLAUDE_RATE_LIMITED
+    }
   },
   codex: {
+    ...FAILING_TURN.codex,
     start: async (page, env, remote) => {
       const tabId = await tabIdOf(await startCodexTab(page, env, remote))
       if (remote) return { tabId, awake: () => codexServerAlive(env, tabId) }
       const [call] = codexCalls(env)
       return { tabId, awake: () => processAlive(call.pid) }
-    },
-    line: '/stream-drops',
-    holdFile: 'fake-codex-busy-ms',
-    holdWaitedTimes: 1,
-    reason: CODEX_STREAM_CUT
+    }
   },
   agy: {
+    ...FAILING_TURN.agy,
     start: async (page, env, remote) => {
       const tabId = await tabIdOf(await startAgyTab(page, env, remote))
       if (remote)
         return { tabId, awake: remoteTabAwake(env, (await boundRemoteSession(page, 'agy')).id) }
       const [call] = agySessionCalls(env)
       return { tabId, awake: () => processAlive(call.pid) }
-    },
-    line: '/speak-then-fail',
-    holdFile: 'fake-agy-delay',
-    holdWaitedTimes: AGY_SPEAK_THEN_FAIL_WAITS_ITS_DELAY_TIMES,
-    reason: AGY_MODEL_SERVER_ERROR
+    }
   }
 }
 

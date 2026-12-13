@@ -482,6 +482,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           })
           .toBe(true)
 
+        fs.writeFileSync(path.join(env.home, 'owner-presence'), 'active')
         holdTheFailingTurn(backend, remote ? machineHome(env) : env.home, remote)
         fake.say(OWNER, failing.line, { channelId: room.id })
         await expect
