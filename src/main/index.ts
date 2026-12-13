@@ -1785,23 +1785,24 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
 }
 
 function tellANewDefaultModel(backend: BackendId, models: ListedModel[]): void {
-  const seen = loadSettings().defaultModelsSeen
-  const after = afterAModelListRead(backend, seen[backend], models)
-  if (!after) return
   try {
-    if (after.card) koloftInbox.tellTheOwner(after.card)
+    const seen = loadSettings().defaultModelsSeen
+    const after = afterAModelListRead(backend, seen[backend], models)
+    if (!after) return
+    if (after.card) koloftInbox.postCard(after.card)
+    commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
   } catch (error) {
-    console.error('[koloft] could not post the default model card:', error)
-    return
+    console.error('[koloft] could not tell a new default model:', error)
   }
-  commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
 }
 
 const MARK_THEIR_DEFAULT_MODEL = new Set(agentsThatSay('marksItsDefaultInItsModelList'))
 
 function readTheDefaultModelOf<T extends CreateTabOptions>(opts: T): T {
   const backend = backendIdOf(opts.kind)
-  if (backend && !opts.model && MARK_THEIR_DEFAULT_MODEL.has(backend)) void listedModels(backend)
+  const onThisMac = typeof opts.cwd === 'string' && !isRemoteKey(opts.cwd)
+  if (backend && onThisMac && !opts.model && MARK_THEIR_DEFAULT_MODEL.has(backend))
+    void listedModels(backend)
   return opts
 }
 

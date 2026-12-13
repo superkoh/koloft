@@ -209,15 +209,14 @@ describe('U-OB-03: sanitizeLoadedSettings and the onboarding keys', () => {
 })
 
 describe('sanitizeLoadedSettings and the default models Koloft has seen', () => {
-  it('an upgrade counts the defaults an agent had before as seen, for each agent turned on, so the current one is told once', () => {
-    expect(sanitizeLoadedSettings({ fontSize: 14 }).defaultModelsSeen).toEqual({
-      codex: ['gpt-6.1-sol', 'gpt-6.2-sol']
-    })
+  it('an upgrade counts the defaults an agent had before as seen only for an agent it has an account of, so its current one is told once and an agent never used is told nothing', () => {
+    const account = (name: string, kind: string) => ({ name, kind, enabled: true, addedAt: 1 })
     expect(
-      sanitizeLoadedSettings({
-        fontSize: 14,
-        sessionMethods: { defaultBackend: 'claude', enabled: { claude: true, codex: false } }
-      }).defaultModelsSeen
+      sanitizeLoadedSettings({ accounts: [account('work', 'codex-home'), account('me', 'oauth')] })
+        .defaultModelsSeen
+    ).toEqual({ codex: ['gpt-6.1-sol', 'gpt-6.2-sol'] })
+    expect(
+      sanitizeLoadedSettings({ accounts: [account('me', 'oauth')] }).defaultModelsSeen
     ).toEqual({})
   })
 

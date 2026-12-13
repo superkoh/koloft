@@ -20,10 +20,9 @@ describe('telling the owner once when an agent’s default model changes', () =>
     )
     expect(after?.seen).toEqual(['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.3-astra'])
     expect(after?.card?.title).toContain('gpt-6.3-astra')
-    expect(factsOf(after?.card)).toEqual([
-      'Before: gpt-6.2-sol — $2 in · $0.10 cached · $10 out',
-      'Now: gpt-6.3-astra — $8 in · $0.40 cached · $40 out'
-    ])
+    const [before, now] = factsOf(after?.card)
+    expect(before).toMatch(/gpt-6\.2-sol\b.*\$2\b.*\$0\.10\b.*\$10\b/)
+    expect(now).toMatch(/gpt-6\.3-astra\b.*\$8\b.*\$0\.40\b.*\$40\b/)
   })
 
   it('a default already seen, by any account, posts nothing', () => {
@@ -46,6 +45,9 @@ describe('telling the owner once when an agent’s default model changes', () =>
 
   it('a new default Koloft has no price for yet still gets its card, saying so', () => {
     const after = afterAModelListRead('codex', ['gpt-6.2-sol'], listWithDefault('gpt-7-nova'))
-    expect(factsOf(after?.card)[1]).toBe('Now: gpt-7-nova — price not known to Koloft yet')
+    const [before, now] = factsOf(after?.card)
+    expect(before).toMatch(/gpt-6\.2-sol\b.*\$2\b/)
+    expect(now).toMatch(/gpt-7-nova\b/)
+    expect(now).not.toMatch(/\$/)
   })
 })

@@ -1,4 +1,4 @@
-import { agentManifest } from '@core/agent/registry'
+import { agentManifest, agentOfAccountKind, type AccountKindId } from '@core/agent/registry'
 import type { InboxCardInput } from './inbox'
 import type { ListedModel } from './sessionPicks'
 import { BACKEND_LABEL, SESSION_BACKENDS, backendIdOf } from './sessionBackend'
@@ -18,12 +18,13 @@ export function cleanDefaultModelsSeen(raw: unknown): DefaultModelsSeen {
 }
 
 export function defaultModelsSeenBeforeThisUpgrade(
-  enabled: Record<BackendId, boolean>
+  accounts: readonly { kind: AccountKindId }[]
 ): DefaultModelsSeen {
   return Object.fromEntries(
     SESSION_BACKENDS.flatMap((backend) => {
       const earlier = agentManifest(backend).earlierDefaultModels
-      return enabled[backend] && earlier ? [[backend, [...earlier]]] : []
+      const used = accounts.some((a) => agentOfAccountKind(a.kind) === backend)
+      return used && earlier ? [[backend, [...earlier]]] : []
     })
   )
 }
@@ -53,7 +54,7 @@ export function defaultModelCard(backend: BackendId, now: string, before?: strin
       { type: 'facts', items: [...(before ? [line('Before', before)] : []), line('Now', now)] },
       {
         type: 'text',
-        text: `A ${label} tab started with no model picked now runs ${now}. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
+        text: `A ${label} tab on this Mac started with no model picked now runs ${now}. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
       }
     ]
   }

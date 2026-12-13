@@ -479,7 +479,7 @@ export class KoloftInbox {
     else this.askIdOfCard.set(key, askId)
   }
 
-  tellTheOwner(card: InboxCardInput): void {
+  postCard(card: InboxCardInput): void {
     this.d.inbox.add(KOLOFT, card)
   }
 

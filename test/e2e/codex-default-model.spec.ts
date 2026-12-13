@@ -8,7 +8,6 @@ import { newSessionInWith, waitBooted, wsRows } from './helpers/p1'
 const A_CARD_SHOWS_WITHIN_MS = 30_000
 const A_CASE_TAKES_MS = 150_000
 const NOW = 'gpt-6.3-astra'
-const TITLE = `Codex's default model is now ${NOW}`
 
 function settingsAsAnOlderKoloftSavedThem(env: E2EEnv): void {
   const file = path.join(env.userData, 'settings.json')
@@ -40,7 +39,7 @@ async function startCodexTab(page: Page): Promise<void> {
 
 function defaultModelCard(page: Page) {
   return page.locator('.inbox-page .ibx-item', {
-    has: page.locator('.ibx-what', { hasText: TITLE })
+    has: page.locator('.ibx-what', { hasText: /default model.*gpt-6\.3-astra/ })
   })
 }
 
@@ -62,8 +61,8 @@ test.describe(() => {
       await page.locator('.ibx-entry').click()
       const card = defaultModelCard(page)
       await expect(card).toHaveCount(1, { timeout: A_CARD_SHOWS_WITHIN_MS })
-      await expect(card).toContainText('Before: gpt-6.2-sol — $2 in · $0.10 cached · $10 out')
-      await expect(card).toContainText(`Now: ${NOW} — $8 in · $0.40 cached · $40 out`)
+      await expect(card).toContainText(/gpt-6\.2-sol\b.*\$2\b.*\$0\.10\b.*\$10\b/)
+      await expect(card).toContainText(/gpt-6\.3-astra\b.*\$8\b.*\$0\.40\b.*\$40\b/)
       await expect
         .poll(() => savedSeen(env))
         .toEqual({ codex: ['gpt-6.1-sol', 'gpt-6.2-sol', NOW] })

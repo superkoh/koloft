@@ -94,7 +94,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
     'defaultModelsSeen' in doc
       ? cleanDefaultModelsSeen(doc.defaultModelsSeen)
       : Object.keys(doc).length > 0
-        ? defaultModelsSeenBeforeThisUpgrade(merged.sessionMethods.enabled)
+        ? defaultModelsSeenBeforeThisUpgrade(merged.accounts)
         : {}
   merged.workbenchWidth = sanitizeWorkbenchWidth(
     'workbenchWidth' in doc
